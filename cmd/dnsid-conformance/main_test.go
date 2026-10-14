@@ -122,6 +122,43 @@ func TestFormatsAndOutput(t *testing.T) {
 	}
 }
 
+func TestList(t *testing.T) {
+	code, stdout, _ := runArgs(t, "--list")
+	if code != exitOK || !strings.Contains(stdout, "core\n  server-health  required\n    health-ok, version-reported\n") {
+		t.Fatalf("list: exit %d stdout %q", code, stdout)
+	}
+
+	code, stdout, _ = runArgs(t, "--list", "--suite", "auth")
+	if code != exitOK || strings.Contains(stdout, "server-health") {
+		t.Fatalf("list auth: exit %d stdout %q", code, stdout)
+	}
+
+	code, stdout, _ = runArgs(t, "--list", "--format", "json")
+	var list []struct {
+		ID    string   `json:"id"`
+		Suite string   `json:"suite"`
+		Steps []string `json:"steps"`
+	}
+	if code != exitOK {
+		t.Fatalf("list json: exit %d", code)
+	}
+	if err := json.Unmarshal([]byte(stdout), &list); err != nil {
+		t.Fatalf("list json: %v\n%s", err, stdout)
+	}
+	if len(list) != 1 || list[0].ID != "server-health" || list[0].Suite != "core" || len(list[0].Steps) != 2 {
+		t.Fatalf("list json = %+v", list)
+	}
+
+	code, stdout, _ = runArgs(t, "--list", "--format", "markdown")
+	if code != exitOK || !strings.Contains(stdout, "| core | `server-health` | - | required | health-ok, version-reported |") {
+		t.Fatalf("list markdown: exit %d stdout %q", code, stdout)
+	}
+
+	if code, _, _ = runArgs(t, "--list", "--suite", "nope"); code != exitUsage {
+		t.Fatalf("list unknown suite: exit %d", code)
+	}
+}
+
 func TestFlagsFromEnvironment(t *testing.T) {
 	t.Setenv("DNSID_CONFORMANCE_BASE_URL", stub(t, false))
 	t.Setenv("DNSID_CONFORMANCE_SUITE", "core")

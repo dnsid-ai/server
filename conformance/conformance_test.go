@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -315,6 +316,46 @@ func TestPrettyReport(t *testing.T) {
 	}
 	if err := r.Write(&plain, Format("yaml"), false); err == nil {
 		t.Fatal("Write accepted an unknown format")
+	}
+}
+
+func TestList(t *testing.T) {
+	list, err := List(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != len(Scenarios()) {
+		t.Fatalf("listed %d scenarios, catalog has %d", len(list), len(Scenarios()))
+	}
+	got := list[0]
+	if got.ID != "server-health" || got.Suite != SuiteCore || !slices.Equal(got.Steps, []string{"health-ok", "version-reported"}) || !slices.Equal(got.Tags, []string{TagRequired}) {
+		t.Fatalf("server-health info = %+v", got)
+	}
+
+	list, err = List([]Suite{SuiteAuth}, nil)
+	if err != nil || len(list) != 0 {
+		t.Fatalf("auth list = %+v, %v", list, err)
+	}
+	var js bytes.Buffer
+	if err := WriteList(&js, list, FormatJSON, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(js.String()) != "[]" {
+		t.Fatalf("empty json list = %q", js.String())
+	}
+	var pretty bytes.Buffer
+	if err := WriteList(&pretty, list, FormatPretty, false); err != nil {
+		t.Fatal(err)
+	}
+	if pretty.String() != "no scenarios\n" {
+		t.Fatalf("empty pretty list = %q", pretty.String())
+	}
+
+	if _, err := List([]Suite{"nope"}, nil); err == nil {
+		t.Fatal("unknown suite accepted")
+	}
+	if err := WriteList(&js, nil, Format("yaml"), false); err == nil {
+		t.Fatal("unknown format accepted")
 	}
 }
 

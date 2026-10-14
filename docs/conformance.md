@@ -67,6 +67,8 @@ Flags also come from `DNSID_CONFORMANCE_*` environment variables. Exit code 0 wh
 
 `--format` picks one of `pretty` (the default), `json` or `markdown`. `--output FILE` (`-o`) writes it to a file instead of stdout.
 
+`--list` prints the scenarios of the chosen suites with their suite, spec reference, tags and step names, in the same formats, and exits without touching the target.
+
 ## The runner plays the agent
 
 The runner holds the agent's private key, generated with dnsid-go, and signs challenges, log entries and token assertions with it. For the `self-managed` suite it also hosts the agent's JWKS over HTTPS with a throwaway CA, which the target must be told to trust.

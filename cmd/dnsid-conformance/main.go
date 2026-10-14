@@ -61,6 +61,7 @@ type config struct {
 	suites  []string
 	skip    []string
 	release bool
+	list    bool
 	output  string
 	format  string
 }
@@ -97,6 +98,11 @@ func newApp() *cli.Command {
 				Usage:       "fail the run when a required scenario did not PASS",
 				Sources:     cli.EnvVars("DNSID_CONFORMANCE_RELEASE"),
 				Destination: &cfg.release,
+			},
+			&cli.BoolFlag{
+				Name:        "list",
+				Usage:       "list the scenarios of the chosen suites, with their steps, and exit without running them",
+				Destination: &cfg.list,
 			},
 			&cli.StringFlag{
 				Name:        "output",
@@ -137,6 +143,20 @@ func runConformance(ctx context.Context, cfg config, stdout io.Writer) error {
 	format, err := conformance.ParseFormat(cfg.format)
 	if err != nil {
 		return cli.Exit(err, exitUsage)
+	}
+
+	if cfg.list {
+		list, err := conformance.List(opts.Suites, nil)
+		if err != nil {
+			return cli.Exit(err, exitUsage)
+		}
+		err = writeReport(cfg.output, stdout, func(w io.Writer, color bool) error {
+			return conformance.WriteList(w, list, format, color)
+		})
+		if err != nil {
+			return cli.Exit(err, exitFail)
+		}
+		return nil
 	}
 
 	report, err := conformance.Run(ctx, opts)
