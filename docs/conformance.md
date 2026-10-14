@@ -25,7 +25,7 @@ Against this server the `core` suite creates an agent and passes its name to the
 
 ## Scenarios
 
-A scenario is Go code: an ordered list of named steps sharing state, with a cleanup hook. Each declares:
+A scenario is Go code in the `conformance/scenarios` package: an ordered list of named steps sharing state, with a cleanup hook. The harness that runs it, in `conformance`, knows no scenario; `cmd/dnsid-conformance` hands the catalogue to the harness. Each scenario declares:
 
 - `ID`, stable, used by `--skip` and in reports.
 - `Suite`.
@@ -40,7 +40,7 @@ Step names are stable so a behaviour-driven front end can map onto them later.
 - **FAIL**: a step's assertion failed. The target is wrong.
 - **PRECONDITION**: the target does not offer what the scenario needs, signalled by a stable error code such as `self_managed_disabled`, or the runner could not reach it. The scenario is reported, not counted as a failure.
 
-There are no expected-failure markers. A target that needs a scenario left out for a while uses `--skip`.
+There are no expected-failure markers. A target that needs a scenario left out for a while uses `--skip`; the report lists such a scenario as **SKIPPED** so a reviewer sees it was not run.
 
 ## The release set
 
@@ -53,14 +53,21 @@ dnsid-conformance --base-url http://localhost:8080 --suite core --suite spec
 dnsid-conformance --agent-fqdn agent.example.test --resolver 127.0.0.1:1053 --suite spec
 dnsid-conformance --base-url ... --api-key ... --suite auth --skip api-keys
 dnsid-conformance --base-url ... --api-key ... --release
+dnsid-conformance --base-url ... --format markdown --output report.md
 ```
 
-Flags also come from `DNSID_CONFORMANCE_*` environment variables. Exit code 0 when nothing failed, 1 on any FAIL, 2 when the target was unreachable, 64 on bad flags.
+Flags also come from `DNSID_CONFORMANCE_*` environment variables. Exit code 0 when nothing failed, 1 on any FAIL, 2 when the target was unreachable, 64 on bad flags, 130 when interrupted. Unreachable means the name did not resolve, nothing accepted the connection or the target did not answer in time; anything the target did answer with, however malformed, is its behaviour and so a FAIL.
 
 ## Reports
 
-- JSON: `{generated_at, target, suites: [{name, scenarios: [{id, status, steps: [{name, status, detail}]}]}]}`.
-- Markdown: one table per suite, scenario per row, with the step that failed.
+- JSON: `{generated_at, target, suites: [{name, scenarios: [{id, status, spec_ref, tags, precondition_code, steps: [{name, status, detail}]}]}]}`. Steps after the first that did not pass are not listed, since they did not run; `precondition_code` is present only on a PRECONDITION.
+- Markdown: one table per suite, scenario per row, with the step that failed. The required scenarios that did not pass come first.
+
+- Pretty: one line per scenario under its suite, then the tally, for a person at a terminal. Coloured when stdout is a terminal and `NO_COLOR` is unset.
+
+`--format` picks one of `pretty` (the default), `json` or `markdown`. `--output FILE` (`-o`) writes it to a file instead of stdout.
+
+`--list` prints the scenarios of the chosen suites with their suite, spec reference, tags and step names, in the same formats, and exits without touching the target.
 
 ## The runner plays the agent
 

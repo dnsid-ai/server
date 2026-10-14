@@ -15,6 +15,7 @@ linters:
   default: standard # errcheck, govet, ineffassign, staticcheck, unused
   enable:
     - bodyclose # HTTP response bodies must be closed
+    - depguard # nothing under conformance imports server code
     - errorlint # %w / errors.Is / errors.As correctness
     - misspell
     - noctx # HTTP requests must carry a context
@@ -22,6 +23,20 @@ linters:
     - usestdlibvars # http.MethodGet over "GET", etc.
 
   settings:
+    depguard:
+      rules:
+        # The conformance runner is a black-box test: nothing under
+        # conformance imports the server's own packages. Third-party
+        # dependencies are not constrained here.
+        conformance-is-a-black-box:
+          list-mode: lax
+          files:
+            - "**/conformance/**"
+          allow:
+            - github.com/dnsid-ai/server/conformance
+          deny:
+            - pkg: github.com/dnsid-ai/server/
+              desc: the conformance runner never imports server code
     errcheck:
       check-type-assertions: true
 
