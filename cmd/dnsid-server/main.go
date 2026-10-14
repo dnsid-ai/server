@@ -1,0 +1,41 @@
+// Command dnsid-server runs the Open DNSid Server.
+//
+// It is the default command of the published container image. The serve
+// subcommand takes its configuration from flags and environment variables
+// only; the memory profile needs no secrets to start.
+package main
+
+import (
+	"context"
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/urfave/cli/v3"
+
+	"github.com/dnsid-ai/server/buildinfo"
+)
+
+func main() {
+	log.SetFlags(0)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := newApp().Run(ctx, os.Args); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func newApp() *cli.Command {
+	return &cli.Command{
+		Name:    "dnsid-server",
+		Usage:   "Run the Open DNSid Server",
+		Version: buildinfo.Version + " (" + buildinfo.Commit + ")",
+		Commands: []*cli.Command{
+			serveCommand(),
+		},
+		Action: func(context.Context, *cli.Command) error {
+			return cli.Exit("usage: dnsid-server serve [flags]", 1)
+		},
+	}
+}

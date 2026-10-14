@@ -1,0 +1,71 @@
+# Server conformance
+
+`dnsid-conformance` is a black-box runner that exercises a registry over HTTP and DNS and reports whether it behaves as a DNSid registry. It is the acceptance gate for this server and the compatibility test for any other implementation. It never imports server code.
+
+## Two kinds of behaviour
+
+- **Spec suite.** What the IETF draft and the C2SP log extension require of a registry. The runner reaches it the way a relying party does: resolve the agent's `_dnsid` TXT record, parse it with dnsid-go, and follow the `ku`, `ek`, `su` and `lr` URLs. It needs an agent name and a resolver, nothing else.
+- **Reference suites.** The HTTP API this server defines for registering and operating agents. A second implementation adopts them for compatibility with the DNSid SDKs, not because the protocol demands them.
+
+## Suites
+
+Every scenario belongs to exactly one suite. A target adopts suites in this order.
+
+| Suite | Covers | Needs |
+|---|---|---|
+| `spec` | TXT record, operational key, entity key, status service, log checkpoint and tiles | `--agent-fqdn`, `--resolver` |
+| `core` | health, register, challenge, status, record, events, revoke, list | `--base-url` |
+| `auth` | API keys, admin and member roles, reject | `--base-url`, an admin key |
+| `lifecycle` | retire, key rotation | `--base-url` |
+| `oidc` | discovery, token exchange | `--base-url` |
+| `tlog-write` | issuance prepare and signed event submission | `--base-url` |
+| `self-managed` | registration where the agent hosts its own keys | `--base-url`, the runner hosts the agent |
+
+Against this server the `core` suite creates an agent and passes its name to the `spec` suite, so one invocation can run both.
+
+## Scenarios
+
+A scenario is Go code: an ordered list of named steps sharing state, with a cleanup hook. Each declares:
+
+- `ID`, stable, used by `--skip` and in reports.
+- `Suite`.
+- `SpecRef`, the draft section for spec scenarios, empty otherwise.
+- `Tags`, free-form, such as `required`, `security`, `edge-case`.
+
+Step names are stable so a behaviour-driven front end can map onto them later.
+
+## Statuses
+
+- **PASS**: every step succeeded.
+- **FAIL**: a step's assertion failed. The target is wrong.
+- **PRECONDITION**: the target does not offer what the scenario needs, signalled by a stable error code such as `self_managed_disabled`, or the runner could not reach it. The scenario is reported, not counted as a failure.
+
+There are no expected-failure markers. A target that needs a scenario left out for a while uses `--skip`.
+
+## The release set
+
+Scenarios tagged `required` are the release set: the behaviour a release of this server must show on every store profile. The report lists required scenarios that did not PASS, whether they failed, reported PRECONDITION or were skipped, in their own section so a reviewer sees them first. With `--release` any such scenario fails the run. Without it the exit code reflects FAIL only, and the person reading the report decides.
+
+## Invocation
+
+```
+dnsid-conformance --base-url http://localhost:8080 --suite core --suite spec
+dnsid-conformance --agent-fqdn agent.example.test --resolver 127.0.0.1:1053 --suite spec
+dnsid-conformance --base-url ... --api-key ... --suite auth --skip api-keys
+dnsid-conformance --base-url ... --api-key ... --release
+```
+
+Flags also come from `DNSID_CONFORMANCE_*` environment variables. Exit code 0 when nothing failed, 1 on any FAIL, 2 when the target was unreachable, 64 on bad flags.
+
+## Reports
+
+- JSON: `{generated_at, target, suites: [{name, scenarios: [{id, status, steps: [{name, status, detail}]}]}]}`.
+- Markdown: one table per suite, scenario per row, with the step that failed.
+
+## The runner plays the agent
+
+The runner holds the agent's private key, generated with dnsid-go, and signs challenges, log entries and token assertions with it. For the `self-managed` suite it also hosts the agent's JWKS over HTTPS with a throwaway CA, which the target must be told to trust.
+
+## Running a second implementation
+
+Pass the implementation's base URL and, for the spec suite, an agent name it has published. Adopt suites in table order. A `spec` pass alone means the implementation is a conformant registry; the other suites measure SDK compatibility.

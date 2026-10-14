@@ -1,0 +1,127 @@
+# Implementation plan
+
+How the Open DNSid Server gets built, one testable increment at a time.
+
+Vocabulary is in [GLOSSARY.md](../GLOSSARY.md). The package map is [architecture.md](architecture.md). Which behaviour is spec-mandated and which is this server's own contract is in [surface.md](surface.md). The acceptance tool is described in [conformance.md](conformance.md). Decisions that would surprise a reader are in [adr/](adr/).
+
+## How to work this plan
+
+1. Take the next unchecked step in the lowest unfinished slice.
+2. Write or port its conformance scenario first, run it against the current server, and watch it fail.
+3. Implement until the scenario passes and `make lint test` is green.
+4. Open one pull request for the step. Tick the box in this file in the same pull request.
+
+A step is done when its **done when** line is true. A slice is done when every scenario it names passes in CI against the memory store.
+
+## Rules
+
+- **Scenario first.** Every behaviour change lands with the conformance scenario or store test that proves it. The conformance runner is the only acceptance gate; unit tests support it.
+- **A pull request is a testable event.** One step, one pull request, one to a few commits a human can review in a sitting. If a step grows, split it where something becomes testable, never by file count.
+- **Spec surface is proven early.** The spec suite passes by the end of slice 4, except the log, which slice 7 adds.
+- **Go shape.** Standard library `http.ServeMux`. Packages are created when a second file has nowhere to live, named for their domain, one level deep. Interfaces are defined where they are consumed. `Store`, `DNSProvider` and `Authenticator` are interfaces from the start because two open implementations of each are planned. The workflow executor stays a concrete type until a second executor exists.
+- **Status names.** The registry's states are the spec's: PENDING, PROVISIONING, VERIFYING, ACTIVE, RETIRED, REVOKED. The reference API's `status` field keeps the SDK's names (READY for ACTIVE, VERIFICATION for PROVISIONING) and `protocolStatus` carries the spec state, so existing clients keep working until a coordinated SDK change.
+
+## Slices
+
+### Slice 1: Composition root and conformance runner
+
+Scenarios: `server-health` (core).
+
+- [ ] **1.1 Conformance runner.** `conformance` package with `Scenario`, `Step`, `Suite`, `Result` and `Report`, metadata per scenario (ID, suite, spec reference, tags), statuses PASS, FAIL, PRECONDITION, and the `required` tag that `--release` enforces. `cmd/dnsid-conformance` takes `--base-url`, repeatable `--suite`, `--skip`, `--release`, `--json` and `--markdown`. First scenario `server-health`. Done when the runner passes against `dnsid-server serve` and the CI image job runs it instead of curl.
+- [ ] **1.2 `server` package.** `server.New(deps, opts...)` returns an `http.Handler` on a `ServeMux` with health and version, moved out of `cmd/dnsid-server` along with the JSON response helper; `cmd/dnsid-server` uses it. Done when the existing handler tests pass through `server.New`.
+- [ ] **1.3 `registry` skeleton.** `Agent` with the spec states and a transition table (`PENDING→PROVISIONING→VERIFYING→ACTIVE`, `ACTIVE→RETIRED`, any non-terminal `→REVOKED`, revocation reason codes). Table-driven tests for every allowed and refused transition. Done when the tests pass and no HTTP code exists yet.
+- [ ] **1.4 `Store` and the memory store.** `registry.Store` with only what slice 2 needs: create, get by FQDN, update, list, and `InTransaction`. A `storetest` package exports `Run(t, func() Store)` so every store passes the same suite. Done when the memory store passes `storetest`.
+
+### Slice 2: Register and challenge
+
+Scenarios: `agent-register` (core), `agent-challenge` (core).
+
+- [ ] **2.1 Principals and anonymous auth.** `Principal` with a role, an `Authenticator` interface consumed by the server, the anonymous implementation enabled by `--allow-insecure-anonymous`, and a middleware that rejects every `/api/v1` request without a principal. Done when a request without the flag gets 401 and with it reaches a stub handler.
+- [ ] **2.2 Create.** `POST /api/v1/agent` with the SDK's request shape, managed only (`managed: false` is refused with `self_managed_disabled` until slice 13). The operator configures one managed zone with `--zone` and the accountable entity with `--entity`, which defaults to the zone; the server assigns `<name>.<zone>` or accepts a caller name under it. The agent is stored PENDING, a challenge nonce with expiry is issued, and the state becomes PROVISIONING in one transaction. Store gains the challenge methods. Done when `agent-register` passes: 201, id, domain, status.
+- [ ] **2.3 Status.** `GET /api/v1/agent/{fqdn}/status` with the SDK's `AgentDetail` shape minus fields this server does not have; `challenge` and `challenge_expires_at` present only in PROVISIONING. Done when the status steps of `agent-register` pass.
+- [ ] **2.4 Challenge.** `POST /api/v1/agent/{fqdn}/challenge`: look up the nonce, check expiry, verify the signature against the agent's key, consume the nonce atomically, transition PROVISIONING→VERIFYING→ACTIVE. 409 outside PROVISIONING, 404 for an unknown agent. Done when `agent-challenge` passes, including the nonce-withheld and replay steps.
+
+### Slice 3: Hosting on the agent's name
+
+Scenarios: `agent-jwks` (core).
+
+- [ ] **3.1 Host routing.** Requests whose `Host` is a registered agent FQDN are routed to that agent's handlers; everything else to the API. Done when a request with a registered host reaches the agent handler and an unknown host gets 404.
+- [ ] **3.2 Operational JWKS.** The agent's current key served as a JWKS at the operational key path, exactly one current key with `kid` and `alg`. The status response reports the URL. Done when `agent-jwks` fetches the document by the reported URL and the key matches the one registered.
+
+### Slice 4: Record, entity key, status service
+
+Scenarios: `identity-record` (core), `record-published`, `ku-operational-key`, `ek-entity-key`, `su-status` (spec).
+
+- [ ] **4.1 Entity key.** One Ed25519 entity key for the configured entity, generated on first start into the data directory, served as a JWKS at the entity key path on the entity's host. The record's hosts derive as: `gi` is the entity, `ek` is on the entity's host, `ku` is on the agent's own name, `su` and `lr` are on the base URL; an operator who sets nothing gets them all on the zone. Done when the document is served, the key survives a restart, and a scenario with the agent under one name and the entity under another produces a record that verifies.
+- [ ] **4.2 Canonical record.** Build the `_dnsid` TXT record with dnsid-go: required tags, `lr` pointing at this server's log prefix, `sg` signed by the entity key. `POST .../record` and `POST .../signature` as in the SDK. Done when the `canonical-record` and `sign-record` steps of `identity-record` pass.
+- [ ] **4.3 DNS provider and local nameserver.** `DNSProvider` interface with three methods: publish, update and remove, a memory implementation, and a `dnsserver` package that answers queries from the memory provider's records on `--dns-listen` (local profile only, off by default). Done when a resolver pointed at the listener returns the TXT record.
+- [ ] **4.4 Publish and republish.** The record is published when the agent enters PROVISIONING, republished on every transition, and withdrawn on RETIRED or REVOKED. Done when `republish-record` passes and the nameserver reflects each transition.
+- [ ] **4.5 Status service.** The `su` document: current spec state, last transition timestamp, reason code when REVOKED. Done when `su-status` passes for a PROVISIONING agent and an ACTIVE one.
+- [ ] **4.6 Spec suite harness.** The runner takes `--agent-fqdn` and `--resolver`, reads the TXT record, and runs `record-published`, `ku-operational-key`, `ek-entity-key` and `su-status` from the URLs in it. Against this server the core suite creates the agent and hands the name over. Done when the spec suite passes with no knowledge of `/api/v1`.
+
+### Slice 5: Lifecycle
+
+Scenarios: `agent-lifecycle` minus OIDC steps (core), `agent-retirement` (lifecycle).
+
+- [ ] **5.1 Events.** `Event` with the spec's event types, store methods to append and page, `GET .../events`. Every transition appends. Done when `agent-events` passes.
+- [ ] **5.2 Revoke and cancel.** `POST .../revoke` with a reason code, `POST .../cancel` for a PENDING or PROVISIONING agent. The `su` document carries the reason. Done when `revoke`, `wait-revoked` and `jwks-tombstone` pass and `su-status` passes for a REVOKED agent.
+- [ ] **5.3 List.** `GET /api/v1/agent` with paging. Done when `list-agents` passes.
+- [ ] **5.4 Retire.** `POST .../retire`, idempotent, refuses revoke after retire, JWKS still served for a retired agent, record withdrawn. Done when `agent-retirement` passes.
+
+### Slice 6: API keys and roles
+
+Scenarios: `api-keys` (auth), `agent-reject` (auth).
+
+- [ ] **6.1 Bootstrap admin key.** A `--bootstrap-admin-key` flag or a key generated and printed once on first start, stored hashed. The API key authenticator joins the chain ahead of anonymous. Done when a request with the key is an admin principal and `--allow-insecure-anonymous` is no longer needed for the suite.
+- [ ] **6.2 Key management.** `/api/v1/api-keys` create, list, revoke, with roles admin and member and a route table that names the role each route needs. Done when `api-keys` passes and a member gets 403 on an admin route.
+- [ ] **6.3 Reject.** `POST .../reject` for an admin on a PROVISIONING agent. Done when `agent-reject` passes.
+
+### Slice 7: Transparency log
+
+Scenarios: `log-checkpoint`, `log-tiles`, `log-issuance-entry` (spec), `tlog-issuance` (tlog-write).
+
+- [ ] **7.1 Log storage.** tessera with posix storage under the data directory, one log per server, Ed25519 log key generated on first start, scope and origin from configuration. Done when a checkpoint is served and verifies against the log key.
+- [ ] **7.2 Read surface.** `checkpoint`, `tile/{L}/{N}`, `tile/entries/{N}` and `dnsid-policy` under the configured log prefix. Done when `log-checkpoint` and `log-tiles` pass.
+- [ ] **7.3 Issuance entries.** `POST .../tlog/issuance/prepare` and `POST .../tlog/events` accepting an agent-signed ISSUANCE entry, appended on activation, with `lr` in the record now pointing at a live log. Done when `tlog-issuance` passes and `log-issuance-entry` finds the entry through the record.
+- [ ] **7.4 Lifecycle entries.** REVOCATION and RETIREMENT entries appended by the server on those transitions. Done when the entries appear in the log after `agent-lifecycle` and `agent-retirement`.
+
+### Slice 8: Key rotation
+
+Scenarios: `key-rotation` (lifecycle).
+
+- [ ] **8.1 Rotation.** `POST .../tlog/key-rotation/prepare` and the rotation event, the new key becomes the one current key in the JWKS, the old one is retained as history, the record is republished. Done when `key-rotation` passes and `ku-operational-key` still sees exactly one current key.
+
+### Slice 9: OIDC
+
+Scenarios: `oidc-discovery`, `oidc-token-exchange` (oidc); completes `agent-lifecycle`.
+
+- [ ] **9.1 Issuer.** Discovery document and issuer JWKS at the issuer URL derived from configuration. Done when `oidc-discovery` passes.
+- [ ] **9.2 Token exchange.** The token endpoint exchanging an agent-signed assertion for an issuer token; revoked agents are refused. Done when `token-exchange` and `token-rejects-revoked` pass and `agent-lifecycle` is complete.
+
+### Slice 10: SQLite store
+
+- [ ] **10.1 Store.** `store/sqlite` with a pure-Go driver so the static binary stays static, schema migrations applied on open, single-writer. Done when `storetest` passes against it.
+- [ ] **10.2 Wiring.** `serve --store=sqlite` on the `/data` volume, and CI runs every suite with `--release` against both stores. Done when both runs are green.
+
+### Slice 11: DNS providers
+
+- [ ] **11.1 Provider contract test.** `dnsprovidertest.Run` exercising publish, update and remove, run against the memory provider. Done when the memory provider passes it.
+- [ ] **11.2 CoreDNS.** Zone-file writer for a CoreDNS `file` plugin. Done when the contract test passes against it and the spec suite passes through a CoreDNS container resolving the written zone.
+- [ ] **11.3 Route 53.** The only package that imports the AWS SDK. Done when the contract test passes against a fake and no other package imports it.
+- [ ] **11.4 Name.com.** Done when the contract test passes against a fake of the Name.com API.
+
+### Slice 12: Developer environment and CLI
+
+- [ ] **12.1 `dnsid-devenv`.** `up`, `down`, `env` and `reset` over a state directory. `up` starts the server on the memory store with the local nameserver on, generates a private CA, and terminates TLS for the agent and zone hosts in front of the server, since the server itself never does. `env` prints the base URL, the resolver address, the CA file and the key, so the runner and the SDKs need no flags. Done when, after `up`, an agent registers and verifies with the standard SDK through the local resolver and the private CA, the spec and core suites pass, and after `down` and `up` the same agent verifies again with no new record or event written.
+- [ ] **12.2 Protocol CLI.** The `dnsid` commands that operate an agent against any registry: register, status, challenge, revoke. Done when the runner's agent-side steps can be replaced by CLI invocations in a shell test.
+
+### Slice 13: Self-managed agents (optional feature)
+
+Scenarios: `self-managed-register`, `self-managed-verify` (self-managed).
+
+- [ ] **13.1 Flag and gate.** `--allow-self-managed`, off by default; the create endpoint refuses with `self_managed_disabled` when off. Done when the self-managed suite reports PRECONDITION against a default server.
+- [ ] **13.2 Outbound verification.** TLS check and JWKS fetch from the agent's host, `--agent-ca-file` to trust a local CA, then the same challenge as managed. Done when the runner, hosting an HTTPS JWKS with a throwaway CA, passes `self-managed-verify`.
+
+## Not scheduled
+
+- **Verifier sidecar.** A separate credentialless process for outbound DNS and TLS checks. Outbound verification is in-process in step 13.2; splitting it out is a deployment choice to make when there is a deployment.
