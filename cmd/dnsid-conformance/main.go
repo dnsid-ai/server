@@ -61,8 +61,8 @@ type config struct {
 	suites  []string
 	skip    []string
 	release bool
-	jsonOut string
-	mdOut   string
+	output  string
+	format  string
 }
 
 func newApp() *cli.Command {
@@ -99,16 +99,18 @@ func newApp() *cli.Command {
 				Destination: &cfg.release,
 			},
 			&cli.StringFlag{
-				Name:        "json",
-				Usage:       "write the JSON report to this file, or - for stdout",
-				Sources:     cli.EnvVars("DNSID_CONFORMANCE_JSON"),
-				Destination: &cfg.jsonOut,
+				Name:        "output",
+				Aliases:     []string{"o"},
+				Usage:       "write the report to this file instead of stdout",
+				Sources:     cli.EnvVars("DNSID_CONFORMANCE_OUTPUT"),
+				Destination: &cfg.output,
 			},
 			&cli.StringFlag{
-				Name:        "markdown",
-				Usage:       "write the Markdown report to this file, or - for stdout (the default when no report is asked for)",
-				Sources:     cli.EnvVars("DNSID_CONFORMANCE_MARKDOWN"),
-				Destination: &cfg.mdOut,
+				Name:        "format",
+				Usage:       fmt.Sprintf("report format, one of %v; pretty uses colour when stdout is a terminal", conformance.Formats),
+				Value:       string(conformance.FormatPretty),
+				Sources:     cli.EnvVars("DNSID_CONFORMANCE_FORMAT"),
+				Destination: &cfg.format,
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -132,18 +134,18 @@ func runConformance(ctx context.Context, cfg config, stdout io.Writer) error {
 		}
 		opts.Suites = append(opts.Suites, suite)
 	}
-	if cfg.jsonOut == "" && cfg.mdOut == "" {
-		cfg.mdOut = "-"
+	format, err := conformance.ParseFormat(cfg.format)
+	if err != nil {
+		return cli.Exit(err, exitUsage)
 	}
 
 	report, err := conformance.Run(ctx, opts)
 	if err != nil {
 		return cli.Exit(err, exitUsage)
 	}
-	if err := writeReport(cfg.jsonOut, stdout, report.WriteJSON); err != nil {
-		return cli.Exit(err, exitFail)
-	}
-	if err := writeReport(cfg.mdOut, stdout, report.WriteMarkdown); err != nil {
+	if err := writeReport(cfg.output, stdout, func(w io.Writer, color bool) error {
+		return report.Write(w, format, color)
+	}); err != nil {
 		return cli.Exit(err, exitFail)
 	}
 
@@ -161,22 +163,33 @@ func runConformance(ctx context.Context, cfg config, stdout io.Writer) error {
 	return nil
 }
 
-// writeReport sends one rendering of the report to dest: nothing when dest
-// is empty, stdout for "-", otherwise the named file.
-func writeReport(dest string, stdout io.Writer, write func(io.Writer) error) error {
-	switch dest {
-	case "":
-		return nil
-	case "-":
-		return write(stdout)
+// writeReport renders the report to stdout, or to the file named by dest
+// when it is not empty or "-". Colour is offered only when the destination
+// is stdout, stdout is a terminal and NO_COLOR is unset.
+func writeReport(dest string, stdout io.Writer, write func(w io.Writer, color bool) error) error {
+	if dest == "" || dest == "-" {
+		return write(stdout, isTerminal(stdout) && os.Getenv("NO_COLOR") == "")
 	}
 	f, err := os.Create(dest)
 	if err != nil {
 		return err
 	}
-	if err := write(f); err != nil {
+	if err := write(f, false); err != nil {
 		_ = f.Close()
 		return err
 	}
 	return f.Close()
+}
+
+// isTerminal reports whether w is a character device such as a terminal.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return info.Mode()&os.ModeCharDevice != 0
 }

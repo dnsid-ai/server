@@ -53,6 +53,7 @@ dnsid-conformance --base-url http://localhost:8080 --suite core --suite spec
 dnsid-conformance --agent-fqdn agent.example.test --resolver 127.0.0.1:1053 --suite spec
 dnsid-conformance --base-url ... --api-key ... --suite auth --skip api-keys
 dnsid-conformance --base-url ... --api-key ... --release
+dnsid-conformance --base-url ... --format markdown --output report.md
 ```
 
 Flags also come from `DNSID_CONFORMANCE_*` environment variables. Exit code 0 when nothing failed, 1 on any FAIL, 2 when the target was unreachable, 64 on bad flags.
@@ -62,7 +63,9 @@ Flags also come from `DNSID_CONFORMANCE_*` environment variables. Exit code 0 wh
 - JSON: `{generated_at, target, suites: [{name, scenarios: [{id, status, spec_ref, tags, precondition_code, steps: [{name, status, detail}]}]}]}`. Steps after the first that did not pass are not listed, since they did not run; `precondition_code` is present only on a PRECONDITION.
 - Markdown: one table per suite, scenario per row, with the step that failed. The required scenarios that did not pass come first.
 
-`--json FILE` and `--markdown FILE` choose where each rendering goes; `-` is stdout. With neither, the Markdown report goes to stdout.
+- Pretty: one line per scenario under its suite, then the tally, for a person at a terminal. Coloured when stdout is a terminal and `NO_COLOR` is unset.
+
+`--format` picks one of `pretty` (the default), `json` or `markdown`. `--output FILE` (`-o`) writes it to a file instead of stdout.
 
 ## The runner plays the agent
 

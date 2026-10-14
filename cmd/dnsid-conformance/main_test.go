@@ -70,33 +70,40 @@ func TestExitCodes(t *testing.T) {
 	}
 }
 
-func TestReportsGoWhereAsked(t *testing.T) {
+func TestFormatsAndOutput(t *testing.T) {
 	url := stub(t, true)
-	dir := t.TempDir()
-	jsonPath := filepath.Join(dir, "report.json")
-	mdPath := filepath.Join(dir, "report.md")
 
-	code, stdout, _ := runArgs(t, "--base-url", url, "--suite", "core", "--json", jsonPath, "--markdown", mdPath)
-	if code != exitOK || stdout != "" {
-		t.Fatalf("exit %d stdout %q", code, stdout)
+	code, stdout, _ := runArgs(t, "--base-url", url, "--suite", "core")
+	if code != exitOK || !strings.HasPrefix(stdout, "dnsid-conformance target ") || strings.Contains(stdout, "\x1b[") {
+		t.Fatalf("default output: exit %d stdout %q", code, stdout)
 	}
-	raw, err := os.ReadFile(jsonPath)
-	if err != nil {
-		t.Fatal(err)
+	if !strings.Contains(stdout, "server-health  PASS") || !strings.Contains(stdout, "1 passed, 0 failed, 0 precondition, 0 skipped") {
+		t.Fatalf("pretty output:\n%s", stdout)
 	}
+
+	code, stdout, _ = runArgs(t, "--base-url", url, "--suite", "core", "--format", "json")
 	var report struct {
 		Target string `json:"target"`
 		Suites []struct {
 			Scenarios []struct{ ID, Status string } `json:"scenarios"`
 		} `json:"suites"`
 	}
-	if err := json.Unmarshal(raw, &report); err != nil {
-		t.Fatal(err)
+	if code != exitOK {
+		t.Fatalf("json: exit %d", code)
+	}
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+		t.Fatalf("json: %v\n%s", err, stdout)
 	}
 	if report.Target != url || report.Suites[0].Scenarios[0].Status != "PASS" {
 		t.Fatalf("json report = %+v", report)
 	}
-	md, err := os.ReadFile(mdPath)
+
+	path := filepath.Join(t.TempDir(), "report.md")
+	code, stdout, _ = runArgs(t, "--base-url", url, "--suite", "core", "--format", "markdown", "-o", path)
+	if code != exitOK || stdout != "" {
+		t.Fatalf("markdown to file: exit %d stdout %q", code, stdout)
+	}
+	md, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,21 +111,21 @@ func TestReportsGoWhereAsked(t *testing.T) {
 		t.Fatalf("markdown report:\n%s", md)
 	}
 
-	code, stdout, _ = runArgs(t, "--base-url", url, "--suite", "core")
-	if code != exitOK || !strings.HasPrefix(stdout, "# DNSid conformance report") {
-		t.Fatalf("default output: exit %d stdout %q", code, stdout)
+	code, _, stderr := runArgs(t, "--base-url", url, "--suite", "core", "--format", "yaml")
+	if code != exitUsage || !strings.Contains(stderr, "unknown format") {
+		t.Fatalf("unknown format: exit %d stderr %q", code, stderr)
 	}
 
-	code, stdout, _ = runArgs(t, "--base-url", url, "--suite", "core", "--json", "-")
-	if code != exitOK || !strings.HasPrefix(stdout, "{") {
-		t.Fatalf("json to stdout: exit %d stdout %q", code, stdout)
+	code, _, _ = runArgs(t, "--base-url", url, "--suite", "core", "--output", filepath.Join(t.TempDir(), "missing", "r.txt"))
+	if code != exitFail {
+		t.Fatalf("unwritable output: exit %d, want %d", code, exitFail)
 	}
 }
 
 func TestFlagsFromEnvironment(t *testing.T) {
 	t.Setenv("DNSID_CONFORMANCE_BASE_URL", stub(t, false))
 	t.Setenv("DNSID_CONFORMANCE_SUITE", "core")
-	t.Setenv("DNSID_CONFORMANCE_JSON", "-")
+	t.Setenv("DNSID_CONFORMANCE_FORMAT", "json")
 	code, stdout, _ := runArgs(t)
 	if code != exitFail || !strings.Contains(stdout, `"status": "FAIL"`) {
 		t.Fatalf("exit %d stdout %s", code, stdout)

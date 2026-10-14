@@ -276,6 +276,48 @@ func TestReportWriters(t *testing.T) {
 	}
 }
 
+func TestPrettyReport(t *testing.T) {
+	target := stubRegistry(t, nil, nil)
+	r, err := Run(context.Background(), Options{Target: *target, Suites: []Suite{SuiteCore, SuiteAuth}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var plain bytes.Buffer
+	if err := r.Write(&plain, FormatPretty, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"dnsid-conformance target " + target.BaseURL,
+		"\ncore\n  server-health  FAIL  health-ok: GET /health returned 404, want 200\n",
+		"\nauth\n  no scenarios\n",
+		"\nrequired scenarios that did not pass\n  server-health  FAIL",
+		"\n0 passed, 1 failed, 0 precondition, 0 skipped\n",
+	} {
+		if !strings.Contains(plain.String(), want) {
+			t.Fatalf("pretty report lacks %q:\n%s", want, plain.String())
+		}
+	}
+	if strings.Contains(plain.String(), "\x1b[") {
+		t.Fatal("plain report contains escape sequences")
+	}
+
+	var colored bytes.Buffer
+	if err := r.Write(&colored, FormatPretty, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(colored.String(), ansiRed+"FAIL"+ansiReset) {
+		t.Fatalf("coloured report does not paint FAIL red:\n%q", colored.String())
+	}
+
+	if _, err := ParseFormat("yaml"); err == nil {
+		t.Fatal("unknown format accepted")
+	}
+	if err := r.Write(&plain, Format("yaml"), false); err == nil {
+		t.Fatal("Write accepted an unknown format")
+	}
+}
+
 func TestScenarioMetadata(t *testing.T) {
 	seen := map[string]bool{}
 	for _, sc := range Scenarios() {

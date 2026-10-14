@@ -26,7 +26,7 @@ trap 'docker stop "$NAME" >/dev/null 2>&1 || true' EXIT
 rc=2
 for _ in $(seq 1 40); do
   set +e
-  bin/dnsid-conformance --base-url "http://localhost:$PORT" --suite core --release --markdown "$REPORT"
+  bin/dnsid-conformance --base-url "http://localhost:$PORT" --suite core --release --format markdown --output "$REPORT"
   rc=$?
   set -e
   if [ "$rc" -ne 2 ]; then
