@@ -10,7 +10,7 @@ The runner reaches the target the way a client does: over HTTP, with nothing sha
 - `conformance/scenarios` is the catalogue: every scenario, and `All()` to return them. It may use the harness and dnsid-go, nothing else.
 - `cmd/dnsid-conformance`, this directory, is the integration point. It hands `scenarios.All()` to `conformance.Run` or `conformance.List` and turns the report into output and an exit code.
 
-A depguard rule in `.golangci.yml` keeps the two import sets honest, so a scenario cannot borrow a type from the server. That is what makes the runner a black-box test.
+A depguard rule in `.golangci.yml` refuses an import of any other package of ours from under `conformance`, so a scenario cannot borrow a type from the server. That is what makes the runner a black-box test.
 
 A run goes like this:
 

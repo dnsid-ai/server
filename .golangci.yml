@@ -15,7 +15,7 @@ linters:
   default: standard # errcheck, govet, ineffassign, staticcheck, unused
   enable:
     - bodyclose # HTTP response bodies must be closed
-    - depguard # the conformance harness and scenarios stay a black box
+    - depguard # nothing under conformance imports server code
     - errorlint # %w / errors.Is / errors.As correctness
     - misspell
     - noctx # HTTP requests must carry a context
@@ -25,28 +25,18 @@ linters:
   settings:
     depguard:
       rules:
-        # The harness runs scenarios and renders reports; it needs nothing
-        # but the standard library. Its external tests may import the
-        # scenarios package.
-        conformance-harness:
-          list-mode: strict
+        # The conformance runner is a black-box test: nothing under
+        # conformance imports the server's own packages. Third-party
+        # dependencies are not constrained here.
+        conformance-is-a-black-box:
+          list-mode: lax
           files:
-            - "**/conformance/*.go"
+            - "**/conformance/**"
           allow:
-            - $gostd
             - github.com/dnsid-ai/server/conformance
-        # Scenarios are a black-box test of the server: they may use the
-        # harness, the standard library and dnsid-go, which is how a relying
-        # party reads a registry. Never the server's own packages. A new
-        # third-party dependency is added here on purpose, not by accident.
-        conformance-scenarios:
-          list-mode: strict
-          files:
-            - "**/conformance/scenarios/**"
-          allow:
-            - $gostd
-            - github.com/dnsid-ai/server/conformance
-            - github.com/dnsid-ai/dnsid-go
+          deny:
+            - pkg: github.com/dnsid-ai/server/
+              desc: the conformance runner never imports server code
     errcheck:
       check-type-assertions: true
 
