@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -100,15 +101,16 @@ func TestFormatsAndOutput(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "report.md")
 	code, stdout, _ = runArgs(t, "--base-url", url, "--suite", "core", "--format", "markdown", "-o", path)
-	if code != exitOK || stdout != "" {
-		t.Fatalf("markdown to file: exit %d stdout %q", code, stdout)
-	}
 	md, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(md), "| `server-health` | PASS |") {
 		t.Fatalf("markdown report:\n%s", md)
+	}
+	want := fmt.Sprintf("report written to %q (%d B)\n", path, len(md))
+	if code != exitOK || stdout != want {
+		t.Fatalf("markdown to file: exit %d stdout %q, want %q", code, stdout, want)
 	}
 
 	code, _, stderr := runArgs(t, "--base-url", url, "--suite", "core", "--format", "yaml")
@@ -154,8 +156,25 @@ func TestList(t *testing.T) {
 		t.Fatalf("list markdown: exit %d stdout %q", code, stdout)
 	}
 
+	path := filepath.Join(t.TempDir(), "list.txt")
+	code, stdout, _ = runArgs(t, "--list", "--output", path)
+	if code != exitOK || !strings.HasPrefix(stdout, "scenario list written to ") || !strings.Contains(stdout, path) {
+		t.Fatalf("list to file: exit %d stdout %q", code, stdout)
+	}
+	if listed, err := os.ReadFile(path); err != nil || !strings.Contains(string(listed), "server-health") {
+		t.Fatalf("list file = %q, %v", listed, err)
+	}
+
 	if code, _, _ = runArgs(t, "--list", "--suite", "nope"); code != exitUsage {
 		t.Fatalf("list unknown suite: exit %d", code)
+	}
+}
+
+func TestHumanSize(t *testing.T) {
+	for n, want := range map[int64]string{0: "0 B", 999: "999 B", 1024: "1.0 kB", 1536: "1.5 kB", 1 << 20: "1.0 MB", 5 << 20: "5.0 MB"} {
+		if got := humanSize(n); got != want {
+			t.Errorf("humanSize(%d) = %q, want %q", n, got, want)
+		}
 	}
 }
 

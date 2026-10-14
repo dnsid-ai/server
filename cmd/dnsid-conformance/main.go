@@ -150,7 +150,7 @@ func runConformance(ctx context.Context, cfg config, stdout io.Writer) error {
 		if err != nil {
 			return cli.Exit(err, exitUsage)
 		}
-		err = writeReport(cfg.output, stdout, func(w io.Writer, color bool) error {
+		err = writeReport(cfg.output, stdout, "scenario list", func(w io.Writer, color bool) error {
 			return conformance.WriteList(w, list, format, color)
 		})
 		if err != nil {
@@ -163,7 +163,7 @@ func runConformance(ctx context.Context, cfg config, stdout io.Writer) error {
 	if err != nil {
 		return cli.Exit(err, exitUsage)
 	}
-	if err := writeReport(cfg.output, stdout, func(w io.Writer, color bool) error {
+	if err := writeReport(cfg.output, stdout, "report", func(w io.Writer, color bool) error {
 		return report.Write(w, format, color)
 	}); err != nil {
 		return cli.Exit(err, exitFail)
@@ -183,10 +183,11 @@ func runConformance(ctx context.Context, cfg config, stdout io.Writer) error {
 	return nil
 }
 
-// writeReport renders the report to stdout, or to the file named by dest
-// when it is not empty or "-". Colour is offered only when the destination
-// is stdout, stdout is a terminal and NO_COLOR is unset.
-func writeReport(dest string, stdout io.Writer, write func(w io.Writer, color bool) error) error {
+// writeReport renders to stdout, or to the file named by dest when it is
+// not empty or "-", in which case stdout gets one line saying what was
+// written where and how large it is. Colour is offered only when the
+// destination is stdout, stdout is a terminal and NO_COLOR is unset.
+func writeReport(dest string, stdout io.Writer, what string, write func(w io.Writer, color bool) error) error {
 	if dest == "" || dest == "-" {
 		return write(stdout, isTerminal(stdout) && os.Getenv("NO_COLOR") == "")
 	}
@@ -194,11 +195,38 @@ func writeReport(dest string, stdout io.Writer, write func(w io.Writer, color bo
 	if err != nil {
 		return err
 	}
-	if err := write(f, false); err != nil {
+	cw := &countingWriter{w: f}
+	if err := write(cw, false); err != nil {
 		_ = f.Close()
 		return err
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "%s written to %q (%s)\n", what, dest, humanSize(cw.n))
+	return err
+}
+
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// humanSize renders a byte count as B, kB or MB with one decimal.
+func humanSize(n int64) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f kB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%d B", n)
 }
 
 // isTerminal reports whether w is a character device such as a terminal.
