@@ -1,0 +1,85 @@
+# dnsid-conformance
+
+A black-box runner that checks whether a registry behaves as a DNSid registry. It is the acceptance gate for this server and the compatibility test for any other implementation. The design and the suite table are in [docs/conformance.md](../../docs/conformance.md); this file is about using the tool and extending it.
+
+## How it works
+
+The runner reaches the target the way a client does: over HTTP, with nothing shared with the server but dnsid-go. The `conformance` package holds the harness and the scenarios; this directory is the command-line front end.
+
+A run goes like this:
+
+1. Flags, or `DNSID_CONFORMANCE_*` environment variables, choose a target and the suites to run. No `--suite` means every suite in table order.
+2. For each chosen suite, every scenario in the catalogue (`conformance.Scenarios`) that belongs to it runs in order, unless `--skip` names it.
+3. A scenario's steps run in order. The first step that does not pass ends the scenario; its cleanup hook runs regardless.
+4. The report is rendered in the chosen format to stdout, or to the file named by `--output`.
+5. The exit code says what happened.
+
+A step returns `nil` for PASS, a `conformance.PreconditionError` when the target lacks what the step needs or cannot be reached, and any other error when the target is wrong.
+
+| Scenario status | Meaning |
+|---|---|
+| PASS | every step passed |
+| FAIL | a step's assertion failed: the target is wrong |
+| PRECONDITION | the target does not offer what the scenario needs, or could not be reached |
+| SKIPPED | left out with `--skip` |
+
+| Exit code | When |
+|---|---|
+| 0 | nothing failed |
+| 1 | a scenario failed, or with `--release` a `required` scenario did not PASS |
+| 2 | the target was unreachable |
+| 64 | bad flags |
+
+Unreachable outranks the `--release` check so a caller waiting for a server to come up can retry on 2 and stop on 1. `scripts/conformance-image.sh` does exactly that in CI.
+
+## Usage
+
+```
+dnsid-conformance --list                                       # what would run
+dnsid-conformance --base-url http://localhost:8080 --suite core
+dnsid-conformance --base-url http://localhost:8080 --release   # every suite, release rules
+dnsid-conformance --base-url http://localhost:8080 --format markdown -o report.md
+```
+
+`--format` is `pretty` (the default, coloured when stdout is a terminal and `NO_COLOR` is unset), `json` or `markdown`. `--list` prints the scenarios of the chosen suites with their steps in the same formats and never contacts the target. Run `dnsid-conformance -h` for every flag.
+
+## Adding a scenario
+
+Scenarios live in the `conformance` package, one per file named `scenario_<id>.go`. A scenario is a constructor that returns a fresh `*Scenario`; steps share state through variables the constructor closes over, so each run starts clean.
+
+```go
+// scenario_agent_register.go
+func agentRegister() *Scenario {
+	var agent struct{ ID, Domain string }
+	return &Scenario{
+		ID:    "agent-register",
+		Suite: SuiteCore,
+		Tags:  []string{TagRequired},
+		Steps: []Step{
+			{Name: "create", Run: func(ctx context.Context, t *Target) error {
+				// POST /api/v1/agent through t, decode into agent, assert 201.
+				return nil
+			}},
+			{Name: "status-provisioning", Run: func(ctx context.Context, t *Target) error {
+				// GET the status by agent.Domain and assert the state.
+				return nil
+			}},
+		},
+		Cleanup: func(ctx context.Context, t *Target) error {
+			// Remove what the scenario created. An error here fails the scenario.
+			return nil
+		},
+	}
+}
+```
+
+Then:
+
+1. Add the constructor to the list in `conformance/scenarios.go`. That is the whole registration; `--list` and the runner pick it up from there.
+2. Pick the suite from `docs/conformance.md` and keep the ID and step names stable once they have appeared in a report; `--skip` and any front end key on them.
+3. Set `SpecRef` to the draft section for a `spec` scenario and leave it empty otherwise. `TestScenarioMetadata` enforces this and that IDs and step names are unique.
+4. Tag it `required` when a release of this server must pass it on every store profile.
+5. Return `Preconditionf(code, ...)` with a stable code, such as `self_managed_disabled`, when the target reports it lacks the feature. Reserve FAIL for behaviour the target got wrong.
+6. Test it in `conformance/*_test.go` against an `httptest` stub of the target: a passing shape, each failing shape, and the precondition. Then run it against `dnsid-server serve` and watch it fail before implementing the server side, as `docs/implementation-plan.md` asks.
+
+`Target` offers `Get`, `GetJSON` and `Do`. Add a helper there when a second scenario needs the same request shape; transport errors must keep turning into the `target_unreachable` precondition.
