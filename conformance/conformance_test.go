@@ -1,38 +1,33 @@
-package conformance
+package conformance_test
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	. "github.com/dnsid-ai/server/conformance"
 )
 
-// stubRegistry answers /health and /version the way dnsid-server does.
-func stubRegistry(t *testing.T, health, version http.HandlerFunc) *Target {
-	t.Helper()
-	mux := http.NewServeMux()
-	if health != nil {
-		mux.HandleFunc("GET /health", health)
-	}
-	if version != nil {
-		mux.HandleFunc("GET /version", version)
-	}
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return &Target{BaseURL: srv.URL, HTTPClient: srv.Client()}
+// The harness is tested with catalogues built here, so these tests say
+// nothing about any real scenario: see the scenarios package for those.
+
+func passing(id string, suite Suite, tags ...string) *Scenario {
+	return &Scenario{ID: id, Suite: suite, Tags: tags, Steps: []Step{
+		{Name: "check", Run: func(context.Context, *Target) error { return nil }},
+	}}
 }
 
-func jsonHandler(body string) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(body))
-	}
+func failing(id string, suite Suite, tags ...string) *Scenario {
+	return &Scenario{ID: id, Suite: suite, Tags: tags, Steps: []Step{
+		{Name: "first", Run: func(context.Context, *Target) error { return nil }},
+		{Name: "check", Run: func(context.Context, *Target) error { return errors.New("the target answered 404") }},
+		{Name: "never", Run: func(context.Context, *Target) error { return nil }},
+	}}
 }
 
 func result(t *testing.T, r *Report, id string) Result {
@@ -48,121 +43,63 @@ func result(t *testing.T, r *Report, id string) Result {
 	return Result{}
 }
 
-func TestServerHealthPasses(t *testing.T) {
-	target := stubRegistry(t, jsonHandler(`{"status":"ok","checks":{}}`), jsonHandler(`{"version":"dev","commit":"unknown"}`))
-	r, err := Run(context.Background(), Options{Target: *target, Suites: []Suite{SuiteCore}})
+func run(t *testing.T, opts Options) *Report {
+	t.Helper()
+	r, err := Run(context.Background(), opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := result(t, r, "server-health")
-	if got.Status != Pass {
-		t.Fatalf("status = %s, want PASS: %+v", got.Status, got.Steps)
+	return r
+}
+
+func TestRunStopsAtFirstFailure(t *testing.T) {
+	r := run(t, Options{Suites: []Suite{SuiteCore}, Scenarios: []*Scenario{failing("demo", SuiteCore, TagRequired), passing("ok", SuiteCore)}})
+	got := result(t, r, "demo")
+	if got.Status != Fail || len(got.Steps) != 2 || got.Steps[1].Name != "check" || got.Steps[1].Detail != "the target answered 404" {
+		t.Fatalf("failing scenario = %+v", got)
 	}
-	if len(got.Steps) != 2 || got.Steps[0].Name != "health-ok" || got.Steps[1].Name != "version-reported" {
-		t.Fatalf("steps = %+v", got.Steps)
+	if result(t, r, "ok").Status != Pass {
+		t.Fatal("a failure in one scenario stopped the next")
 	}
-	if !got.Required() {
-		t.Fatal("server-health is not tagged required")
+	if !r.Failed() || r.Unreachable() {
+		t.Fatalf("failed=%v unreachable=%v", r.Failed(), r.Unreachable())
 	}
-	if r.Failed() || r.Unreachable() || len(r.RequiredNotPassed()) != 0 {
-		t.Fatalf("report flags wrong: failed=%v unreachable=%v required=%v", r.Failed(), r.Unreachable(), r.RequiredNotPassed())
+	if missing := r.RequiredNotPassed(); len(missing) != 1 || missing[0].ID != "demo" {
+		t.Fatalf("RequiredNotPassed = %+v", missing)
 	}
 }
 
-func TestServerHealthFails(t *testing.T) {
-	cases := map[string]struct {
-		health, version http.HandlerFunc
-		step            string
-	}{
-		"health missing":  {nil, jsonHandler(`{"version":"dev"}`), "health-ok"},
-		"health not ok":   {jsonHandler(`{"status":"degraded"}`), jsonHandler(`{"version":"dev"}`), "health-ok"},
-		"health not json": {jsonHandler(`ok`), jsonHandler(`{"version":"dev"}`), "health-ok"},
-		"version empty":   {jsonHandler(`{"status":"ok"}`), jsonHandler(`{"version":""}`), "version-reported"},
-		"version missing": {jsonHandler(`{"status":"ok"}`), nil, "version-reported"},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			target := stubRegistry(t, tc.health, tc.version)
-			r, err := Run(context.Background(), Options{Target: *target, Suites: []Suite{SuiteCore}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := result(t, r, "server-health")
-			if got.Status != Fail {
-				t.Fatalf("status = %s, want FAIL: %+v", got.Status, got.Steps)
-			}
-			last := got.Steps[len(got.Steps)-1]
-			if last.Name != tc.step || last.Status != Fail || last.Detail == "" {
-				t.Fatalf("failing step = %+v, want %s", last, tc.step)
-			}
-			if !r.Failed() {
-				t.Fatal("report.Failed() = false")
-			}
-			if missing := r.RequiredNotPassed(); len(missing) != 1 || missing[0].ID != "server-health" {
-				t.Fatalf("RequiredNotPassed = %+v", missing)
-			}
-		})
-	}
-}
+func TestSkipAndSuites(t *testing.T) {
+	catalog := []*Scenario{passing("demo", SuiteCore, TagRequired), passing("other", SuiteAuth)}
 
-func TestUnreachableTargetIsPrecondition(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	url := srv.URL
-	srv.Close()
-	r, err := Run(context.Background(), Options{Target: Target{BaseURL: url}, Suites: []Suite{SuiteCore}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := result(t, r, "server-health")
-	if got.Status != Precondition || got.PreconditionCode != CodeTargetUnreachable {
-		t.Fatalf("status = %s code = %q, want PRECONDITION %s", got.Status, got.PreconditionCode, CodeTargetUnreachable)
-	}
-	if !r.Unreachable() || r.Failed() {
-		t.Fatalf("unreachable=%v failed=%v", r.Unreachable(), r.Failed())
-	}
-}
-
-func TestMissingBaseURLIsPrecondition(t *testing.T) {
-	r, err := Run(context.Background(), Options{Suites: []Suite{SuiteCore}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := result(t, r, "server-health")
-	if got.Status != Precondition || got.PreconditionCode != CodeMissingBaseURL {
-		t.Fatalf("status = %s code = %q", got.Status, got.PreconditionCode)
-	}
-	if r.Unreachable() {
-		t.Fatal("a missing base URL is not an unreachable target")
-	}
-}
-
-func TestSkipAndUnknownSuite(t *testing.T) {
-	r, err := Run(context.Background(), Options{Suites: []Suite{SuiteCore}, Skip: []string{"server-health"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := result(t, r, "server-health")
+	r := run(t, Options{Suites: []Suite{SuiteCore}, Skip: []string{"demo"}, Scenarios: catalog})
+	got := result(t, r, "demo")
 	if got.Status != Skipped || len(got.Steps) != 0 {
 		t.Fatalf("skipped scenario = %+v", got)
 	}
 	if missing := r.RequiredNotPassed(); len(missing) != 1 {
 		t.Fatalf("a skipped required scenario must be listed, got %+v", missing)
 	}
+	if len(r.Suites) != 1 || len(r.Suites[0].Scenarios) != 1 {
+		t.Fatalf("a scenario from another suite ran: %+v", r.Suites)
+	}
 
 	if _, err := Run(context.Background(), Options{Suites: []Suite{"nope"}}); err == nil {
 		t.Fatal("unknown suite accepted")
 	}
 
-	r, err = Run(context.Background(), Options{})
-	if err != nil {
-		t.Fatal(err)
+	r = run(t, Options{Scenarios: catalog})
+	if len(r.Suites) != len(Suites) || r.Suites[0].Name != SuiteSpec {
+		t.Fatalf("default run covers %d suites starting with %s, want %d in table order", len(r.Suites), r.Suites[0].Name, len(Suites))
 	}
-	if len(r.Suites) != len(Suites) {
-		t.Fatalf("default run covers %d suites, want %d", len(r.Suites), len(Suites))
+
+	r = run(t, Options{Suites: []Suite{SuiteCore}})
+	if len(r.Suites) != 1 || len(r.Suites[0].Scenarios) != 0 || r.Failed() {
+		t.Fatalf("an empty catalogue should report an empty suite, got %+v", r.Suites)
 	}
 }
 
-func TestStepPanicAndCleanup(t *testing.T) {
+func TestStepPanicCleanupAndPrecondition(t *testing.T) {
 	var cleaned bool
 	catalog := []*Scenario{{
 		ID:    "panics",
@@ -185,11 +122,15 @@ func TestStepPanicAndCleanup(t *testing.T) {
 		Steps: []Step{{Name: "gated", Run: func(context.Context, *Target) error {
 			return Preconditionf("self_managed_disabled", "target refused self-managed registration")
 		}}},
+	}, {
+		ID:    "no-target",
+		Suite: SuiteCore,
+		Steps: []Step{{Name: "get", Run: func(ctx context.Context, t *Target) error {
+			_, _, err := t.Get(ctx, "/health")
+			return err
+		}}},
 	}}
-	r, err := Run(context.Background(), Options{Suites: []Suite{SuiteCore}, Scenarios: catalog})
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := run(t, Options{Suites: []Suite{SuiteCore}, Scenarios: catalog})
 
 	p := result(t, r, "panics")
 	if p.Status != Fail || len(p.Steps) != 2 || p.Steps[0].Name != "boom" || !strings.Contains(p.Steps[0].Detail, "kaboom") || p.Steps[1].Name != "cleanup" {
@@ -208,25 +149,27 @@ func TestStepPanicAndCleanup(t *testing.T) {
 	if n.Status != Precondition || n.PreconditionCode != "self_managed_disabled" {
 		t.Fatalf("gated scenario = %+v", n)
 	}
+
+	m := result(t, r, "no-target")
+	if m.Status != Precondition || m.PreconditionCode != CodeMissingBaseURL {
+		t.Fatalf("scenario without a base URL = %+v", m)
+	}
 	if r.Unreachable() {
-		t.Fatal("a feature precondition is not unreachability")
+		t.Fatal("neither a feature precondition nor a missing base URL is unreachability")
 	}
 }
 
 func TestReportWriters(t *testing.T) {
-	target := stubRegistry(t, nil, nil)
 	fixed := time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
-	r, err := Run(context.Background(), Options{
-		Target: *target,
-		Suites: []Suite{SuiteCore, SuiteAuth},
-		Now:    func() time.Time { return fixed },
+	r := run(t, Options{
+		Target:    Target{BaseURL: "http://registry.test"},
+		Suites:    []Suite{SuiteCore, SuiteAuth},
+		Scenarios: []*Scenario{failing("demo", SuiteCore, TagRequired)},
+		Now:       func() time.Time { return fixed },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	var js bytes.Buffer
-	if err := r.WriteJSON(&js); err != nil {
+	if err := r.Write(&js, FormatJSON, false); err != nil {
 		t.Fatal(err)
 	}
 	var decoded struct {
@@ -246,14 +189,14 @@ func TestReportWriters(t *testing.T) {
 	if err := json.Unmarshal(js.Bytes(), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if !decoded.GeneratedAt.Equal(fixed) || decoded.Target != target.BaseURL {
+	if !decoded.GeneratedAt.Equal(fixed) || decoded.Target != "http://registry.test" {
 		t.Fatalf("header = %+v", decoded)
 	}
 	if len(decoded.Suites) != 2 || decoded.Suites[0].Name != "core" || decoded.Suites[1].Name != "auth" {
 		t.Fatalf("suites = %+v", decoded.Suites)
 	}
 	sc := decoded.Suites[0].Scenarios[0]
-	if sc.ID != "server-health" || sc.Status != "FAIL" || len(sc.Steps) != 1 || sc.Steps[0].Name != "health-ok" {
+	if sc.ID != "demo" || sc.Status != "FAIL" || len(sc.Steps) != 2 || sc.Steps[1].Name != "check" {
 		t.Fatalf("scenario = %+v", sc)
 	}
 	if len(decoded.Suites[1].Scenarios) != 0 {
@@ -261,13 +204,13 @@ func TestReportWriters(t *testing.T) {
 	}
 
 	var md bytes.Buffer
-	if err := r.WriteMarkdown(&md); err != nil {
+	if err := r.Write(&md, FormatMarkdown, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
 		"## Required scenarios that did not pass",
 		"## Suite `core`",
-		"| `server-health` | FAIL | health-ok | GET /health returned 404, want 200 |",
+		"| `demo` | FAIL | check | the target answered 404 |",
 		"## Suite `auth`",
 		"No scenarios.",
 	} {
@@ -278,21 +221,21 @@ func TestReportWriters(t *testing.T) {
 }
 
 func TestPrettyReport(t *testing.T) {
-	target := stubRegistry(t, nil, nil)
-	r, err := Run(context.Background(), Options{Target: *target, Suites: []Suite{SuiteCore, SuiteAuth}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := run(t, Options{
+		Target:    Target{BaseURL: "http://registry.test"},
+		Suites:    []Suite{SuiteCore, SuiteAuth},
+		Scenarios: []*Scenario{failing("demo", SuiteCore, TagRequired)},
+	})
 
 	var plain bytes.Buffer
 	if err := r.Write(&plain, FormatPretty, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"dnsid-conformance target " + target.BaseURL,
-		"\ncore\n  server-health  FAIL  health-ok: GET /health returned 404, want 200\n",
+		"dnsid-conformance target http://registry.test",
+		"\ncore\n  demo  FAIL  check: the target answered 404\n",
 		"\nauth\n  no scenarios\n",
-		"\nrequired scenarios that did not pass\n  server-health  FAIL",
+		"\nrequired scenarios that did not pass\n  demo  FAIL",
 		"\n0 passed, 1 failed, 0 precondition, 0 skipped\n",
 	} {
 		if !strings.Contains(plain.String(), want) {
@@ -307,7 +250,7 @@ func TestPrettyReport(t *testing.T) {
 	if err := r.Write(&colored, FormatPretty, true); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(colored.String(), ansiRed+"FAIL"+ansiReset) {
+	if !strings.Contains(colored.String(), "\x1b[31mFAIL\x1b[0m") {
 		t.Fatalf("coloured report does not paint FAIL red:\n%q", colored.String())
 	}
 
@@ -320,19 +263,38 @@ func TestPrettyReport(t *testing.T) {
 }
 
 func TestList(t *testing.T) {
-	list, err := List(nil, nil)
+	catalog := []*Scenario{
+		{ID: "record-published", Suite: SuiteSpec, SpecRef: "4.1", Steps: []Step{{Name: "resolve"}, {Name: "parse"}}},
+		passing("demo", SuiteCore, TagRequired),
+	}
+
+	list, err := List(nil, catalog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != len(Scenarios()) {
-		t.Fatalf("listed %d scenarios, catalog has %d", len(list), len(Scenarios()))
+	if len(list) != 2 || list[0].ID != "record-published" || list[1].ID != "demo" {
+		t.Fatalf("list in table order = %+v", list)
 	}
-	got := list[0]
-	if got.ID != "server-health" || got.Suite != SuiteCore || !slices.Equal(got.Steps, []string{"health-ok", "version-reported"}) || !slices.Equal(got.Tags, []string{TagRequired}) {
-		t.Fatalf("server-health info = %+v", got)
+	if !slices.Equal(list[0].Steps, []string{"resolve", "parse"}) || list[0].SpecRef != "4.1" || !slices.Equal(list[1].Tags, []string{TagRequired}) {
+		t.Fatalf("list = %+v", list)
 	}
 
-	list, err = List([]Suite{SuiteAuth}, nil)
+	var pretty bytes.Buffer
+	if err := WriteList(&pretty, list, FormatPretty, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := "spec\n  record-published  §4.1\n    resolve, parse\n\ncore\n  demo  required\n    check\n"; pretty.String() != want {
+		t.Fatalf("pretty list = %q, want %q", pretty.String(), want)
+	}
+	var md bytes.Buffer
+	if err := WriteList(&md, list, FormatMarkdown, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(md.String(), "| core | `demo` | - | required | check |") {
+		t.Fatalf("markdown list:\n%s", md.String())
+	}
+
+	list, err = List([]Suite{SuiteAuth}, catalog)
 	if err != nil || len(list) != 0 {
 		t.Fatalf("auth list = %+v, %v", list, err)
 	}
@@ -343,7 +305,7 @@ func TestList(t *testing.T) {
 	if strings.TrimSpace(js.String()) != "[]" {
 		t.Fatalf("empty json list = %q", js.String())
 	}
-	var pretty bytes.Buffer
+	pretty.Reset()
 	if err := WriteList(&pretty, list, FormatPretty, false); err != nil {
 		t.Fatal(err)
 	}
@@ -351,36 +313,10 @@ func TestList(t *testing.T) {
 		t.Fatalf("empty pretty list = %q", pretty.String())
 	}
 
-	if _, err := List([]Suite{"nope"}, nil); err == nil {
+	if _, err := List([]Suite{"nope"}, catalog); err == nil {
 		t.Fatal("unknown suite accepted")
 	}
 	if err := WriteList(&js, nil, Format("yaml"), false); err == nil {
 		t.Fatal("unknown format accepted")
-	}
-}
-
-func TestScenarioMetadata(t *testing.T) {
-	seen := map[string]bool{}
-	for _, sc := range Scenarios() {
-		if sc.ID == "" || len(sc.Steps) == 0 {
-			t.Fatalf("scenario %+v lacks an ID or steps", sc)
-		}
-		if seen[sc.ID] {
-			t.Fatalf("duplicate scenario ID %s", sc.ID)
-		}
-		seen[sc.ID] = true
-		if _, err := ParseSuite(string(sc.Suite)); err != nil {
-			t.Fatalf("scenario %s: %v", sc.ID, err)
-		}
-		if (sc.Suite == SuiteSpec) != (sc.SpecRef != "") {
-			t.Fatalf("scenario %s: spec scenarios carry a SpecRef and only they do", sc.ID)
-		}
-		names := map[string]bool{}
-		for _, st := range sc.Steps {
-			if st.Name == "" || st.Run == nil || names[st.Name] {
-				t.Fatalf("scenario %s: step %q is unnamed, has no Run or repeats a name", sc.ID, st.Name)
-			}
-			names[st.Name] = true
-		}
 	}
 }

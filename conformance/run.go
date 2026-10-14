@@ -16,7 +16,8 @@ type Options struct {
 	// Skip lists scenario IDs to leave out. They appear in the report as
 	// SKIPPED.
 	Skip []string
-	// Scenarios is the catalog to draw from. Nil means Scenarios().
+	// Scenarios is the catalogue to draw from, such as scenarios.All().
+	// With none, nothing runs and every chosen suite is reported empty.
 	Scenarios []*Scenario
 	// Now stamps the report. Nil means time.Now.
 	Now func() time.Time
@@ -36,10 +37,6 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 			return nil, err
 		}
 	}
-	catalog := opts.Scenarios
-	if catalog == nil {
-		catalog = Scenarios()
-	}
 	now := opts.Now
 	if now == nil {
 		now = time.Now
@@ -51,7 +48,7 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	}
 	for _, suite := range suites {
 		sr := SuiteResult{Name: suite, Scenarios: []Result{}}
-		for _, sc := range catalog {
+		for _, sc := range opts.Scenarios {
 			if sc.Suite != suite {
 				continue
 			}

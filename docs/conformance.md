@@ -25,7 +25,7 @@ Against this server the `core` suite creates an agent and passes its name to the
 
 ## Scenarios
 
-A scenario is Go code: an ordered list of named steps sharing state, with a cleanup hook. Each declares:
+A scenario is Go code in the `conformance/scenarios` package: an ordered list of named steps sharing state, with a cleanup hook. The harness that runs it, in `conformance`, knows no scenario; `cmd/dnsid-conformance` hands the catalogue to the harness. Each scenario declares:
 
 - `ID`, stable, used by `--skip` and in reports.
 - `Suite`.

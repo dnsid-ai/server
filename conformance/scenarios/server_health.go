@@ -1,25 +1,27 @@
-package conformance
+package scenarios
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
+
+	"github.com/dnsid-ai/server/conformance"
 )
 
 // serverHealth checks the two unauthenticated endpoints every DNSid Server
 // serves: GET /health and GET /version. It is the first scenario a target
 // meets, so a target that cannot answer it reports PRECONDITION rather
 // than FAIL when the problem is reachability.
-func serverHealth() *Scenario {
-	return &Scenario{
+func serverHealth() *conformance.Scenario {
+	return &conformance.Scenario{
 		ID:    "server-health",
-		Suite: SuiteCore,
-		Tags:  []string{TagRequired},
-		Steps: []Step{
+		Suite: conformance.SuiteCore,
+		Tags:  []string{conformance.TagRequired},
+		Steps: []conformance.Step{
 			{
 				Name: "health-ok",
-				Run: func(ctx context.Context, t *Target) error {
+				Run: func(ctx context.Context, t *conformance.Target) error {
 					var body struct {
 						Status string `json:"status"`
 					}
@@ -34,7 +36,7 @@ func serverHealth() *Scenario {
 			},
 			{
 				Name: "version-reported",
-				Run: func(ctx context.Context, t *Target) error {
+				Run: func(ctx context.Context, t *conformance.Target) error {
 					var body struct {
 						Version string `json:"version"`
 					}

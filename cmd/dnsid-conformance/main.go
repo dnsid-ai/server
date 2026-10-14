@@ -20,6 +20,7 @@ import (
 
 	"github.com/dnsid-ai/server/buildinfo"
 	"github.com/dnsid-ai/server/conformance"
+	"github.com/dnsid-ai/server/conformance/scenarios"
 )
 
 const (
@@ -130,8 +131,9 @@ func newApp() *cli.Command {
 
 func runConformance(ctx context.Context, cfg config, stdout io.Writer) error {
 	opts := conformance.Options{
-		Target: conformance.Target{BaseURL: cfg.baseURL},
-		Skip:   cfg.skip,
+		Target:    conformance.Target{BaseURL: cfg.baseURL},
+		Skip:      cfg.skip,
+		Scenarios: scenarios.All(),
 	}
 	for _, name := range cfg.suites {
 		suite, err := conformance.ParseSuite(name)
@@ -146,7 +148,7 @@ func runConformance(ctx context.Context, cfg config, stdout io.Writer) error {
 	}
 
 	if cfg.list {
-		list, err := conformance.List(opts.Suites, nil)
+		list, err := conformance.List(opts.Suites, opts.Scenarios)
 		if err != nil {
 			return cli.Exit(err, exitUsage)
 		}

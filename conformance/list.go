@@ -17,8 +17,7 @@ type ScenarioInfo struct {
 }
 
 // List describes the scenarios of the given suites in run order, without
-// running anything. Empty suites means every suite; a nil catalog means
-// Scenarios().
+// running anything. Empty suites means every suite.
 func List(suites []Suite, catalog []*Scenario) ([]ScenarioInfo, error) {
 	if len(suites) == 0 {
 		suites = Suites
@@ -27,9 +26,6 @@ func List(suites []Suite, catalog []*Scenario) ([]ScenarioInfo, error) {
 		if _, err := ParseSuite(string(s)); err != nil {
 			return nil, err
 		}
-	}
-	if catalog == nil {
-		catalog = Scenarios()
 	}
 	var out []ScenarioInfo
 	for _, suite := range suites {

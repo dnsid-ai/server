@@ -1,13 +1,14 @@
-// Package conformance is a black-box runner that exercises a registry over
-// HTTP and reports whether it behaves as a DNSid registry. It is the
-// acceptance gate for this server and the compatibility test for any other
-// implementation, so it never imports server code: its only shared
-// dependency with the server is dnsid-go.
+// Package conformance is the harness of a black-box runner that exercises
+// a registry over HTTP and reports whether it behaves as a DNSid registry.
+// It is the acceptance gate for this server and the compatibility test for
+// any other implementation, so it imports only the standard library: the
+// scenarios in the scenarios package may add dnsid-go, and nothing under
+// conformance ever imports server code.
 //
 // A Scenario is an ordered list of named Steps that share state through
 // closures, with an optional Cleanup hook. Every scenario belongs to exactly
-// one Suite. Run executes the chosen suites against a Target and produces a
-// Report in JSON or Markdown.
+// one Suite. Run executes the chosen suites of a catalogue against a Target
+// and produces a Report; List describes the catalogue without running it.
 package conformance
 
 import (
