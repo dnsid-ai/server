@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Run the conformance runner's core suite against a dnsid-server image.
+# Run every conformance suite against a dnsid-server image.
 #
 # Usage: scripts/conformance-image.sh IMAGE [REPORT.md]
 #
 # Starts the image, waits for it to come up (the runner exits 2 while the
-# target is unreachable), runs the core suite with --release, prints the
+# target is unreachable), runs every suite with --release, prints the
 # Markdown report and exits with the runner's code. CI calls this instead
-# of a curl smoke test.
+# of a curl smoke test and posts the report on the pull request.
 
 set -euo pipefail
 
@@ -26,7 +26,7 @@ trap 'docker stop "$NAME" >/dev/null 2>&1 || true' EXIT
 rc=2
 for _ in $(seq 1 40); do
   set +e
-  bin/dnsid-conformance --base-url "http://localhost:$PORT" --suite core --release --format markdown --output "$REPORT"
+  bin/dnsid-conformance --base-url "http://localhost:$PORT" --release --format markdown --output "$REPORT"
   rc=$?
   set -e
   if [ "$rc" -ne 2 ]; then

@@ -36,7 +36,7 @@ A step returns `nil` for PASS, a `conformance.PreconditionError` when the target
 | 2 | the target was unreachable |
 | 64 | bad flags |
 
-Unreachable outranks the `--release` check so a caller waiting for a server to come up can retry on 2 and stop on 1. `scripts/conformance-image.sh` does exactly that in CI.
+Unreachable outranks the `--release` check so a caller waiting for a server to come up can retry on 2 and stop on 1. `scripts/conformance-image.sh` does exactly that in CI, where the Conformance workflow runs every suite against the built image and posts the Markdown report as a comment on the pull request.
 
 ## Usage
 

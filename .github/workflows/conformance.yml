@@ -1,0 +1,52 @@
+name: Conformance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build image
+        run: docker build -t dnsid-server:ci .
+
+      - name: Run every suite against the image
+        run: scripts/conformance-image.sh dnsid-server:ci bin/conformance-report.md
+
+      # The token is read-only for a pull request from a fork, so the
+      # comment is posted only for branches of this repository. The job
+      # summary carries the same report in every case.
+      - name: Comment the report on the pull request
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "<!-- dnsid-conformance-report -->"
+            echo "Conformance run of every suite against the image built from ${SHA} ([workflow run](${RUN_URL}))."
+            echo
+            if [ -f bin/conformance-report.md ]; then
+              cat bin/conformance-report.md
+            else
+              echo "The runner produced no report; the server did not start or the build failed. See the workflow run."
+            fi
+          } > comment.md
+          gh pr comment "$PR" --body-file comment.md --edit-last --create-if-none
