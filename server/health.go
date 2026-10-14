@@ -19,12 +19,10 @@ type versionResponse struct {
 	Commit  string `json:"commit"`
 }
 
-func handleHealth(Deps) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, healthResponse{Status: "ok", Checks: map[string]string{}})
-	}
+func (s *server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, healthResponse{Status: "ok", Checks: map[string]string{}})
 }
 
-func handleVersion(w http.ResponseWriter, _ *http.Request) {
+func (s *server) handleVersion(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, versionResponse{Version: buildinfo.Version, Commit: buildinfo.Commit})
 }

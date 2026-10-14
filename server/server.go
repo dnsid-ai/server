@@ -15,30 +15,32 @@ import (
 type Deps struct{}
 
 // Option adjusts the handler New builds.
-type Option func(*mux)
+type Option func(*server)
 
 // WithHandler mounts handler on the same ServeMux under pattern, using the
 // ServeMux pattern syntax ("GET /path"). A program that imports the module
 // uses it to add its own routes beside the registry's.
 func WithHandler(pattern string, handler http.Handler) Option {
-	return func(m *mux) {
-		m.Handle(pattern, handler)
+	return func(s *server) {
+		s.mux.Handle(pattern, handler)
 	}
 }
 
-// mux is the ServeMux the options act on.
-type mux struct {
-	*http.ServeMux
+// server holds the dependencies the handlers call and the mux they are
+// registered on. The handlers are its methods.
+type server struct {
+	deps Deps
+	mux  *http.ServeMux
 }
 
 // New returns the server's handler: a standard-library ServeMux with the
 // health and version routes, plus whatever the options mount.
 func New(deps Deps, opts ...Option) http.Handler {
-	m := &mux{ServeMux: http.NewServeMux()}
-	m.HandleFunc("GET /health", handleHealth(deps))
-	m.HandleFunc("GET /version", handleVersion)
+	s := &server{deps: deps, mux: http.NewServeMux()}
+	s.mux.HandleFunc("GET /health", s.handleHealth)
+	s.mux.HandleFunc("GET /version", s.handleVersion)
 	for _, opt := range opts {
-		opt(m)
+		opt(s)
 	}
-	return m.ServeMux
+	return s.mux
 }
