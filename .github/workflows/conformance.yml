@@ -30,17 +30,21 @@ jobs:
 
       # The token is read-only for a pull request from a fork, so the
       # comment is posted only for branches of this repository. The job
-      # summary carries the same report in every case.
+      # summary carries the same report in every case. The comment is found
+      # by the marker on its first line, so other automation commenting on
+      # the same pull request is left alone.
       - name: Comment the report on the pull request
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          MARKER: "<!-- dnsid-conformance-report -->"
         run: |
           {
-            echo "<!-- dnsid-conformance-report -->"
+            echo "$MARKER"
             echo "Conformance run of every suite against the image built from ${SHA} ([workflow run](${RUN_URL}))."
             echo
             if [ -f bin/conformance-report.md ]; then
@@ -49,4 +53,12 @@ jobs:
               echo "The runner produced no report; the server did not start or the build failed. See the workflow run."
             fi
           } > comment.md
-          gh pr comment "$PR" --body-file comment.md --edit-last --create-if-none
+          id="$(gh api "repos/${REPO}/issues/${PR}/comments" --paginate \
+            --jq "[.[] | select(.body | startswith(\"${MARKER}\"))][0].id // empty")"
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/${REPO}/issues/comments/${id}" -F body=@comment.md >/dev/null
+            echo "updated comment ${id}"
+          else
+            gh api "repos/${REPO}/issues/${PR}/comments" -F body=@comment.md >/dev/null
+            echo "created a comment"
+          fi
