@@ -3,8 +3,9 @@
 // chosen suites and writes a report.
 //
 // Exit codes: 0 when nothing failed, 1 on any FAIL (or, with --release, any
-// required scenario that did not PASS), 2 when the target was unreachable,
-// 64 on bad flags.
+// required scenario that did not PASS, or a report that could not be
+// written), 2 when the target was unreachable, 64 on bad flags, 130 when
+// interrupted.
 package main
 
 import (
@@ -12,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -28,6 +30,7 @@ const (
 	exitFail        = 1
 	exitUnreachable = 2
 	exitUsage       = 64
+	exitInterrupted = 130
 )
 
 func main() {
@@ -73,8 +76,12 @@ func newApp() *cli.Command {
 		Name:    "dnsid-conformance",
 		Usage:   "Check that a registry behaves as a DNSid registry",
 		Version: buildinfo.Version + " (" + buildinfo.Commit + ")",
-		// Errors are mapped to exit codes by run, not by os.Exit inside Run.
+		// Errors are mapped to exit codes by run, not by os.Exit inside Run,
+		// and a usage error is printed once, by run, without the help text.
 		ExitErrHandler: func(context.Context, *cli.Command, error) {},
+		OnUsageError: func(_ context.Context, _ *cli.Command, err error, _ bool) error {
+			return cli.Exit(err, exitUsage)
+		},
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:        "base-url",
@@ -130,6 +137,11 @@ func newApp() *cli.Command {
 }
 
 func runConformance(ctx context.Context, cfg config, stdout io.Writer) error {
+	if !cfg.list {
+		if err := checkBaseURL(cfg.baseURL); err != nil {
+			return cli.Exit(err, exitUsage)
+		}
+	}
 	opts := conformance.Options{
 		Target:    conformance.Target{BaseURL: cfg.baseURL},
 		Skip:      cfg.skip,
@@ -162,6 +174,9 @@ func runConformance(ctx context.Context, cfg config, stdout io.Writer) error {
 	}
 
 	report, err := conformance.Run(ctx, opts)
+	if errors.Is(err, context.Canceled) {
+		return cli.Exit("interrupted", exitInterrupted)
+	}
 	if err != nil {
 		return cli.Exit(err, exitUsage)
 	}
@@ -181,6 +196,22 @@ func runConformance(ctx context.Context, cfg config, stdout io.Writer) error {
 		return cli.Exit("target unreachable", exitUnreachable)
 	case cfg.release && len(report.RequiredNotPassed()) > 0:
 		return cli.Exit(fmt.Sprintf("%d required scenario(s) did not pass", len(report.RequiredNotPassed())), exitFail)
+	}
+	return nil
+}
+
+// checkBaseURL rejects a base URL the client could not use, so a typo is
+// a usage error rather than an unreachable target that CI keeps retrying.
+func checkBaseURL(raw string) error {
+	if raw == "" {
+		return errors.New("--base-url is required")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("--base-url: %w", err)
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("--base-url %q must be an http or https origin such as http://localhost:8080", raw)
 	}
 	return nil
 }
@@ -220,13 +251,14 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// humanSize renders a byte count as B, kB or MB with one decimal.
+// humanSize renders a byte count as B, kB or MB, decimal units with one
+// decimal place.
 func humanSize(n int64) string {
 	switch {
-	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
-	case n >= 1<<10:
-		return fmt.Sprintf("%.1f kB", float64(n)/(1<<10))
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1f MB", float64(n)/1_000_000)
+	case n >= 1_000:
+		return fmt.Sprintf("%.1f kB", float64(n)/1_000)
 	}
 	return fmt.Sprintf("%d B", n)
 }

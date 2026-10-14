@@ -1,7 +1,6 @@
 package scenarios_test
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -34,7 +33,7 @@ func jsonHandler(body string) http.HandlerFunc {
 
 func runCore(t *testing.T, target conformance.Target) (*conformance.Report, conformance.Result) {
 	t.Helper()
-	r, err := conformance.Run(context.Background(), conformance.Options{
+	r, err := conformance.Run(t.Context(), conformance.Options{
 		Target:    target,
 		Suites:    []conformance.Suite{conformance.SuiteCore},
 		Scenarios: scenarios.All(),

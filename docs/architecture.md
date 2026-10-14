@@ -45,7 +45,7 @@ sqlite ──► registry           (implements registry.Store)
 dnsprovider/* ──► registry    (implement registry.DNSProvider)
 dnsserver ──► registry        (reads the memory provider)
 
-cmd/dnsid-conformance ──► conformance, conformance/scenarios
+cmd/dnsid-conformance ──► conformance, conformance/scenarios, buildinfo
 conformance/scenarios ──► conformance, dnsid-go   (never server or registry)
 conformance ──► nothing of ours                    (standard library only)
 ```

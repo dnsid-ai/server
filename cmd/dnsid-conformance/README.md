@@ -20,7 +20,7 @@ A run goes like this:
 4. The report is rendered in the chosen format to stdout, or to the file named by `--output`.
 5. The exit code says what happened.
 
-A step returns `nil` for PASS, a `conformance.PreconditionError` when the target lacks what the step needs or cannot be reached, and any other error when the target is wrong.
+A step returns `nil` for PASS, a `conformance.PreconditionError` when the target lacks what the step needs or cannot be reached, and any other error when the target is wrong. "Cannot be reached" is narrow on purpose: the name did not resolve, nothing accepted the connection, or the target did not answer in time. A malformed answer is the target's behaviour and so a FAIL.
 
 | Scenario status | Meaning |
 |---|---|
@@ -32,9 +32,10 @@ A step returns `nil` for PASS, a `conformance.PreconditionError` when the target
 | Exit code | When |
 |---|---|
 | 0 | nothing failed |
-| 1 | a scenario failed, or with `--release` a `required` scenario did not PASS |
+| 1 | a scenario failed, with `--release` a `required` scenario did not PASS, or the report could not be written |
 | 2 | the target was unreachable |
-| 64 | bad flags |
+| 64 | bad flags, including a `--base-url` that is not an http or https origin, an unknown suite, format or `--skip` ID |
+| 130 | interrupted |
 
 Unreachable outranks the `--release` check so a caller waiting for a server to come up can retry on 2 and stop on 1. `scripts/conformance-image.sh` does exactly that in CI, where the Conformance workflow runs every suite against the built image and posts the Markdown report as a comment on the pull request.
 

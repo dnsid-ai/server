@@ -17,15 +17,12 @@ type ScenarioInfo struct {
 }
 
 // List describes the scenarios of the given suites in run order, without
-// running anything. Empty suites means every suite.
+// running anything. Empty suites means every suite; a suite named twice
+// is listed once.
 func List(suites []Suite, catalog []*Scenario) ([]ScenarioInfo, error) {
-	if len(suites) == 0 {
-		suites = Suites
-	}
-	for _, s := range suites {
-		if _, err := ParseSuite(string(s)); err != nil {
-			return nil, err
-		}
+	suites, err := normalizeSuites(suites)
+	if err != nil {
+		return nil, err
 	}
 	var out []ScenarioInfo
 	for _, suite := range suites {
@@ -33,7 +30,7 @@ func List(suites []Suite, catalog []*Scenario) ([]ScenarioInfo, error) {
 			if sc.Suite != suite {
 				continue
 			}
-			info := ScenarioInfo{ID: sc.ID, Suite: sc.Suite, SpecRef: sc.SpecRef, Tags: sc.Tags}
+			info := ScenarioInfo{ID: sc.ID, Suite: sc.Suite, SpecRef: sc.SpecRef, Tags: sc.Tags, Steps: make([]string, 0, len(sc.Steps))}
 			for _, st := range sc.Steps {
 				info.Steps = append(info.Steps, st.Name)
 			}
@@ -48,53 +45,60 @@ func List(suites []Suite, catalog []*Scenario) ([]ScenarioInfo, error) {
 func WriteList(w io.Writer, list []ScenarioInfo, f Format, color bool) error {
 	switch f {
 	case FormatJSON:
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		if list == nil {
-			list = []ScenarioInfo{}
-		}
-		return enc.Encode(list)
+		return writeListJSON(w, list)
 	case FormatMarkdown:
-		var b strings.Builder
-		fmt.Fprintf(&b, "| Suite | Scenario | Spec | Tags | Steps |\n|---|---|---|---|---|\n")
-		for _, sc := range list {
-			fmt.Fprintf(&b, "| %s | `%s` | %s | %s | %s |\n",
-				sc.Suite, sc.ID, orDash(sc.SpecRef), orDash(strings.Join(sc.Tags, ", ")), strings.Join(sc.Steps, ", "))
-		}
-		_, err := io.WriteString(w, b.String())
-		return err
+		return writeListMarkdown(w, list)
 	case FormatPretty:
-		paint := func(code, s string) string {
-			if !color {
-				return s
-			}
-			return code + s + ansiReset
-		}
-		var b strings.Builder
-		var current Suite
-		for _, sc := range list {
-			if sc.Suite != current {
-				if current != "" {
-					b.WriteString("\n")
-				}
-				current = sc.Suite
-				fmt.Fprintf(&b, "%s\n", paint(ansiBold, string(current)))
-			}
-			fmt.Fprintf(&b, "  %s", sc.ID)
-			if sc.SpecRef != "" {
-				fmt.Fprintf(&b, "  %s", paint(ansiDim, "§"+sc.SpecRef))
-			}
-			if len(sc.Tags) > 0 {
-				fmt.Fprintf(&b, "  %s", paint(ansiDim, strings.Join(sc.Tags, " ")))
-			}
-			fmt.Fprintf(&b, "\n    %s\n", strings.Join(sc.Steps, ", "))
-		}
-		if len(list) == 0 {
-			b.WriteString(paint(ansiDim, "no scenarios") + "\n")
-		}
-		_, err := io.WriteString(w, b.String())
-		return err
+		return writeListPretty(w, list, color)
 	}
 	_, err := ParseFormat(string(f))
+	return err
+}
+
+func writeListJSON(w io.Writer, list []ScenarioInfo) error {
+	if list == nil {
+		list = []ScenarioInfo{}
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(list)
+}
+
+func writeListMarkdown(w io.Writer, list []ScenarioInfo) error {
+	var b strings.Builder
+	b.WriteString("| Suite | Scenario | Spec | Tags | Steps |\n|---|---|---|---|---|\n")
+	for _, sc := range list {
+		fmt.Fprintf(&b, "| %s | `%s` | %s | %s | %s |\n",
+			sc.Suite, sc.ID, orDash(sc.SpecRef), orDash(strings.Join(sc.Tags, ", ")), strings.Join(sc.Steps, ", "))
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func writeListPretty(w io.Writer, list []ScenarioInfo, color bool) error {
+	paint := painter(color)
+	var b strings.Builder
+	var current Suite
+	for _, sc := range list {
+		if sc.Suite != current {
+			if current != "" {
+				b.WriteString("\n")
+			}
+			current = sc.Suite
+			fmt.Fprintf(&b, "%s\n", paint(ansiBold, string(current)))
+		}
+		fmt.Fprintf(&b, "  %s", sc.ID)
+		if sc.SpecRef != "" {
+			fmt.Fprintf(&b, "  %s", paint(ansiDim, "§"+sc.SpecRef))
+		}
+		if len(sc.Tags) > 0 {
+			fmt.Fprintf(&b, "  %s", paint(ansiDim, strings.Join(sc.Tags, " ")))
+		}
+		fmt.Fprintf(&b, "\n    %s\n", strings.Join(sc.Steps, ", "))
+	}
+	if len(list) == 0 {
+		b.WriteString(paint(ansiDim, "no scenarios") + "\n")
+	}
+	_, err := io.WriteString(w, b.String())
 	return err
 }

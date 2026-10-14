@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -55,8 +56,8 @@ func (t *Target) Get(ctx context.Context, path string) (int, []byte, error) {
 	if t.BaseURL == "" {
 		return 0, nil, Preconditionf(CodeMissingBaseURL, "the scenario needs --base-url")
 	}
-	url := strings.TrimRight(t.BaseURL, "/") + "/" + strings.TrimLeft(path, "/")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	u := strings.TrimRight(t.BaseURL, "/") + "/" + strings.TrimLeft(path, "/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -89,17 +90,26 @@ func (t *Target) GetJSON(ctx context.Context, path string, wantStatus int, v any
 	return nil
 }
 
-// isUnreachable reports whether err is a transport failure rather than a
-// protocol-level problem: a refused connection, an unresolvable host, a
-// timeout or a cancelled context.
+// isUnreachable reports whether err says the target could not be reached
+// at all: the name did not resolve, nothing accepted the connection, or
+// the target did not answer in time. Anything the target did answer with,
+// however malformed, is the target's behaviour and so a FAIL.
+//
+// http.Client wraps every error in a url.Error, which itself satisfies
+// net.Error, so the inner error is what gets classified.
 func isUnreachable(err error) bool {
-	var netErr net.Error
-	if errors.As(err, &netErr) {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
 		return true
 	}
 	var opErr *net.OpError
-	if errors.As(err, &opErr) {
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
 		return true
 	}
-	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 )
@@ -39,18 +40,11 @@ type StepResult struct {
 	Name   string `json:"name"`
 	Status Status `json:"status"`
 	Detail string `json:"detail,omitempty"`
-
-	preconditionCode string
 }
 
 // Required reports whether the scenario is in the release set.
 func (r Result) Required() bool {
-	for _, t := range r.Tags {
-		if t == TagRequired {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(r.Tags, TagRequired)
 }
 
 // failedStep returns the first step that did not pass, if any.
@@ -107,6 +101,47 @@ func (r *Report) count(status Status) int {
 	return n
 }
 
+// Format names one rendering of a Report or a listing.
+type Format string
+
+const (
+	// FormatPretty is a human-readable text report, coloured when the
+	// caller says the output is a terminal.
+	FormatPretty Format = "pretty"
+	// FormatJSON is the machine-readable report.
+	FormatJSON Format = "json"
+	// FormatMarkdown is the report as Markdown tables, for a job summary or
+	// a pull request.
+	FormatMarkdown Format = "markdown"
+)
+
+// Formats lists every format.
+var Formats = []Format{FormatPretty, FormatJSON, FormatMarkdown}
+
+// ParseFormat returns the Format named by s or an error naming the valid
+// formats.
+func ParseFormat(s string) (Format, error) {
+	if !slices.Contains(Formats, Format(s)) {
+		return "", fmt.Errorf("unknown format %q (want one of %v)", s, Formats)
+	}
+	return Format(s), nil
+}
+
+// Write renders the report in the given format. color applies to
+// FormatPretty only.
+func (r *Report) Write(w io.Writer, f Format, color bool) error {
+	switch f {
+	case FormatJSON:
+		return r.WriteJSON(w)
+	case FormatMarkdown:
+		return r.WriteMarkdown(w)
+	case FormatPretty:
+		return r.WritePretty(w, color)
+	}
+	_, err := ParseFormat(string(f))
+	return err
+}
+
 // WriteJSON writes the report as indented JSON.
 func (r *Report) WriteJSON(w io.Writer) error {
 	enc := json.NewEncoder(w)
@@ -118,33 +153,34 @@ func (r *Report) WriteJSON(w io.Writer) error {
 // did not pass first, then one table per suite with a scenario per row and
 // the step that stopped it.
 func (r *Report) WriteMarkdown(w io.Writer) error {
+	const header = "| Scenario | Status | Step | Detail |\n|---|---|---|---|\n"
 	var b strings.Builder
-	fmt.Fprintf(&b, "# DNSid conformance report\n\n")
+	b.WriteString("# DNSid conformance report\n\n")
 	fmt.Fprintf(&b, "- Target: `%s`\n", orDash(r.Target))
 	fmt.Fprintf(&b, "- Generated: %s\n", r.GeneratedAt.Format(time.RFC3339))
 	fmt.Fprintf(&b, "- Scenarios: %d PASS, %d FAIL, %d PRECONDITION, %d SKIPPED\n\n",
 		r.count(Pass), r.count(Fail), r.count(Precondition), r.count(Skipped))
 
 	if missing := r.RequiredNotPassed(); len(missing) > 0 {
-		fmt.Fprintf(&b, "## Required scenarios that did not pass\n\n")
-		fmt.Fprintf(&b, "| Scenario | Status | Step | Detail |\n|---|---|---|---|\n")
+		b.WriteString("## Required scenarios that did not pass\n\n")
+		b.WriteString(header)
 		for _, sc := range missing {
 			writeRow(&b, sc)
 		}
-		fmt.Fprintf(&b, "\n")
+		b.WriteString("\n")
 	}
 
 	for _, s := range r.Suites {
 		fmt.Fprintf(&b, "## Suite `%s`\n\n", s.Name)
 		if len(s.Scenarios) == 0 {
-			fmt.Fprintf(&b, "No scenarios.\n\n")
+			b.WriteString("No scenarios.\n\n")
 			continue
 		}
-		fmt.Fprintf(&b, "| Scenario | Status | Step | Detail |\n|---|---|---|---|\n")
+		b.WriteString(header)
 		for _, sc := range s.Scenarios {
 			writeRow(&b, sc)
 		}
-		fmt.Fprintf(&b, "\n")
+		b.WriteString("\n")
 	}
 	_, err := io.WriteString(w, b.String())
 	return err

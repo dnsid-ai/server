@@ -56,7 +56,7 @@ dnsid-conformance --base-url ... --api-key ... --release
 dnsid-conformance --base-url ... --format markdown --output report.md
 ```
 
-Flags also come from `DNSID_CONFORMANCE_*` environment variables. Exit code 0 when nothing failed, 1 on any FAIL, 2 when the target was unreachable, 64 on bad flags.
+Flags also come from `DNSID_CONFORMANCE_*` environment variables. Exit code 0 when nothing failed, 1 on any FAIL, 2 when the target was unreachable, 64 on bad flags, 130 when interrupted. Unreachable means the name did not resolve, nothing accepted the connection or the target did not answer in time; anything the target did answer with, however malformed, is its behaviour and so a FAIL.
 
 ## Reports
 

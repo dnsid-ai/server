@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Status is the outcome of a scenario or of one of its steps.
@@ -39,6 +40,8 @@ const (
 // this server's reference contract.
 type Suite string
 
+// The suites, in the order a target adopts them. docs/conformance.md says
+// what each covers and what it needs.
 const (
 	SuiteSpec        Suite = "spec"
 	SuiteCore        Suite = "core"
@@ -63,12 +66,10 @@ var Suites = []Suite{
 // ParseSuite returns the Suite named by s or an error naming the valid
 // suites.
 func ParseSuite(s string) (Suite, error) {
-	for _, suite := range Suites {
-		if string(suite) == s {
-			return suite, nil
-		}
+	if !slices.Contains(Suites, Suite(s)) {
+		return "", fmt.Errorf("unknown suite %q (want one of %v)", s, Suites)
 	}
-	return "", fmt.Errorf("unknown suite %q (want one of %v)", s, Suites)
+	return Suite(s), nil
 }
 
 // TagRequired marks a scenario as part of the release set: behaviour a
@@ -91,24 +92,15 @@ type Scenario struct {
 	// Steps run in order. The first step that returns an error ends the
 	// scenario.
 	Steps []Step
-	// Cleanup runs after the steps whether or not they passed. An error
-	// here is reported as a failed step named "cleanup".
+	// Cleanup runs after the steps whether or not they passed. Its error
+	// is reported as a step named "cleanup" and counts against the
+	// scenario the way a step's error does.
 	Cleanup func(ctx context.Context, t *Target) error
 }
 
-// HasTag reports whether the scenario carries tag.
-func (s *Scenario) HasTag(tag string) bool {
-	for _, t := range s.Tags {
-		if t == tag {
-			return true
-		}
-	}
-	return false
-}
-
-// Step is one named action in a scenario. Names are stable so a
-// behaviour-driven front end can map onto them.
+// Step is one named action in a scenario.
 type Step struct {
+	// Name is stable so a behaviour-driven front end can map onto it.
 	Name string
 	// Run returns nil on success, a PreconditionError when the target does
 	// not offer what the step needs, and any other error on an assertion
@@ -145,27 +137,15 @@ const CodeTargetUnreachable = "target_unreachable"
 // --base-url when none was given.
 const CodeMissingBaseURL = "missing_base_url"
 
-// statusOf maps a step's error to its status.
-func statusOf(err error) Status {
-	switch {
-	case err == nil:
-		return Pass
-	case isPrecondition(err):
-		return Precondition
-	default:
-		return Fail
+// classify maps a step's error to its status and, for a precondition, its
+// code.
+func classify(err error) (Status, string) {
+	if err == nil {
+		return Pass, ""
 	}
-}
-
-func isPrecondition(err error) bool {
-	var pe *PreconditionError
-	return errors.As(err, &pe)
-}
-
-func preconditionCode(err error) string {
 	var pe *PreconditionError
 	if errors.As(err, &pe) {
-		return pe.Code
+		return Precondition, pe.Code
 	}
-	return ""
+	return Fail, ""
 }
