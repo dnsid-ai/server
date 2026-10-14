@@ -40,7 +40,7 @@ Step names are stable so a behaviour-driven front end can map onto them later.
 - **FAIL**: a step's assertion failed. The target is wrong.
 - **PRECONDITION**: the target does not offer what the scenario needs, signalled by a stable error code such as `self_managed_disabled`, or the runner could not reach it. The scenario is reported, not counted as a failure.
 
-There are no expected-failure markers. A target that needs a scenario left out for a while uses `--skip`.
+There are no expected-failure markers. A target that needs a scenario left out for a while uses `--skip`; the report lists such a scenario as **SKIPPED** so a reviewer sees it was not run.
 
 ## The release set
 
@@ -59,8 +59,10 @@ Flags also come from `DNSID_CONFORMANCE_*` environment variables. Exit code 0 wh
 
 ## Reports
 
-- JSON: `{generated_at, target, suites: [{name, scenarios: [{id, status, steps: [{name, status, detail}]}]}]}`.
-- Markdown: one table per suite, scenario per row, with the step that failed.
+- JSON: `{generated_at, target, suites: [{name, scenarios: [{id, status, spec_ref, tags, precondition_code, steps: [{name, status, detail}]}]}]}`. Steps after the first that did not pass are not listed, since they did not run; `precondition_code` is present only on a PRECONDITION.
+- Markdown: one table per suite, scenario per row, with the step that failed. The required scenarios that did not pass come first.
+
+`--json FILE` and `--markdown FILE` choose where each rendering goes; `-` is stdout. With neither, the Markdown report goes to stdout.
 
 ## The runner plays the agent
 
