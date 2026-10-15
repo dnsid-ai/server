@@ -10,6 +10,11 @@ import (
 	"github.com/dnsid-ai/server/registry"
 )
 
+// defaultEnvironment is the one environment this server has. dnsid-go
+// sends "production" or "sandbox" and reads it back from the detail; there
+// is nothing here to separate, so every agent is in production.
+const defaultEnvironment = "production"
+
 // publishProfile is the publication profile of every record this server
 // builds: dnsid-go's DefaultPublishProfile, which the SDK requires of a
 // registration response. A test checks the two agree.
@@ -106,6 +111,49 @@ func (s *server) CreateAgent(w http.ResponseWriter, r *http.Request, _ CreateAge
 		PublicationConfig: s.publicationConfig(origin, agent.FQDN),
 		OIDCIssuerURL:     origin,
 	})
+}
+
+// GetAgentStatus implements ServerInterface: GET /api/v1/agent/{fqdn}/status,
+// the registry's view of one agent in dnsid-go's AgentDetail shape. The
+// challenge and its expiry are present only while the agent is in
+// PROVISIONING, which is how the SDK learns what to sign.
+func (s *server) GetAgentStatus(w http.ResponseWriter, r *http.Request, fqdn FQDN) {
+	agent, challenge, err := s.registry.Lookup(r.Context(), fqdn)
+	switch {
+	case err == nil:
+	case errors.Is(err, registry.ErrNotFound):
+		writeError(w, http.StatusNotFound, codeAgentNotFound, "no agent named "+fqdn)
+		return
+	default:
+		writeError(w, http.StatusInternalServerError, codeInternal, "reading the agent failed")
+		return
+	}
+
+	origin := s.issuer.issuerURL(r)
+	detail := AgentDetail{
+		ID:            agent.FQDN,
+		Domain:        agent.FQDN,
+		DomainDisplay: agent.FQDN,
+		Name:          s.agentName(agent.FQDN),
+		Environment:   defaultEnvironment,
+		Status:        statusName(agent.State),
+		StatusURL:     statusURL(origin, agent.FQDN),
+		Managed:       Dnsid,
+		ProtocolStatus: AgentStatus{
+			State:            AgentState(agent.State),
+			LastTransitionAt: agent.LastTransitionAt,
+			RevocationReason: string(agent.RevocationReason),
+		},
+		RevocationReason:  string(agent.RevocationReason),
+		PublicationConfig: s.publicationConfig(origin, agent.FQDN),
+		CreatedAt:         agent.CreatedAt,
+		UpdatedAt:         agent.UpdatedAt,
+	}
+	if challenge != nil {
+		detail.Challenge = challenge.Nonce
+		detail.ChallengeExpiresAt = challenge.ExpiresAt
+	}
+	writeJSON(w, http.StatusOK, detail)
 }
 
 // sameName reports whether two names are the same after normalisation.

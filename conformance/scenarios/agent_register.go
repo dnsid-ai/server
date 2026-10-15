@@ -2,6 +2,7 @@ package scenarios
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/dnsid-ai/server/conformance"
 )
@@ -25,6 +26,21 @@ func agentRegister() *conformance.Scenario {
 						return err
 					}
 					return a.register(ctx, t)
+				},
+			},
+			{
+				Name: "status-provisioning",
+				Run: func(ctx context.Context, t *conformance.Target) error {
+					_, err := a.expectProvisioning(ctx, t)
+					return err
+				},
+			},
+			{
+				Name: "status-unknown-agent",
+				Run: func(ctx context.Context, t *conformance.Target) error {
+					path := unknownAgentPath("/status")
+					_, err := requestJSON(ctx, t, http.MethodGet, path, nil, nil)
+					return expectAPIError(err, "GET "+path, http.StatusNotFound, "")
 				},
 			},
 		},

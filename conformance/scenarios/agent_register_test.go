@@ -15,8 +15,14 @@ func TestAgentRegisterPasses(t *testing.T) {
 	if !got.Required() {
 		t.Fatal("agent-register is not tagged required")
 	}
-	if got.Steps[0].Name != "register" {
-		t.Fatalf("first step = %q, want register", got.Steps[0].Name)
+	want := []string{"register", "status-provisioning", "status-unknown-agent"}
+	if len(got.Steps) != len(want) {
+		t.Fatalf("steps = %+v, want %v", got.Steps, want)
+	}
+	for i, name := range want {
+		if got.Steps[i].Name != name {
+			t.Fatalf("step %d = %q, want %q", i, got.Steps[i].Name, name)
+		}
 	}
 }
 
@@ -30,6 +36,11 @@ func TestAgentRegisterFails(t *testing.T) {
 		"wrong status":            {&fakeRegistry{createState: "PENDING"}, "register"},
 		"requested name ignored":  {&fakeRegistry{ignoreName: true}, "register"},
 		"create refused with 400": {&fakeRegistry{createStatus: http.StatusBadRequest}, "register"},
+		"no challenge":            {&fakeRegistry{omitChallenge: true}, "status-provisioning"},
+		"challenge expired":       {&fakeRegistry{expiredAt: true}, "status-provisioning"},
+		"wrong protocol state":    {&fakeRegistry{wrongState: "PENDING"}, "status-provisioning"},
+		"unknown agent is 200":    {&fakeRegistry{unknownIs: http.StatusOK}, "status-unknown-agent"},
+		"unknown agent is 400":    {&fakeRegistry{unknownIs: http.StatusBadRequest}, "status-unknown-agent"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

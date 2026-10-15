@@ -57,6 +57,10 @@ standard library and refuses a `d` member). The agent is stored PENDING, a
 `DefaultChallengeTTL`, 15 minutes) have working zero values; nothing in the
 package calls `time.Now` except through `Now`.
 
+`Lookup(ctx, fqdn)` returns the agent and, while it is PROVISIONING, its
+outstanding challenge (nil otherwise). An unknown or malformed name is
+`ErrNotFound`.
+
 `NormalizeFQDN` is the one name syntax the registry accepts: lower case, no
 trailing dot, letters, digits and hyphens per label, DNS length limits.
 `cmd/dnsid-server` runs `--zone` and `--entity` through it too.

@@ -13,11 +13,6 @@ func (s *server) ListAgents(w http.ResponseWriter, r *http.Request, _ ListAgents
 	notImplemented(w, r)
 }
 
-// GetAgentStatus implements ServerInterface. Step 2.3.
-func (s *server) GetAgentStatus(w http.ResponseWriter, r *http.Request, _ FQDN) {
-	notImplemented(w, r)
-}
-
 // SubmitChallenge implements ServerInterface. Step 2.4.
 func (s *server) SubmitChallenge(w http.ResponseWriter, r *http.Request, _ FQDN) {
 	notImplemented(w, r)

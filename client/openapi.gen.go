@@ -860,7 +860,11 @@ type ClientInterface interface {
 	// `status` keeps the SDK's workflow names (READY for an ACTIVE agent,
 	// VERIFICATION for one in PROVISIONING); `protocolStatus` carries the
 	// specification state. `challenge` and `challenge_expires_at` are
-	// present only while the agent is in PROVISIONING.
+	// present only while the agent is in PROVISIONING. `id` is the agent's
+	// FQDN, `managed` is `dnsid` for every agent this server registers, and
+	// `environment` is always `production`.
+	//
+	// Codes: `agent_not_found` (404).
 	//
 	// Corresponds with GET /api/v1/agent/{fqdn}/status (the `GetAgentStatus` operationId).
 	GetAgentStatus(ctx context.Context, fqdn FQDN, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1276,7 +1280,11 @@ func (c *Client) SubmitSignature(ctx context.Context, fqdn FQDN, body SubmitSign
 // `status` keeps the SDK's workflow names (READY for an ACTIVE agent,
 // VERIFICATION for one in PROVISIONING); `protocolStatus` carries the
 // specification state. `challenge` and `challenge_expires_at` are
-// present only while the agent is in PROVISIONING.
+// present only while the agent is in PROVISIONING. `id` is the agent's
+// FQDN, `managed` is `dnsid` for every agent this server registers, and
+// `environment` is always `production`.
+//
+// Codes: `agent_not_found` (404).
 //
 // Corresponds with GET /api/v1/agent/{fqdn}/status (the `GetAgentStatus` operationId).
 func (c *Client) GetAgentStatus(ctx context.Context, fqdn FQDN, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2457,7 +2465,11 @@ type ClientWithResponsesInterface interface {
 	// `status` keeps the SDK's workflow names (READY for an ACTIVE agent,
 	// VERIFICATION for one in PROVISIONING); `protocolStatus` carries the
 	// specification state. `challenge` and `challenge_expires_at` are
-	// present only while the agent is in PROVISIONING.
+	// present only while the agent is in PROVISIONING. `id` is the agent's
+	// FQDN, `managed` is `dnsid` for every agent this server registers, and
+	// `environment` is always `production`.
+	//
+	// Codes: `agent_not_found` (404).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -3991,7 +4003,11 @@ func (c *ClientWithResponses) SubmitSignatureWithResponse(ctx context.Context, f
 // `status` keeps the SDK's workflow names (READY for an ACTIVE agent,
 // VERIFICATION for one in PROVISIONING); `protocolStatus` carries the
 // specification state. `challenge` and `challenge_expires_at` are
-// present only while the agent is in PROVISIONING.
+// present only while the agent is in PROVISIONING. `id` is the agent's
+// FQDN, `managed` is `dnsid` for every agent this server registers, and
+// `environment` is always `production`.
+//
+// Codes: `agent_not_found` (404).
 //
 // Returns a wrapper object for the known response body format(s).
 //

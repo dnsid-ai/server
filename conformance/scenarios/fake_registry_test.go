@@ -162,6 +162,11 @@ func (f *fakeRegistry) lookup(w http.ResponseWriter, r *http.Request) *fakeAgent
 		if f.unknownIs != 0 {
 			status = f.unknownIs
 		}
+		if status == http.StatusOK {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"ghost","domain":"ghost","status":"READY","managed":"dnsid"}`))
+			return nil
+		}
 		f.fail(w, status, "agent_not_found", "no such agent")
 		return nil
 	}

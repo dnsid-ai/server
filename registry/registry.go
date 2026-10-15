@@ -170,3 +170,33 @@ func newNonce() (string, error) {
 	}
 	return base64.RawURLEncoding.EncodeToString(b[:]), nil
 }
+
+// Lookup returns the agent with the name and, while it is PROVISIONING,
+// the challenge it has yet to answer; the challenge is nil otherwise. An
+// unknown name, or one that is not a name at all, matches ErrNotFound.
+func (r *Registry) Lookup(ctx context.Context, fqdn string) (*Agent, *Challenge, error) {
+	fqdn, err := NormalizeFQDN(fqdn)
+	if err != nil {
+		return nil, nil, fmt.Errorf("registry: agent %q: %w", fqdn, ErrNotFound)
+	}
+	var agent *Agent
+	var challenge *Challenge
+	err = r.store().InTransaction(ctx, func(tx Tx) error {
+		agent, err = tx.Agent(ctx, fqdn)
+		if err != nil {
+			return err
+		}
+		if agent.State != StateProvisioning {
+			return nil
+		}
+		challenge, err = tx.Challenge(ctx, fqdn)
+		if errors.Is(err, ErrNotFound) {
+			challenge, err = nil, nil
+		}
+		return err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return agent, challenge, nil
+}

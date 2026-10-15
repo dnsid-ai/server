@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dnsid-ai/server/registry"
 )
@@ -234,4 +235,144 @@ func TestStatusName(t *testing.T) {
 			t.Errorf("statusName(%s) = %q, want %q", tt.state, got, tt.want)
 		}
 	}
+}
+
+// register creates an agent through the handler and returns its detail
+// from the status route.
+func register(t *testing.T, h http.Handler, name string, key JWK) AgentCreated {
+	t.Helper()
+	rec := do(t, h, http.MethodPost, "/api/v1/agent", CreateAgentRequest{Managed: true, Name: name, PublicKey: key})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created AgentCreated
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	return created
+}
+
+func TestGetAgentStatus(t *testing.T) {
+	_, key := testAgentKey(t)
+	h, store := newTestServer(t, Deps{})
+	created := register(t, h, "alice", key)
+
+	t.Run("provisioning", func(t *testing.T) {
+		rec := do(t, h, http.MethodGet, "/api/v1/agent/"+created.Domain+"/status", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+		}
+		var detail AgentDetail
+		if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+			t.Fatal(err)
+		}
+		challenge, err := store.Challenge(t.Context(), created.Domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case detail.ID != created.Domain || detail.Domain != created.Domain || detail.DomainDisplay != created.Domain || detail.Name != "alice":
+			t.Fatalf("identity fields = %+v", detail)
+		case detail.Status != statusVerification || detail.ProtocolStatus.State != PROVISIONING:
+			t.Fatalf("status = %q / %q", detail.Status, detail.ProtocolStatus.State)
+		case detail.Managed != Dnsid || detail.Environment != defaultEnvironment || detail.DNSPublished:
+			t.Fatalf("managed = %q environment = %q dns_published = %v", detail.Managed, detail.Environment, detail.DNSPublished)
+		case detail.Challenge != challenge.Nonce || !detail.ChallengeExpiresAt.Equal(challenge.ExpiresAt):
+			t.Fatalf("challenge = %q at %v, want %q at %v", detail.Challenge, detail.ChallengeExpiresAt, challenge.Nonce, challenge.ExpiresAt)
+		case detail.ProtocolStatus.LastTransitionAt.IsZero() || detail.CreatedAt.IsZero() || detail.UpdatedAt.IsZero():
+			t.Fatalf("timestamps missing: %+v", detail)
+		case detail.StatusURL != created.StatusURL || detail.PublicationConfig != created.PublicationConfig:
+			t.Fatalf("status_url / publication_config differ from the create response: %+v", detail)
+		case detail.RevocationReason != "" || detail.ProtocolStatus.RevocationReason != "":
+			t.Fatalf("revocation reason set on a live agent: %+v", detail)
+		}
+		// The raw document must not carry the optional fields the server lacks.
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatal(err)
+		}
+		for _, absent := range []string{"revoked_at", "revocation_reason", "error", "dns_published_at", "identity_record_expiring"} {
+			if _, ok := raw[absent]; ok {
+				t.Errorf("%s is present on a provisioning agent", absent)
+			}
+		}
+	})
+
+	t.Run("name is normalised", func(t *testing.T) {
+		rec := do(t, h, http.MethodGet, "/api/v1/agent/ALICE."+testZone+"./status", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("active agent has no challenge", func(t *testing.T) {
+		agent, err := store.Agent(t.Context(), created.Domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := agent.LastTransitionAt.Add(time.Second)
+		if err := agent.Transition(registry.StateVerifying, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := agent.Transition(registry.StateActive, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.UpdateAgent(t.Context(), agent); err != nil {
+			t.Fatal(err)
+		}
+		rec := do(t, h, http.MethodGet, "/api/v1/agent/"+created.Domain+"/status", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+		}
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := raw["challenge"]; ok {
+			t.Error("challenge present on an active agent")
+		}
+		if _, ok := raw["challenge_expires_at"]; ok {
+			t.Error("challenge_expires_at present on an active agent")
+		}
+		var detail AgentDetail
+		if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+			t.Fatal(err)
+		}
+		if detail.Status != statusReady || detail.ProtocolStatus.State != ACTIVE || !detail.ProtocolStatus.LastTransitionAt.Equal(now) {
+			t.Fatalf("status = %q / %q at %v", detail.Status, detail.ProtocolStatus.State, detail.ProtocolStatus.LastTransitionAt)
+		}
+	})
+
+	t.Run("revoked agent carries the reason", func(t *testing.T) {
+		agent, err := store.Agent(t.Context(), created.Domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := agent.Revoke(registry.ReasonKeyCompromise, agent.LastTransitionAt.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.UpdateAgent(t.Context(), agent); err != nil {
+			t.Fatal(err)
+		}
+		rec := do(t, h, http.MethodGet, "/api/v1/agent/"+created.Domain+"/status", nil)
+		var detail AgentDetail
+		if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+			t.Fatal(err)
+		}
+		if detail.Status != "REVOKED" || detail.ProtocolStatus.State != REVOKED || detail.ProtocolStatus.RevocationReason != "keyCompromise" || detail.RevocationReason != "keyCompromise" {
+			t.Fatalf("revoked detail = %+v", detail)
+		}
+	})
+
+	t.Run("unknown agent", func(t *testing.T) {
+		for _, path := range []string{"/api/v1/agent/nobody." + testZone + "/status", "/api/v1/agent/not%20a%20name/status"} {
+			rec := do(t, h, http.MethodGet, path, nil)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("GET %s = %d, want 404: %s", path, rec.Code, rec.Body.String())
+			}
+			if got := decodeError(t, rec); got.Error != codeAgentNotFound {
+				t.Fatalf("error = %q, want %q", got.Error, codeAgentNotFound)
+			}
+		}
+	})
 }

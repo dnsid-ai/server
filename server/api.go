@@ -24,6 +24,9 @@ const (
 	codeInvalidPublicKey    = "invalid_public_key"
 	codeAgentExists         = "agent_exists"
 	codeZoneNotConfigured   = "zone_not_configured"
+
+	// Agent routes (getAgentStatus and the rest under /agent/{fqdn}).
+	codeAgentNotFound = "agent_not_found"
 )
 
 // maxBodyBytes bounds a request body. No document the reference contract

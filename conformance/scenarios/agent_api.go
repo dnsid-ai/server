@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 
@@ -94,6 +96,42 @@ func requestJSON(ctx context.Context, t *conformance.Target, method, path string
 	return resp.StatusCode, nil
 }
 
+// expectAPIError asserts that err is the registry refusing with the given
+// status and, when wantCode is not empty, the given code.
+func expectAPIError(err error, what string, wantStatus int, wantCode string) error {
+	if err == nil {
+		return fmt.Errorf("%s was accepted, want HTTP %d %s", what, wantStatus, wantCode)
+	}
+	apiErr, ok := err.(*apiError) //nolint:errorlint // requestJSON returns it unwrapped
+	if !ok {
+		return err
+	}
+	if apiErr.Status != wantStatus {
+		return fmt.Errorf("%s returned %w, want HTTP %d", what, apiErr, wantStatus)
+	}
+	if apiErr.Code == "" {
+		return fmt.Errorf("%s returned HTTP %d with no error code in the body", what, apiErr.Status)
+	}
+	if wantCode != "" && apiErr.Code != wantCode {
+		return fmt.Errorf("%s returned %w, want code %s", what, apiErr, wantCode)
+	}
+	return nil
+}
+
+// agentDetail is the scenarios' view of the status document.
+type agentDetail struct {
+	ID                 string    `json:"id"`
+	Domain             string    `json:"domain"`
+	Status             string    `json:"status"`
+	Managed            string    `json:"managed"`
+	Challenge          string    `json:"challenge"`
+	ChallengeExpiresAt time.Time `json:"challenge_expires_at"`
+	ProtocolStatus     struct {
+		State            string    `json:"state"`
+		LastTransitionAt time.Time `json:"lastTransitionAt"`
+	} `json:"protocolStatus"`
+}
+
 // agent is the runner playing one agent: the name it asked for, what the
 // registry called it, and the operational key it holds through dnsid-go.
 type agent struct {
@@ -168,4 +206,56 @@ func (a *agent) register(ctx context.Context, t *conformance.Target) error {
 	}
 	a.id, a.domain = created.ID, created.Domain
 	return nil
+}
+
+// statusPath is the agent's status route.
+func (a *agent) statusPath() string {
+	return "/api/v1/agent/" + url.PathEscape(a.domain) + "/status"
+}
+
+// status reads the agent's detail and checks the fields every state has.
+func (a *agent) status(ctx context.Context, t *conformance.Target) (*agentDetail, error) {
+	var detail agentDetail
+	if _, err := requestJSON(ctx, t, http.MethodGet, a.statusPath(), nil, &detail); err != nil {
+		return nil, fmt.Errorf("GET %s: %w", a.statusPath(), err)
+	}
+	switch {
+	case detail.ID != a.id:
+		return nil, fmt.Errorf("GET %s: id = %q, want %q from registration", a.statusPath(), detail.ID, a.id)
+	case detail.Domain != a.domain:
+		return nil, fmt.Errorf("GET %s: domain = %q, want %q from registration", a.statusPath(), detail.Domain, a.domain)
+	case detail.Managed != "dnsid":
+		return nil, fmt.Errorf("GET %s: managed = %q, want %q for a registry-hosted agent", a.statusPath(), detail.Managed, "dnsid")
+	case detail.ProtocolStatus.LastTransitionAt.IsZero():
+		return nil, fmt.Errorf("GET %s: protocolStatus.lastTransitionAt is missing", a.statusPath())
+	}
+	return &detail, nil
+}
+
+// expectProvisioning reads the agent's detail and checks it is awaiting
+// its challenge: VERIFICATION, PROVISIONING, and a nonce that has not
+// expired.
+func (a *agent) expectProvisioning(ctx context.Context, t *conformance.Target) (*agentDetail, error) {
+	detail, err := a.status(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case detail.Status != statusVerification:
+		return nil, fmt.Errorf("GET %s: status = %q, want %q while the challenge is unanswered", a.statusPath(), detail.Status, statusVerification)
+	case detail.ProtocolStatus.State != "PROVISIONING":
+		return nil, fmt.Errorf("GET %s: protocolStatus.state = %q, want PROVISIONING", a.statusPath(), detail.ProtocolStatus.State)
+	case detail.Challenge == "":
+		return nil, fmt.Errorf("GET %s: no challenge for an agent in PROVISIONING", a.statusPath())
+	case detail.ChallengeExpiresAt.IsZero():
+		return nil, fmt.Errorf("GET %s: challenge_expires_at is missing", a.statusPath())
+	case !detail.ChallengeExpiresAt.After(time.Now()):
+		return nil, fmt.Errorf("GET %s: challenge already expired at %s", a.statusPath(), detail.ChallengeExpiresAt.Format(time.RFC3339))
+	}
+	return detail, nil
+}
+
+// unknownAgentPath is a route of an agent that does not exist.
+func unknownAgentPath(suffix string) string {
+	return "/api/v1/agent/" + url.PathEscape("nobody-"+hex.EncodeToString([]byte{0xde, 0xad})+".unknown.invalid") + suffix
 }

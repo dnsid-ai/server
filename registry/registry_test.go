@@ -156,3 +156,75 @@ func TestRegisterCancelledContext(t *testing.T) {
 		t.Fatalf("Register with a cancelled context = %v, want context.Canceled", err)
 	}
 }
+
+func TestLookup(t *testing.T) {
+	_, key := ed25519JWK(t)
+	r := newRegistry(t)
+	registered, challenge, err := r.Register(t.Context(), Registration{Name: "alice", OperationalKey: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("provisioning agent with its challenge", func(t *testing.T) {
+		agent, got, err := r.Lookup(t.Context(), "Alice.Agents.Example.Test.")
+		if err != nil {
+			t.Fatalf("Lookup: %v", err)
+		}
+		if agent.FQDN != registered.FQDN || agent.State != StateProvisioning {
+			t.Fatalf("agent = %+v", agent)
+		}
+		if got == nil || got.Nonce != challenge.Nonce || !got.ExpiresAt.Equal(challenge.ExpiresAt) {
+			t.Fatalf("challenge = %+v, want %+v", got, challenge)
+		}
+	})
+
+	t.Run("unknown agent", func(t *testing.T) {
+		_, _, err := r.Lookup(t.Context(), "nobody.agents.example.test")
+		if !errors.Is(err, ErrNotFound) {
+			t.Fatalf("Lookup(unknown) = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("not a name", func(t *testing.T) {
+		_, _, err := r.Lookup(t.Context(), "not a name")
+		if !errors.Is(err, ErrNotFound) {
+			t.Fatalf("Lookup(not a name) = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("no challenge outside provisioning", func(t *testing.T) {
+		active := *registered
+		if err := active.Transition(StateVerifying, testNow); err != nil {
+			t.Fatal(err)
+		}
+		if err := active.Transition(StateActive, testNow); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Store.UpdateAgent(t.Context(), &active); err != nil {
+			t.Fatal(err)
+		}
+		agent, got, err := r.Lookup(t.Context(), registered.FQDN)
+		if err != nil {
+			t.Fatalf("Lookup: %v", err)
+		}
+		if agent.State != StateActive || got != nil {
+			t.Fatalf("agent state = %s, challenge = %+v; want ACTIVE and nil", agent.State, got)
+		}
+	})
+
+	t.Run("provisioning agent without a challenge", func(t *testing.T) {
+		if err := r.Store.DeleteChallenge(t.Context(), registered.FQDN); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Store.UpdateAgent(t.Context(), registered); err != nil {
+			t.Fatal(err)
+		}
+		agent, got, err := r.Lookup(t.Context(), registered.FQDN)
+		if err != nil {
+			t.Fatalf("Lookup: %v", err)
+		}
+		if agent.State != StateProvisioning || got != nil {
+			t.Fatalf("agent state = %s, challenge = %+v; want PROVISIONING and nil", agent.State, got)
+		}
+	})
+}

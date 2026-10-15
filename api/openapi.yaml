@@ -139,7 +139,11 @@ paths:
         `status` keeps the SDK's workflow names (READY for an ACTIVE agent,
         VERIFICATION for one in PROVISIONING); `protocolStatus` carries the
         specification state. `challenge` and `challenge_expires_at` are
-        present only while the agent is in PROVISIONING.
+        present only while the agent is in PROVISIONING. `id` is the agent's
+        FQDN, `managed` is `dnsid` for every agent this server registers, and
+        `environment` is always `production`.
+
+        Codes: `agent_not_found` (404).
       parameters:
         - $ref: "#/components/parameters/FQDN"
       responses:
