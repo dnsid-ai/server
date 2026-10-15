@@ -37,7 +37,7 @@ Each seam is an interface defined in the package that consumes it, with a workin
 
 | Seam | Consumed by | Default here | Also here |
 |---|---|---|---|
-| `Store` | `registry` | memory | SQLite |
+| `Store` | `registry` | SQLite at `:memory:` | SQLite on a file under `/data` |
 | `DNSProvider` | `registry` | memory | CoreDNS zone files, Route 53, Name.com |
 | `Authenticator` | `server` | anonymous (flagged) | API keys |
 | `Signer` for the entity key and the log key | `registry`, `tlog` | Ed25519 keys as files in the data directory | |

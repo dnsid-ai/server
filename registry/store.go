@@ -14,9 +14,8 @@ var ErrAgentNotFound = errors.New("registry: agent not found")
 
 // Store is the registry's persistence, defined here because the registry
 // is its consumer. It holds agents by FQDN and groups writes into
-// transactions. The memory store is the default; the SQLite store is the
-// other implementation planned, and storetest.Run is the contract both
-// must pass.
+// transactions. The sqlite package implements it, and storetest.Run is the
+// contract any implementation must pass.
 //
 // An FQDN is compared exactly: the registry normalises a name before it
 // reaches the store. A store never keeps or hands out a caller's *Agent:
