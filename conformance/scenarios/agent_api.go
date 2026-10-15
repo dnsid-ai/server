@@ -132,9 +132,27 @@ type agentDetail struct {
 		LastTransitionAt time.Time `json:"lastTransitionAt"`
 		RevocationReason string    `json:"revocationReason"`
 	} `json:"protocolStatus"`
+	RevocationReason  string    `json:"revocation_reason"`
+	RevokedAt         time.Time `json:"revoked_at"`
 	PublicationConfig struct {
 		KuURL string `json:"ku_url"`
 	} `json:"publication_config"`
+}
+
+// agentEvent is the scenarios' view of one audit event.
+type agentEvent struct {
+	ID        string         `json:"id"`
+	AgentID   string         `json:"agent_id"`
+	EventType string         `json:"event_type"`
+	CreatedAt time.Time      `json:"created_at"`
+	ActorID   string         `json:"actor_id"`
+	Details   map[string]any `json:"details"`
+}
+
+// eventPage is one page of an agent's events.
+type eventPage struct {
+	Events     []agentEvent `json:"events"`
+	NextCursor string       `json:"next_cursor"`
 }
 
 // agent is the runner playing one agent: the name it asked for, what the
@@ -318,6 +336,46 @@ func (a *agent) answerChallenge(ctx context.Context, t *conformance.Target) erro
 		return fmt.Errorf("POST %s returned %d, want 202", a.challengePath(), status)
 	}
 	return nil
+}
+
+// path is a route of the agent under /api/v1/agent/{fqdn}.
+func (a *agent) path(suffix string) string {
+	return "/api/v1/agent/" + url.PathEscape(a.domain) + suffix
+}
+
+// events reads one page of the agent's events. limit 0 and an empty
+// cursor leave the parameter out.
+func (a *agent) events(ctx context.Context, t *conformance.Target, limit int, cursor string) (*eventPage, error) {
+	query := url.Values{}
+	if limit != 0 {
+		query.Set("limit", fmt.Sprint(limit))
+	}
+	if cursor != "" {
+		query.Set("cursor", cursor)
+	}
+	path := a.path("/events")
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	var page eventPage
+	if _, err := requestJSON(ctx, t, http.MethodGet, path, nil, &page); err != nil {
+		return nil, fmt.Errorf("GET %s: %w", path, err)
+	}
+	for i, e := range page.Events {
+		switch {
+		case e.ID == "":
+			return nil, fmt.Errorf("GET %s: event %d has no id", path, i)
+		case e.AgentID != a.id:
+			return nil, fmt.Errorf("GET %s: event %s has agent_id %q, want %q", path, e.ID, e.AgentID, a.id)
+		case e.EventType == "":
+			return nil, fmt.Errorf("GET %s: event %s has no event_type", path, e.ID)
+		case e.CreatedAt.IsZero():
+			return nil, fmt.Errorf("GET %s: event %s has no created_at", path, e.ID)
+		case i > 0 && e.CreatedAt.After(page.Events[i-1].CreatedAt):
+			return nil, fmt.Errorf("GET %s: event %s is newer than the one before it; events are newest first", path, e.ID)
+		}
+	}
+	return &page, nil
 }
 
 // unknownAgentPath is a route of an agent that does not exist.

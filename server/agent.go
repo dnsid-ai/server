@@ -81,6 +81,7 @@ func (s *server) CreateAgent(w http.ResponseWriter, r *http.Request, _ CreateAge
 		Name:           req.Name,
 		Domain:         req.Domain,
 		OperationalKey: key,
+		Actor:          actor(r),
 	})
 	switch {
 	case err == nil:

@@ -15,9 +15,9 @@ var ErrAlreadyExists = errors.New("already exists")
 
 // Tx is the view of a Store that is available inside one transaction, and
 // the data methods a Store offers outside one. Every method returns copies:
-// changing a returned Agent, Challenge or APIKey, or the one passed in,
-// changes nothing stored until it is written back. A cancelled context is
-// refused before anything is read or written.
+// changing a returned Agent, Challenge, Event or APIKey, or the one passed
+// in, changes nothing stored until it is written back. A cancelled context
+// is refused before anything is read or written.
 type Tx interface {
 	// CreateAgent stores a new agent. It returns ErrAlreadyExists when
 	// one with the FQDN is already stored.
@@ -27,8 +27,11 @@ type Tx interface {
 	// UpdateAgent replaces the stored agent with the same FQDN. It returns
 	// ErrNotFound when there is none.
 	UpdateAgent(ctx context.Context, a *Agent) error
-	// ListAgents returns every agent ordered by FQDN.
-	ListAgents(ctx context.Context) ([]*Agent, error)
+	// ListAgents returns agents ordered by FQDN, starting after the given
+	// FQDN ("" means from the first) and at most limit of them (0 or less
+	// means all). The FQDN of the last agent returned is the cursor for
+	// the next page.
+	ListAgents(ctx context.Context, after string, limit int) ([]*Agent, error)
 
 	// PutChallenge stores the agent's outstanding challenge, replacing any
 	// it already had. The store does not require the agent to exist.
@@ -50,11 +53,22 @@ type Tx interface {
 	// DeleteAPIKey removes the API key with the ID. It returns ErrNotFound
 	// when there is none, so revoking a key twice fails.
 	DeleteAPIKey(ctx context.Context, id string) error
+
+	// AppendEvent stores the event and sets its Seq to the next in the
+	// store's sequence, which is strictly increasing across every agent.
+	// The store does not require the agent to exist.
+	AppendEvent(ctx context.Context, e *Event) error
+	// Events returns the agent's events newest first: those with Seq below
+	// before (0 means from the newest), at most limit of them (0 or less
+	// means all). An agent with no events, or no agent at all, gives an
+	// empty list; the Seq of the last event returned is the cursor for
+	// the next page.
+	Events(ctx context.Context, fqdn string, before int64, limit int) ([]*Event, error)
 }
 
-// Store keeps agents, their challenges and the API keys. Calls outside
-// InTransaction are each atomic on their own; InTransaction makes a
-// sequence of them atomic.
+// Store keeps agents, their challenges, their events and the API keys.
+// Calls outside InTransaction are each atomic on their own; InTransaction
+// makes a sequence of them atomic.
 //
 // A SQLite store runs fn inside one database transaction and commits when
 // fn returns nil. The memory store serialises transactions under a mutex

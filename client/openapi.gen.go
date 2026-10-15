@@ -836,6 +836,17 @@ type ClientInterface interface {
 
 	// ListAgentEvents The agent's audit events, newest first.
 	//
+	// One event per lifecycle transition, newest first. `limit` defaults
+	// to 50 and is capped at 200; `next_cursor` is present when more
+	// follow and is passed back as `cursor`. `event_type` is the draft's
+	// event name where the draft has one (`ISSUANCE`, `REVOCATION`,
+	// `RETIREMENT`) and `REGISTRATION` for the move into PROVISIONING;
+	// `details` carries `from`, `to` and, for a revocation, `reason`.
+	//
+	// Codes: `invalid_request` (400: `limit` below 1 or not an integer),
+	// `invalid_cursor` (400: a cursor this server did not hand out),
+	// `agent_not_found` (404).
+	//
 	// Corresponds with GET /api/v1/agent/{fqdn}/events (the `ListAgentEvents` operationId).
 	ListAgentEvents(ctx context.Context, fqdn FQDN, params *ListAgentEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -1232,6 +1243,17 @@ func (c *Client) SubmitChallenge(ctx context.Context, fqdn FQDN, body SubmitChal
 }
 
 // ListAgentEvents The agent's audit events, newest first.
+//
+// One event per lifecycle transition, newest first. `limit` defaults
+// to 50 and is capped at 200; `next_cursor` is present when more
+// follow and is passed back as `cursor`. `event_type` is the draft's
+// event name where the draft has one (`ISSUANCE`, `REVOCATION`,
+// `RETIREMENT`) and `REGISTRATION` for the move into PROVISIONING;
+// `details` carries `from`, `to` and, for a revocation, `reason`.
+//
+// Codes: `invalid_request` (400: `limit` below 1 or not an integer),
+// `invalid_cursor` (400: a cursor this server did not hand out),
+// `agent_not_found` (404).
 //
 // Corresponds with GET /api/v1/agent/{fqdn}/events (the `ListAgentEvents` operationId).
 func (c *Client) ListAgentEvents(ctx context.Context, fqdn FQDN, params *ListAgentEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2731,6 +2753,17 @@ type ClientWithResponsesInterface interface {
 	SubmitChallengeWithResponse(ctx context.Context, fqdn FQDN, body SubmitChallengeJSONRequestBody, reqEditors ...RequestEditorFn) (*SubmitChallengeResponse, error)
 
 	// ListAgentEventsWithResponse The agent's audit events, newest first.
+	//
+	// One event per lifecycle transition, newest first. `limit` defaults
+	// to 50 and is capped at 200; `next_cursor` is present when more
+	// follow and is passed back as `cursor`. `event_type` is the draft's
+	// event name where the draft has one (`ISSUANCE`, `REVOCATION`,
+	// `RETIREMENT`) and `REGISTRATION` for the move into PROVISIONING;
+	// `details` carries `from`, `to` and, for a revocation, `reason`.
+	//
+	// Codes: `invalid_request` (400: `limit` below 1 or not an integer),
+	// `invalid_cursor` (400: a cursor this server did not hand out),
+	// `agent_not_found` (404).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -4462,6 +4495,17 @@ func (c *ClientWithResponses) SubmitChallengeWithResponse(ctx context.Context, f
 }
 
 // ListAgentEventsWithResponse The agent's audit events, newest first.
+//
+// One event per lifecycle transition, newest first. `limit` defaults
+// to 50 and is capped at 200; `next_cursor` is present when more
+// follow and is passed back as `cursor`. `event_type` is the draft's
+// event name where the draft has one (`ISSUANCE`, `REVOCATION`,
+// `RETIREMENT`) and `REGISTRATION` for the move into PROVISIONING;
+// `details` carries `from`, `to` and, for a revocation, `reason`.
+//
+// Codes: `invalid_request` (400: `limit` below 1 or not an integer),
+// `invalid_cursor` (400: a cursor this server did not hand out),
+// `agent_not_found` (404).
 //
 // Returns a wrapper object for the known response body format(s).
 //

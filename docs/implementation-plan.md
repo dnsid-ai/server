@@ -64,7 +64,7 @@ Scenarios: `identity-record` (core), `record-published`, `ku-operational-key`, `
 
 Scenarios: `agent-lifecycle` minus OIDC steps (core), `agent-retirement` (lifecycle).
 
-- [ ] **5.1 Events.** `Event` with the spec's event types, store methods to append and page, `GET .../events`. Every transition appends. Done when `agent-events` passes.
+- [x] **5.1 Events.** `Event` with the spec's event types, store methods to append and page, `GET .../events`. Every transition appends. Done when `agent-events` passes.
 - [ ] **5.2 Revoke and cancel.** `POST .../revoke` with a reason code, `POST .../cancel` for a PENDING or PROVISIONING agent. The `su` document carries the reason. Done when `revoke`, `wait-revoked` and `jwks-tombstone` pass and `su-status` passes for a REVOKED agent.
 - [ ] **5.3 List.** `GET /api/v1/agent` with paging. Done when `list-agents` passes.
 - [ ] **5.4 Retire.** `POST .../retire`, idempotent, refuses revoke after retire, JWKS still served for a retired agent, record withdrawn. Done when `agent-retirement` passes.

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,9 +24,10 @@ import (
 )
 
 // stub is a registry that answers the core suite the way dnsid-server
-// does, without the server's code: health and version, the three agent
-// routes over an in-memory map, and each agent's JWKS on its own name.
-// The scenarios' own tests cover the failing shapes against a fuller fake.
+// does, without the server's code: health and version, the agent routes
+// over in-memory maps, and each agent's JWKS on its own name. Signatures
+// are checked; the scenarios' own tests cover the finer refusals against
+// a fuller fake.
 func stub(t *testing.T, healthy bool) string {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -43,17 +45,25 @@ func stub(t *testing.T, healthy bool) string {
 	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", agents.status)
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/challenge", agents.challenge)
 	mux.HandleFunc("GET /.well-known/jwks.json", agents.jwks)
+	mux.HandleFunc("GET /api/v1/agent/{fqdn}/events", agents.events)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv.URL
 }
 
-// stubAgents is the agent half of stub: domain to workflow status, and
-// the Ed25519 key each agent registered.
+// stubAgents is the agent half of stub: domain to workflow status, the
+// Ed25519 key each agent registered, and the history of every agent,
+// oldest first, whose index plus one is the event id and the cursor.
 type stubAgents struct {
-	mu    sync.Mutex
-	state map[string]string
-	keys  map[string]ed25519.PublicKey
+	mu      sync.Mutex
+	state   map[string]string
+	keys    map[string]ed25519.PublicKey
+	history []stubEvent
+}
+
+type stubEvent struct {
+	domain, typ string
+	at          time.Time
 }
 
 const stubZone = "agents.example.test"
@@ -71,6 +81,7 @@ func (s *stubAgents) create(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.state[domain] = "VERIFICATION"
 	s.keys[domain] = ed25519.PublicKey(x)
+	s.history = append(s.history, stubEvent{domain, "REGISTRATION", time.Now()})
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
@@ -168,9 +179,54 @@ func (s *stubAgents) challenge(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.mu.Lock()
 		s.state[domain] = "READY"
+		s.history = append(s.history, stubEvent{domain, "ISSUANCE", time.Now()})
 		s.mu.Unlock()
 		w.WriteHeader(http.StatusAccepted)
 	}
+}
+
+func (s *stubAgents) events(w http.ResponseWriter, r *http.Request) {
+	domain, _, ok := s.lookup(w, r)
+	if !ok {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	limit := 50
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid_request","message":"limit must be at least 1"}`))
+			return
+		}
+		limit = n
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before := len(s.history) + 1
+	if raw := r.URL.Query().Get("cursor"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid_cursor","message":"unknown cursor"}`))
+			return
+		}
+		before = min(n, before)
+	}
+	events := []map[string]any{}
+	resp := map[string]any{"events": events}
+	for i := before - 2; i >= 0; i-- {
+		if s.history[i].domain != domain {
+			continue
+		}
+		if len(events) == limit {
+			resp["next_cursor"] = strconv.Itoa(i + 2)
+			break
+		}
+		events = append(events, map[string]any{"id": strconv.Itoa(i + 1), "agent_id": domain, "event_type": s.history[i].typ, "created_at": s.history[i].at})
+	}
+	resp["events"] = events
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 // coreCount is how many scenarios the core suite has, so the assertions

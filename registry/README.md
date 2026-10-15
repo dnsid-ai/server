@@ -1,8 +1,8 @@
 # registry
 
 The domain of the registry role: the agent, its lifecycle states, the
-transitions between them, and the `Store` the server keeps agents in. No HTTP.
-Imports nothing else of this module.
+transitions between them, the events that record them, and the `Store` the
+server keeps agents in. No HTTP. Imports nothing else of this module.
 
 ## State machine
 
@@ -50,16 +50,42 @@ exactly that `kid`, so an SDK agent's `domain#kid` names the key served; a
 registered `kid` or `alg` that says otherwise is replaced. Both match
 `ErrInvalidKey` for a key `Register` would refuse.
 
+## Events
+
+`Event{Seq, FQDN, Type, From, To, Reason, Actor, At}` is one entry in an
+agent's history: the transition the registry made (`From`, `To`), what it
+records it as (`Type`), the REVOCATION reason when there is one, who asked
+(`Actor`, a principal's name, or the agent's own name when it answered its
+challenge) and when. The registry appends one in the same transaction as
+every transition, so the history and the state never disagree. `Seq` is
+assigned by the store, strictly increasing across every agent, and is the
+cursor a page is read from.
+
+`EventType` holds the draft's five lifecycle event types under the names
+its log carries, `ISSUANCE`, `KEY_ROTATION`, `REVOCATION`, `RETIREMENT`,
+`MIGRATION` (a test checks them against dnsid-go's log package), plus
+`REGISTRATION`, this registry's own audit event for the move into
+PROVISIONING, which the draft has no event for and which is never written
+to the transparency log. `EventTypes()` lists them; `Valid` asks about one.
+Today `Register` records `REGISTRATION` and `AnswerChallenge` records
+`ISSUANCE` (as PROVISIONING to ACTIVE, since VERIFYING is never persisted).
+
+`Observer` is the seam for whatever must follow a transition outside the
+store: `Observe(ctx, agent, event)` is called on the request's goroutine
+once the event's transaction has committed, and owns its own failures. The
+registry is its only consumer; `Registry.Observer` nil means no one is
+told. Step 4.4's publisher is the intended implementation.
+
 ## Registry
 
-`Registry{Store, Zone, ChallengeTTL, Now}` is the registry role over a
-`Store`. `Register(ctx, Registration{Name, Domain, OperationalKey})` creates a
-managed agent below `Zone`: the name is `Domain` when given, which must be
+`Registry{Store, Observer, Zone, ChallengeTTL, Now}` is the registry role
+over a `Store`. `Register(ctx, Registration{Name, Domain, OperationalKey,
+Actor})` creates a managed agent below `Zone`: the name is `Domain` when given, which must be
 below the zone, otherwise `Name.Zone`, otherwise `agent-<10 hex>.Zone`. The
 key must be a public Ed25519 or P-256 JWK (`key.go` parses it with the
 standard library and refuses a `d` member). The agent is stored PENDING, a
-`Challenge` is put, and the agent moves to PROVISIONING, all in one
-`InTransaction`; both are returned. Refusals: `ErrNoZone`, `ErrInvalidName`,
+`Challenge` is put, the agent moves to PROVISIONING and the move is
+recorded, all in one `InTransaction`; both are returned. Refusals: `ErrNoZone`, `ErrInvalidName`,
 `ErrInvalidKey`, `ErrAlreadyExists`. `Now` and `ChallengeTTL` (default
 `DefaultChallengeTTL`, 15 minutes) have working zero values; nothing in the
 package calls `time.Now` except through `Now`.
@@ -75,9 +101,13 @@ nonce with the outstanding one in constant time (`ErrChallengeMismatch`),
 checks the expiry (`ErrChallengeExpired`), verifies the signature over the
 nonce's bytes under the operational key (`ErrSignatureInvalid`; Ed25519, or
 R||S over SHA-256 for P-256, which is what dnsid-go's key provider
-produces), deletes the challenge and moves the agent to ACTIVE. A refusal
-rolls the transaction back, so the agent stays PROVISIONING and may answer
-again until the challenge expires. There is no reissue yet; an expired
+produces), deletes the challenge, moves the agent to ACTIVE and records the
+`ISSUANCE` event. A refusal rolls the transaction back, so the agent stays
+PROVISIONING and may answer again until the challenge expires.
+
+`Events(ctx, fqdn, before, limit)` is one page of the agent's history,
+newest first: at most `limit` events (0 means all) with `Seq` below
+`before` (0 means from the newest). An unknown name is `ErrNotFound`. There is no reissue yet; an expired
 challenge leaves the agent in PROVISIONING for good.
 
 `Reject(ctx, fqdn)` turns away a registration whose challenge has not been
@@ -109,15 +139,20 @@ roles are documented in [server](../server/README.md).
 
 ## Store
 
-`Store` keeps agents, their challenges and the API keys. `Tx` is its data
-surface: `CreateAgent`, `Agent` (get by FQDN), `UpdateAgent` and `ListAgents`
-(ordered by FQDN); `PutChallenge` (upsert by FQDN; the agent need not exist),
-`Challenge` (get by FQDN) and `DeleteChallenge`; `CreateAPIKey` (refused with
-`ErrAlreadyExists` when the ID or the hash is taken), `APIKeyByHash`,
-`ListAPIKeys` (ordered by `CreatedAt`, then ID) and `DeleteAPIKey`; with
-`ErrNotFound` and `ErrAlreadyExists` as the sentinels. `DeleteChallenge` of a
-challenge that is not there, and `DeleteAPIKey` of a key that is not there,
-are `ErrNotFound`, so consuming a challenge or revoking a key twice fails.
+`Store` keeps agents, their challenges, their events and the API keys. `Tx`
+is its data surface: `CreateAgent`, `Agent` (get by FQDN), `UpdateAgent` and
+`ListAgents(ctx, after, limit)` (ordered by FQDN, starting after the given
+name, at most `limit` of them; `""` and `0` mean everything, and the last
+FQDN returned is the cursor for the next page); `PutChallenge` (upsert by
+FQDN; the agent need not exist), `Challenge` (get by FQDN) and
+`DeleteChallenge`; `AppendEvent` (assigns `Seq`) and `Events(ctx, fqdn,
+before, limit)` (newest first, `Seq` below `before`; an unknown agent gives
+an empty list); `CreateAPIKey` (refused with `ErrAlreadyExists` when the ID
+or the hash is taken), `APIKeyByHash`, `ListAPIKeys` (ordered by
+`CreatedAt`, then ID) and `DeleteAPIKey`; with `ErrNotFound` and
+`ErrAlreadyExists` as the sentinels. `DeleteChallenge` of a challenge that
+is not there, and `DeleteAPIKey` of a key that is not there, are
+`ErrNotFound`, so consuming a challenge or revoking a key twice fails.
 Every method hands out and takes in copies, so nothing a caller holds
 aliases the store. `Store` embeds `Tx` and adds
 `InTransaction(ctx, func(tx Tx) error)`.
@@ -135,7 +170,8 @@ callback and restores a snapshot when it fails.
 test double. Its zero value is ready to use. Agents and challenges live in
 maps by FQDN and API keys in a map by ID, stored by value with the byte
 slices cloned on the way in and out; a lookup by hash is a scan, since the
-local profile has a handful of keys.
+local profile has a handful of keys. Events are one append-only slice in
+`Seq` order, which a failed transaction truncates back.
 
 The contract is in [storetest](../storetest/README.md); every store passes it.
 
@@ -160,7 +196,7 @@ value ready. `Record(fqdn)` reads one back, which is how the
 - Imports: standard library only.
 - Imported by: `server`, `sqlite`, `dnsprovider/*`, `dnsserver`, `cmd/dnsid-server`, `storetest`.
 - Defines: `Store` and `Tx`, consumed here; `MemoryStore` and `sqlite.Store` implement them. `Registry` is what `server` calls.
-  `DNSProvider`, consumed here; `MemoryDNSProvider` implements it.
+  `DNSProvider`, consumed here; `MemoryDNSProvider` implements it. `Observer`, consumed here; nothing implements it yet (step 4.4).
 - Tests also import `github.com/dnsid-ai/dnsid-go` and its `log` package to
   check that the state and reason vocabularies, the thumbprint and the
   algorithm names match the SDK's. The package itself does not.

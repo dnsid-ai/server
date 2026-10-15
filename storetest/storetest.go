@@ -1,7 +1,7 @@
 // Package storetest is the contract every registry.Store honours. A store's
 // own tests call Run with a function that opens a fresh, empty store, and
-// the suite exercises the data methods, the sentinel errors, copy
-// semantics and InTransaction against it.
+// the suite exercises the data methods for agents, challenges and events,
+// the sentinel errors, paging, copy semantics and InTransaction against it.
 package storetest
 
 import (
@@ -30,6 +30,7 @@ func Run(t *testing.T, open func(t *testing.T) registry.Store) {
 		{"update", testUpdate},
 		{"update unknown is ErrNotFound", testUpdateUnknown},
 		{"list is ordered by FQDN", testList},
+		{"list pages by FQDN", testListPages},
 		{"agents are copied in and out", testCopies},
 		{"timestamps keep their precision", testTimestamps},
 		{"transaction commits", testTxCommit},
@@ -53,6 +54,14 @@ func Run(t *testing.T, open func(t *testing.T) registry.Store) {
 		{"delete unknown API key is ErrNotFound", testDeleteUnknownAPIKey},
 		{"API keys are copied in and out", testAPIKeyCopies},
 		{"transaction rolls back API keys", testTxRollbackAPIKeys},
+		{"append event assigns the sequence", testAppendEvent},
+		{"events are newest first per agent", testEventsPerAgent},
+		{"events page by sequence", testEventsPage},
+		{"events of an unknown agent are empty", testEventsUnknown},
+		{"events are copied in and out", testEventCopies},
+		{"event timestamps keep their precision", testEventTimestamps},
+		{"transaction reads its own events", testTxReadsOwnEvents},
+		{"transaction rolls back events", testTxRollbackEvents},
 		{"cancelled context is refused", testCancelled},
 	}
 	for _, tt := range tests {
@@ -125,7 +134,7 @@ func testUpdateUnknown(t *testing.T, s registry.Store) {
 
 func testList(t *testing.T, s registry.Store) {
 	ctx := t.Context()
-	got, err := s.ListAgents(ctx)
+	got, err := s.ListAgents(ctx, "", 0)
 	if err != nil {
 		t.Fatalf("ListAgents: %v", err)
 	}
@@ -141,7 +150,7 @@ func testList(t *testing.T, s registry.Store) {
 	}
 	want[0], want[1], want[2] = want[1], want[2], want[0]
 
-	got, err = s.ListAgents(ctx)
+	got, err = s.ListAgents(ctx, "", 0)
 	if err != nil {
 		t.Fatalf("ListAgents: %v", err)
 	}
@@ -179,7 +188,7 @@ func testCopies(t *testing.T, s registry.Store) {
 	assertSameAgent(t, again, &original)
 
 	// The same holds for ListAgents.
-	list, err := s.ListAgents(ctx)
+	list, err := s.ListAgents(ctx, "", 0)
 	if err != nil {
 		t.Fatalf("ListAgents: %v", err)
 	}
@@ -267,7 +276,7 @@ func testTxRollback(t *testing.T, s registry.Store) {
 	if _, err := s.Agent(ctx, "b.example.test"); !errors.Is(err, registry.ErrNotFound) {
 		t.Fatalf("Agent(b) after rollback = %v, want ErrNotFound", err)
 	}
-	list, err := s.ListAgents(ctx)
+	list, err := s.ListAgents(ctx, "", 0)
 	if err != nil {
 		t.Fatalf("ListAgents: %v", err)
 	}
@@ -301,7 +310,7 @@ func testTxReadsOwnWrites(t *testing.T, s registry.Store) {
 		}
 		assertSameAgent(t, got, a)
 
-		list, err := tx.ListAgents(ctx)
+		list, err := tx.ListAgents(ctx, "", 0)
 		if err != nil {
 			return err
 		}
@@ -348,7 +357,7 @@ func testTxSerialised(t *testing.T, s registry.Store) {
 	for range n {
 		wg.Go(func() {
 			errs <- s.InTransaction(ctx, func(tx registry.Tx) error {
-				list, err := tx.ListAgents(ctx)
+				list, err := tx.ListAgents(ctx, "", 0)
 				if err != nil {
 					return err
 				}
@@ -363,7 +372,7 @@ func testTxSerialised(t *testing.T, s registry.Store) {
 			t.Errorf("InTransaction: %v", err)
 		}
 	}
-	list, err := s.ListAgents(ctx)
+	list, err := s.ListAgents(ctx, "", 0)
 	if err != nil {
 		t.Fatalf("ListAgents: %v", err)
 	}
@@ -386,7 +395,7 @@ func testCancelled(t *testing.T, s registry.Store) {
 		{"CreateAgent", func() error { return s.CreateAgent(ctx, newAgent("b.example.test")) }},
 		{"Agent", func() error { _, err := s.Agent(ctx, a.FQDN); return err }},
 		{"UpdateAgent", func() error { return s.UpdateAgent(ctx, a) }},
-		{"ListAgents", func() error { _, err := s.ListAgents(ctx); return err }},
+		{"ListAgents", func() error { _, err := s.ListAgents(ctx, "", 0); return err }},
 		{"PutChallenge", func() error { return s.PutChallenge(ctx, newChallenge(a.FQDN)) }},
 		{"Challenge", func() error { _, err := s.Challenge(ctx, a.FQDN); return err }},
 		{"DeleteChallenge", func() error { return s.DeleteChallenge(ctx, a.FQDN) }},
@@ -394,6 +403,8 @@ func testCancelled(t *testing.T, s registry.Store) {
 		{"APIKeyByHash", func() error { _, err := s.APIKeyByHash(ctx, newAPIKey("k1").Hash); return err }},
 		{"ListAPIKeys", func() error { _, err := s.ListAPIKeys(ctx); return err }},
 		{"DeleteAPIKey", func() error { return s.DeleteAPIKey(ctx, "k1") }},
+		{"AppendEvent", func() error { return s.AppendEvent(ctx, newEvent(a.FQDN)) }},
+		{"Events", func() error { _, err := s.Events(ctx, a.FQDN, 0, 0); return err }},
 		{"InTransaction", func() error {
 			return s.InTransaction(ctx, func(registry.Tx) error {
 				t.Error("InTransaction ran the callback with a cancelled context")
@@ -414,6 +425,287 @@ func testCancelled(t *testing.T, s registry.Store) {
 	}
 	if _, err := s.APIKeyByHash(t.Context(), newAPIKey("k1").Hash); !errors.Is(err, registry.ErrNotFound) {
 		t.Fatalf("CreateAPIKey with a cancelled context stored the key")
+	}
+	if events, err := s.Events(t.Context(), a.FQDN, 0, 0); err != nil || len(events) != 0 {
+		t.Fatalf("AppendEvent with a cancelled context stored an event: %v, %v", events, err)
+	}
+}
+
+func testListPages(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	names := []string{"a.example.test", "b.example.test", "c.example.test", "d.example.test", "e.example.test"}
+	for _, fqdn := range names {
+		mustCreate(t, s, newAgent(fqdn))
+	}
+	var got []string
+	after := ""
+	for range len(names) + 1 {
+		page, err := s.ListAgents(ctx, after, 2)
+		if err != nil {
+			t.Fatalf("ListAgents(%q, 2): %v", after, err)
+		}
+		if len(page) == 0 {
+			break
+		}
+		if len(page) > 2 {
+			t.Fatalf("ListAgents(%q, 2) = %d agents", after, len(page))
+		}
+		for _, a := range page {
+			got = append(got, a.FQDN)
+		}
+		after = page[len(page)-1].FQDN
+	}
+	if fmt.Sprint(got) != fmt.Sprint(names) {
+		t.Fatalf("paged ListAgents = %v, want %v", got, names)
+	}
+	page, err := s.ListAgents(ctx, "e.example.test", 0)
+	if err != nil || len(page) != 0 {
+		t.Fatalf("ListAgents after the last = %v, %v; want none", page, err)
+	}
+	page, err = s.ListAgents(ctx, "b.example.test", 0)
+	if err != nil || len(page) != 3 || page[0].FQDN != "c.example.test" {
+		t.Fatalf("ListAgents after b with no limit = %v, %v; want c, d, e", page, err)
+	}
+}
+
+func testAppendEvent(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	mustCreate(t, s, newAgent("a.example.test"))
+	first := newEvent("a.example.test")
+	if err := s.AppendEvent(ctx, first); err != nil {
+		t.Fatalf("AppendEvent: %v", err)
+	}
+	if first.Seq <= 0 {
+		t.Fatalf("AppendEvent left Seq = %d, want a positive sequence", first.Seq)
+	}
+	second := newEvent("a.example.test")
+	second.Type, second.From, second.To = registry.EventIssuance, registry.StateProvisioning, registry.StateActive
+	second.At = first.At.Add(time.Second)
+	if err := s.AppendEvent(ctx, second); err != nil {
+		t.Fatalf("AppendEvent: %v", err)
+	}
+	if second.Seq <= first.Seq {
+		t.Fatalf("second Seq = %d, want above the first %d", second.Seq, first.Seq)
+	}
+	got, err := s.Events(ctx, "a.example.test", 0, 0)
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("Events = %d events, want 2", len(got))
+	}
+	assertSameEvent(t, got[0], second)
+	assertSameEvent(t, got[1], first)
+}
+
+func testEventsPerAgent(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	var want []*registry.Event
+	for i, fqdn := range []string{"a.example.test", "b.example.test", "a.example.test", "a.example.test", "b.example.test"} {
+		e := newEvent(fqdn)
+		e.Actor = fmt.Sprintf("actor-%d", i)
+		mustAppendEvent(t, s, e)
+		if fqdn == "a.example.test" {
+			want = append(want, e)
+		}
+	}
+	got, err := s.Events(ctx, "a.example.test", 0, 0)
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("Events = %d events, want %d", len(got), len(want))
+	}
+	for i := range want {
+		assertSameEvent(t, got[i], want[len(want)-1-i])
+	}
+}
+
+func testEventsPage(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	var all []*registry.Event
+	for i := range 5 {
+		e := newEvent("a.example.test")
+		e.Actor = fmt.Sprintf("actor-%d", i)
+		mustAppendEvent(t, s, e)
+		all = append(all, e)
+	}
+	mustAppendEvent(t, s, newEvent("b.example.test"))
+
+	page, err := s.Events(ctx, "a.example.test", 0, 2)
+	if err != nil {
+		t.Fatalf("Events(0, 2): %v", err)
+	}
+	if len(page) != 2 {
+		t.Fatalf("Events(0, 2) = %d events, want 2", len(page))
+	}
+	assertSameEvent(t, page[0], all[4])
+	assertSameEvent(t, page[1], all[3])
+
+	page, err = s.Events(ctx, "a.example.test", page[1].Seq, 2)
+	if err != nil {
+		t.Fatalf("Events(before, 2): %v", err)
+	}
+	if len(page) != 2 {
+		t.Fatalf("Events(before, 2) = %d events, want 2", len(page))
+	}
+	assertSameEvent(t, page[0], all[2])
+	assertSameEvent(t, page[1], all[1])
+
+	page, err = s.Events(ctx, "a.example.test", page[1].Seq, 2)
+	if err != nil {
+		t.Fatalf("Events(before, 2) last page: %v", err)
+	}
+	if len(page) != 1 {
+		t.Fatalf("last page = %d events, want 1", len(page))
+	}
+	assertSameEvent(t, page[0], all[0])
+
+	page, err = s.Events(ctx, "a.example.test", page[0].Seq, 2)
+	if err != nil || len(page) != 0 {
+		t.Fatalf("Events past the first = %v, %v; want none", page, err)
+	}
+	page, err = s.Events(ctx, "a.example.test", all[2].Seq, 0)
+	if err != nil || len(page) != 2 {
+		t.Fatalf("Events(before the third, no limit) = %d events, %v; want 2", len(page), err)
+	}
+}
+
+func testEventsUnknown(t *testing.T, s registry.Store) {
+	got, err := s.Events(t.Context(), "nobody.example.test", 0, 0)
+	if err != nil {
+		t.Fatalf("Events(unknown) = %v, want no error", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("Events(unknown) = %d events, want none", len(got))
+	}
+}
+
+func testEventCopies(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	e := newEvent("a.example.test")
+	mustAppendEvent(t, s, e)
+	original := *e
+
+	e.Actor = "changed"
+	got, err := s.Events(ctx, original.FQDN, 0, 0)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("Events = %v, %v", got, err)
+	}
+	assertSameEvent(t, got[0], &original)
+
+	got[0].Actor = "changed again"
+	again, err := s.Events(ctx, original.FQDN, 0, 0)
+	if err != nil || len(again) != 1 {
+		t.Fatalf("Events = %v, %v", again, err)
+	}
+	assertSameEvent(t, again[0], &original)
+}
+
+func testEventTimestamps(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	e := newEvent("a.example.test")
+	e.At = time.Date(2026, 10, 15, 9, 0, 0, 123456789, time.FixedZone("plus2", 2*60*60))
+	mustAppendEvent(t, s, e)
+	got, err := s.Events(ctx, e.FQDN, 0, 0)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("Events = %v, %v", got, err)
+	}
+	assertSameEvent(t, got[0], e)
+}
+
+func testTxReadsOwnEvents(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	e := newEvent("a.example.test")
+	err := s.InTransaction(ctx, func(tx registry.Tx) error {
+		if err := tx.AppendEvent(ctx, e); err != nil {
+			return err
+		}
+		got, err := tx.Events(ctx, e.FQDN, 0, 0)
+		if err != nil {
+			return err
+		}
+		if len(got) != 1 {
+			return fmt.Errorf("events inside the transaction = %d, want 1", len(got))
+		}
+		assertSameEvent(t, got[0], e)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("InTransaction: %v", err)
+	}
+}
+
+func testTxRollbackEvents(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	kept := newEvent("a.example.test")
+	mustAppendEvent(t, s, kept)
+
+	errBoom := errors.New("boom")
+	err := s.InTransaction(ctx, func(tx registry.Tx) error {
+		if err := tx.AppendEvent(ctx, newEvent("a.example.test")); err != nil {
+			return err
+		}
+		return errBoom
+	})
+	if !errors.Is(err, errBoom) {
+		t.Fatalf("InTransaction = %v, want the callback's error", err)
+	}
+	got, err := s.Events(ctx, kept.FQDN, 0, 0)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("Events after rollback = %v, %v; want the one kept", got, err)
+	}
+	assertSameEvent(t, got[0], kept)
+
+	// The sequence carries on above the kept event, whether or not the
+	// store reuses the number the rolled-back event had.
+	next := newEvent("a.example.test")
+	mustAppendEvent(t, s, next)
+	if next.Seq <= kept.Seq {
+		t.Fatalf("Seq after rollback = %d, want above %d", next.Seq, kept.Seq)
+	}
+}
+
+func newEvent(fqdn string) *registry.Event {
+	return &registry.Event{
+		FQDN:  fqdn,
+		Type:  registry.EventRegistration,
+		From:  registry.StatePending,
+		To:    registry.StateProvisioning,
+		Actor: "tester",
+		At:    time.Date(2026, 10, 15, 9, 0, 0, 500, time.UTC),
+	}
+}
+
+func mustAppendEvent(t *testing.T, s registry.Store, e *registry.Event) {
+	t.Helper()
+	if err := s.AppendEvent(t.Context(), e); err != nil {
+		t.Fatalf("AppendEvent(%s): %v", e.FQDN, err)
+	}
+}
+
+func assertSameEvent(t *testing.T, got, want *registry.Event) {
+	t.Helper()
+	if got == nil {
+		t.Fatal("got a nil event")
+	}
+	if got.Seq != want.Seq {
+		t.Errorf("Seq = %d, want %d", got.Seq, want.Seq)
+	}
+	if got.FQDN != want.FQDN {
+		t.Errorf("FQDN = %q, want %q", got.FQDN, want.FQDN)
+	}
+	if got.Type != want.Type || got.From != want.From || got.To != want.To {
+		t.Errorf("Type/From/To = %s/%s/%s, want %s/%s/%s", got.Type, got.From, got.To, want.Type, want.From, want.To)
+	}
+	if got.Reason != want.Reason {
+		t.Errorf("Reason = %q, want %q", got.Reason, want.Reason)
+	}
+	if got.Actor != want.Actor {
+		t.Errorf("Actor = %q, want %q", got.Actor, want.Actor)
+	}
+	if !got.At.Equal(want.At) {
+		t.Errorf("At = %v, want %v", got.At, want.At)
 	}
 }
 

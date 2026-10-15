@@ -133,7 +133,7 @@ func TestCreateAgent(t *testing.T) {
 					t.Fatalf("error = %q, want %q (%s)", got.Error, tt.wantErr, got.Message)
 				}
 				if store != nil {
-					if list, _ := store.ListAgents(t.Context()); len(list) != 0 {
+					if list, _ := store.ListAgents(t.Context(), "", 0); len(list) != 0 {
 						t.Fatalf("a refused registration stored %d agents", len(list))
 					}
 				}

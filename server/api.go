@@ -37,6 +37,9 @@ const (
 	codeChallengeMismatch    = "challenge_mismatch"
 	codeChallengeExpired     = "challenge_expired"
 	codeSignatureInvalid     = "signature_invalid"
+
+	// Paged lists (listAgents and listAgentEvents).
+	codeInvalidCursor = "invalid_cursor"
 )
 
 // maxBodyBytes bounds a request body. No document the reference contract

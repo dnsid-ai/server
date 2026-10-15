@@ -110,6 +110,29 @@ target, so a taken `id` and a taken `hash` are both `ErrAlreadyExists`;
 `APIKeyByHash` uses the unique index; `ListAPIKeys` orders by `created_at`
 then `id`, which is time order because the timestamps are RFC 3339 in UTC.
 
+`migrations/0004_events.sql`, one row per transition, never updated or
+deleted:
+
+```sql
+CREATE TABLE events (
+    seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+    fqdn        TEXT NOT NULL,
+    type        TEXT NOT NULL,
+    from_state  TEXT NOT NULL,
+    to_state    TEXT NOT NULL,
+    reason      TEXT NOT NULL DEFAULT '',
+    actor       TEXT NOT NULL DEFAULT '',
+    occurred_at TEXT NOT NULL
+);
+CREATE INDEX events_by_agent ON events (fqdn, seq);
+```
+
+`AppendEvent` reads `seq` back from the insert; `AUTOINCREMENT` keeps it
+strictly increasing across every agent even after a rolled-back insert.
+`Events` is `WHERE fqdn = ? AND seq < ? ORDER BY seq DESC LIMIT ?`, and
+`ListAgents` pages with `WHERE fqdn > ? ORDER BY fqdn LIMIT ?`; a limit of
+zero or less becomes SQLite's `-1`, no limit.
+
 `schema_version (version INTEGER PRIMARY KEY, applied_at TEXT)` is created
 by `Open` itself, before any migration, and holds one row per applied
 migration.
@@ -118,7 +141,7 @@ migration.
 
 The schema is the embedded SQL files under `migrations/`, named
 `<version>_<name>.sql` with a four-digit version: `0001_agents.sql`,
-`0002_challenges.sql`, `0003_api_keys.sql`, and so on. `Open` reads them, sorts by version,
+`0002_challenges.sql`, `0003_api_keys.sql`, `0004_events.sql`, and so on. `Open` reads them, sorts by version,
 refuses duplicates, and applies each one whose version is above the
 database's in its own transaction together with its `schema_version` row.
 A failed migration rolls back and leaves the database at the previous

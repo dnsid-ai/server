@@ -31,6 +31,9 @@ type fakeRegistry struct {
 	// keys by the key string itself; adminKey is always present.
 	keys     map[string]*fakeKey
 	adminKey string
+	// events across every agent, oldest first; the index plus one is the
+	// event's id and the paging cursor.
+	events []fakeEvent
 
 	// Defects, each off by default.
 	createStatus   int    // status to answer create with instead of 201
@@ -57,6 +60,15 @@ type fakeRegistry struct {
 
 	// jwksHosts records the Host of every JWKS request.
 	jwksHosts []string
+
+	// Event defects.
+	noEvents     bool // never record an event
+	noIssuance   bool // record nothing on activation
+	oldestFirst  bool // list events oldest first
+	stuckCursor  bool // next_cursor always points at the first page
+	alwaysCursor bool // next_cursor even on the last page
+	acceptLimit0 bool // limit=0 is answered 200
+	acceptCursor bool // an unknown cursor is answered 200
 
 	// API-key defects.
 	noAuth          bool   // a request with no key is an admin
@@ -85,6 +97,12 @@ type fakeRegistry struct {
 type fakeKey struct {
 	id, name, role string
 	revoked        bool
+}
+
+type fakeEvent struct {
+	domain  string
+	typ     string
+	created time.Time
 }
 
 type fakeAgent struct {
@@ -121,6 +139,7 @@ func newFakeRegistry(t *testing.T, f *fakeRegistry) conformance.Target {
 	mux.HandleFunc("POST /api/v1/api-keys", f.admin(f.createKey))
 	mux.HandleFunc("GET /api/v1/api-keys", f.admin(f.listKeys))
 	mux.HandleFunc("DELETE /api/v1/api-keys/{id}", f.admin(f.revokeKey))
+	mux.HandleFunc("GET /api/v1/agent/{fqdn}/events", f.member(f.listEvents))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return conformance.Target{BaseURL: srv.URL, APIKey: f.adminKey, HTTPClient: srv.Client()}
@@ -333,6 +352,7 @@ func (f *fakeRegistry) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.agents[a.domain] = a
+	f.record(a.domain, "REGISTRATION")
 	f.mu.Unlock()
 
 	resp := map[string]any{
@@ -461,6 +481,9 @@ func (f *fakeRegistry) challenge(w http.ResponseWriter, r *http.Request) {
 	a.answered = true
 	if !f.stayProvision {
 		a.state, a.status, a.lastTrans = "ACTIVE", "READY", time.Now()
+		if !f.noIssuance {
+			f.record(a.domain, "ISSUANCE")
+		}
 	}
 	w.WriteHeader(http.StatusAccepted)
 }
@@ -528,6 +551,91 @@ func (f *fakeRegistry) jwks(w http.ResponseWriter, r *http.Request) {
 func ed25519Thumbprint(pub ed25519.PublicKey) string {
 	sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + base64.RawURLEncoding.EncodeToString(pub) + `"}`))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// record appends an event. The caller holds the mutex.
+func (f *fakeRegistry) record(domain, typ string) {
+	if f.noEvents {
+		return
+	}
+	f.events = append(f.events, fakeEvent{domain: domain, typ: typ, created: time.Now()})
+}
+
+// page parses limit and cursor the way the server does: limit defaults to
+// 50 and must be at least 1 when given; the cursor is the id of the last
+// event of the previous page.
+func (f *fakeRegistry) page(w http.ResponseWriter, r *http.Request) (limit, before int, ok bool) {
+	limit = 50
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || (n < 1 && !f.acceptLimit0) {
+			f.fail(w, http.StatusBadRequest, "invalid_request", "limit must be at least 1")
+			return 0, 0, false
+		}
+		limit = max(n, 1)
+	}
+	if raw := r.URL.Query().Get("cursor"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			if !f.acceptCursor {
+				f.fail(w, http.StatusBadRequest, "invalid_cursor", "unknown cursor")
+				return 0, 0, false
+			}
+			n = len(f.events) + 1
+		}
+		before = n
+	}
+	return limit, before, true
+}
+
+func (f *fakeRegistry) listEvents(w http.ResponseWriter, r *http.Request) {
+	a := f.lookup(w, r)
+	if a == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	limit, before, ok := f.page(w, r)
+	if !ok {
+		return
+	}
+	if before == 0 || before > len(f.events) {
+		before = len(f.events) + 1
+	}
+	var events []map[string]any
+	nextCursor := ""
+	render := func(i int) map[string]any {
+		return map[string]any{"id": strconv.Itoa(i + 1), "agent_id": a.domain, "event_type": f.events[i].typ, "created_at": f.events[i].created, "details": map[string]any{}}
+	}
+	for i := before - 2; i >= 0; i-- {
+		if f.events[i].domain != a.domain {
+			continue
+		}
+		if len(events) == limit {
+			nextCursor = strconv.Itoa(i + 2)
+			break
+		}
+		events = append(events, render(i))
+	}
+	if f.oldestFirst {
+		for i, j := 0, len(events)-1; i < j; i, j = i+1, j-1 {
+			events[i], events[j] = events[j], events[i]
+		}
+	}
+	resp := map[string]any{"events": events}
+	if events == nil {
+		resp["events"] = []any{}
+	}
+	switch {
+	case f.stuckCursor && nextCursor != "":
+		resp["next_cursor"] = strconv.Itoa(len(f.events) + 1)
+	case f.alwaysCursor && nextCursor == "":
+		resp["next_cursor"] = "1"
+	case nextCursor != "":
+		resp["next_cursor"] = nextCursor
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 // runScenario runs the core suite against target and returns the result of

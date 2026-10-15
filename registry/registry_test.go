@@ -50,7 +50,7 @@ func TestRegister(t *testing.T) {
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("Register error = %v, want %v", err, tt.wantErr)
 				}
-				if list, _ := r.store().ListAgents(t.Context()); len(list) != 0 {
+				if list, _ := r.store().ListAgents(t.Context(), "", 0); len(list) != 0 {
 					t.Fatalf("a refused registration stored %d agents", len(list))
 				}
 				return

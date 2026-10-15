@@ -267,6 +267,17 @@ paths:
       operationId: listAgentEvents
       tags: [core]
       summary: The agent's audit events, newest first.
+      description: |
+        One event per lifecycle transition, newest first. `limit` defaults
+        to 50 and is capped at 200; `next_cursor` is present when more
+        follow and is passed back as `cursor`. `event_type` is the draft's
+        event name where the draft has one (`ISSUANCE`, `REVOCATION`,
+        `RETIREMENT`) and `REGISTRATION` for the move into PROVISIONING;
+        `details` carries `from`, `to` and, for a revocation, `reason`.
+
+        Codes: `invalid_request` (400: `limit` below 1 or not an integer),
+        `invalid_cursor` (400: a cursor this server did not hand out),
+        `agent_not_found` (404).
       parameters:
         - $ref: "#/components/parameters/FQDN"
         - $ref: "#/components/parameters/Limit"

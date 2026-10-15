@@ -26,6 +26,29 @@ func TestStatesMatchSDK(t *testing.T) {
 	}
 }
 
+// TestEventTypesMatchSDK checks that every draft event type the registry
+// names is spelt as dnsid-go's log package spells it. EventRegistration is
+// the registry's own and has no SDK counterpart.
+func TestEventTypesMatchSDK(t *testing.T) {
+	pairs := map[registry.EventType]dnsidlog.LogEventType{
+		registry.EventIssuance:    dnsidlog.LogEventIssuance,
+		registry.EventKeyRotation: dnsidlog.LogEventKeyRotation,
+		registry.EventRevocation:  dnsidlog.LogEventRevocation,
+		registry.EventRetirement:  dnsidlog.LogEventRetirement,
+		registry.EventMigration:   dnsidlog.LogEventMigration,
+	}
+	for ours, theirs := range pairs {
+		if string(ours) != string(theirs) {
+			t.Errorf("event type %q, dnsid-go %q", ours, theirs)
+		}
+	}
+	for _, typ := range registry.EventTypes() {
+		if _, draft := pairs[typ]; !draft && typ != registry.EventRegistration {
+			t.Errorf("event type %q is neither a draft type nor the registry's own", typ)
+		}
+	}
+}
+
 func TestRevocationReasonsMatchSDK(t *testing.T) {
 	for _, r := range registry.RevocationReasons() {
 		if !dnsidlog.ValidRevocationReason(string(r)) {

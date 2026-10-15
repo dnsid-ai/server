@@ -13,15 +13,19 @@ import (
 
 // Registry is the registry role over a Store: it registers agents under
 // the managed zone, issues and checks their challenges, and moves them
-// through the lifecycle. The HTTP layer calls it and knows nothing of the rules in
-// here; it knows nothing of HTTP.
+// through the lifecycle, recording an Event for every transition in the
+// same transaction. The HTTP layer calls it and knows nothing of the rules
+// in here; it knows nothing of HTTP.
 //
 // The zero value has no zone and refuses to register, so a program must
 // at least set Zone. Every other field has a working default.
 type Registry struct {
-	// Store keeps the agents and challenges. Nil means a fresh MemoryStore,
-	// which is the local profile.
+	// Store keeps the agents, challenges and events. Nil means a fresh
+	// MemoryStore, which is the local profile.
 	Store Store
+	// Observer is told of every event once its transaction has committed.
+	// Nil means no one is told.
+	Observer Observer
 	// Zone is the one managed zone, in the form NormalizeFQDN returns.
 	// Every agent's name is below it.
 	Zone string
@@ -58,6 +62,9 @@ type Registration struct {
 	Domain string
 	// OperationalKey is the agent's public key as a JWK document.
 	OperationalKey []byte
+	// Actor is who asked, for the event the registration records. May be
+	// empty.
+	Actor string
 }
 
 func (r *Registry) store() Store {
@@ -82,8 +89,9 @@ func (r *Registry) challengeTTL() time.Duration {
 }
 
 // Register creates the agent as a managed agent of the zone: stored
-// PENDING, given a challenge, and moved to PROVISIONING, all in one
-// transaction. It returns the agent and the challenge it must answer.
+// PENDING, given a challenge, moved to PROVISIONING and the move recorded
+// as an EventRegistration, all in one transaction. It returns the agent
+// and the challenge it must answer.
 //
 // The name is Domain when set, otherwise Name below the zone, otherwise
 // one the registry assigns. A name outside the zone, or Name and Domain
@@ -116,6 +124,7 @@ func (r *Registry) Register(ctx context.Context, reg Registration) (*Agent, *Cha
 		LastTransitionAt: now,
 	}
 	challenge := &Challenge{FQDN: fqdn, Nonce: nonce, IssuedAt: now, ExpiresAt: now.Add(r.challengeTTL())}
+	var event *Event
 	err = r.store().InTransaction(ctx, func(tx Tx) error {
 		if err := tx.CreateAgent(ctx, agent); err != nil {
 			return err
@@ -123,15 +132,46 @@ func (r *Registry) Register(ctx context.Context, reg Registration) (*Agent, *Cha
 		if err := tx.PutChallenge(ctx, challenge); err != nil {
 			return err
 		}
-		if err := agent.Transition(StateProvisioning, now); err != nil {
-			return err
-		}
-		return tx.UpdateAgent(ctx, agent)
+		event, err = r.move(ctx, tx, agent, StateProvisioning, EventRegistration, "", reg.Actor, now)
+		return err
 	})
 	if err != nil {
 		return nil, nil, err
 	}
+	r.observe(ctx, agent, event)
 	return agent, challenge, nil
+}
+
+// move applies a transition to the agent, writes it back and records the
+// event, inside the caller's transaction. It returns the event so the
+// caller can hand it to the Observer once the transaction has committed.
+func (r *Registry) move(ctx context.Context, tx Tx, agent *Agent, to State, typ EventType, reason RevocationReason, actor string, now time.Time) (*Event, error) {
+	from := agent.State
+	var err error
+	if to == StateRevoked {
+		err = agent.Revoke(reason, now)
+	} else {
+		err = agent.Transition(to, now)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.UpdateAgent(ctx, agent); err != nil {
+		return nil, err
+	}
+	event := &Event{FQDN: agent.FQDN, Type: typ, From: from, To: to, Reason: reason, Actor: actor, At: now}
+	if err := tx.AppendEvent(ctx, event); err != nil {
+		return nil, err
+	}
+	return event, nil
+}
+
+// observe tells the Observer, when there is one, of a committed event.
+func (r *Registry) observe(ctx context.Context, agent *Agent, event *Event) {
+	if r.Observer == nil || event == nil {
+		return
+	}
+	r.Observer.Observe(ctx, agent, event)
 }
 
 // assignName turns the registration's wishes into the agent's FQDN.
@@ -247,8 +287,9 @@ func (r *Registry) Reject(ctx context.Context, fqdn string) (*Agent, error) {
 }
 
 // AnswerChallenge checks the agent's answer and, when it is right, moves
-// the agent PROVISIONING, VERIFYING, ACTIVE and consumes the challenge, in
-// one transaction. A wrong answer leaves the agent as it was, so it can
+// the agent PROVISIONING, VERIFYING, ACTIVE, consumes the challenge and
+// records an EventIssuance with the agent itself as the actor, in one
+// transaction. A wrong answer leaves the agent as it was, so it can
 // answer again until the challenge expires.
 //
 // An unknown name matches ErrNotFound. An agent not in PROVISIONING matches
@@ -263,11 +304,13 @@ func (r *Registry) AnswerChallenge(ctx context.Context, fqdn, nonce string, sign
 	}
 	now := r.now()
 	var agent *Agent
+	var event *Event
 	err = r.store().InTransaction(ctx, func(tx Tx) error {
 		agent, err = tx.Agent(ctx, fqdn)
 		if err != nil {
 			return err
 		}
+		from := agent.State
 		if err := agent.Transition(StateVerifying, now); err != nil {
 			return err
 		}
@@ -293,10 +336,40 @@ func (r *Registry) AnswerChallenge(ctx context.Context, fqdn, nonce string, sign
 		if err := agent.Transition(StateActive, now); err != nil {
 			return err
 		}
-		return tx.UpdateAgent(ctx, agent)
+		if err := tx.UpdateAgent(ctx, agent); err != nil {
+			return err
+		}
+		// VERIFYING is never persisted, so the history records the move
+		// the store saw: PROVISIONING to ACTIVE.
+		event = &Event{FQDN: fqdn, Type: EventIssuance, From: from, To: StateActive, Actor: fqdn, At: now}
+		return tx.AppendEvent(ctx, event)
 	})
 	if err != nil {
 		return nil, err
 	}
+	r.observe(ctx, agent, event)
 	return agent, nil
+}
+
+// Events returns one page of the agent's history, newest first: at most
+// limit events (0 or less means all) with Seq below before (0 means from
+// the newest). An unknown name matches ErrNotFound; an agent with no
+// events yet gives an empty page.
+func (r *Registry) Events(ctx context.Context, fqdn string, before int64, limit int) ([]*Event, error) {
+	fqdn, err := NormalizeFQDN(fqdn)
+	if err != nil {
+		return nil, fmt.Errorf("registry: agent %q: %w", fqdn, ErrNotFound)
+	}
+	var events []*Event
+	err = r.store().InTransaction(ctx, func(tx Tx) error {
+		if _, err := tx.Agent(ctx, fqdn); err != nil {
+			return err
+		}
+		events, err = tx.Events(ctx, fqdn, before, limit)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return events, nil
 }

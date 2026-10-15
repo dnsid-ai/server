@@ -19,6 +19,9 @@ type MemoryStore struct {
 	agents     map[string]Agent
 	challenges map[string]Challenge
 	apiKeys    map[string]APIKey
+	// events is append-only in Seq order, so a transaction's events are
+	// the tail and rolling back is truncating.
+	events []Event
 }
 
 var _ Store = (*MemoryStore)(nil)
@@ -54,13 +57,13 @@ func (s *MemoryStore) UpdateAgent(ctx context.Context, a *Agent) error {
 }
 
 // ListAgents implements Store.
-func (s *MemoryStore) ListAgents(ctx context.Context) ([]*Agent, error) {
+func (s *MemoryStore) ListAgents(ctx context.Context, after string, limit int) ([]*Agent, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.view().ListAgents(ctx)
+	return s.view().ListAgents(ctx, after, limit)
 }
 
 // PutChallenge implements Store.
@@ -133,9 +136,30 @@ func (s *MemoryStore) DeleteAPIKey(ctx context.Context, id string) error {
 	return s.view().DeleteAPIKey(ctx, id)
 }
 
+// AppendEvent implements Store.
+func (s *MemoryStore) AppendEvent(ctx context.Context, e *Event) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.view().AppendEvent(ctx, e)
+}
+
+// Events implements Store.
+func (s *MemoryStore) Events(ctx context.Context, fqdn string, before int64, limit int) ([]*Event, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.view().Events(ctx, fqdn, before, limit)
+}
+
 // InTransaction implements Store. The mutex is held for the whole of fn,
 // which serialises transactions and keeps every other call out. If fn
-// fails, or panics, the agents, challenges and API keys are put back as
+// fails, or panics, the agents, challenges, API keys and events are put
+// back as
 // they were.
 func (s *MemoryStore) InTransaction(ctx context.Context, fn func(tx Tx) error) error {
 	if err := ctx.Err(); err != nil {
@@ -143,11 +167,11 @@ func (s *MemoryStore) InTransaction(ctx context.Context, fn func(tx Tx) error) e
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	agents, challenges, apiKeys := maps.Clone(s.agents), maps.Clone(s.challenges), maps.Clone(s.apiKeys)
+	agents, challenges, apiKeys, events := maps.Clone(s.agents), maps.Clone(s.challenges), maps.Clone(s.apiKeys), len(s.events)
 	committed := false
 	defer func() {
 		if !committed {
-			s.agents, s.challenges, s.apiKeys = agents, challenges, apiKeys
+			s.agents, s.challenges, s.apiKeys, s.events = agents, challenges, apiKeys, s.events[:events]
 		}
 	}()
 	if err := fn(s.view()); err != nil {
@@ -157,7 +181,8 @@ func (s *MemoryStore) InTransaction(ctx context.Context, fn func(tx Tx) error) e
 	return nil
 }
 
-// view returns the Tx over the maps. The caller holds the mutex.
+// view returns the Tx over the maps and the event slice. The caller holds
+// the mutex.
 func (s *MemoryStore) view() *memoryTx {
 	if s.agents == nil {
 		s.agents = make(map[string]Agent)
@@ -168,15 +193,17 @@ func (s *MemoryStore) view() *memoryTx {
 	if s.apiKeys == nil {
 		s.apiKeys = make(map[string]APIKey)
 	}
-	return &memoryTx{agents: s.agents, challenges: s.challenges, apiKeys: s.apiKeys}
+	return &memoryTx{store: s, agents: s.agents, challenges: s.challenges, apiKeys: s.apiKeys}
 }
 
 // memoryTx is the transaction-scoped view of a MemoryStore. It works on
-// the store's maps directly, under the mutex the store holds for it; the
-// store rolls the maps back if the transaction fails. Agents, challenges
-// and API keys are stored by value and copied on the way in and out, with
-// the byte slices cloned, so no caller shares memory with the store.
+// the store's maps and event slice directly, under the mutex the store
+// holds for it; the store rolls them back if the transaction fails.
+// Agents, challenges, API keys and events are stored by value and copied
+// on the way in and out, with the byte slices cloned, so no caller shares
+// memory with the store.
 type memoryTx struct {
+	store      *MemoryStore
 	agents     map[string]Agent
 	challenges map[string]Challenge
 	apiKeys    map[string]APIKey
@@ -216,16 +243,22 @@ func (tx *memoryTx) UpdateAgent(ctx context.Context, a *Agent) error {
 	return nil
 }
 
-func (tx *memoryTx) ListAgents(ctx context.Context) ([]*Agent, error) {
+func (tx *memoryTx) ListAgents(ctx context.Context, after string, limit int) ([]*Agent, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	list := make([]*Agent, 0, len(tx.agents))
 	for _, a := range tx.agents {
+		if a.FQDN <= after {
+			continue
+		}
 		a = cloneAgent(&a)
 		list = append(list, &a)
 	}
 	slices.SortFunc(list, func(a, b *Agent) int { return strings.Compare(a.FQDN, b.FQDN) })
+	if limit > 0 && len(list) > limit {
+		list = list[:limit]
+	}
 	return list, nil
 }
 
@@ -315,6 +348,35 @@ func (tx *memoryTx) DeleteAPIKey(ctx context.Context, id string) error {
 	}
 	delete(tx.apiKeys, id)
 	return nil
+}
+
+func (tx *memoryTx) AppendEvent(ctx context.Context, e *Event) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s := tx.store
+	e.Seq = int64(len(s.events)) + 1
+	s.events = append(s.events, *e)
+	return nil
+}
+
+func (tx *memoryTx) Events(ctx context.Context, fqdn string, before int64, limit int) ([]*Event, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	events := tx.store.events
+	if before > 0 && int(before) <= len(events) {
+		events = events[:before-1]
+	}
+	var list []*Event
+	for i := len(events) - 1; i >= 0 && (limit <= 0 || len(list) < limit); i-- {
+		if events[i].FQDN != fqdn {
+			continue
+		}
+		e := events[i]
+		list = append(list, &e)
+	}
+	return list, nil
 }
 
 // cloneAgent copies a so that the copy shares no memory with it.

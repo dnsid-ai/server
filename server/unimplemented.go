@@ -23,11 +23,6 @@ func (s *server) SubmitSignature(w http.ResponseWriter, r *http.Request, _ FQDN)
 	notImplemented(w, r)
 }
 
-// ListAgentEvents implements ServerInterface. Step 5.1.
-func (s *server) ListAgentEvents(w http.ResponseWriter, r *http.Request, _ FQDN, _ ListAgentEventsParams) {
-	notImplemented(w, r)
-}
-
 // RevokeAgent implements ServerInterface. Step 5.2.
 func (s *server) RevokeAgent(w http.ResponseWriter, r *http.Request, _ FQDN) {
 	notImplemented(w, r)

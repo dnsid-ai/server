@@ -13,6 +13,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -105,8 +106,8 @@ func (s *Store) UpdateAgent(ctx context.Context, a *registry.Agent) error {
 }
 
 // ListAgents implements registry.Store.
-func (s *Store) ListAgents(ctx context.Context) ([]*registry.Agent, error) {
-	return s.view().ListAgents(ctx)
+func (s *Store) ListAgents(ctx context.Context, after string, limit int) ([]*registry.Agent, error) {
+	return s.view().ListAgents(ctx, after, limit)
 }
 
 // PutChallenge implements registry.Store.
@@ -142,6 +143,16 @@ func (s *Store) ListAPIKeys(ctx context.Context) ([]*registry.APIKey, error) {
 // DeleteAPIKey implements registry.Store.
 func (s *Store) DeleteAPIKey(ctx context.Context, id string) error {
 	return s.view().DeleteAPIKey(ctx, id)
+}
+
+// AppendEvent implements registry.Store.
+func (s *Store) AppendEvent(ctx context.Context, e *registry.Event) error {
+	return s.view().AppendEvent(ctx, e)
+}
+
+// Events implements registry.Store.
+func (s *Store) Events(ctx context.Context, fqdn string, before int64, limit int) ([]*registry.Event, error) {
+	return s.view().Events(ctx, fqdn, before, limit)
 }
 
 // InTransaction implements registry.Store. fn runs inside one BEGIN
@@ -244,11 +255,15 @@ func (tx *tx) UpdateAgent(ctx context.Context, a *registry.Agent) error {
 	return nil
 }
 
-func (tx *tx) ListAgents(ctx context.Context) ([]*registry.Agent, error) {
+func (tx *tx) ListAgents(ctx context.Context, after string, limit int) ([]*registry.Agent, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	rows, err := tx.q.QueryContext(ctx, `SELECT `+agentColumns+` FROM agents ORDER BY fqdn`)
+	// A negative LIMIT means no limit in SQLite.
+	if limit <= 0 {
+		limit = -1
+	}
+	rows, err := tx.q.QueryContext(ctx, `SELECT `+agentColumns+` FROM agents WHERE fqdn > ? ORDER BY fqdn LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list agents: %w", err)
 	}
@@ -384,6 +399,63 @@ func (tx *tx) ListAPIKeys(ctx context.Context) ([]*registry.APIKey, error) {
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("sqlite: list api keys: %w", err)
+	}
+	return list, nil
+}
+
+const eventColumns = "seq, fqdn, type, from_state, to_state, reason, actor, occurred_at"
+
+func (tx *tx) AppendEvent(ctx context.Context, e *registry.Event) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	res, err := tx.q.ExecContext(ctx,
+		`INSERT INTO events (fqdn, type, from_state, to_state, reason, actor, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		e.FQDN, string(e.Type), string(e.From), string(e.To), string(e.Reason), e.Actor, formatTime(e.At))
+	if err != nil {
+		return fmt.Errorf("sqlite: append event for %s: %w", e.FQDN, err)
+	}
+	seq, err := res.LastInsertId()
+	if err != nil {
+		return fmt.Errorf("sqlite: append event for %s: %w", e.FQDN, err)
+	}
+	e.Seq = seq
+	return nil
+}
+
+func (tx *tx) Events(ctx context.Context, fqdn string, before int64, limit int) ([]*registry.Event, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if before <= 0 {
+		before = math.MaxInt64
+	}
+	if limit <= 0 {
+		limit = -1
+	}
+	rows, err := tx.q.QueryContext(ctx,
+		`SELECT `+eventColumns+` FROM events WHERE fqdn = ? AND seq < ? ORDER BY seq DESC LIMIT ?`, fqdn, before, limit)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: events for %s: %w", fqdn, err)
+	}
+	defer rows.Close()
+	var list []*registry.Event
+	for rows.Next() {
+		var (
+			e                               registry.Event
+			typ, from, to, reason, occurred string
+		)
+		if err := rows.Scan(&e.Seq, &e.FQDN, &typ, &from, &to, &reason, &e.Actor, &occurred); err != nil {
+			return nil, fmt.Errorf("sqlite: events for %s: %w", fqdn, err)
+		}
+		e.Type, e.From, e.To, e.Reason = registry.EventType(typ), registry.State(from), registry.State(to), registry.RevocationReason(reason)
+		if e.At, err = parseTime(occurred); err != nil {
+			return nil, fmt.Errorf("sqlite: events for %s: occurred_at: %w", fqdn, err)
+		}
+		list = append(list, &e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: events for %s: %w", fqdn, err)
 	}
 	return list, nil
 }
