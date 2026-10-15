@@ -19,10 +19,19 @@ lint:
 fmt:
 	go fmt ./...
 
+tidy:
+	go mod tidy
+
+# Regenerate the reference contract's types, handler interface, route
+# registration and client from api/openapi.yaml (ADR 0002). The output is
+# committed; the repo-hygiene workflow fails when it is stale.
+generate:
+	go generate ./...
+
 image:
 	docker build -t dnsid-server:dev .
 
 notices:
 	./scripts/generate-third-party-notices.sh
 
-.PHONY: all build install test lint fmt image notices
+.PHONY: all build install test lint fmt tidy generate image notices

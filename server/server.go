@@ -1,13 +1,10 @@
-// Package server is the HTTP surface of the Open DNSid Server.
-//
-// It translates requests into calls on the packages it is handed through
-// Deps and writes the results back as JSON. It holds no domain logic; the
-// composition root (cmd/dnsid-server) chooses the concrete values and hands
-// them to New.
 package server
 
 import (
 	"net/http"
+
+	"github.com/dnsid-ai/server/api"
+	"github.com/dnsid-ai/server/server/internal/routes"
 )
 
 // Deps are the concrete values the handlers call. Each later slice adds a
@@ -27,20 +24,32 @@ func WithHandler(pattern string, handler http.Handler) Option {
 }
 
 // server holds the dependencies the handlers call and the mux they are
-// registered on. The handlers are its methods.
+// registered on. The handlers are its methods; unimplemented answers 501
+// for every route of the contract no slice has landed yet.
 type server struct {
+	unimplemented
 	deps Deps
 	mux  *http.ServeMux
 }
 
-// New returns the server's handler: a standard-library ServeMux with the
-// health and version routes, plus whatever the options mount.
+var _ routes.ServerInterface = (*server)(nil)
+
+// New returns the server's handler: a standard-library ServeMux with every
+// route of the reference contract, plus whatever the options mount.
 func New(deps Deps, opts ...Option) http.Handler {
 	s := &server{deps: deps, mux: http.NewServeMux()}
-	s.mux.HandleFunc("GET /health", s.handleHealth)
-	s.mux.HandleFunc("GET /version", s.handleVersion)
+	routes.HandlerWithOptions(s, routes.StdHTTPServerOptions{
+		BaseRouter:       s.mux,
+		ErrorHandlerFunc: requestError,
+	})
 	for _, opt := range opts {
 		opt(s)
 	}
 	return s.mux
+}
+
+// requestError answers a request whose parameters the generated wrapper
+// could not bind.
+func requestError(w http.ResponseWriter, _ *http.Request, err error) {
+	writeJSON(w, http.StatusBadRequest, api.ErrorResponse{Error: "bad_request", Message: err.Error()})
 }

@@ -17,7 +17,7 @@ The draft defines these by semantics and required properties, and names them onl
 
 ## Reference contract
 
-This server's own API. The wire shapes and the `/api/v1` prefix follow the dnsid-go client today; they may change, or become configurable, in a coordinated SDK release.
+This server's own API. The wire shapes and the `/api/v1` prefix follow the dnsid-go client today; they may change, or become configurable, in a coordinated SDK release. The routes under `/api/v1` and the health and version routes are described by `api/openapi.yaml`, from which the handler interface, the routing and the client are generated (ADR 0002). The OIDC issuer's routes are defined by OpenID Connect Discovery and served at the configured issuer URL; they are not in the document.
 
 | Surface | Suite | Notes |
 |---|---|---|
