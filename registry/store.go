@@ -1,0 +1,47 @@
+package registry
+
+import (
+	"context"
+	"errors"
+)
+
+// ErrNotFound is returned when no agent has the given FQDN.
+var ErrNotFound = errors.New("not found")
+
+// ErrAlreadyExists is returned when an agent with the FQDN is already stored.
+var ErrAlreadyExists = errors.New("already exists")
+
+// Tx is the view of a Store that is available inside one transaction, and
+// the data methods a Store offers outside one. Every method returns copies:
+// changing a returned Agent, or the one passed in, changes nothing stored
+// until UpdateAgent is called with it. A cancelled context is refused
+// before anything is read or written.
+type Tx interface {
+	// CreateAgent stores a new agent. It returns ErrAlreadyExists when
+	// one with the FQDN is already stored.
+	CreateAgent(ctx context.Context, a *Agent) error
+	// Agent returns the agent with the FQDN, or ErrNotFound.
+	Agent(ctx context.Context, fqdn string) (*Agent, error)
+	// UpdateAgent replaces the stored agent with the same FQDN. It returns
+	// ErrNotFound when there is none.
+	UpdateAgent(ctx context.Context, a *Agent) error
+	// ListAgents returns every agent ordered by FQDN.
+	ListAgents(ctx context.Context) ([]*Agent, error)
+}
+
+// Store keeps agents. Calls outside InTransaction are each atomic on their
+// own; InTransaction makes a sequence of them atomic.
+//
+// A SQLite store runs fn inside one database transaction and commits when
+// fn returns nil. The memory store serialises transactions under a mutex
+// and restores its state when fn fails. Either way the Tx handed to fn is
+// valid only until fn returns, and fn must not call back into the Store it
+// came from.
+type Store interface {
+	Tx
+	// InTransaction runs fn with a transaction-scoped view of the store.
+	// Writes made through tx are visible to reads through tx at once, and
+	// to everyone after fn returns nil. If fn returns an error none of
+	// them are kept and the error is returned.
+	InTransaction(ctx context.Context, fn func(tx Tx) error) error
+}

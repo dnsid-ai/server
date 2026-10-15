@@ -43,10 +43,34 @@ HTTP layer's job.
 slice 3), `RevocationReason`, and `CreatedAt`, `UpdatedAt`,
 `LastTransitionAt`.
 
+## Store
+
+`Store` keeps agents. `Tx` is its data surface: `CreateAgent`, `Agent` (get
+by FQDN), `UpdateAgent` and `ListAgents` (ordered by FQDN), with `ErrNotFound`
+and `ErrAlreadyExists` as the sentinels. Every method hands out and takes in
+copies, so nothing a caller holds aliases the store. `Store` embeds `Tx` and
+adds `InTransaction(ctx, func(tx Tx) error)`.
+
+`InTransaction` passes the callback a transaction-scoped view: the same four
+methods, but writes through it are visible to its own reads at once and to
+everyone else only once the callback returns nil. An error from the callback
+discards the writes and is returned as is. The `Tx` is valid only inside the
+callback, and the callback must not call the `Store` it came from, since a
+single-writer store would block on itself. A SQLite store runs the callback
+inside one database transaction; the memory store holds a mutex for the whole
+callback and restores a snapshot when it fails.
+
+`MemoryStore` is that memory store, the local profile's store rather than a
+test double. Its zero value is ready to use. Agents live in a map by FQDN,
+stored by value with the key bytes cloned on the way in and out.
+
+The contract is in [storetest](../storetest/README.md); every store passes it.
+
 ## Touchpoints
 
 - Imports: standard library only.
-- Imported by: `server`, `sqlite`, `dnsprovider/*`, `dnsserver`, `cmd/dnsid-server`.
+- Imported by: `server`, `sqlite`, `dnsprovider/*`, `dnsserver`, `cmd/dnsid-server`, `storetest`.
+- Defines: `Store` and `Tx`, consumed here; `MemoryStore` implements them.
 - Tests also import `github.com/dnsid-ai/dnsid-go/log` to check that the
   state and reason vocabularies match the SDK's. The package itself does not.
 
@@ -55,3 +79,5 @@ slice 3), `RevocationReason`, and `CreatedAt`, `UpdatedAt`,
 ```bash
 go test ./registry/
 ```
+
+`TestMemoryStore` runs the `storetest` contract against `MemoryStore`.
