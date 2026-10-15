@@ -1,13 +1,18 @@
 # Configuration for oapi-codegen (make generate). The source of truth is
 # api/openapi.yaml; see docs/adr/0002-openapi-generated-reference-contract.md.
-package: server
+package: routes
 output: openapi.gen.go
 generate:
   models: true
   std-http-server: true
-compatibility:
-  always-prefix-enum-values: true
-# Lets a schema bind to a dnsid-go type with x-go-type alone.
+# x-go-type in the document binds the SDK's shapes to dnsid-go; overlay.yaml
+# binds every other schema to the api package.
 additional-imports:
   - alias: dnsid
     package: github.com/dnsid-ai/dnsid-go
+  - alias: api
+    package: github.com/dnsid-ai/server/api
+output-options:
+  overlay:
+    path: overlay.yaml
+    strict: true

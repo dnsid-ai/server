@@ -1,0 +1,45 @@
+# OpenAPI Overlay applied only when generating the routes package. Each
+# schema the api package generates as its own type is bound here to that
+# type, so the routes package aliases it instead of generating a second
+# definition. A schema bound to dnsid-go in the document needs no entry.
+overlay: 1.0.0
+info:
+  title: Bind the generated schemas to the api package
+  version: 1.0.0
+actions:
+  - target: $.components.schemas.HealthResponse
+    update:
+      x-go-type: api.HealthResponse
+  - target: $.components.schemas.VersionResponse
+    update:
+      x-go-type: api.VersionResponse
+  - target: $.components.schemas.ErrorResponse
+    update:
+      x-go-type: api.ErrorResponse
+  - target: $.components.schemas.AgentStatus
+    update:
+      x-go-type: api.AgentStatus
+  - target: $.components.schemas.ProtocolRevocationReason
+    update:
+      x-go-type: api.ProtocolRevocationReason
+  - target: $.components.schemas.ManagedMode
+    update:
+      x-go-type: api.ManagedMode
+  - target: $.components.schemas.PublicationStatus
+    update:
+      x-go-type: api.PublicationStatus
+  - target: $.components.schemas.EventType
+    update:
+      x-go-type: api.EventType
+  - target: $.components.schemas.APIKeyCreateRequest
+    update:
+      x-go-type: api.APIKeyCreateRequest
+  - target: $.components.schemas.APIKeyCreateResponse
+    update:
+      x-go-type: api.APIKeyCreateResponse
+  - target: $.components.schemas.APIKeyListItem
+    update:
+      x-go-type: api.APIKeyListItem
+  - target: $.components.schemas.APIKeyListResponse
+    update:
+      x-go-type: api.APIKeyListResponse

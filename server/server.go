@@ -2,6 +2,9 @@ package server
 
 import (
 	"net/http"
+
+	"github.com/dnsid-ai/server/api"
+	"github.com/dnsid-ai/server/server/internal/routes"
 )
 
 // Deps are the concrete values the handlers call. Each later slice adds a
@@ -29,13 +32,13 @@ type server struct {
 	mux  *http.ServeMux
 }
 
-var _ ServerInterface = (*server)(nil)
+var _ routes.ServerInterface = (*server)(nil)
 
 // New returns the server's handler: a standard-library ServeMux with every
 // route of the reference contract, plus whatever the options mount.
 func New(deps Deps, opts ...Option) http.Handler {
 	s := &server{deps: deps, mux: http.NewServeMux()}
-	HandlerWithOptions(s, StdHTTPServerOptions{
+	routes.HandlerWithOptions(s, routes.StdHTTPServerOptions{
 		BaseRouter:       s.mux,
 		ErrorHandlerFunc: requestError,
 	})
@@ -48,5 +51,5 @@ func New(deps Deps, opts ...Option) http.Handler {
 // requestError answers a request whose parameters the generated wrapper
 // could not bind.
 func requestError(w http.ResponseWriter, _ *http.Request, err error) {
-	writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "bad_request", Message: err.Error()})
+	writeJSON(w, http.StatusBadRequest, api.ErrorResponse{Error: "bad_request", Message: err.Error()})
 }

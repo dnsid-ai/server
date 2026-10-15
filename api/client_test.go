@@ -1,10 +1,10 @@
-package client_test
+package api_test
 
 import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/dnsid-ai/server/client"
+	"github.com/dnsid-ai/server/api"
 	"github.com/dnsid-ai/server/server"
 )
 
@@ -15,7 +15,7 @@ func TestHealthAndVersion(t *testing.T) {
 	srv := httptest.NewServer(server.New(server.Deps{}))
 	t.Cleanup(srv.Close)
 
-	c, err := client.NewClientWithResponses(srv.URL)
+	c, err := api.NewClientWithResponses(srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestHealthAndVersion(t *testing.T) {
 	if health.JSON200 == nil {
 		t.Fatalf("GET /health: status %d, body %q", health.StatusCode(), health.Body)
 	}
-	if health.JSON200.Status != client.HealthResponseStatusOk {
+	if health.JSON200.Status != api.HealthResponseStatusOk {
 		t.Fatalf("health status = %q, want ok", health.JSON200.Status)
 	}
 

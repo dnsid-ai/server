@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/dnsid-ai/server/api"
 )
 
 func TestHealthAndVersion(t *testing.T) {
@@ -24,11 +26,11 @@ func TestHealthAndVersion(t *testing.T) {
 		if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
 			t.Fatalf("Content-Type = %q, want application/json", ct)
 		}
-		var body HealthResponse
+		var body api.HealthResponse
 		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
-		if body.Status != HealthResponseStatusOk {
+		if body.Status != api.HealthResponseStatusOk {
 			t.Fatalf("status = %q, want ok", body.Status)
 		}
 	})
@@ -42,7 +44,7 @@ func TestHealthAndVersion(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("status = %d, want 200", resp.StatusCode)
 		}
-		var body VersionResponse
+		var body api.VersionResponse
 		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
@@ -60,7 +62,7 @@ func TestHealthAndVersion(t *testing.T) {
 		if resp.StatusCode != http.StatusNotImplemented {
 			t.Fatalf("status = %d, want 501", resp.StatusCode)
 		}
-		var body ErrorResponse
+		var body api.ErrorResponse
 		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}

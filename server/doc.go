@@ -5,12 +5,9 @@
 // composition root (cmd/dnsid-server) chooses the concrete values and hands
 // them to New.
 //
-// The reference contract is described by api/openapi.yaml. Its types, the
-// ServerInterface and the route registration are generated from the
-// document into openapi.gen.go (ADR 0002); the handlers are the methods of
-// server that implement the interface. The spec surface is hand-written.
-//
-// New is the only entry point. The exported Handler, HandlerFromMux,
-// HandlerWithOptions and ServerInterfaceWrapper in openapi.gen.go are the
-// generator's plumbing, which New calls; they bypass Deps and the options.
+// The reference contract is described by api/openapi.yaml (ADR 0002). Its
+// request and response types are the api package's; the ServerInterface
+// and the route registration are generated into the internal routes
+// package, and the handlers are the methods of server that implement that
+// interface. New is the only entry point. The spec surface is hand-written.
 package server
