@@ -89,6 +89,7 @@ type serveConfig struct {
 	logPrefix              string
 	logScope               string
 	allowInsecureAnonymous bool
+	allowSelfManaged       bool
 	bootstrapAdminKey      string
 	dnsListen              string
 	zone                   string
@@ -172,6 +173,12 @@ func serveCommand() *cli.Command {
 				Sources:     cli.EnvVars("DNSID_ALLOW_INSECURE_ANONYMOUS"),
 				Destination: &cfg.allowInsecureAnonymous,
 			},
+			&cli.BoolFlag{
+				Name:        "allow-self-managed",
+				Usage:       "register agents on their own names that host their own operational key, which the registry verifies by fetching it; off by default",
+				Sources:     cli.EnvVars("DNSID_ALLOW_SELF_MANAGED"),
+				Destination: &cfg.allowSelfManaged,
+			},
 			&cli.StringFlag{
 				Name:        "bootstrap-admin-key",
 				Usage:       "an admin API key to install at start, at least 16 characters (default: one is generated and printed when the store has no keys)",
@@ -229,12 +236,13 @@ func serveCommand() *cli.Command {
 }
 
 // deps picks the concrete dependencies the flags select that cost nothing
-// to build: the zone, the entity and the token lifetime. serve adds the
-// store, the authenticator over it, the base URL, the issuer key and the
-// log it resolved and hands the result to server.New. The zone and the
-// entity are validated here so a misspelt flag fails at start.
+// to build: the zone, the entity, the token lifetime and the self-managed
+// switch. serve adds the store, the authenticator over it, the base URL,
+// the issuer key and the log it resolved and hands the result to
+// server.New. The zone and the entity are validated here so a misspelt
+// flag fails at start.
 func deps(cfg serveConfig) (server.Deps, error) {
-	var d server.Deps
+	d := server.Deps{AllowSelfManaged: cfg.allowSelfManaged}
 	if cfg.zone == "" {
 		return d, errors.New("--zone is required: the managed zone agents are registered under")
 	}
@@ -378,7 +386,7 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 		log.Printf("dnsid-server nameserver listening on %s", ns.Addr())
 	}
 
-	log.Printf("dnsid-server %s listening on %s (store=%s dns-provider=%s base-url=%s zone=%s entity=%s token-lifetime=%s log-prefix=%s log-scope=%s)", buildinfo.Version, cfg.listen, cfg.store, cmp.Or(cfg.dnsProvider, dnsProviderMemory), baseURL, d.Zone, d.Entity, cmp.Or(cfg.tokenLifetime, defaultTokenLifetime), logPrefix, logScope)
+	log.Printf("dnsid-server %s listening on %s (store=%s dns-provider=%s base-url=%s zone=%s entity=%s token-lifetime=%s log-prefix=%s log-scope=%s self-managed=%v)", buildinfo.Version, cfg.listen, cfg.store, cmp.Or(cfg.dnsProvider, dnsProviderMemory), baseURL, d.Zone, d.Entity, cmp.Or(cfg.tokenLifetime, defaultTokenLifetime), logPrefix, logScope, cfg.allowSelfManaged)
 	httpSrv := &http.Server{
 		Addr:              cfg.listen,
 		Handler:           server.New(d),

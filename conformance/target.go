@@ -47,6 +47,11 @@ type Target struct {
 	// record is the TXT record AgentRecord resolved, kept for the run.
 	// Scenarios run one after another, so it needs no lock.
 	record string
+	// SelfManaged is what the self-managed suite plays its agents with:
+	// the domain they register below and the HTTPS host they serve their
+	// operational key on. Its zero value makes the scenarios that host
+	// report a precondition.
+	SelfManaged SelfManagedHost
 }
 
 // WithAPIKey returns a copy of the target whose requests carry key, or no

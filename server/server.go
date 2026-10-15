@@ -82,6 +82,12 @@ type Deps struct {
 	// directory.
 	EntityKey crypto.Signer
 
+	// AllowSelfManaged lets an agent register on its own name, outside
+	// the zone, hosting its own operational key for the registry to verify
+	// against. False, the default, refuses such a registration with
+	// self_managed_disabled.
+	AllowSelfManaged bool
+
 	// IssuerKey signs the tokens the OIDC issuer mints with RS256; its
 	// public half is the one key in the issuer JWKS. Nil means New
 	// generates a key that lives as long as the handler, so tokens stop

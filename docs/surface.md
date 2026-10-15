@@ -28,7 +28,7 @@ This server's own API, described by `api/openapi.yaml`, from which the `server` 
 | `/api/v1/api-keys`, roles admin and member, `POST .../reject` | `auth` | No organisations: keys belong to the one tenant. |
 | OIDC discovery, issuer JWKS, token endpoint | `oidc` | Issuer URL from configuration. |
 | `POST .../tlog/issuance/prepare`, `.../tlog/key-rotation/prepare`, `.../tlog/events` | `tlog-write` | Entries are signed by the agent. |
-| Self-managed registration | `self-managed` | Off by default; refused with `self_managed_disabled`. |
+| Self-managed registration | `self-managed` | Off by default, refused with `self_managed_disabled`; `--allow-self-managed` accepts an agent on its own name outside the zone, whose operational key the registry fetches from the agent's host over HTTPS and compares with the registered one before the challenge activates it. The registry neither serves nor publishes anything for such an agent: `managed: self`, `dns_published` false. |
 | `GET /health`, `GET /version` | `core` | |
 
 ## Replaceable parts

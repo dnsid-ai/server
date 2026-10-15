@@ -16,24 +16,27 @@ import (
 )
 
 // TestDeps checks the wiring the flags select: the zone is required and
-// normalised, the entity defaults to it, and the anonymous flag decides
-// whether a request with no key may call the API.
+// normalised, the entity defaults to it, the anonymous flag decides
+// whether a request with no key may call the API, and the self-managed
+// flag is carried through.
 func TestDeps(t *testing.T) {
 	tests := []struct {
-		name       string
-		cfg        serveConfig
-		wantErr    bool
-		wantZone   string
-		wantEntity string
-		wantAPI    int
+		name            string
+		cfg             serveConfig
+		wantErr         bool
+		wantZone        string
+		wantEntity      string
+		wantAPI         int
+		wantSelfManaged bool
 	}{
-		{"zone required", serveConfig{store: storeMemory}, true, "", "", 0},
-		{"zone invalid", serveConfig{store: storeMemory, zone: "not a zone"}, true, "", "", 0},
-		{"entity invalid", serveConfig{store: storeMemory, zone: "agents.example.test", entity: "-x"}, true, "", "", 0},
-		{"token lifetime negative", serveConfig{store: storeMemory, zone: "agents.example.test", tokenLifetime: -1}, true, "", "", 0},
-		{"default refuses the API", serveConfig{store: storeMemory, zone: "Agents.Example.Test."}, false, "agents.example.test", "agents.example.test", http.StatusUnauthorized},
-		{"entity set", serveConfig{store: storeMemory, zone: "agents.example.test", entity: "example.test"}, false, "agents.example.test", "example.test", http.StatusUnauthorized},
-		{"anonymous lets the request through", serveConfig{store: storeMemory, zone: "agents.example.test", allowInsecureAnonymous: true}, false, "agents.example.test", "agents.example.test", http.StatusNotFound},
+		{"zone required", serveConfig{store: storeMemory}, true, "", "", 0, false},
+		{"zone invalid", serveConfig{store: storeMemory, zone: "not a zone"}, true, "", "", 0, false},
+		{"entity invalid", serveConfig{store: storeMemory, zone: "agents.example.test", entity: "-x"}, true, "", "", 0, false},
+		{"token lifetime negative", serveConfig{store: storeMemory, zone: "agents.example.test", tokenLifetime: -1}, true, "", "", 0, false},
+		{"default refuses the API", serveConfig{store: storeMemory, zone: "Agents.Example.Test."}, false, "agents.example.test", "agents.example.test", http.StatusUnauthorized, false},
+		{"entity set", serveConfig{store: storeMemory, zone: "agents.example.test", entity: "example.test"}, false, "agents.example.test", "example.test", http.StatusUnauthorized, false},
+		{"anonymous lets the request through", serveConfig{store: storeMemory, zone: "agents.example.test", allowInsecureAnonymous: true}, false, "agents.example.test", "agents.example.test", http.StatusNotFound, false},
+		{"self-managed allowed", serveConfig{store: storeMemory, zone: "agents.example.test", allowSelfManaged: true}, false, "agents.example.test", "agents.example.test", http.StatusUnauthorized, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -44,8 +47,8 @@ func TestDeps(t *testing.T) {
 			if err != nil {
 				return
 			}
-			if d.Zone != tt.wantZone || d.Entity != tt.wantEntity {
-				t.Fatalf("deps = zone %q entity %q", d.Zone, d.Entity)
+			if d.Zone != tt.wantZone || d.Entity != tt.wantEntity || d.AllowSelfManaged != tt.wantSelfManaged {
+				t.Fatalf("deps = zone %q entity %q self-managed %v", d.Zone, d.Entity, d.AllowSelfManaged)
 			}
 			d.Authenticator = authenticator(tt.cfg, &registry.MemoryStore{})
 			h := server.New(d)

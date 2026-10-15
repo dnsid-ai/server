@@ -279,9 +279,10 @@ type CreateAPIKeyRequest struct {
 	Role string `json:"role"`
 }
 
-// CreateAgentRequest What dnsid-go's `CreateAgentRequest` sends. This server assigns the
-// name under its managed zone, or accepts a caller name under it;
-// `managed` must be true unless self-managed agents are enabled.
+// CreateAgentRequest What dnsid-go's `CreateAgentRequest` sends. With `managed` true this
+// server assigns the name under its managed zone, or accepts a caller
+// name under it; without it the agent is self-managed on `domain`,
+// which the operator must have enabled.
 type CreateAgentRequest struct {
 	CapabilitiesURL string `json:"capabilities_url,omitempty,omitzero"`
 
@@ -290,9 +291,11 @@ type CreateAgentRequest struct {
 	Environment string `json:"environment,omitempty,omitzero"`
 
 	// GovernanceDomain The accountable entity (`gi`).
-	GovernanceDomain string                 `json:"governance_domain,omitempty,omitzero"`
-	Managed          bool                   `json:"managed,omitempty,omitzero"`
-	Metadata         map[string]interface{} `json:"metadata,omitempty,omitzero"`
+	GovernanceDomain string `json:"governance_domain,omitempty,omitzero"`
+
+	// Managed True for an agent this server hosts; absent or false for one that hosts its own operational key on `domain`.
+	Managed  bool                   `json:"managed,omitempty,omitzero"`
+	Metadata map[string]interface{} `json:"metadata,omitempty,omitzero"`
 
 	// Name The label under the managed zone.
 	Name string `json:"name,omitempty,omitzero"`
@@ -752,21 +755,27 @@ type ClientInterface interface {
 
 	// CreateAgentWithBody Register an agent.
 	//
-	// Creates an agent under the managed zone and issues its challenge. The
-	// agent is stored PENDING and published in PROVISIONING in one
-	// transaction (ADR 0001). The name is `domain` when given, which must
-	// be below the managed zone, otherwise `name` below the zone, otherwise
-	// one the server assigns. `root_domain`, when given, must be the managed
-	// zone and `governance_domain` the configured entity. A request with
-	// `managed: false` is refused with `self_managed_disabled` (403) unless
-	// the operator enabled self-managed agents.
+	// Creates an agent and issues its challenge. The agent is stored
+	// PENDING and published in PROVISIONING in one transaction (ADR 0001).
+	// With `managed: true` the agent is hosted by this server under its
+	// managed zone: the name is `domain` when given, which must be below
+	// the zone, otherwise `name` below the zone, otherwise one the server
+	// assigns; `root_domain`, when given, must be the managed zone.
+	// With `managed` absent or false the agent is self-managed: `domain`
+	// is required and is the agent's own name, which must not be in the
+	// managed zone, where the agent hosts its operational key JWKS over
+	// HTTPS for the registry to verify when the challenge is answered.
+	// The server refuses that with `self_managed_disabled` (403) unless
+	// the operator enabled self-managed agents. Either way
+	// `governance_domain`, when given, must be the configured entity.
 	//
-	// Codes: `invalid_request` (400: no body, no `public_key`, or a
+	// Codes: `invalid_request` (400: no body, no `public_key`, a
+	// self-managed registration without `domain`, or a
 	// `governance_domain` that is not the entity), `invalid_name` (400: a
-	// name outside the zone or not a DNS name), `invalid_public_key` (400:
-	// not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
-	// `agent_exists` (409), `zone_not_configured` (503: the server has no
-	// managed zone).
+	// managed name outside the zone, a self-managed name inside it, or
+	// not a DNS name), `invalid_public_key` (400: not a public Ed25519 or
+	// P-256 JWK), `self_managed_disabled` (403), `agent_exists` (409),
+	// `zone_not_configured` (503: the server has no managed zone).
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -775,21 +784,27 @@ type ClientInterface interface {
 
 	// CreateAgent Register an agent.
 	//
-	// Creates an agent under the managed zone and issues its challenge. The
-	// agent is stored PENDING and published in PROVISIONING in one
-	// transaction (ADR 0001). The name is `domain` when given, which must
-	// be below the managed zone, otherwise `name` below the zone, otherwise
-	// one the server assigns. `root_domain`, when given, must be the managed
-	// zone and `governance_domain` the configured entity. A request with
-	// `managed: false` is refused with `self_managed_disabled` (403) unless
-	// the operator enabled self-managed agents.
+	// Creates an agent and issues its challenge. The agent is stored
+	// PENDING and published in PROVISIONING in one transaction (ADR 0001).
+	// With `managed: true` the agent is hosted by this server under its
+	// managed zone: the name is `domain` when given, which must be below
+	// the zone, otherwise `name` below the zone, otherwise one the server
+	// assigns; `root_domain`, when given, must be the managed zone.
+	// With `managed` absent or false the agent is self-managed: `domain`
+	// is required and is the agent's own name, which must not be in the
+	// managed zone, where the agent hosts its operational key JWKS over
+	// HTTPS for the registry to verify when the challenge is answered.
+	// The server refuses that with `self_managed_disabled` (403) unless
+	// the operator enabled self-managed agents. Either way
+	// `governance_domain`, when given, must be the configured entity.
 	//
-	// Codes: `invalid_request` (400: no body, no `public_key`, or a
+	// Codes: `invalid_request` (400: no body, no `public_key`, a
+	// self-managed registration without `domain`, or a
 	// `governance_domain` that is not the entity), `invalid_name` (400: a
-	// name outside the zone or not a DNS name), `invalid_public_key` (400:
-	// not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
-	// `agent_exists` (409), `zone_not_configured` (503: the server has no
-	// managed zone).
+	// managed name outside the zone, a self-managed name inside it, or
+	// not a DNS name), `invalid_public_key` (400: not a public Ed25519 or
+	// P-256 JWK), `self_managed_disabled` (403), `agent_exists` (409),
+	// `zone_not_configured` (503: the server has no managed zone).
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1241,21 +1256,27 @@ func (c *Client) ListAgents(ctx context.Context, params *ListAgentsParams, reqEd
 
 // CreateAgentWithBody Register an agent.
 //
-// Creates an agent under the managed zone and issues its challenge. The
-// agent is stored PENDING and published in PROVISIONING in one
-// transaction (ADR 0001). The name is `domain` when given, which must
-// be below the managed zone, otherwise `name` below the zone, otherwise
-// one the server assigns. `root_domain`, when given, must be the managed
-// zone and `governance_domain` the configured entity. A request with
-// `managed: false` is refused with `self_managed_disabled` (403) unless
-// the operator enabled self-managed agents.
+// Creates an agent and issues its challenge. The agent is stored
+// PENDING and published in PROVISIONING in one transaction (ADR 0001).
+// With `managed: true` the agent is hosted by this server under its
+// managed zone: the name is `domain` when given, which must be below
+// the zone, otherwise `name` below the zone, otherwise one the server
+// assigns; `root_domain`, when given, must be the managed zone.
+// With `managed` absent or false the agent is self-managed: `domain`
+// is required and is the agent's own name, which must not be in the
+// managed zone, where the agent hosts its operational key JWKS over
+// HTTPS for the registry to verify when the challenge is answered.
+// The server refuses that with `self_managed_disabled` (403) unless
+// the operator enabled self-managed agents. Either way
+// `governance_domain`, when given, must be the configured entity.
 //
-// Codes: `invalid_request` (400: no body, no `public_key`, or a
+// Codes: `invalid_request` (400: no body, no `public_key`, a
+// self-managed registration without `domain`, or a
 // `governance_domain` that is not the entity), `invalid_name` (400: a
-// name outside the zone or not a DNS name), `invalid_public_key` (400:
-// not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
-// `agent_exists` (409), `zone_not_configured` (503: the server has no
-// managed zone).
+// managed name outside the zone, a self-managed name inside it, or
+// not a DNS name), `invalid_public_key` (400: not a public Ed25519 or
+// P-256 JWK), `self_managed_disabled` (403), `agent_exists` (409),
+// `zone_not_configured` (503: the server has no managed zone).
 //
 // Takes any type of body and a specified content type.
 //
@@ -1274,21 +1295,27 @@ func (c *Client) CreateAgentWithBody(ctx context.Context, params *CreateAgentPar
 
 // CreateAgent Register an agent.
 //
-// Creates an agent under the managed zone and issues its challenge. The
-// agent is stored PENDING and published in PROVISIONING in one
-// transaction (ADR 0001). The name is `domain` when given, which must
-// be below the managed zone, otherwise `name` below the zone, otherwise
-// one the server assigns. `root_domain`, when given, must be the managed
-// zone and `governance_domain` the configured entity. A request with
-// `managed: false` is refused with `self_managed_disabled` (403) unless
-// the operator enabled self-managed agents.
+// Creates an agent and issues its challenge. The agent is stored
+// PENDING and published in PROVISIONING in one transaction (ADR 0001).
+// With `managed: true` the agent is hosted by this server under its
+// managed zone: the name is `domain` when given, which must be below
+// the zone, otherwise `name` below the zone, otherwise one the server
+// assigns; `root_domain`, when given, must be the managed zone.
+// With `managed` absent or false the agent is self-managed: `domain`
+// is required and is the agent's own name, which must not be in the
+// managed zone, where the agent hosts its operational key JWKS over
+// HTTPS for the registry to verify when the challenge is answered.
+// The server refuses that with `self_managed_disabled` (403) unless
+// the operator enabled self-managed agents. Either way
+// `governance_domain`, when given, must be the configured entity.
 //
-// Codes: `invalid_request` (400: no body, no `public_key`, or a
+// Codes: `invalid_request` (400: no body, no `public_key`, a
+// self-managed registration without `domain`, or a
 // `governance_domain` that is not the entity), `invalid_name` (400: a
-// name outside the zone or not a DNS name), `invalid_public_key` (400:
-// not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
-// `agent_exists` (409), `zone_not_configured` (503: the server has no
-// managed zone).
+// managed name outside the zone, a self-managed name inside it, or
+// not a DNS name), `invalid_public_key` (400: not a public Ed25519 or
+// P-256 JWK), `self_managed_disabled` (403), `agent_exists` (409),
+// `zone_not_configured` (503: the server has no managed zone).
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2930,21 +2957,27 @@ type ClientWithResponsesInterface interface {
 
 	// CreateAgentWithBodyWithResponse Register an agent.
 	//
-	// Creates an agent under the managed zone and issues its challenge. The
-	// agent is stored PENDING and published in PROVISIONING in one
-	// transaction (ADR 0001). The name is `domain` when given, which must
-	// be below the managed zone, otherwise `name` below the zone, otherwise
-	// one the server assigns. `root_domain`, when given, must be the managed
-	// zone and `governance_domain` the configured entity. A request with
-	// `managed: false` is refused with `self_managed_disabled` (403) unless
-	// the operator enabled self-managed agents.
+	// Creates an agent and issues its challenge. The agent is stored
+	// PENDING and published in PROVISIONING in one transaction (ADR 0001).
+	// With `managed: true` the agent is hosted by this server under its
+	// managed zone: the name is `domain` when given, which must be below
+	// the zone, otherwise `name` below the zone, otherwise one the server
+	// assigns; `root_domain`, when given, must be the managed zone.
+	// With `managed` absent or false the agent is self-managed: `domain`
+	// is required and is the agent's own name, which must not be in the
+	// managed zone, where the agent hosts its operational key JWKS over
+	// HTTPS for the registry to verify when the challenge is answered.
+	// The server refuses that with `self_managed_disabled` (403) unless
+	// the operator enabled self-managed agents. Either way
+	// `governance_domain`, when given, must be the configured entity.
 	//
-	// Codes: `invalid_request` (400: no body, no `public_key`, or a
+	// Codes: `invalid_request` (400: no body, no `public_key`, a
+	// self-managed registration without `domain`, or a
 	// `governance_domain` that is not the entity), `invalid_name` (400: a
-	// name outside the zone or not a DNS name), `invalid_public_key` (400:
-	// not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
-	// `agent_exists` (409), `zone_not_configured` (503: the server has no
-	// managed zone).
+	// managed name outside the zone, a self-managed name inside it, or
+	// not a DNS name), `invalid_public_key` (400: not a public Ed25519 or
+	// P-256 JWK), `self_managed_disabled` (403), `agent_exists` (409),
+	// `zone_not_configured` (503: the server has no managed zone).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2953,21 +2986,27 @@ type ClientWithResponsesInterface interface {
 
 	// CreateAgentWithResponse Register an agent.
 	//
-	// Creates an agent under the managed zone and issues its challenge. The
-	// agent is stored PENDING and published in PROVISIONING in one
-	// transaction (ADR 0001). The name is `domain` when given, which must
-	// be below the managed zone, otherwise `name` below the zone, otherwise
-	// one the server assigns. `root_domain`, when given, must be the managed
-	// zone and `governance_domain` the configured entity. A request with
-	// `managed: false` is refused with `self_managed_disabled` (403) unless
-	// the operator enabled self-managed agents.
+	// Creates an agent and issues its challenge. The agent is stored
+	// PENDING and published in PROVISIONING in one transaction (ADR 0001).
+	// With `managed: true` the agent is hosted by this server under its
+	// managed zone: the name is `domain` when given, which must be below
+	// the zone, otherwise `name` below the zone, otherwise one the server
+	// assigns; `root_domain`, when given, must be the managed zone.
+	// With `managed` absent or false the agent is self-managed: `domain`
+	// is required and is the agent's own name, which must not be in the
+	// managed zone, where the agent hosts its operational key JWKS over
+	// HTTPS for the registry to verify when the challenge is answered.
+	// The server refuses that with `self_managed_disabled` (403) unless
+	// the operator enabled self-managed agents. Either way
+	// `governance_domain`, when given, must be the configured entity.
 	//
-	// Codes: `invalid_request` (400: no body, no `public_key`, or a
+	// Codes: `invalid_request` (400: no body, no `public_key`, a
+	// self-managed registration without `domain`, or a
 	// `governance_domain` that is not the entity), `invalid_name` (400: a
-	// name outside the zone or not a DNS name), `invalid_public_key` (400:
-	// not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
-	// `agent_exists` (409), `zone_not_configured` (503: the server has no
-	// managed zone).
+	// managed name outside the zone, a self-managed name inside it, or
+	// not a DNS name), `invalid_public_key` (400: not a public Ed25519 or
+	// P-256 JWK), `self_managed_disabled` (403), `agent_exists` (409),
+	// `zone_not_configured` (503: the server has no managed zone).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -4759,21 +4798,27 @@ func (c *ClientWithResponses) ListAgentsWithResponse(ctx context.Context, params
 
 // CreateAgentWithBodyWithResponse Register an agent.
 //
-// Creates an agent under the managed zone and issues its challenge. The
-// agent is stored PENDING and published in PROVISIONING in one
-// transaction (ADR 0001). The name is `domain` when given, which must
-// be below the managed zone, otherwise `name` below the zone, otherwise
-// one the server assigns. `root_domain`, when given, must be the managed
-// zone and `governance_domain` the configured entity. A request with
-// `managed: false` is refused with `self_managed_disabled` (403) unless
-// the operator enabled self-managed agents.
+// Creates an agent and issues its challenge. The agent is stored
+// PENDING and published in PROVISIONING in one transaction (ADR 0001).
+// With `managed: true` the agent is hosted by this server under its
+// managed zone: the name is `domain` when given, which must be below
+// the zone, otherwise `name` below the zone, otherwise one the server
+// assigns; `root_domain`, when given, must be the managed zone.
+// With `managed` absent or false the agent is self-managed: `domain`
+// is required and is the agent's own name, which must not be in the
+// managed zone, where the agent hosts its operational key JWKS over
+// HTTPS for the registry to verify when the challenge is answered.
+// The server refuses that with `self_managed_disabled` (403) unless
+// the operator enabled self-managed agents. Either way
+// `governance_domain`, when given, must be the configured entity.
 //
-// Codes: `invalid_request` (400: no body, no `public_key`, or a
+// Codes: `invalid_request` (400: no body, no `public_key`, a
+// self-managed registration without `domain`, or a
 // `governance_domain` that is not the entity), `invalid_name` (400: a
-// name outside the zone or not a DNS name), `invalid_public_key` (400:
-// not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
-// `agent_exists` (409), `zone_not_configured` (503: the server has no
-// managed zone).
+// managed name outside the zone, a self-managed name inside it, or
+// not a DNS name), `invalid_public_key` (400: not a public Ed25519 or
+// P-256 JWK), `self_managed_disabled` (403), `agent_exists` (409),
+// `zone_not_configured` (503: the server has no managed zone).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -4788,21 +4833,27 @@ func (c *ClientWithResponses) CreateAgentWithBodyWithResponse(ctx context.Contex
 
 // CreateAgentWithResponse Register an agent.
 //
-// Creates an agent under the managed zone and issues its challenge. The
-// agent is stored PENDING and published in PROVISIONING in one
-// transaction (ADR 0001). The name is `domain` when given, which must
-// be below the managed zone, otherwise `name` below the zone, otherwise
-// one the server assigns. `root_domain`, when given, must be the managed
-// zone and `governance_domain` the configured entity. A request with
-// `managed: false` is refused with `self_managed_disabled` (403) unless
-// the operator enabled self-managed agents.
+// Creates an agent and issues its challenge. The agent is stored
+// PENDING and published in PROVISIONING in one transaction (ADR 0001).
+// With `managed: true` the agent is hosted by this server under its
+// managed zone: the name is `domain` when given, which must be below
+// the zone, otherwise `name` below the zone, otherwise one the server
+// assigns; `root_domain`, when given, must be the managed zone.
+// With `managed` absent or false the agent is self-managed: `domain`
+// is required and is the agent's own name, which must not be in the
+// managed zone, where the agent hosts its operational key JWKS over
+// HTTPS for the registry to verify when the challenge is answered.
+// The server refuses that with `self_managed_disabled` (403) unless
+// the operator enabled self-managed agents. Either way
+// `governance_domain`, when given, must be the configured entity.
 //
-// Codes: `invalid_request` (400: no body, no `public_key`, or a
+// Codes: `invalid_request` (400: no body, no `public_key`, a
+// self-managed registration without `domain`, or a
 // `governance_domain` that is not the entity), `invalid_name` (400: a
-// name outside the zone or not a DNS name), `invalid_public_key` (400:
-// not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
-// `agent_exists` (409), `zone_not_configured` (503: the server has no
-// managed zone).
+// managed name outside the zone, a self-managed name inside it, or
+// not a DNS name), `invalid_public_key` (400: not a public Ed25519 or
+// P-256 JWK), `self_managed_disabled` (403), `agent_exists` (409),
+// `zone_not_configured` (503: the server has no managed zone).
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

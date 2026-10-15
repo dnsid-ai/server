@@ -13,9 +13,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -74,7 +76,20 @@ type config struct {
 	list      bool
 	output    string
 	format    string
+
+	selfManagedDomain string
+	selfManagedListen string
+	selfManagedCADir  string
+	newSelfManagedCA  bool
 }
+
+// The files --self-managed-ca-dir holds: the CA certificate, which the
+// registry under test is pointed at, and its private key, which stays
+// with the runner.
+const (
+	selfManagedCACertFile = "ca.pem"
+	selfManagedCAKeyFile  = "ca-key.pem"
+)
 
 func newApp() *cli.Command {
 	var cfg config
@@ -137,6 +152,31 @@ func newApp() *cli.Command {
 				Sources:     cli.EnvVars("DNSID_CONFORMANCE_RELEASE"),
 				Destination: &cfg.release,
 			},
+			&cli.StringFlag{
+				Name:        "self-managed-domain",
+				Usage:       "domain the self-managed suite registers its agents below; the registry must be told to reach --self-managed-listen for names under it",
+				Value:       "self-managed.example.test",
+				Sources:     cli.EnvVars("DNSID_CONFORMANCE_SELF_MANAGED_DOMAIN"),
+				Destination: &cfg.selfManagedDomain,
+			},
+			&cli.StringFlag{
+				Name:        "self-managed-listen",
+				Usage:       "address the self-managed suite hosts its agents' operational keys on over HTTPS",
+				Value:       "127.0.0.1:20443",
+				Sources:     cli.EnvVars("DNSID_CONFORMANCE_SELF_MANAGED_LISTEN"),
+				Destination: &cfg.selfManagedListen,
+			},
+			&cli.StringFlag{
+				Name:        "self-managed-ca-dir",
+				Usage:       "directory holding the throwaway CA (" + selfManagedCACertFile + ", " + selfManagedCAKeyFile + ") that signs the self-managed suite's host; the registry must trust " + selfManagedCACertFile + " (default: the suite's hosting scenarios report a precondition)",
+				Sources:     cli.EnvVars("DNSID_CONFORMANCE_SELF_MANAGED_CA_DIR"),
+				Destination: &cfg.selfManagedCADir,
+			},
+			&cli.BoolFlag{
+				Name:        "new-self-managed-ca",
+				Usage:       "write a fresh throwaway CA into --self-managed-ca-dir and exit without touching the target; run it before starting the registry",
+				Destination: &cfg.newSelfManagedCA,
+			},
 			&cli.BoolFlag{
 				Name:        "list",
 				Usage:       "list the scenarios of the chosen suites, with their steps, and exit without running them",
@@ -168,6 +208,9 @@ func newApp() *cli.Command {
 
 func runConformance(ctx context.Context, cfg config, cmd *cli.Command) error {
 	stdout := cmd.Writer
+	if cfg.newSelfManagedCA {
+		return writeSelfManagedCA(cfg.selfManagedCADir, stdout)
+	}
 	if !cfg.list {
 		if err := checkBaseURL(cfg.baseURL); err != nil {
 			return cli.Exit(err, exitUsage)
@@ -221,6 +264,13 @@ func runConformance(ctx context.Context, cfg config, cmd *cli.Command) error {
 			opts.Target.AgentFQDN = fqdn
 		}
 	}
+	host, closeHost, err := selfManagedHost(cfg, opts.Suites)
+	if err != nil {
+		return cli.Exit(err, exitUsage)
+	}
+	defer closeHost()
+	opts.Target.SelfManaged = host
+
 	report, err := conformance.Run(ctx, opts)
 	if errors.Is(err, context.Canceled) {
 		return cli.Exit("interrupted", exitInterrupted)
@@ -246,6 +296,52 @@ func runConformance(ctx context.Context, cfg config, cmd *cli.Command) error {
 		return cli.Exit(fmt.Sprintf("%d required scenario(s) did not pass", len(report.RequiredNotPassed())), exitFail)
 	}
 	return nil
+}
+
+// writeSelfManagedCA generates a throwaway CA and writes it into dir,
+// which must be given, as --new-self-managed-ca asks.
+func writeSelfManagedCA(dir string, stdout io.Writer) error {
+	if dir == "" {
+		return cli.Exit("--new-self-managed-ca needs --self-managed-ca-dir", exitUsage)
+	}
+	ca, err := conformance.NewSelfManagedCA()
+	if err != nil {
+		return cli.Exit(err, exitFail)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return cli.Exit(err, exitFail)
+	}
+	certPath := filepath.Join(dir, selfManagedCACertFile)
+	if err := conformance.WriteSelfManagedCA(ca, certPath, filepath.Join(dir, selfManagedCAKeyFile)); err != nil {
+		return cli.Exit(err, exitFail)
+	}
+	_, err = fmt.Fprintf(stdout, "self-managed CA written to %q; start the registry trusting %s\n", dir, certPath)
+	return err
+}
+
+// selfManagedHost is what the self-managed suite will host its agents
+// with: the domain always, and, when the suite is among those to run and
+// --self-managed-ca-dir was given, the CA loaded from there and a
+// listener on --self-managed-listen. Without a CA directory the suite's
+// hosting scenarios report a precondition rather than fail. The returned
+// function closes the listener if the suite left it open.
+func selfManagedHost(cfg config, suites []conformance.Suite) (conformance.SelfManagedHost, func(), error) {
+	host := conformance.SelfManagedHost{Domain: cfg.selfManagedDomain}
+	noop := func() {}
+	if cfg.selfManagedCADir == "" || (len(suites) > 0 && !slices.Contains(suites, conformance.SuiteSelfManaged)) {
+		return host, noop, nil
+	}
+	ca, err := conformance.LoadSelfManagedCA(filepath.Join(cfg.selfManagedCADir, selfManagedCACertFile), filepath.Join(cfg.selfManagedCADir, selfManagedCAKeyFile))
+	if err != nil {
+		return host, noop, fmt.Errorf("--self-managed-ca-dir: %w", err)
+	}
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", cfg.selfManagedListen)
+	if err != nil {
+		return host, noop, fmt.Errorf("--self-managed-listen: %w", err)
+	}
+	host.CA, host.Listener = ca, ln
+	return host, func() { _ = ln.Close() }, nil
 }
 
 // checkBaseURL rejects a base URL the client could not use, so a typo is

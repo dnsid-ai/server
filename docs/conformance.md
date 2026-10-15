@@ -19,7 +19,7 @@ Every scenario belongs to exactly one suite. A target adopts suites in this orde
 | `lifecycle` | retire, key rotation | `--base-url` |
 | `oidc` | discovery, token exchange | `--base-url` |
 | `tlog-write` | issuance prepare and signed event submission | `--base-url` |
-| `self-managed` | registration where the agent hosts its own keys | `--base-url`, the runner hosts the agent |
+| `self-managed` | registration where the agent hosts its own keys, and the registry's verification against the agent's host | `--base-url`; `--self-managed-ca-dir` and `--self-managed-listen` to host the agent, with the registry told to trust the CA and to reach the listener |
 
 Against this server the `core` suite's agent code creates an agent and passes its name to the `spec` suite: when `--agent-fqdn` is not given and `--base-url` is, the runner registers an agent through the reference API and answers its challenge before the suites run, so one invocation runs both. A registry without the reference API gets the `missing_agent_fqdn` precondition on the spec scenarios that need an agent. The record is read through `--resolver` (the system resolver when absent) once per run and shared by the spec scenarios; the log scenarios take the log prefix from its `lr`, and `--log-url` overrides it.
 
@@ -74,7 +74,7 @@ Flags also come from `DNSID_CONFORMANCE_*` environment variables. Exit code 0 wh
 
 ## The runner plays the agent
 
-The runner holds the agent's private key, generated with dnsid-go, and signs challenges, log entries and token assertions with it. For the `self-managed` suite it also hosts the agent's JWKS over HTTPS with a throwaway CA, which the target must be told to trust.
+The runner holds the agent's private key, generated with dnsid-go, and signs challenges, log entries and token assertions with it. For the `self-managed` suite it also hosts the agent's JWKS over HTTPS with a throwaway CA, which the target must be told to trust: `--new-self-managed-ca` writes the CA into `--self-managed-ca-dir` before the registry starts, the registry is started trusting its `ca.pem`, and the suite then serves the agents' keys on `--self-managed-listen` under names below `--self-managed-domain`. The registry cannot resolve those names, so it is also told where that listener is; `dnsid-server` takes `--self-managed-resolve <domain>=<host:port>` for exactly this, a test-only flag. The two scenarios are tagged `optional-feature`, not `required`: a registry with self-managed agents off reports `self_managed_disabled` as a precondition, and `--release` does not fail on it.
 
 ## Running a second implementation
 

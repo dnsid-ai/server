@@ -45,25 +45,32 @@ func statusName(state registry.State) string {
 }
 
 // CreateAgent implements ServerInterface: POST /api/v1/agent. It decodes
-// dnsid-go's request, refuses anything but a managed agent, and hands the
-// rest to the registry, which assigns the name, stores the agent and
-// issues its challenge in one transaction. The challenge itself is read
-// from the status route, as the SDK expects.
+// dnsid-go's request and hands it to the registry, which assigns the
+// name, stores the agent and issues its challenge in one transaction. The
+// challenge itself is read from the status route, as the SDK expects.
+// managed: true, which dnsid-go sends for a registry-hosted agent, is the
+// main path; managed absent or false with a domain is a self-managed
+// agent on its own name, refused with self_managed_disabled unless
+// Deps.AllowSelfManaged is set.
 func (s *server) CreateAgent(w http.ResponseWriter, r *http.Request, _ CreateAgentParams) {
 	var req CreateAgentJSONRequestBody
 	if err := readJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, codeInvalidRequest, err.Error())
 		return
 	}
-	if !req.Managed {
+	if !req.Managed && !s.deps.AllowSelfManaged {
 		writeError(w, http.StatusForbidden, codeSelfManagedDisabled, "this server registers managed agents only; send managed: true")
+		return
+	}
+	if !req.Managed && req.Domain == "" {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, "domain is required for a self-managed agent: the name it hosts its operational key on")
 		return
 	}
 	if len(req.PublicKey) == 0 {
 		writeError(w, http.StatusBadRequest, codeInvalidRequest, "public_key is required")
 		return
 	}
-	if req.RootDomain != "" && !sameName(req.RootDomain, s.deps.Zone) {
+	if req.Managed && req.RootDomain != "" && !sameName(req.RootDomain, s.deps.Zone) {
 		writeError(w, http.StatusBadRequest, codeInvalidName, "root_domain "+req.RootDomain+" is not the managed zone "+s.deps.Zone)
 		return
 	}
@@ -80,6 +87,7 @@ func (s *server) CreateAgent(w http.ResponseWriter, r *http.Request, _ CreateAge
 	agent, _, err := s.registry.Register(r.Context(), registry.Registration{
 		Name:           req.Name,
 		Domain:         req.Domain,
+		SelfManaged:    !req.Managed,
 		OperationalKey: key,
 		Actor:          actor(r),
 	})
@@ -140,7 +148,7 @@ func (s *server) GetAgentStatus(w http.ResponseWriter, r *http.Request, fqdn FQD
 		Environment:   defaultEnvironment,
 		Status:        statusName(agent.State),
 		StatusURL:     statusURL(origin, agent.FQDN),
-		Managed:       Dnsid,
+		Managed:       managedName(agent),
 		DNSPublished:  agent.Published(),
 		ProtocolStatus: AgentStatus{
 			State:            AgentState(agent.State),
@@ -246,9 +254,19 @@ func sameName(a, b string) bool {
 	return na == nb
 }
 
-// agentName is the part of the agent's FQDN below the zone.
+// agentName is the part of the agent's FQDN below the zone; a self-managed
+// agent's name is not below it, so its name is its whole FQDN.
 func (s *server) agentName(fqdn string) string {
 	return strings.TrimSuffix(fqdn, "."+s.deps.Zone)
+}
+
+// managedName is the SDK's word for who hosts the agent's documents:
+// dnsid for a managed agent, self for one that hosts its own key.
+func managedName(agent *registry.Agent) AgentDetailManaged {
+	if agent.SelfManaged {
+		return Self
+	}
+	return Dnsid
 }
 
 // statusURL is where the agent's detail is read from.
@@ -269,7 +287,7 @@ func (s *server) publicationConfig(agent *registry.Agent) PublicationConfig {
 	return PublicationConfig{
 		PublishProfile: publishProfile,
 		GovernanceID:   s.deps.Entity,
-		KuURL:          s.registry.OperationalKeyURL(agent.FQDN),
+		KuURL:          s.registry.AgentKeyURL(agent),
 		EkURL:          s.registry.EntityKeyURL(),
 		LogRef:         logRef,
 		StatusURL:      s.registry.StatusURL(agent.FQDN),

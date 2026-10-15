@@ -41,7 +41,9 @@ HTTP layer's job.
 ## Agent
 
 `Agent` carries what the state machine and registration need: `FQDN`, `State`,
-`OperationalKey` (the registered public JWK as bytes), `RevocationReason`,
+`OperationalKey` (the registered public JWK as bytes), `SelfManaged` (true
+for an agent that hosts its own operational key on its own name, outside
+the zone; false, the zero value, is the main path), `RevocationReason`,
 `LogStream` (the opaque identifier of its lifecycle stream in the log, the
 fragment of its record's `lr`, assigned at registration) and `CreatedAt`,
 `UpdatedAt`, `LastTransitionAt`.
@@ -90,8 +92,11 @@ told. Step 4.4's publisher is the intended implementation.
 
 `Registry{Store, Observer, Zone, ChallengeTTL, Now, Entity, EntityKey, Hosting}`
 is the registry role over a `Store`. `Register(ctx, Registration{Name, Domain,
-OperationalKey, Actor})` creates a managed agent below `Zone`: the name is `Domain` when given, which must be
-below the zone, otherwise `Name.Zone`, otherwise `agent-<10 hex>.Zone`. The
+SelfManaged, OperationalKey, Actor})` creates an agent. A managed one is
+below `Zone`: the name is `Domain` when given, which must be below the zone,
+otherwise `Name.Zone`, otherwise `agent-<10 hex>.Zone`. A self-managed one
+(`SelfManaged` true) is on `Domain`, required, which must not be the zone
+or below it, since the registry hosts nothing for it; `Name` is ignored. The
 key must be a public Ed25519 or P-256 JWK (`key.go` parses it with the
 standard library and refuses a `d` member). The agent is stored PENDING, a
 `Challenge` is put, the agent moves to PROVISIONING and the move is
@@ -256,7 +261,10 @@ agent's signed record when `Agent.Published()` is true (PROVISIONING,
 VERIFYING, ACTIVE) and withdraws it otherwise (RETIRED, REVOKED, by revoke,
 cancel or reject alike). `Publish` tries `PublishRecord` and falls back to
 `UpdateRecord` for a record that is already there; `Withdraw` ignores a record
-that is already gone. It runs after the transaction has committed, so a DNS
+that is already gone. A self-managed agent is skipped and `Published()` is
+false for it whatever its state: its name is outside the managed zone, so
+the agent publishes the record itself, in its own zone, after reading it
+signed from the reference API's record and signature routes. It runs after the transaction has committed, so a DNS
 API call never holds the store's lock. A failure is retried (`Attempts`,
 default 3, `Backoff`, default 200 ms) and then logged at ERROR with the agent
 and the event; the transition stands, since the store is the source of truth,

@@ -133,6 +133,9 @@ strictly increasing across every agent even after a rolled-back insert.
 `ListAgents` pages with `WHERE fqdn > ? ORDER BY fqdn LIMIT ?`; a limit of
 zero or less becomes SQLite's `-1`, no limit.
 
+`migrations/0006_self_managed.sql` adds `self_managed INTEGER NOT NULL
+DEFAULT 0` to `agents`: whether the agent hosts its own operational key.
+
 `schema_version (version INTEGER PRIMARY KEY, applied_at TEXT)` is created
 by `Open` itself, before any migration, and holds one row per applied
 migration.

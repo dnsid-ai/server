@@ -276,9 +276,10 @@ type CreateAPIKeyRequest struct {
 	Role string `json:"role"`
 }
 
-// CreateAgentRequest What dnsid-go's `CreateAgentRequest` sends. This server assigns the
-// name under its managed zone, or accepts a caller name under it;
-// `managed` must be true unless self-managed agents are enabled.
+// CreateAgentRequest What dnsid-go's `CreateAgentRequest` sends. With `managed` true this
+// server assigns the name under its managed zone, or accepts a caller
+// name under it; without it the agent is self-managed on `domain`,
+// which the operator must have enabled.
 type CreateAgentRequest struct {
 	CapabilitiesURL string `json:"capabilities_url,omitempty,omitzero"`
 
@@ -287,9 +288,11 @@ type CreateAgentRequest struct {
 	Environment string `json:"environment,omitempty,omitzero"`
 
 	// GovernanceDomain The accountable entity (`gi`).
-	GovernanceDomain string                 `json:"governance_domain,omitempty,omitzero"`
-	Managed          bool                   `json:"managed,omitempty,omitzero"`
-	Metadata         map[string]interface{} `json:"metadata,omitempty,omitzero"`
+	GovernanceDomain string `json:"governance_domain,omitempty,omitzero"`
+
+	// Managed True for an agent this server hosts; absent or false for one that hosts its own operational key on `domain`.
+	Managed  bool                   `json:"managed,omitempty,omitzero"`
+	Metadata map[string]interface{} `json:"metadata,omitempty,omitzero"`
 
 	// Name The label under the managed zone.
 	Name string `json:"name,omitempty,omitzero"`

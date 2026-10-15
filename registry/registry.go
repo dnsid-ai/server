@@ -71,11 +71,18 @@ var ErrChallengeExpired = errors.New("challenge expired")
 // Registration is what a caller asks for when registering an agent.
 type Registration struct {
 	// Name is the label, or labels, the agent wants below the zone. Empty
-	// means the registry assigns one. Domain, when set, must agree.
+	// means the registry assigns one. Domain, when set, must agree. A
+	// self-managed registration ignores it.
 	Name string
-	// Domain is the full name the agent wants, which must be below the
-	// zone. Empty means Name decides.
+	// Domain is the full name the agent wants: below the zone for a
+	// managed agent (empty means Name decides), the agent's own name
+	// outside the zone for a self-managed one (required).
 	Domain string
+	// SelfManaged asks for an agent that hosts its own operational key on
+	// Domain, which the registry neither names nor serves. The registry
+	// verifies the key against the agent's host when the challenge is
+	// answered.
+	SelfManaged bool
 	// OperationalKey is the agent's public key as a JWK document.
 	OperationalKey []byte
 	// Actor is who asked, for the event the registration records. May be
@@ -104,21 +111,28 @@ func (r *Registry) challengeTTL() time.Duration {
 	return r.ChallengeTTL
 }
 
-// Register creates the agent as a managed agent of the zone: stored
-// PENDING, given a challenge, moved to PROVISIONING and the move recorded
-// as an EventRegistration, all in one transaction. It returns the agent
-// and the challenge it must answer.
+// Register creates the agent: stored PENDING, given a challenge, moved to
+// PROVISIONING and the move recorded as an EventRegistration, all in one
+// transaction. It returns the agent and the challenge it must answer.
 //
-// The name is Domain when set, otherwise Name below the zone, otherwise
-// one the registry assigns. A name outside the zone, or Name and Domain
-// that disagree, match ErrInvalidName; a key that is not a public Ed25519
-// or P-256 JWK matches ErrInvalidKey; a name already taken matches
-// ErrAlreadyExists.
+// For a managed agent the name is Domain when set, otherwise Name below
+// the zone, otherwise one the registry assigns. A name outside the zone,
+// or Name and Domain that disagree, match ErrInvalidName. For a
+// self-managed agent the name is Domain, required, which must not be the
+// zone or below it, since the registry does not host it; a Domain that is
+// matches ErrInvalidName. A key that is not a public Ed25519 or P-256 JWK
+// matches ErrInvalidKey; a name already taken matches ErrAlreadyExists.
 func (r *Registry) Register(ctx context.Context, reg Registration) (*Agent, *Challenge, error) {
 	if r.Zone == "" {
 		return nil, nil, fmt.Errorf("registry: %w", ErrNoZone)
 	}
-	fqdn, err := r.assignName(reg)
+	var fqdn string
+	var err error
+	if reg.SelfManaged {
+		fqdn, err = r.selfManagedName(reg)
+	} else {
+		fqdn, err = r.assignName(reg)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -140,6 +154,7 @@ func (r *Registry) Register(ctx context.Context, reg Registration) (*Agent, *Cha
 		State:            StatePending,
 		OperationalKey:   reg.OperationalKey,
 		LogStream:        stream,
+		SelfManaged:      reg.SelfManaged,
 		CreatedAt:        now,
 		UpdatedAt:        now,
 		LastTransitionAt: now,
@@ -229,6 +244,23 @@ func (r *Registry) assignName(reg Registration) (string, error) {
 		}
 		return "agent-" + hex.EncodeToString(b[:]) + "." + r.Zone, nil
 	}
+}
+
+// selfManagedName checks the name a self-managed registration asks for:
+// its Domain, which must be a name of its own, not the managed zone or
+// anything below it.
+func (r *Registry) selfManagedName(reg Registration) (string, error) {
+	if reg.Domain == "" {
+		return "", fmt.Errorf("registry: %w: a self-managed agent must give its domain", ErrInvalidName)
+	}
+	fqdn, err := NormalizeFQDN(reg.Domain)
+	if err != nil {
+		return "", err
+	}
+	if fqdn == r.Zone || inZone(fqdn, r.Zone) {
+		return "", fmt.Errorf("registry: %w: %q is in the managed zone %q, which the registry hosts itself", ErrInvalidName, fqdn, r.Zone)
+	}
+	return fqdn, nil
 }
 
 // newNonce returns 32 random bytes as unpadded base64url, the form the

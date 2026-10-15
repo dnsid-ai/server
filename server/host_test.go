@@ -75,6 +75,7 @@ func TestBaseHostName(t *testing.T) {
 // handlers, and checks which one answers and whether the lookup ran.
 func TestHostRouter(t *testing.T) {
 	alice := &registry.Agent{FQDN: "alice.agents.example.test", State: registry.StateActive}
+	self := &registry.Agent{FQDN: "agent.example.org", State: registry.StateActive, SelfManaged: true}
 	tests := []struct {
 		name       string
 		baseHost   string
@@ -89,6 +90,7 @@ func TestHostRouter(t *testing.T) {
 		{"registered name reaches the agent", "registry.example", "alice.agents.example.test", nil, "agent alice.agents.example.test", http.StatusOK, true},
 		{"registered name with port, case and dot", "registry.example", "ALICE.agents.example.test.:8443", nil, "agent alice.agents.example.test", http.StatusOK, true},
 		{"unregistered agent-shaped name is the api", "registry.example", "bob.agents.example.test", nil, "api", http.StatusOK, true},
+		{"self-managed agent's name is the api", "registry.example", "agent.example.org", nil, "api", http.StatusOK, true},
 		{"any other name is the api", "registry.example", "ingress.other.example", nil, "api", http.StatusOK, true},
 		{"ip literal is the api", "registry.example", "127.0.0.1:8080", nil, "api", http.StatusOK, true},
 		{"ipv6 literal is the api", "registry.example", "[::1]:8080", nil, "api", http.StatusOK, true},
@@ -100,7 +102,7 @@ func TestHostRouter(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			lookup := &fakeLookup{agents: map[string]*registry.Agent{alice.FQDN: alice}, err: tt.err}
+			lookup := &fakeLookup{agents: map[string]*registry.Agent{alice.FQDN: alice, self.FQDN: self}, err: tt.err}
 			h := &hostRouter{
 				baseHost:   tt.baseHost,
 				entityHost: "agents.example.test",

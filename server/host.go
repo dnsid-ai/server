@@ -27,8 +27,10 @@ type agentLookup interface {
 // key, for a registered agent's own name, in which case the agent's
 // handlers answer, or for this server's API, which everything else is. An
 // operator may front the server with any name, so a host that is none of
-// those is still the API; only a name the registry knows is treated as an
-// agent host.
+// those is still the API; only a name the registry knows and hosts is
+// treated as an agent host. A self-managed agent hosts its own documents
+// on its name, so the router never claims it: a request for that name is
+// the API like any other.
 type hostRouter struct {
 	// baseHost is the host of Deps.BaseURL as hostName returns it. A
 	// request for it is the API without a lookup. Empty means every
@@ -61,6 +63,8 @@ func (h *hostRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	agent, _, err := h.agents.Lookup(r.Context(), name)
 	switch {
+	case err == nil && agent.SelfManaged:
+		h.api.ServeHTTP(w, r)
 	case err == nil:
 		h.agent.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), agentKey{}, agent)))
 	case errors.Is(err, registry.ErrNotFound):

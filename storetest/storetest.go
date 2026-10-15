@@ -116,6 +116,7 @@ func testUpdate(t *testing.T, s registry.Store) {
 	}
 	a.OperationalKey = []byte(`{"kty":"OKP","crv":"Ed25519","x":"updated"}`)
 	a.LogStream = "stream-after-update"
+	a.SelfManaged = true
 	if err := s.UpdateAgent(ctx, a); err != nil {
 		t.Fatalf("UpdateAgent: %v", err)
 	}
@@ -906,6 +907,9 @@ func assertSameAgent(t *testing.T, got, want *registry.Agent) {
 	}
 	if !bytes.Equal(got.OperationalKey, want.OperationalKey) {
 		t.Errorf("OperationalKey = %q, want %q", got.OperationalKey, want.OperationalKey)
+	}
+	if got.SelfManaged != want.SelfManaged {
+		t.Errorf("SelfManaged = %v, want %v", got.SelfManaged, want.SelfManaged)
 	}
 	if got.RevocationReason != want.RevocationReason {
 		t.Errorf("RevocationReason = %q, want %q", got.RevocationReason, want.RevocationReason)

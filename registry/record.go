@@ -115,6 +115,18 @@ func (r *Registry) OperationalKeyURL(fqdn string) string {
 	return r.scheme() + "://" + fqdn + OperationalKeyPath
 }
 
+// AgentKeyURL is the ku URL of the agent's record: OperationalKeyURL for
+// a managed agent, whose key this server serves on the scheme it is
+// reached by, and https on the agent's own name for a self-managed one,
+// whose key the registry fetches over TLS whatever scheme it is itself
+// reached by.
+func (r *Registry) AgentKeyURL(a *Agent) string {
+	if a.SelfManaged {
+		return "https://" + a.FQDN + OperationalKeyPath
+	}
+	return r.OperationalKeyURL(a.FQDN)
+}
+
 // EntityKeyURL is the ek URL of every record: EntityKeyPath on the
 // entity's host, which is the gi domain itself, as the draft requires it
 // to be at or under gi.
@@ -164,7 +176,7 @@ func (r *Registry) UnsignedRecord(a *Agent) (*dnsid.TXTRecord, error) {
 		Version:      dnsid.DefaultPublishProfile,
 		GovernanceID: r.entity(),
 		EntityKeyURI: r.EntityKeyURL(),
-		KeyURI:       r.OperationalKeyURL(a.FQDN),
+		KeyURI:       r.AgentKeyURL(a),
 		LogRef:       lr,
 		StatusURI:    r.StatusURL(a.FQDN),
 	}, nil

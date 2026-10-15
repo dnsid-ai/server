@@ -199,23 +199,52 @@ const (
 	lifecycleStatusCancelledBad = "CANCELLED"
 )
 
+// Who hosts an agent's documents, as the status document's managed field
+// says it: the registry, or the agent itself.
+const (
+	managedByRegistry = "dnsid"
+	managedBySelf     = "self"
+)
+
 // agent is the runner playing one agent: the name it asked for, what the
-// registry called it, and the operational key it holds through dnsid-go.
+// registry called it, who hosts its documents, and the operational key it
+// holds through dnsid-go.
 type agent struct {
-	name   string
-	id     string
-	domain string
-	keys   *dnsid.LocalKeyProvider
+	name    string
+	id      string
+	domain  string
+	managed string
+	keys    *dnsid.LocalKeyProvider
 }
 
 // newAgent generates an operational key and a name no earlier run used, so
-// the scenario passes against a registry that remembers.
+// the scenario passes against a registry that remembers. The name is a
+// label for the registry to put under its zone.
 func newAgent() (*agent, error) {
+	label, err := freshLabel()
+	if err != nil {
+		return nil, err
+	}
+	return &agent{name: label, managed: managedByRegistry, keys: dnsid.GenerateEd25519KeyProvider()}, nil
+}
+
+// newSelfManagedAgent is newAgent for an agent on a name of its own below
+// domain, which it will host its operational key on.
+func newSelfManagedAgent(domain string) (*agent, error) {
+	label, err := freshLabel()
+	if err != nil {
+		return nil, err
+	}
+	return &agent{name: label + "." + domain, managed: managedBySelf, keys: dnsid.GenerateEd25519KeyProvider()}, nil
+}
+
+// freshLabel is a label no earlier run used.
+func freshLabel() (string, error) {
 	var b [4]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return nil, fmt.Errorf("choosing an agent name: %w", err)
+		return "", fmt.Errorf("choosing an agent name: %w", err)
 	}
-	return &agent{name: "conformance-" + hex.EncodeToString(b[:]), keys: dnsid.GenerateEd25519KeyProvider()}, nil
+	return "conformance-" + hex.EncodeToString(b[:]), nil
 }
 
 // publicJWK is the agent's operational public key as the request carries
@@ -233,11 +262,21 @@ func (a *agent) publicJWK() (json.RawMessage, error) {
 }
 
 // register creates the agent at the registry and records the name it was
-// given. It is the first step of every scenario that needs an agent.
+// given. It is the first step of every scenario that needs an agent. A
+// managed agent asks for its label under the registry's zone, the way
+// dnsid-go does; a self-managed one gives its own domain and no managed
+// field, which is also what dnsid-go sends, and must get exactly that
+// name back.
 func (a *agent) register(ctx context.Context, t *conformance.Target) error {
 	key, err := a.publicJWK()
 	if err != nil {
 		return err
+	}
+	body := map[string]any{"public_key": key, "environment": "production"}
+	if a.managed == managedBySelf {
+		body["domain"] = a.name
+	} else {
+		body["name"], body["managed"] = a.name, true
 	}
 	var created struct {
 		ID            string `json:"id"`
@@ -247,12 +286,7 @@ func (a *agent) register(ctx context.Context, t *conformance.Target) error {
 		Status        string `json:"status"`
 		StatusURL     string `json:"status_url"`
 	}
-	status, err := requestJSON(ctx, t, http.MethodPost, "/api/v1/agent", map[string]any{
-		"name":        a.name,
-		"managed":     true,
-		"public_key":  key,
-		"environment": "production",
-	}, &created)
+	status, err := requestJSON(ctx, t, http.MethodPost, "/api/v1/agent", body, &created)
 	if err != nil {
 		return fmt.Errorf("POST /api/v1/agent: %w", err)
 	}
@@ -264,7 +298,9 @@ func (a *agent) register(ctx context.Context, t *conformance.Target) error {
 		return fmt.Errorf("POST /api/v1/agent returned no id")
 	case created.Domain == "":
 		return fmt.Errorf("POST /api/v1/agent returned no domain")
-	case !strings.HasPrefix(created.Domain, a.name+"."):
+	case a.managed == managedBySelf && !strings.EqualFold(created.Domain, a.name):
+		return fmt.Errorf("POST /api/v1/agent assigned %q, want the agent's own domain %q", created.Domain, a.name)
+	case a.managed != managedBySelf && !strings.HasPrefix(created.Domain, a.name+"."):
 		return fmt.Errorf("POST /api/v1/agent assigned %q, want the requested name %q under the registry's zone", created.Domain, a.name)
 	case created.Status != statusVerification:
 		return fmt.Errorf("POST /api/v1/agent returned status %q, want %q: a new agent has a challenge to answer", created.Status, statusVerification)
@@ -291,8 +327,8 @@ func (a *agent) status(ctx context.Context, t *conformance.Target) (*agentDetail
 		return nil, fmt.Errorf("GET %s: id = %q, want %q from registration", a.statusPath(), detail.ID, a.id)
 	case detail.Domain != a.domain:
 		return nil, fmt.Errorf("GET %s: domain = %q, want %q from registration", a.statusPath(), detail.Domain, a.domain)
-	case detail.Managed != "dnsid":
-		return nil, fmt.Errorf("GET %s: managed = %q, want %q for a registry-hosted agent", a.statusPath(), detail.Managed, "dnsid")
+	case detail.Managed != a.managed:
+		return nil, fmt.Errorf("GET %s: managed = %q, want %q", a.statusPath(), detail.Managed, a.managed)
 	case detail.ProtocolStatus.LastTransitionAt.IsZero():
 		return nil, fmt.Errorf("GET %s: protocolStatus.lastTransitionAt is missing", a.statusPath())
 	}

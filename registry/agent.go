@@ -87,6 +87,11 @@ type Agent struct {
 	// OperationalKey is the agent's current operational public key as the
 	// JWK document it registered. Placeholder: slice 3 gives keys a type.
 	OperationalKey []byte
+	// SelfManaged is true for an agent that hosts its own operational key
+	// on its own name, outside the managed zone; the registry verifies the
+	// key by fetching it from there rather than serving it. False, the
+	// zero value, is a managed agent, the main path.
+	SelfManaged bool
 	// RevocationReason is set when State is REVOKED and empty otherwise.
 	RevocationReason RevocationReason
 	// LogStream is the opaque identifier of the agent's lifecycle stream

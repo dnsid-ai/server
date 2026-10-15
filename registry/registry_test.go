@@ -39,6 +39,13 @@ func TestRegister(t *testing.T) {
 		{"domain is the zone itself", Registration{Domain: "agents.example.test", OperationalKey: key}, "", ErrInvalidName},
 		{"domain and name that disagree", Registration{Name: "alice", Domain: "bob.agents.example.test", OperationalKey: key}, "", ErrInvalidName},
 		{"bad label", Registration{Name: "a_b", OperationalKey: key}, "", ErrInvalidName},
+		{"self-managed on its own name", Registration{SelfManaged: true, Domain: "Agent.Example.Org.", OperationalKey: key}, "agent.example.org", nil},
+		{"self-managed ignores the name", Registration{SelfManaged: true, Name: "alice", Domain: "agent.example.org", OperationalKey: key}, "agent.example.org", nil},
+		{"self-managed without a domain", Registration{SelfManaged: true, Name: "alice", OperationalKey: key}, "", ErrInvalidName},
+		{"self-managed in the zone", Registration{SelfManaged: true, Domain: "alice.agents.example.test", OperationalKey: key}, "", ErrInvalidName},
+		{"self-managed on the zone itself", Registration{SelfManaged: true, Domain: "agents.example.test", OperationalKey: key}, "", ErrInvalidName},
+		{"self-managed bad name", Registration{SelfManaged: true, Domain: "a_b.example.org", OperationalKey: key}, "", ErrInvalidName},
+		{"self-managed without a key", Registration{SelfManaged: true, Domain: "agent.example.org"}, "", ErrInvalidKey},
 		{"no key", Registration{Name: "dave"}, "", ErrInvalidKey},
 		{"private key", Registration{Name: "dave", OperationalKey: []byte(`{"kty":"OKP","crv":"Ed25519","x":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","d":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`)}, "", ErrInvalidKey},
 	}
@@ -61,8 +68,11 @@ func TestRegister(t *testing.T) {
 			if tt.wantFQDN != "" && agent.FQDN != tt.wantFQDN {
 				t.Fatalf("FQDN = %q, want %q", agent.FQDN, tt.wantFQDN)
 			}
-			if !strings.HasSuffix(agent.FQDN, "."+r.Zone) || strings.Count(agent.FQDN, ".") < 3 {
+			if !tt.reg.SelfManaged && (!strings.HasSuffix(agent.FQDN, "."+r.Zone) || strings.Count(agent.FQDN, ".") < 3) {
 				t.Fatalf("FQDN %q is not a name under the zone", agent.FQDN)
+			}
+			if agent.SelfManaged != tt.reg.SelfManaged {
+				t.Fatalf("SelfManaged = %v, want %v", agent.SelfManaged, tt.reg.SelfManaged)
 			}
 			if agent.State != StateProvisioning {
 				t.Fatalf("State = %s, want PROVISIONING", agent.State)
@@ -81,8 +91,8 @@ func TestRegister(t *testing.T) {
 			if err != nil {
 				t.Fatalf("stored agent: %v", err)
 			}
-			if stored.State != StateProvisioning {
-				t.Fatalf("stored State = %s, want PROVISIONING", stored.State)
+			if stored.State != StateProvisioning || stored.SelfManaged != tt.reg.SelfManaged {
+				t.Fatalf("stored agent = %+v, want PROVISIONING with SelfManaged %v", stored, tt.reg.SelfManaged)
 			}
 			storedChallenge, err := r.Store.Challenge(t.Context(), agent.FQDN)
 			if err != nil {

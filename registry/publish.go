@@ -49,8 +49,14 @@ var _ Observer = (*RecordPublisher)(nil)
 
 // Published reports whether the registry keeps a record published for an
 // agent in the agent's state: from PROVISIONING until the agent ends. It
-// is what the status route reports as dns_published.
+// is what the status route reports as dns_published. A self-managed
+// agent's name is outside the managed zone, so the registry never
+// publishes for it: the agent reads its signed record from the reference
+// API and publishes it in its own zone.
 func (a *Agent) Published() bool {
+	if a.SelfManaged {
+		return false
+	}
 	switch a.State {
 	case StateProvisioning, StateVerifying, StateActive:
 		return true
@@ -62,6 +68,11 @@ func (a *Agent) Published() bool {
 // Observe implements Observer: the event's To state decides whether the
 // record is published or withdrawn.
 func (p *RecordPublisher) Observe(ctx context.Context, agent *Agent, event *Event) {
+	if agent.SelfManaged {
+		// Nothing of the agent's is in the managed zone to publish or
+		// withdraw.
+		return
+	}
 	var err error
 	if agent.Published() {
 		err = p.Publish(ctx, agent)

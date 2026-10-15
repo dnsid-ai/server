@@ -151,11 +151,18 @@ const stubZone = "agents.example.test"
 func (s *stubAgents) create(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name      string `json:"name"`
+		Managed   bool   `json:"managed"`
 		PublicKey struct {
 			X string `json:"x"`
 		} `json:"public_key"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !req.Managed {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":"self_managed_disabled","message":"managed agents only"}`))
+		return
+	}
 	domain := req.Name + "." + stubZone
 	x, _ := base64.RawURLEncoding.DecodeString(req.PublicKey.X)
 	s.mu.Lock()
@@ -756,6 +763,66 @@ func TestHumanSize(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestSelfManagedSuite checks the runner's side of the self-managed
+// suite: --new-self-managed-ca writes a CA and nothing else, the suite
+// against a registry with the feature off is two preconditions whether
+// or not the runner has a host to serve, which --release does not fail on
+// since the scenarios are optional, and a bad CA directory or listen
+// address is a usage error.
+func TestSelfManagedSuite(t *testing.T) {
+	url := stub(t, true)
+	dir := filepath.Join(t.TempDir(), "ca")
+
+	t.Run("new ca needs a dir", func(t *testing.T) {
+		if code, _, stderr := runArgs(t, "--new-self-managed-ca"); code != exitUsage || !strings.Contains(stderr, "self-managed-ca-dir") {
+			t.Fatalf("exit %d stderr %q", code, stderr)
+		}
+	})
+
+	t.Run("new ca", func(t *testing.T) {
+		code, stdout, stderr := runArgs(t, "--new-self-managed-ca", "--self-managed-ca-dir", dir)
+		if code != exitOK || !strings.Contains(stdout, dir) {
+			t.Fatalf("exit %d stdout %q stderr %q", code, stdout, stderr)
+		}
+		if _, err := conformance.LoadSelfManagedCA(filepath.Join(dir, selfManagedCACertFile), filepath.Join(dir, selfManagedCAKeyFile)); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	for name, args := range map[string][]string{
+		"without a host": {"--base-url", url, "--suite", "self-managed", "--release"},
+		"with a host":    {"--base-url", url, "--suite", "self-managed", "--release", "--self-managed-ca-dir", dir, "--self-managed-listen", "127.0.0.1:0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, stdout, stderr := runArgs(t, args...)
+			if code != exitOK || !strings.Contains(stdout, "0 passed, 0 failed, 2 precondition, 0 skipped") {
+				t.Fatalf("exit %d stdout:\n%s\nstderr: %s", code, stdout, stderr)
+			}
+			if name == "with a host" && !strings.Contains(stdout, "self_managed_disabled") {
+				t.Fatalf("the host was served but the feature's precondition was not reported:\n%s", stdout)
+			}
+		})
+	}
+
+	t.Run("missing ca dir", func(t *testing.T) {
+		if code, _, _ := runArgs(t, "--base-url", url, "--suite", "self-managed", "--self-managed-ca-dir", filepath.Join(dir, "nope")); code != exitUsage {
+			t.Fatalf("exit %d, want %d", code, exitUsage)
+		}
+	})
+
+	t.Run("bad listen address", func(t *testing.T) {
+		if code, _, _ := runArgs(t, "--base-url", url, "--suite", "self-managed", "--self-managed-ca-dir", dir, "--self-managed-listen", "nope"); code != exitUsage {
+			t.Fatalf("exit %d, want %d", code, exitUsage)
+		}
+	})
+
+	t.Run("other suites do not listen", func(t *testing.T) {
+		if code, _, _ := runArgs(t, "--base-url", url, "--suite", "core", "--self-managed-ca-dir", dir, "--self-managed-listen", "nope"); code != exitOK {
+			t.Fatalf("exit %d, want %d: the core suite should not touch the self-managed host", code, exitOK)
+		}
+	})
 }
 
 func TestFlagsFromEnvironment(t *testing.T) {

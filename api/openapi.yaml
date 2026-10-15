@@ -67,21 +67,27 @@ paths:
       tags: [core]
       summary: Register an agent.
       description: |
-        Creates an agent under the managed zone and issues its challenge. The
-        agent is stored PENDING and published in PROVISIONING in one
-        transaction (ADR 0001). The name is `domain` when given, which must
-        be below the managed zone, otherwise `name` below the zone, otherwise
-        one the server assigns. `root_domain`, when given, must be the managed
-        zone and `governance_domain` the configured entity. A request with
-        `managed: false` is refused with `self_managed_disabled` (403) unless
-        the operator enabled self-managed agents.
+        Creates an agent and issues its challenge. The agent is stored
+        PENDING and published in PROVISIONING in one transaction (ADR 0001).
+        With `managed: true` the agent is hosted by this server under its
+        managed zone: the name is `domain` when given, which must be below
+        the zone, otherwise `name` below the zone, otherwise one the server
+        assigns; `root_domain`, when given, must be the managed zone.
+        With `managed` absent or false the agent is self-managed: `domain`
+        is required and is the agent's own name, which must not be in the
+        managed zone, where the agent hosts its operational key JWKS over
+        HTTPS for the registry to verify when the challenge is answered.
+        The server refuses that with `self_managed_disabled` (403) unless
+        the operator enabled self-managed agents. Either way
+        `governance_domain`, when given, must be the configured entity.
 
-        Codes: `invalid_request` (400: no body, no `public_key`, or a
+        Codes: `invalid_request` (400: no body, no `public_key`, a
+        self-managed registration without `domain`, or a
         `governance_domain` that is not the entity), `invalid_name` (400: a
-        name outside the zone or not a DNS name), `invalid_public_key` (400:
-        not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
-        `agent_exists` (409), `zone_not_configured` (503: the server has no
-        managed zone).
+        managed name outside the zone, a self-managed name inside it, or
+        not a DNS name), `invalid_public_key` (400: not a public Ed25519 or
+        P-256 JWK), `self_managed_disabled` (403), `agent_exists` (409),
+        `zone_not_configured` (503: the server has no managed zone).
       parameters:
         - $ref: "#/components/parameters/IdempotencyKeyOptional"
       requestBody:
@@ -874,9 +880,10 @@ components:
     CreateAgentRequest:
       type: object
       description: |
-        What dnsid-go's `CreateAgentRequest` sends. This server assigns the
-        name under its managed zone, or accepts a caller name under it;
-        `managed` must be true unless self-managed agents are enabled.
+        What dnsid-go's `CreateAgentRequest` sends. With `managed` true this
+        server assigns the name under its managed zone, or accepts a caller
+        name under it; without it the agent is self-managed on `domain`,
+        which the operator must have enabled.
       properties:
         domain:
           type: string
@@ -901,6 +908,7 @@ components:
           type: string
         managed:
           type: boolean
+          description: True for an agent this server hosts; absent or false for one that hosts its own operational key on `domain`.
         zone_id:
           type: string
         capabilities_url:

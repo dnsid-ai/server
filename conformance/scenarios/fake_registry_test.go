@@ -1,10 +1,14 @@
 package scenarios_test
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -192,6 +196,22 @@ type fakeRegistry struct {
 	tokenType        string // token_type instead of Bearer
 	tokenNoAccess    bool   // leave access_token out of the answer
 	tokenScope       string // scope instead of the requested one
+
+	// Self-managed agents: where the runner's host listens and the CA it
+	// is trusted through, set by selfManagedTarget; and the defects.
+	hostAddr              string
+	hostCA                *x509.CertPool
+	selfManagedOff        bool // self-managed registration is refused, as by default
+	selfManagedRename     bool // the agent gets a name under the zone, not its own
+	managedWrong          bool // a self-managed agent's status says dnsid
+	kuURLHTTP             bool // a self-managed agent's ku_url is http
+	domainOptional        bool // a self-managed registration without a domain is accepted
+	claimsSelfManaged     bool // the JWKS is served on a self-managed agent's name too
+	noFetch               bool // the challenge is accepted without fetching the hosted key
+	neverFetches          bool // every fetch is reported as failed
+	acceptMismatch        bool // a hosted key other than the registered one is accepted
+	skipTLSVerify         bool // the fetch does not check the host's certificate
+	mismatchAsUnreachable bool // a mismatch is reported with the unreachable code
 }
 
 // fakeKey is one API key the fake knows.
@@ -207,18 +227,19 @@ type fakeEvent struct {
 }
 
 type fakeAgent struct {
-	domain    string
-	key       ed25519.PublicKey
-	priv      ed25519.PrivateKey // only for an agent addAgent made
-	status    string
-	state     string
-	nonce     string
-	expires   time.Time
-	created   time.Time
-	answered  bool
-	rejected  bool
-	reason    string
-	lastTrans time.Time
+	domain      string
+	key         ed25519.PublicKey
+	priv        ed25519.PrivateKey // only for an agent addAgent made
+	selfManaged bool
+	status      string
+	state       string
+	nonce       string
+	expires     time.Time
+	created     time.Time
+	answered    bool
+	rejected    bool
+	reason      string
+	lastTrans   time.Time
 }
 
 func newFakeRegistry(t *testing.T, f *fakeRegistry) conformance.Target {
@@ -423,6 +444,7 @@ func (f *fakeRegistry) fail(w http.ResponseWriter, status int, code, msg string)
 func (f *fakeRegistry) create(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name      string `json:"name"`
+		Domain    string `json:"domain"`
 		Managed   bool   `json:"managed"`
 		PublicKey struct {
 			Kty string `json:"kty"`
@@ -434,8 +456,12 @@ func (f *fakeRegistry) create(w http.ResponseWriter, r *http.Request) {
 		f.fail(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	if !req.Managed {
+	if !req.Managed && f.selfManagedOff {
 		f.fail(w, http.StatusForbidden, "self_managed_disabled", "managed agents only")
+		return
+	}
+	if !req.Managed && req.Domain == "" && !f.domainOptional {
+		f.fail(w, http.StatusBadRequest, "invalid_request", "domain is required")
 		return
 	}
 	x, err := base64.RawURLEncoding.DecodeString(req.PublicKey.X)
@@ -447,16 +473,25 @@ func (f *fakeRegistry) create(w http.ResponseWriter, r *http.Request) {
 	if f.ignoreName {
 		name = "someone-else"
 	}
+	domain := name + "." + f.zone
+	if !req.Managed {
+		name = req.Domain
+		domain = strings.ToLower(req.Domain)
+		if f.selfManagedRename || domain == "" {
+			domain = "renamed." + f.zone
+		}
+	}
 	now := time.Now()
 	a := &fakeAgent{
-		domain:    name + "." + f.zone,
-		key:       ed25519.PublicKey(x),
-		status:    "VERIFICATION",
-		state:     "PROVISIONING",
-		nonce:     base64.RawURLEncoding.EncodeToString([]byte(name + "-nonce-" + now.Format(time.RFC3339Nano))),
-		expires:   now.Add(15 * time.Minute),
-		created:   now,
-		lastTrans: now,
+		domain:      domain,
+		key:         ed25519.PublicKey(x),
+		selfManaged: !req.Managed,
+		status:      "VERIFICATION",
+		state:       "PROVISIONING",
+		nonce:       base64.RawURLEncoding.EncodeToString([]byte(name + "-nonce-" + now.Format(time.RFC3339Nano))),
+		expires:     now.Add(15 * time.Minute),
+		created:     now,
+		lastTrans:   now,
 	}
 	if f.expiredAt {
 		a.expires = now.Add(-time.Minute)
@@ -537,6 +572,10 @@ func (f *fakeRegistry) status(w http.ResponseWriter, r *http.Request) {
 	if a.reason != "" && !f.omitReason {
 		protocol["revocationReason"] = a.reason
 	}
+	managed := "dnsid"
+	if a.selfManaged && !f.managedWrong {
+		managed = "self"
+	}
 	resp := map[string]any{
 		"id":                 a.domain,
 		"domain":             a.domain,
@@ -544,7 +583,7 @@ func (f *fakeRegistry) status(w http.ResponseWriter, r *http.Request) {
 		"environment":        "production",
 		"status":             a.status,
 		"status_url":         "http://" + r.Host + "/api/v1/agent/" + a.domain + "/status",
-		"managed":            "dnsid",
+		"managed":            managed,
 		"dns_published":      f.published(a),
 		"protocolStatus":     protocol,
 		"publication_config": f.publicationConfig(a),
@@ -590,6 +629,12 @@ func (f *fakeRegistry) challenge(w http.ResponseWriter, r *http.Request) {
 	if !f.acceptAny && (err != nil || !ed25519.Verify(a.key, []byte(a.nonce), sig)) {
 		f.fail(w, http.StatusBadRequest, "signature_invalid", "bad signature")
 		return
+	}
+	if a.selfManaged && !f.noFetch {
+		if code, msg := f.verifyHostedKey(r.Context(), a); code != "" {
+			f.fail(w, http.StatusBadRequest, code, msg)
+			return
+		}
 	}
 	a.answered = true
 	if !f.stayProvision {
@@ -914,7 +959,64 @@ func (f *fakeRegistry) kuURL(a *fakeAgent) string {
 	if f.kuURLHost != "" {
 		host = f.kuURLHost
 	}
-	return "https://" + host + "/.well-known/jwks.json"
+	scheme := "https"
+	if a.selfManaged && f.kuURLHTTP {
+		scheme = "http"
+	}
+	return scheme + "://" + host + "/.well-known/jwks.json"
+}
+
+// verifyHostedKey fetches a self-managed agent's JWKS from its own name
+// over HTTPS, dialled to the runner's host and trusting its CA, and checks
+// it holds the key the agent registered. It returns the code and message
+// of the refusal, or an empty code. The caller holds the mutex.
+func (f *fakeRegistry) verifyHostedKey(ctx context.Context, a *fakeAgent) (code, msg string) {
+	if f.neverFetches {
+		return "operational_key_unreachable", "fetch disabled"
+	}
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{RootCAs: f.hostCA, InsecureSkipVerify: f.skipTLSVerify, MinVersion: tls.VersionTLS12}, //nolint:gosec // a defect knob
+			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, network, f.hostAddr)
+			},
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+a.domain+"/.well-known/jwks.json", nil)
+	if err != nil {
+		return "operational_key_unreachable", err.Error()
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "operational_key_unreachable", err.Error()
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	if resp.StatusCode != http.StatusOK {
+		return "operational_key_unreachable", "status " + resp.Status
+	}
+	var set struct {
+		Keys []struct {
+			X string `json:"x"`
+		} `json:"keys"`
+	}
+	if err := json.Unmarshal(body, &set); err != nil {
+		return "operational_key_unreachable", "not a JWKS"
+	}
+	if f.acceptMismatch {
+		return "", ""
+	}
+	for _, k := range set.Keys {
+		if k.X == base64.RawURLEncoding.EncodeToString(a.key) {
+			return "", ""
+		}
+	}
+	if f.mismatchAsUnreachable {
+		return "operational_key_unreachable", "the hosted JWKS does not hold the registered key"
+	}
+	return "operational_key_mismatch", "the hosted JWKS does not hold the registered key"
 }
 
 // jwks serves the operational key of the agent named by the request's
@@ -928,7 +1030,7 @@ func (f *fakeRegistry) jwks(w http.ResponseWriter, r *http.Request) {
 	f.jwksHosts = append(f.jwksHosts, r.Host)
 	a := f.agents[strings.ToLower(host)]
 	f.mu.Unlock()
-	if a == nil {
+	if a == nil || (a.selfManaged && !f.claimsSelfManaged) {
 		http.NotFound(w, r)
 		return
 	}
