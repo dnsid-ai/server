@@ -108,6 +108,18 @@ type fakeRegistry struct {
 	anyReason         bool   // accept any revoke reason
 	cancelStatus      string // status to answer cancel with instead of REVOKED
 
+	// Retire defects.
+	retireStatus    string // status to answer retire with instead of RETIRED
+	retireNoop      bool   // retire answers but changes nothing
+	retireOnce      bool   // a second retirement is refused
+	retireMoves     bool   // a second retirement moves lastTransitionAt
+	revokeRetired   bool   // a retired agent can be revoked
+	cancelRetired   bool   // a retired agent can be cancelled
+	retireTombstone bool   // a retired agent's key is gone
+	noRetirement    bool   // record no RETIREMENT event
+	retireTwice     bool   // record a RETIREMENT event on every retirement
+	retireAny       bool   // retire from any state
+
 	// List defects.
 	listHides    bool // the newest agent is never listed
 	listRepeats  bool // every page starts again from the first agent
@@ -164,6 +176,7 @@ func newFakeRegistry(t *testing.T, f *fakeRegistry) conformance.Target {
 	mux.HandleFunc("GET /api/v1/agent/{fqdn}/events", f.member(f.listEvents))
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/revoke", f.member(f.revoke))
 	mux.HandleFunc("GET /api/v1/agent", f.member(f.list))
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/retire", f.member(f.retire))
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/cancel", f.member(f.cancel))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -541,7 +554,7 @@ func (f *fakeRegistry) jwks(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if a.state == "REVOKED" && !f.noTombstone {
+	if (a.state == "REVOKED" && !f.noTombstone) || (a.state == "RETIRED" && f.retireTombstone) {
 		w.Header().Set("Content-Type", "application/json")
 		code := http.StatusGone
 		if f.tombstoneCode != 0 {
@@ -635,7 +648,8 @@ func (f *fakeRegistry) revoke(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if (a.state == "REVOKED" || a.state == "RETIRED") && !f.agentRevokeTwice {
+	ended := (a.state == "REVOKED" && !f.agentRevokeTwice) || (a.state == "RETIRED" && !f.revokeRetired)
+	if ended {
 		f.fail(w, http.StatusConflict, "agent_"+strings.ToLower(a.state), "already ended")
 		return
 	}
@@ -653,7 +667,8 @@ func (f *fakeRegistry) cancel(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if a.state != "PROVISIONING" && !f.cancelAny {
+	cancellable := a.state == "PROVISIONING" || f.cancelAny || (a.state == "RETIRED" && f.cancelRetired)
+	if !cancellable {
 		f.fail(w, http.StatusConflict, "agent_not_provisioning", "not cancellable")
 		return
 	}
@@ -662,6 +677,47 @@ func (f *fakeRegistry) cancel(w http.ResponseWriter, r *http.Request) {
 		status = f.cancelStatus
 	}
 	f.end(w, a, "cessationOfOperation", status, "cancelled")
+}
+
+func (f *fakeRegistry) retire(w http.ResponseWriter, r *http.Request) {
+	a := f.lookup(w, r)
+	if a == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case a.state == "RETIRED" && f.retireOnce:
+		f.fail(w, http.StatusConflict, "agent_retired", "already retired")
+		return
+	case a.state == "RETIRED":
+		if f.retireMoves {
+			a.lastTrans = time.Now()
+		}
+		if f.retireTwice {
+			f.record(a.domain, "RETIREMENT")
+		}
+	case a.state == "ACTIVE" || f.retireAny:
+		if !f.retireNoop {
+			a.state, a.status, a.lastTrans = "RETIRED", "RETIRED", time.Now()
+		}
+		if !f.noRetirement {
+			f.record(a.domain, "RETIREMENT")
+		}
+	default:
+		code := "agent_not_active"
+		if a.state == "REVOKED" {
+			code = "agent_revoked"
+		}
+		f.fail(w, http.StatusConflict, code, "not active")
+		return
+	}
+	status := "RETIRED"
+	if f.retireStatus != "" {
+		status = f.retireStatus
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"id": a.domain, "status": status})
 }
 
 func (f *fakeRegistry) list(w http.ResponseWriter, r *http.Request) {

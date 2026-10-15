@@ -206,3 +206,88 @@ func TestRejectRecordsRevocation(t *testing.T) {
 		t.Fatalf("challenge after reject = %v, want gone", err)
 	}
 }
+
+func TestRetire(t *testing.T) {
+	later := testNow.Add(time.Minute)
+	tests := []struct {
+		name    string
+		setup   func(t *testing.T, r *Registry) string
+		fqdn    string
+		wantErr error
+	}{
+		{"active agent", activate, "", nil},
+		{"name is normalised", activate, "ALICE.agents.example.test.", nil},
+		{"provisioning agent", registerOnly, "", ErrTransition},
+		{"revoked agent", func(t *testing.T, r *Registry) string {
+			fqdn := activate(t, r)
+			if _, err := r.Revoke(t.Context(), fqdn, ReasonKeyCompromise, "op"); err != nil {
+				t.Fatal(err)
+			}
+			return fqdn
+		}, "", ErrTransition},
+		{"unknown agent", activate, "nobody.agents.example.test", ErrNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newRegistry(t)
+			obs := &recorder{store: r.store()}
+			r.Observer = obs
+			fqdn := tt.setup(t, r)
+			seen := len(obs.events)
+			r.Now = func() time.Time { return later }
+			if tt.fqdn != "" {
+				fqdn = tt.fqdn
+			}
+			agent, err := r.Retire(t.Context(), fqdn, "operator")
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("Retire = %v, want %v", err, tt.wantErr)
+				}
+				var te *TransitionError
+				if errors.As(err, &te) && te.To != StateRetired {
+					t.Fatalf("TransitionError = %+v, want To RETIRED", te)
+				}
+				if len(obs.events) != seen {
+					t.Fatal("a refused Retire told the observer")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Retire: %v", err)
+			}
+			if agent.State != StateRetired || agent.RevocationReason != "" || !agent.LastTransitionAt.Equal(later) {
+				t.Fatalf("agent = %+v, want RETIRED at %v", agent, later)
+			}
+			events, err := r.Events(t.Context(), agent.FQDN, 0, 1)
+			if err != nil || len(events) != 1 {
+				t.Fatalf("Events = %v, %v", events, err)
+			}
+			e := events[0]
+			if e.Type != EventRetirement || e.From != StateActive || e.To != StateRetired || e.Reason != "" || e.Actor != "operator" || !e.At.Equal(later) {
+				t.Fatalf("event = %+v", e)
+			}
+			if len(obs.events) != seen+1 || obs.events[seen].Seq != e.Seq {
+				t.Fatalf("observer saw %+v", obs.events)
+			}
+
+			// Retiring again changes nothing and records nothing.
+			r.Now = func() time.Time { return later.Add(time.Minute) }
+			again, err := r.Retire(t.Context(), fqdn, "operator")
+			if err != nil {
+				t.Fatalf("second Retire: %v", err)
+			}
+			if again.State != StateRetired || !again.LastTransitionAt.Equal(later) || !again.UpdatedAt.Equal(later) {
+				t.Fatalf("second Retire changed the agent: %+v", again)
+			}
+			if events, _ := r.Events(t.Context(), agent.FQDN, 0, 0); len(events) != 3 {
+				t.Fatalf("second Retire recorded an event: %d events", len(events))
+			}
+			if len(obs.events) != seen+1 {
+				t.Fatal("second Retire told the observer")
+			}
+			if _, err := r.Revoke(t.Context(), fqdn, ReasonKeyCompromise, "op"); !errors.Is(err, ErrTransition) {
+				t.Fatalf("Revoke after Retire = %v, want ErrTransition", err)
+			}
+		})
+	}
+}

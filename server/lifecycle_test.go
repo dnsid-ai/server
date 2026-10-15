@@ -391,3 +391,111 @@ func TestListAgents(t *testing.T) {
 		}
 	})
 }
+
+func TestRetireAgent(t *testing.T) {
+	tests := []struct {
+		name     string
+		setup    func(t *testing.T, h http.Handler, store *registry.MemoryStore) string
+		body     any
+		wantCode int
+		wantErr  string
+	}{
+		{"active agent", activateAlice, RetireAgentRequest{AgentID: "alice." + testZone}, http.StatusOK, ""},
+		{"empty body", activateAlice, nil, http.StatusOK, ""},
+		{"already retired", func(t *testing.T, h http.Handler, store *registry.MemoryStore) string {
+			fqdn := activateAlice(t, h, store)
+			if rec := do(t, h, http.MethodPost, "/api/v1/agent/"+fqdn+"/retire", nil); rec.Code != http.StatusOK {
+				t.Fatalf("first retire = %d: %s", rec.Code, rec.Body.String())
+			}
+			return fqdn
+		}, RetireAgentRequest{}, http.StatusOK, ""},
+		{"not json", activateAlice, "{", http.StatusBadRequest, codeInvalidRequest},
+		{"agent_id is another agent", activateAlice, RetireAgentRequest{AgentID: "bob." + testZone}, http.StatusBadRequest, codeInvalidRequest},
+		{"provisioning agent", registerAlice, RetireAgentRequest{}, http.StatusConflict, codeAgentNotActive},
+		{"revoked agent", func(t *testing.T, h http.Handler, store *registry.MemoryStore) string {
+			fqdn := activateAlice(t, h, store)
+			if rec := do(t, h, http.MethodPost, "/api/v1/agent/"+fqdn+"/revoke", RevokeAgentRequest{Reason: OwnerRequest}); rec.Code != http.StatusOK {
+				t.Fatalf("revoke = %d: %s", rec.Code, rec.Body.String())
+			}
+			return fqdn
+		}, RetireAgentRequest{}, http.StatusConflict, codeAgentRevoked},
+		{"unknown agent", func(*testing.T, http.Handler, *registry.MemoryStore) string { return "nobody." + testZone }, RetireAgentRequest{}, http.StatusNotFound, codeAgentNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, store := newTestServer(t, Deps{})
+			fqdn := tt.setup(t, h, store)
+			before, err := store.Agent(t.Context(), fqdn)
+			if err != nil && tt.wantCode != http.StatusNotFound {
+				t.Fatal(err)
+			}
+			rec := do(t, h, http.MethodPost, "/api/v1/agent/"+fqdn+"/retire", tt.body)
+			if rec.Code != tt.wantCode {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tt.wantCode, rec.Body.String())
+			}
+			if tt.wantErr != "" {
+				if got := decodeError(t, rec); got.Error != tt.wantErr {
+					t.Fatalf("error = %q, want %q (%s)", got.Error, tt.wantErr, got.Message)
+				}
+				if before != nil {
+					after, err := store.Agent(t.Context(), fqdn)
+					if err != nil || after.State != before.State {
+						t.Fatalf("a refused retire changed the state: %+v, %v", after, err)
+					}
+				}
+				return
+			}
+			var res LifecycleResponse
+			decodeJSON(t, rec, &res)
+			if res.ID != fqdn || res.Status != "RETIRED" {
+				t.Fatalf("response = %+v", res)
+			}
+			agent, err := store.Agent(t.Context(), fqdn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if agent.State != registry.StateRetired || agent.RevocationReason != "" {
+				t.Fatalf("stored = %+v", agent)
+			}
+			if before.State == registry.StateRetired && !agent.LastTransitionAt.Equal(before.LastTransitionAt) {
+				t.Fatalf("a second retire moved LastTransitionAt from %v to %v", before.LastTransitionAt, agent.LastTransitionAt)
+			}
+
+			var detail AgentDetail
+			decodeJSON(t, do(t, h, http.MethodGet, "/api/v1/agent/"+fqdn+"/status", nil), &detail)
+			if detail.Status != "RETIRED" || detail.ProtocolStatus.State != RETIRED || detail.ProtocolStatus.RevocationReason != "" || !detail.RevokedAt.IsZero() {
+				t.Fatalf("detail = %+v", detail)
+			}
+
+			var page EventListResponse
+			decodeJSON(t, do(t, h, http.MethodGet, "/api/v1/agent/"+fqdn+"/events", nil), &page)
+			retirements := 0
+			for _, e := range page.Events {
+				if e.EventType == "RETIREMENT" {
+					retirements++
+				}
+			}
+			if retirements != 1 || page.Events[0].EventType != "RETIREMENT" || page.Events[0].ActorID != "anonymous" {
+				t.Fatalf("events = %+v, want one RETIREMENT, newest", page.Events)
+			}
+
+			rec = getHosted(t, h, http.MethodGet, fqdn, operationalKeyPath)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("JWKS after retirement = %d, want 200: %s", rec.Code, rec.Body.String())
+			}
+			var set operationalKeySet
+			if err := json.Unmarshal(rec.Body.Bytes(), &set); err != nil || len(set.Keys) != 1 {
+				t.Fatalf("JWKS after retirement = %s, %v", rec.Body.String(), err)
+			}
+
+			rec = do(t, h, http.MethodPost, "/api/v1/agent/"+fqdn+"/revoke", RevokeAgentRequest{Reason: KeyCompromise})
+			if rec.Code != http.StatusConflict || decodeError(t, rec).Error != codeAgentRetired {
+				t.Fatalf("revoke after retire = %d: %s", rec.Code, rec.Body.String())
+			}
+			rec = do(t, h, http.MethodPost, "/api/v1/agent/"+fqdn+"/cancel", nil)
+			if rec.Code != http.StatusConflict || decodeError(t, rec).Error != codeAgentRetired {
+				t.Fatalf("cancel after retire = %d: %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}

@@ -25,6 +25,7 @@ func All() []*conformance.Scenario {
 		agentEvents(),
 		agentLifecycle(),
 		listAgentsScenario(),
+		agentRetirement(),
 		oidcDiscovery(),
 	}
 }

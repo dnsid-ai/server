@@ -166,6 +166,36 @@ func agentEvent(e *registry.Event) AgentEvent {
 	}
 }
 
+// RetireAgent implements ServerInterface: POST /api/v1/agent/{fqdn}/retire.
+// An ACTIVE agent is ended in good standing: RETIRED, its key still
+// served, a RETIREMENT recorded. Retiring a retired agent answers the
+// same 200 and changes nothing, so a retry is safe. The body is the
+// SDK's, agent_id naming the agent in the path; an empty body is accepted
+// too, since there is nothing else to say.
+func (s *server) RetireAgent(w http.ResponseWriter, r *http.Request, fqdn FQDN) {
+	var req RetireAgentJSONRequestBody
+	if r.ContentLength != 0 {
+		if err := readJSON(r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, codeInvalidRequest, err.Error())
+			return
+		}
+	}
+	if req.AgentID != "" && !sameName(req.AgentID, fqdn) {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, "agent_id "+req.AgentID+" is not the agent in the path")
+		return
+	}
+	agent, err := s.registry.Retire(r.Context(), fqdn, actor(r))
+	if err != nil {
+		writeLifecycleError(w, fqdn, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, LifecycleResponse{
+		ID:         agent.FQDN,
+		Status:     statusName(agent.State),
+		StatusNote: "retired; the operational key stays published",
+	})
+}
+
 // agentListItem renders an agent in dnsid-go's AgentListItem shape.
 func agentListItem(a *registry.Agent) AgentListItem {
 	return AgentListItem{

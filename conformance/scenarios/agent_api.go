@@ -476,6 +476,32 @@ func (a *agent) cancel(ctx context.Context, t *conformance.Target) (*lifecycleRe
 	return a.lifecycle(ctx, t, "/cancel", nil)
 }
 
+// retire asks the registry to retire the agent.
+func (a *agent) retire(ctx context.Context, t *conformance.Target) (*lifecycleResult, error) {
+	return a.lifecycle(ctx, t, "/retire", map[string]string{"agent_id": a.id})
+}
+
+// expectRetired reads the agent's detail and checks it is RETIRED in both
+// the SDK's status and the specification's protocolStatus, with no
+// revocation reason and no challenge, and returns the detail.
+func (a *agent) expectRetired(ctx context.Context, t *conformance.Target) (*agentDetail, error) {
+	detail, err := a.status(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case detail.Status != stateRetired:
+		return nil, fmt.Errorf("GET %s: status = %q, want %s", a.statusPath(), detail.Status, stateRetired)
+	case detail.ProtocolStatus.State != stateRetired:
+		return nil, fmt.Errorf("GET %s: protocolStatus.state = %q, want %s", a.statusPath(), detail.ProtocolStatus.State, stateRetired)
+	case detail.ProtocolStatus.RevocationReason != "" || detail.RevocationReason != "":
+		return nil, fmt.Errorf("GET %s: a retired agent carries a revocation reason %q", a.statusPath(), detail.ProtocolStatus.RevocationReason)
+	case detail.Challenge != "" || !detail.ChallengeExpiresAt.IsZero():
+		return nil, fmt.Errorf("GET %s: a retired agent still has a challenge to answer", a.statusPath())
+	}
+	return detail, nil
+}
+
 // expectRevoked reads the agent's detail and checks it is REVOKED with
 // the given reason code, in both the SDK's status and the specification's
 // protocolStatus, with no challenge left to answer.

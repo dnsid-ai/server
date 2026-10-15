@@ -387,7 +387,18 @@ paths:
       operationId: retireAgent
       tags: [lifecycle]
       summary: Retire the agent without revoking its key.
-      description: Idempotent. A retired agent cannot be revoked.
+      description: |
+        Ends an ACTIVE agent in good standing: the state becomes `RETIRED`,
+        the operational key JWKS stays served, and a `RETIREMENT` event is
+        recorded. Idempotent: retiring a retired agent answers the same 200
+        and changes nothing. A retired agent cannot be revoked or
+        cancelled. `agent_id`, when sent, must name the agent in the path;
+        an empty body is accepted.
+
+        Codes: `invalid_request` (400: a body that is not JSON, or an
+        `agent_id` that is another agent), `agent_not_found` (404),
+        `agent_not_active` (409: the challenge was never answered),
+        `agent_revoked` (409).
       parameters:
         - $ref: "#/components/parameters/FQDN"
       requestBody:

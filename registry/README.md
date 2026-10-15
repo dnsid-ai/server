@@ -68,8 +68,9 @@ its log carries, `ISSUANCE`, `KEY_ROTATION`, `REVOCATION`, `RETIREMENT`,
 PROVISIONING, which the draft has no event for and which is never written
 to the transparency log. `EventTypes()` lists them; `Valid` asks about one.
 `Register` records `REGISTRATION`, `AnswerChallenge` records `ISSUANCE` (as
-PROVISIONING to ACTIVE, since VERIFYING is never persisted), and `Revoke`
-and `Cancel` record `REVOCATION` with the reason.
+PROVISIONING to ACTIVE, since VERIFYING is never persisted), `Revoke`,
+`Cancel` and `Reject` record `REVOCATION` with the reason, and `Retire`
+records `RETIREMENT`.
 
 `Observer` is the seam for whatever must follow a transition outside the
 store: `Observe(ctx, agent, event)` is called on the request's goroutine
@@ -115,6 +116,12 @@ registration that has not completed, a PENDING or PROVISIONING agent, as a
 revocation with `cessationOfOperation`, since the specification has no
 cancelled state; any other state is `ErrTransition`. Both are in
 `lifecycle.go`.
+
+`Retire(ctx, fqdn, actor)` ends an ACTIVE agent in good standing: RETIRED,
+a `RETIREMENT` event recorded, the key left as it is. Retiring a RETIRED
+agent is idempotent and records nothing; any other state is
+`ErrTransition`. Nothing withdraws the record yet; that is the
+`Observer`'s job once step 4.4 implements it.
 
 `List(ctx, after, limit)` is one page of every agent ordered by name, the
 store's `ListAgents` as it is.

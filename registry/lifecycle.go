@@ -59,6 +59,38 @@ func (r *Registry) Reject(ctx context.Context, fqdn, actor string) (*Agent, erro
 	}, ReasonPolicyViolation, actor)
 }
 
+// Retire ends an ACTIVE agent in good standing: it moves to RETIRED and
+// an EventRetirement is recorded, in one transaction; its key stays
+// published. Retiring a RETIRED agent is idempotent: the agent is
+// returned as it is and nothing is recorded. Any other state matches
+// ErrTransition with the states in the *TransitionError, and an unknown
+// name ErrNotFound.
+func (r *Registry) Retire(ctx context.Context, fqdn, actor string) (*Agent, error) {
+	fqdn, err := NormalizeFQDN(fqdn)
+	if err != nil {
+		return nil, fmt.Errorf("registry: agent %q: %w", fqdn, ErrNotFound)
+	}
+	now := r.now()
+	var agent *Agent
+	var event *Event
+	err = r.store().InTransaction(ctx, func(tx Tx) error {
+		agent, err = tx.Agent(ctx, fqdn)
+		if err != nil {
+			return err
+		}
+		if agent.State == StateRetired {
+			return nil
+		}
+		event, err = r.move(ctx, tx, agent, StateRetired, EventRetirement, "", actor, now)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	r.observe(ctx, agent, event)
+	return agent, nil
+}
+
 // end is Revoke, Cancel and Reject: load the agent, let allow refuse it, revoke it
 // with the reason, drop its challenge and record the event, then tell the
 // Observer once committed.

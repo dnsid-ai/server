@@ -900,7 +900,17 @@ type ClientInterface interface {
 
 	// RetireAgentWithBody Retire the agent without revoking its key.
 	//
-	// Idempotent. A retired agent cannot be revoked.
+	// Ends an ACTIVE agent in good standing: the state becomes `RETIRED`,
+	// the operational key JWKS stays served, and a `RETIREMENT` event is
+	// recorded. Idempotent: retiring a retired agent answers the same 200
+	// and changes nothing. A retired agent cannot be revoked or
+	// cancelled. `agent_id`, when sent, must name the agent in the path;
+	// an empty body is accepted.
+	//
+	// Codes: `invalid_request` (400: a body that is not JSON, or an
+	// `agent_id` that is another agent), `agent_not_found` (404),
+	// `agent_not_active` (409: the challenge was never answered),
+	// `agent_revoked` (409).
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -909,7 +919,17 @@ type ClientInterface interface {
 
 	// RetireAgent Retire the agent without revoking its key.
 	//
-	// Idempotent. A retired agent cannot be revoked.
+	// Ends an ACTIVE agent in good standing: the state becomes `RETIRED`,
+	// the operational key JWKS stays served, and a `RETIREMENT` event is
+	// recorded. Idempotent: retiring a retired agent answers the same 200
+	// and changes nothing. A retired agent cannot be revoked or
+	// cancelled. `agent_id`, when sent, must name the agent in the path;
+	// an empty body is accepted.
+	//
+	// Codes: `invalid_request` (400: a body that is not JSON, or an
+	// `agent_id` that is another agent), `agent_not_found` (404),
+	// `agent_not_active` (409: the challenge was never answered),
+	// `agent_revoked` (409).
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1385,7 +1405,17 @@ func (c *Client) RejectAgent(ctx context.Context, fqdn FQDN, reqEditors ...Reque
 
 // RetireAgentWithBody Retire the agent without revoking its key.
 //
-// Idempotent. A retired agent cannot be revoked.
+// Ends an ACTIVE agent in good standing: the state becomes `RETIRED`,
+// the operational key JWKS stays served, and a `RETIREMENT` event is
+// recorded. Idempotent: retiring a retired agent answers the same 200
+// and changes nothing. A retired agent cannot be revoked or
+// cancelled. `agent_id`, when sent, must name the agent in the path;
+// an empty body is accepted.
+//
+// Codes: `invalid_request` (400: a body that is not JSON, or an
+// `agent_id` that is another agent), `agent_not_found` (404),
+// `agent_not_active` (409: the challenge was never answered),
+// `agent_revoked` (409).
 //
 // Takes any type of body and a specified content type.
 //
@@ -1404,7 +1434,17 @@ func (c *Client) RetireAgentWithBody(ctx context.Context, fqdn FQDN, contentType
 
 // RetireAgent Retire the agent without revoking its key.
 //
-// Idempotent. A retired agent cannot be revoked.
+// Ends an ACTIVE agent in good standing: the state becomes `RETIRED`,
+// the operational key JWKS stays served, and a `RETIREMENT` event is
+// recorded. Idempotent: retiring a retired agent answers the same 200
+// and changes nothing. A retired agent cannot be revoked or
+// cancelled. `agent_id`, when sent, must name the agent in the path;
+// an empty body is accepted.
+//
+// Codes: `invalid_request` (400: a body that is not JSON, or an
+// `agent_id` that is another agent), `agent_not_found` (404),
+// `agent_not_active` (409: the challenge was never answered),
+// `agent_revoked` (409).
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2896,7 +2936,17 @@ type ClientWithResponsesInterface interface {
 
 	// RetireAgentWithBodyWithResponse Retire the agent without revoking its key.
 	//
-	// Idempotent. A retired agent cannot be revoked.
+	// Ends an ACTIVE agent in good standing: the state becomes `RETIRED`,
+	// the operational key JWKS stays served, and a `RETIREMENT` event is
+	// recorded. Idempotent: retiring a retired agent answers the same 200
+	// and changes nothing. A retired agent cannot be revoked or
+	// cancelled. `agent_id`, when sent, must name the agent in the path;
+	// an empty body is accepted.
+	//
+	// Codes: `invalid_request` (400: a body that is not JSON, or an
+	// `agent_id` that is another agent), `agent_not_found` (404),
+	// `agent_not_active` (409: the challenge was never answered),
+	// `agent_revoked` (409).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2905,7 +2955,17 @@ type ClientWithResponsesInterface interface {
 
 	// RetireAgentWithResponse Retire the agent without revoking its key.
 	//
-	// Idempotent. A retired agent cannot be revoked.
+	// Ends an ACTIVE agent in good standing: the state becomes `RETIRED`,
+	// the operational key JWKS stays served, and a `RETIREMENT` event is
+	// recorded. Idempotent: retiring a retired agent answers the same 200
+	// and changes nothing. A retired agent cannot be revoked or
+	// cancelled. `agent_id`, when sent, must name the agent in the path;
+	// an empty body is accepted.
+	//
+	// Codes: `invalid_request` (400: a body that is not JSON, or an
+	// `agent_id` that is another agent), `agent_not_found` (404),
+	// `agent_not_active` (409: the challenge was never answered),
+	// `agent_revoked` (409).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -4699,7 +4759,17 @@ func (c *ClientWithResponses) RejectAgentWithResponse(ctx context.Context, fqdn 
 
 // RetireAgentWithBodyWithResponse Retire the agent without revoking its key.
 //
-// Idempotent. A retired agent cannot be revoked.
+// Ends an ACTIVE agent in good standing: the state becomes `RETIRED`,
+// the operational key JWKS stays served, and a `RETIREMENT` event is
+// recorded. Idempotent: retiring a retired agent answers the same 200
+// and changes nothing. A retired agent cannot be revoked or
+// cancelled. `agent_id`, when sent, must name the agent in the path;
+// an empty body is accepted.
+//
+// Codes: `invalid_request` (400: a body that is not JSON, or an
+// `agent_id` that is another agent), `agent_not_found` (404),
+// `agent_not_active` (409: the challenge was never answered),
+// `agent_revoked` (409).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -4714,7 +4784,17 @@ func (c *ClientWithResponses) RetireAgentWithBodyWithResponse(ctx context.Contex
 
 // RetireAgentWithResponse Retire the agent without revoking its key.
 //
-// Idempotent. A retired agent cannot be revoked.
+// Ends an ACTIVE agent in good standing: the state becomes `RETIRED`,
+// the operational key JWKS stays served, and a `RETIREMENT` event is
+// recorded. Idempotent: retiring a retired agent answers the same 200
+// and changes nothing. A retired agent cannot be revoked or
+// cancelled. `agent_id`, when sent, must name the agent in the path;
+// an empty body is accepted.
+//
+// Codes: `invalid_request` (400: a body that is not JSON, or an
+// `agent_id` that is another agent), `agent_not_found` (404),
+// `agent_not_active` (409: the challenge was never answered),
+// `agent_revoked` (409).
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

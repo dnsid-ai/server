@@ -18,11 +18,6 @@ func (s *server) SubmitSignature(w http.ResponseWriter, r *http.Request, _ FQDN)
 	notImplemented(w, r)
 }
 
-// RetireAgent implements ServerInterface. Step 5.4.
-func (s *server) RetireAgent(w http.ResponseWriter, r *http.Request, _ FQDN) {
-	notImplemented(w, r)
-}
-
 // PrepareIssuance implements ServerInterface. Step 7.3.
 func (s *server) PrepareIssuance(w http.ResponseWriter, r *http.Request, _ FQDN, _ PrepareIssuanceParams) {
 	notImplemented(w, r)
