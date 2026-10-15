@@ -1,6 +1,6 @@
 # server
 
-The HTTP surface of the Open DNSid Server. `New(deps, opts...)` returns one `http.Handler`: a standard `http.ServeMux` behind the auth middleware. Nothing here holds domain logic.
+The HTTP surface of the Open DNSid Server. `New(deps, opts...)` returns one `http.Handler`: a host router in front of two standard `http.ServeMux`es, the API behind the auth middleware and the agent host's handlers. Nothing here holds domain logic.
 
 The reference contract's routes are generated from [`api/openapi.yaml`](../api/README.md) into `openapi.gen.go`: the request and response types, the `ServerInterface`, and `HandlerWithOptions`, which registers every operation on the mux with standard `"METHOD /path"` patterns. The `server` struct implements `ServerInterface`; `New` hands it and the mux to `HandlerWithOptions`. The spec surface and the OIDC discovery document are hand-written and registered on the same mux beside them.
 
@@ -16,6 +16,17 @@ The reference contract's routes are generated from [`api/openapi.yaml`](../api/R
 - Everything at or under `/api/v1` needs a principal: the middleware asks `Deps.Authenticator` for one and answers 401 otherwise. The middleware wraps the whole mux rather than each route, so it covers routes however they are registered, by hand, through `WithHandler`, or generated from the OpenAPI document (ADR 0002).
 - A path, query or header parameter the generated wrapper cannot bind, such as a missing `Idempotency-Key` or a non-integer `limit`, is answered 400 `invalid_request` by `handleParamError` before any handler runs.
 
+## Host routing
+
+The outermost handler (`hostRouter` in `host.go`) reads the request's `Host`, strips the port, case-folds it and drops a trailing dot, then decides:
+
+- The base URL's host (`Deps.BaseURL`) is the API, with no lookup.
+- Any other name is looked up in the registry (`registry.Registry.Lookup` through the `agentLookup` interface). A registered agent's name goes to the agent mux with the agent in the request's context (`agentFrom`); the agent mux serves only the documents the agent's record points at on its own host, so any other path there, including `/health` and `/api/v1`, is 404.
+- A name the registry does not know, an IP literal, or an empty `Host` is the API. An operator may front the server with any name, so an unknown host is not an error.
+- A lookup that fails for a reason other than "not found" is 500 with a plain-text body.
+
+What the agent host serves today: nothing yet; step 3.2 adds the operational key JWKS. Step 4.1 adds the entity's host beside it.
+
 ## Adding an operation
 
 1. Add the route and its schemas to `api/openapi.yaml`.
@@ -28,6 +39,7 @@ The reference contract's routes are generated from [`api/openapi.yaml`](../api/R
 - **Imports**: `registry` (the `Registry`, `Store` and the errors the handlers map onto codes), `tlog` (for `ErrNotFound` and the tile path parsers), `buildinfo` and `github.com/oapi-codegen/runtime` (parameter binding in the generated wrapper). Later: `dnsid-go`. A test imports dnsid-go to check the wire constants (`publishProfile`, `READY`) against the SDK.
 - **Imported by**: `cmd/dnsid-server`, and any program that embeds the server.
 - **`Deps`**: the concrete values the handlers call. `Authenticator` (nil means nobody is authenticated), `Store` (nil means a fresh `registry.MemoryStore`), `Zone` (the managed zone; empty means registration answers 503 `zone_not_configured`), `Entity` (the `gi` of every agent; empty means the zone), `BaseURL` and `IssuerKey` for the OIDC issuer, `Log` (nil means no log routes) and `LogPrefix` (the URL the log is published at; its path is the mount point, empty means `/log`). `New` builds one `registry.Registry` over the store and zone. Later slices add the DNS provider.
+- **`agentLookup`**: `Lookup(ctx, fqdn) (*registry.Agent, *registry.Challenge, error)`, what the host router needs to tell an agent's name from any other host; `*registry.Registry` satisfies it. Unexported: `New` always wires the registry it built, and a test substitutes a map.
 - **`Log`**: `Checkpoint(ctx)`, `Tile(ctx, level, index, width)`, `EntriesTile(ctx, index, width)`, `Policy()`, the read methods the log handlers call, defined here because this package is their only consumer. `*tlog.Log` implements it; a read that finds nothing returns an error wrapping `tlog.ErrNotFound`.
 - **Status names**: `statusName` maps the specification state onto the SDK's `status` (ACTIVE is `READY`, PROVISIONING is `VERIFICATION`, the rest are their own names); `protocolStatus` carries the specification state.
 - **`Authenticator`**: `Authenticate(*http.Request) (*Principal, error)`, defined here because this package is its only consumer. A nil principal with a nil error is "no credentials" (401); an error is the authenticator's own failure (500). `Anonymous{}` makes every request an admin; `--allow-insecure-anonymous` installs it. Handlers read the principal with `PrincipalFrom(ctx)`.
@@ -43,4 +55,4 @@ The reference contract's routes are generated from [`api/openapi.yaml`](../api/R
 go test -race ./server/
 ```
 
-`server_test.go` covers health, version, `WithHandler`, every generated route's 501 stub, that the generated routes are guarded, and the 400 for an unbindable parameter; `auth_test.go` drives the middleware with a stub handler and checks through `New` that `/api/v1` is guarded and nothing else is; `oidc_test.go` covers the issuer surface; `log_test.go` drives the log routes against a fake `Log` and checks the mount point follows `LogPrefix`.
+`server_test.go` covers health, version, `WithHandler`, every generated route's 501 stub, that the generated routes are guarded, and the 400 for an unbindable parameter; `host_test.go` drives the host router with a fake lookup and checks through `New` that a registered name reaches the agent mux and any other host the API; `auth_test.go` drives the middleware with a stub handler and checks through `New` that `/api/v1` is guarded and nothing else is; `oidc_test.go` covers the issuer surface; `log_test.go` drives the log routes against a fake `Log` and checks the mount point follows `LogPrefix`.

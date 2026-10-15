@@ -85,22 +85,25 @@ func WithHandler(pattern string, handler http.Handler) Option {
 	}
 }
 
-// server holds the dependencies the handlers call and the mux they are
+// server holds the dependencies the handlers call and the muxes they are
 // registered on. The handlers are its methods; the generated
 // ServerInterface is what it implements.
 type server struct {
 	deps     Deps
 	mux      *http.ServeMux
+	agentMux *http.ServeMux
 	issuer   issuer
 	registry *registry.Registry
 }
 
-// New returns the server's handler: a standard-library ServeMux with every
-// route of the reference contract registered from the document, the OIDC
-// discovery and JWKS routes and the log's read routes, plus whatever the
-// options mount, behind the auth middleware that guards /api/v1. The
-// health, version, OIDC and log routes are outside /api/v1, so a relying
-// party reads them without credentials.
+// New returns the server's handler. Outermost is the host router: a
+// request whose Host is a registered agent's name goes to the agent's
+// handlers on their own ServeMux, and every other request to the API, a
+// standard-library ServeMux with every route of the reference contract
+// registered from the document, the OIDC discovery and JWKS routes and the
+// log's read routes, plus whatever the options mount, behind the auth
+// middleware that guards /api/v1. The health, version, OIDC and log routes
+// are outside /api/v1, so a relying party reads them without credentials.
 func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
@@ -114,6 +117,7 @@ func New(deps Deps, opts ...Option) http.Handler {
 	s := &server{
 		deps:     deps,
 		mux:      http.NewServeMux(),
+		agentMux: http.NewServeMux(),
 		issuer:   newIssuer(deps),
 		registry: &registry.Registry{Store: deps.Store, Zone: deps.Zone},
 	}
@@ -126,5 +130,10 @@ func New(deps Deps, opts ...Option) http.Handler {
 	for _, opt := range opts {
 		opt(s)
 	}
-	return requireAuth(deps.Authenticator, s.mux)
+	return &hostRouter{
+		baseHost: baseHostName(deps.BaseURL),
+		agents:   s.registry,
+		agent:    s.agentMux,
+		api:      requireAuth(deps.Authenticator, s.mux),
+	}
 }
