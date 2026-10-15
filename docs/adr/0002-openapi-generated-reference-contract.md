@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # Generate the reference contract's handlers and client from an OpenAPI document

@@ -24,6 +24,9 @@ jobs:
       - name: Lint
         run: make lint
 
+      - name: Check generated code is current
+        run: make generate && git diff --exit-code
+
       - name: Test
         run: make test
 

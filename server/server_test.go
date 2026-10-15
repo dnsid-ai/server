@@ -24,11 +24,11 @@ func TestHealthAndVersion(t *testing.T) {
 		if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
 			t.Fatalf("Content-Type = %q, want application/json", ct)
 		}
-		var body healthResponse
+		var body HealthResponse
 		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
-		if body.Status != "ok" {
+		if body.Status != HealthResponseStatusOk {
 			t.Fatalf("status = %q, want ok", body.Status)
 		}
 	})
@@ -42,12 +42,30 @@ func TestHealthAndVersion(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("status = %d, want 200", resp.StatusCode)
 		}
-		var body versionResponse
+		var body VersionResponse
 		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
 		if body.Version == "" {
 			t.Fatal("version is empty")
+		}
+	})
+
+	t.Run("contract route not implemented yet", func(t *testing.T) {
+		resp, err := http.Get(srv.URL + "/api/v1/agent/agent.example.com/status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusNotImplemented {
+			t.Fatalf("status = %d, want 501", resp.StatusCode)
+		}
+		var body ErrorResponse
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Error != "not_implemented" {
+			t.Fatalf("error = %q, want not_implemented", body.Error)
 		}
 	})
 

@@ -1,0 +1,9 @@
+# Configuration for oapi-codegen (make generate). The source of truth is
+# api/openapi.yaml; see docs/adr/0002-openapi-generated-reference-contract.md.
+package: client
+output: openapi.gen.go
+generate:
+  models: true
+  client: true
+compatibility:
+  always-prefix-enum-values: true

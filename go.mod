@@ -4,11 +4,13 @@ go 1.26.6
 
 require (
 	github.com/dnsid-ai/dnsid-go v0.40.0
+	github.com/oapi-codegen/runtime v1.7.0
 	github.com/urfave/cli/v3 v3.11.0
 	modernc.org/sqlite v1.60.1
 )
 
 require (
+	github.com/apapsch/go-jsonmerge/v2 v2.0.0 // indirect
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/goccy/go-json v0.10.6 // indirect
