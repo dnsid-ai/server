@@ -99,7 +99,6 @@ func TestGeneratedRoutes(t *testing.T) {
 		path   string
 	}{
 		{http.MethodGet, "/api/v1/agent"},
-		{http.MethodPost, "/api/v1/agent/a.example/challenge"},
 		{http.MethodPost, "/api/v1/agent/a.example/record"},
 		{http.MethodPost, "/api/v1/agent/a.example/signature"},
 		{http.MethodGet, "/api/v1/agent/a.example/events"},

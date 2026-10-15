@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -11,8 +12,8 @@ import (
 )
 
 // Registry is the registry role over a Store: it registers agents under
-// the managed zone, issues their challenges, and moves them through the
-// lifecycle. The HTTP layer calls it and knows nothing of the rules in
+// the managed zone, issues and checks their challenges, and moves them
+// through the lifecycle. The HTTP layer calls it and knows nothing of the rules in
 // here; it knows nothing of HTTP.
 //
 // The zero value has no zone and refuses to register, so a program must
@@ -38,6 +39,14 @@ const DefaultChallengeTTL = 15 * time.Minute
 
 // ErrNoZone is returned by Register when the Registry has no Zone.
 var ErrNoZone = errors.New("no managed zone configured")
+
+// ErrChallengeMismatch is returned when an answer carries no nonce, a nonce
+// that is not the agent's outstanding one, or the agent has none.
+var ErrChallengeMismatch = errors.New("challenge mismatch")
+
+// ErrChallengeExpired is returned when the nonce is right but its
+// challenge can no longer be answered.
+var ErrChallengeExpired = errors.New("challenge expired")
 
 // Registration is what a caller asks for when registering an agent.
 type Registration struct {
@@ -199,4 +208,59 @@ func (r *Registry) Lookup(ctx context.Context, fqdn string) (*Agent, *Challenge,
 		return nil, nil, err
 	}
 	return agent, challenge, nil
+}
+
+// AnswerChallenge checks the agent's answer and, when it is right, moves
+// the agent PROVISIONING, VERIFYING, ACTIVE and consumes the challenge, in
+// one transaction. A wrong answer leaves the agent as it was, so it can
+// answer again until the challenge expires.
+//
+// An unknown name matches ErrNotFound. An agent not in PROVISIONING matches
+// ErrTransition, with the states in the *TransitionError. A nonce that is
+// not the outstanding one matches ErrChallengeMismatch, one past its
+// expiry ErrChallengeExpired, and a signature that does not verify over
+// the nonce under the agent's operational key ErrSignatureInvalid.
+func (r *Registry) AnswerChallenge(ctx context.Context, fqdn, nonce string, signature []byte) (*Agent, error) {
+	fqdn, err := NormalizeFQDN(fqdn)
+	if err != nil {
+		return nil, fmt.Errorf("registry: agent %q: %w", fqdn, ErrNotFound)
+	}
+	now := r.now()
+	var agent *Agent
+	err = r.store().InTransaction(ctx, func(tx Tx) error {
+		agent, err = tx.Agent(ctx, fqdn)
+		if err != nil {
+			return err
+		}
+		if err := agent.Transition(StateVerifying, now); err != nil {
+			return err
+		}
+		challenge, err := tx.Challenge(ctx, fqdn)
+		if errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("registry: agent %s has no outstanding challenge: %w", fqdn, ErrChallengeMismatch)
+		}
+		if err != nil {
+			return err
+		}
+		if nonce == "" || subtle.ConstantTimeCompare([]byte(nonce), []byte(challenge.Nonce)) != 1 {
+			return fmt.Errorf("registry: agent %s: %w", fqdn, ErrChallengeMismatch)
+		}
+		if challenge.Expired(now) {
+			return fmt.Errorf("registry: agent %s: %w at %s", fqdn, ErrChallengeExpired, challenge.ExpiresAt.UTC().Format(time.RFC3339))
+		}
+		if err := verifySignature(agent.OperationalKey, []byte(challenge.Nonce), signature); err != nil {
+			return err
+		}
+		if err := tx.DeleteChallenge(ctx, fqdn); err != nil {
+			return err
+		}
+		if err := agent.Transition(StateActive, now); err != nil {
+			return err
+		}
+		return tx.UpdateAgent(ctx, agent)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return agent, nil
 }

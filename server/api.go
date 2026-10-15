@@ -27,6 +27,12 @@ const (
 
 	// Agent routes (getAgentStatus and the rest under /agent/{fqdn}).
 	codeAgentNotFound = "agent_not_found"
+
+	// Challenge (submitChallenge).
+	codeAgentNotProvisioning = "agent_not_provisioning"
+	codeChallengeMismatch    = "challenge_mismatch"
+	codeChallengeExpired     = "challenge_expired"
+	codeSignatureInvalid     = "signature_invalid"
 )
 
 // maxBodyBytes bounds a request body. No document the reference contract

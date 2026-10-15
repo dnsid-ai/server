@@ -167,6 +167,10 @@ func (f *fakeRegistry) lookup(w http.ResponseWriter, r *http.Request) *fakeAgent
 			_, _ = w.Write([]byte(`{"id":"ghost","domain":"ghost","status":"READY","managed":"dnsid"}`))
 			return nil
 		}
+		if status == http.StatusAccepted {
+			w.WriteHeader(status)
+			return nil
+		}
 		f.fail(w, status, "agent_not_found", "no such agent")
 		return nil
 	}

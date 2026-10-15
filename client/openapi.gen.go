@@ -755,7 +755,17 @@ type ClientInterface interface {
 	//
 	// The nonce signed with the agent's operational key. Accepting it
 	// consumes the nonce and moves the agent PROVISIONING→VERIFYING→ACTIVE.
-	// A replay, a wrong signature or an expired nonce is refused.
+	// A replay, a wrong signature or an expired nonce is refused. The
+	// signature is the raw signature bytes over the nonce's own bytes
+	// (Ed25519, or R||S for ES256, as dnsid-go's key provider produces
+	// them) in unpadded base64url; padded base64url is accepted too.
+	//
+	// Codes: `invalid_request` (400: no nonce, no signature, or a signature
+	// that is not base64url), `challenge_mismatch` (400: the nonce is not
+	// the agent's outstanding one), `challenge_expired` (400),
+	// `signature_invalid` (400), `agent_not_found` (404),
+	// `agent_not_provisioning` (409: the agent is not awaiting a challenge,
+	// which is what a replay sees).
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -766,7 +776,17 @@ type ClientInterface interface {
 	//
 	// The nonce signed with the agent's operational key. Accepting it
 	// consumes the nonce and moves the agent PROVISIONING→VERIFYING→ACTIVE.
-	// A replay, a wrong signature or an expired nonce is refused.
+	// A replay, a wrong signature or an expired nonce is refused. The
+	// signature is the raw signature bytes over the nonce's own bytes
+	// (Ed25519, or R||S for ES256, as dnsid-go's key provider produces
+	// them) in unpadded base64url; padded base64url is accepted too.
+	//
+	// Codes: `invalid_request` (400: no nonce, no signature, or a signature
+	// that is not base64url), `challenge_mismatch` (400: the nonce is not
+	// the agent's outstanding one), `challenge_expired` (400),
+	// `signature_invalid` (400), `agent_not_found` (404),
+	// `agent_not_provisioning` (409: the agent is not awaiting a challenge,
+	// which is what a replay sees).
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1055,7 +1075,17 @@ func (c *Client) CancelAgent(ctx context.Context, fqdn FQDN, reqEditors ...Reque
 //
 // The nonce signed with the agent's operational key. Accepting it
 // consumes the nonce and moves the agent PROVISIONING→VERIFYING→ACTIVE.
-// A replay, a wrong signature or an expired nonce is refused.
+// A replay, a wrong signature or an expired nonce is refused. The
+// signature is the raw signature bytes over the nonce's own bytes
+// (Ed25519, or R||S for ES256, as dnsid-go's key provider produces
+// them) in unpadded base64url; padded base64url is accepted too.
+//
+// Codes: `invalid_request` (400: no nonce, no signature, or a signature
+// that is not base64url), `challenge_mismatch` (400: the nonce is not
+// the agent's outstanding one), `challenge_expired` (400),
+// `signature_invalid` (400), `agent_not_found` (404),
+// `agent_not_provisioning` (409: the agent is not awaiting a challenge,
+// which is what a replay sees).
 //
 // Takes any type of body and a specified content type.
 //
@@ -1076,7 +1106,17 @@ func (c *Client) SubmitChallengeWithBody(ctx context.Context, fqdn FQDN, content
 //
 // The nonce signed with the agent's operational key. Accepting it
 // consumes the nonce and moves the agent PROVISIONING→VERIFYING→ACTIVE.
-// A replay, a wrong signature or an expired nonce is refused.
+// A replay, a wrong signature or an expired nonce is refused. The
+// signature is the raw signature bytes over the nonce's own bytes
+// (Ed25519, or R||S for ES256, as dnsid-go's key provider produces
+// them) in unpadded base64url; padded base64url is accepted too.
+//
+// Codes: `invalid_request` (400: no nonce, no signature, or a signature
+// that is not base64url), `challenge_mismatch` (400: the nonce is not
+// the agent's outstanding one), `challenge_expired` (400),
+// `signature_invalid` (400), `agent_not_found` (404),
+// `agent_not_provisioning` (409: the agent is not awaiting a challenge,
+// which is what a replay sees).
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2356,7 +2396,17 @@ type ClientWithResponsesInterface interface {
 	//
 	// The nonce signed with the agent's operational key. Accepting it
 	// consumes the nonce and moves the agent PROVISIONING→VERIFYING→ACTIVE.
-	// A replay, a wrong signature or an expired nonce is refused.
+	// A replay, a wrong signature or an expired nonce is refused. The
+	// signature is the raw signature bytes over the nonce's own bytes
+	// (Ed25519, or R||S for ES256, as dnsid-go's key provider produces
+	// them) in unpadded base64url; padded base64url is accepted too.
+	//
+	// Codes: `invalid_request` (400: no nonce, no signature, or a signature
+	// that is not base64url), `challenge_mismatch` (400: the nonce is not
+	// the agent's outstanding one), `challenge_expired` (400),
+	// `signature_invalid` (400), `agent_not_found` (404),
+	// `agent_not_provisioning` (409: the agent is not awaiting a challenge,
+	// which is what a replay sees).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2367,7 +2417,17 @@ type ClientWithResponsesInterface interface {
 	//
 	// The nonce signed with the agent's operational key. Accepting it
 	// consumes the nonce and moves the agent PROVISIONING→VERIFYING→ACTIVE.
-	// A replay, a wrong signature or an expired nonce is refused.
+	// A replay, a wrong signature or an expired nonce is refused. The
+	// signature is the raw signature bytes over the nonce's own bytes
+	// (Ed25519, or R||S for ES256, as dnsid-go's key provider produces
+	// them) in unpadded base64url; padded base64url is accepted too.
+	//
+	// Codes: `invalid_request` (400: no nonce, no signature, or a signature
+	// that is not base64url), `challenge_mismatch` (400: the nonce is not
+	// the agent's outstanding one), `challenge_expired` (400),
+	// `signature_invalid` (400), `agent_not_found` (404),
+	// `agent_not_provisioning` (409: the agent is not awaiting a challenge,
+	// which is what a replay sees).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -3822,7 +3882,17 @@ func (c *ClientWithResponses) CancelAgentWithResponse(ctx context.Context, fqdn 
 //
 // The nonce signed with the agent's operational key. Accepting it
 // consumes the nonce and moves the agent PROVISIONING→VERIFYING→ACTIVE.
-// A replay, a wrong signature or an expired nonce is refused.
+// A replay, a wrong signature or an expired nonce is refused. The
+// signature is the raw signature bytes over the nonce's own bytes
+// (Ed25519, or R||S for ES256, as dnsid-go's key provider produces
+// them) in unpadded base64url; padded base64url is accepted too.
+//
+// Codes: `invalid_request` (400: no nonce, no signature, or a signature
+// that is not base64url), `challenge_mismatch` (400: the nonce is not
+// the agent's outstanding one), `challenge_expired` (400),
+// `signature_invalid` (400), `agent_not_found` (404),
+// `agent_not_provisioning` (409: the agent is not awaiting a challenge,
+// which is what a replay sees).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -3839,7 +3909,17 @@ func (c *ClientWithResponses) SubmitChallengeWithBodyWithResponse(ctx context.Co
 //
 // The nonce signed with the agent's operational key. Accepting it
 // consumes the nonce and moves the agent PROVISIONING→VERIFYING→ACTIVE.
-// A replay, a wrong signature or an expired nonce is refused.
+// A replay, a wrong signature or an expired nonce is refused. The
+// signature is the raw signature bytes over the nonce's own bytes
+// (Ed25519, or R||S for ES256, as dnsid-go's key provider produces
+// them) in unpadded base64url; padded base64url is accepted too.
+//
+// Codes: `invalid_request` (400: no nonce, no signature, or a signature
+// that is not base64url), `challenge_mismatch` (400: the nonce is not
+// the agent's outstanding one), `challenge_expired` (400),
+// `signature_invalid` (400), `agent_not_found` (404),
+// `agent_not_provisioning` (409: the agent is not awaiting a challenge,
+// which is what a replay sees).
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

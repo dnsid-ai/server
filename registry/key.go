@@ -5,16 +5,22 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 )
 
 // ErrInvalidKey is matched by every refusal of an operational key: not a
 // JWK, not a public key, or not one of the key types the DNSid profile
 // allows.
 var ErrInvalidKey = errors.New("invalid operational key")
+
+// ErrSignatureInvalid is returned when a signature does not verify under
+// the agent's operational key.
+var ErrSignatureInvalid = errors.New("signature invalid")
 
 // publicJWK is the part of a JWK this server reads. The profile allows two
 // key types, Ed25519 (EdDSA) and P-256 (ES256), which the standard
@@ -63,4 +69,30 @@ func parsePublicKey(raw []byte) (crypto.PublicKey, error) {
 	default:
 		return nil, fmt.Errorf("registry: %w: kty %q crv %q is not Ed25519 or P-256", ErrInvalidKey, k.Kty, k.Crv)
 	}
+}
+
+// verifySignature checks sig over message under the public JWK. An ES256
+// signature is the JWS form, R and S concatenated, which is what dnsid-go
+// produces; an Ed25519 signature is the standard 64 bytes.
+func verifySignature(jwk, message, sig []byte) error {
+	pub, err := parsePublicKey(jwk)
+	if err != nil {
+		return err
+	}
+	switch pub := pub.(type) {
+	case ed25519.PublicKey:
+		if !ed25519.Verify(pub, message, sig) {
+			return fmt.Errorf("registry: %w", ErrSignatureInvalid)
+		}
+	case *ecdsa.PublicKey:
+		if len(sig) != 64 {
+			return fmt.Errorf("registry: %w: an ES256 signature is 64 bytes, got %d", ErrSignatureInvalid, len(sig))
+		}
+		digest := sha256.Sum256(message)
+		r, s := new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])
+		if !ecdsa.Verify(pub, digest[:], r, s) {
+			return fmt.Errorf("registry: %w", ErrSignatureInvalid)
+		}
+	}
+	return nil
 }

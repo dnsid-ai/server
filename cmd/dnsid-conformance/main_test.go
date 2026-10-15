@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -35,7 +37,7 @@ func stub(t *testing.T, healthy bool) string {
 	mux.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"version":"test"}`))
 	})
-	agents := &stubAgents{state: map[string]string{}}
+	agents := &stubAgents{state: map[string]string{}, keys: map[string]ed25519.PublicKey{}}
 	mux.HandleFunc("POST /api/v1/agent", agents.create)
 	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", agents.status)
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/challenge", agents.challenge)
@@ -44,22 +46,29 @@ func stub(t *testing.T, healthy bool) string {
 	return srv.URL
 }
 
-// stubAgents is the agent half of stub: domain to workflow status.
+// stubAgents is the agent half of stub: domain to workflow status, and
+// the Ed25519 key each agent registered.
 type stubAgents struct {
 	mu    sync.Mutex
 	state map[string]string
+	keys  map[string]ed25519.PublicKey
 }
 
 const stubZone = "agents.example.test"
 
 func (s *stubAgents) create(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name string `json:"name"`
+		Name      string `json:"name"`
+		PublicKey struct {
+			X string `json:"x"`
+		} `json:"public_key"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	domain := req.Name + "." + stubZone
+	x, _ := base64.RawURLEncoding.DecodeString(req.PublicKey.X)
 	s.mu.Lock()
 	s.state[domain] = "VERIFICATION"
+	s.keys[domain] = ed25519.PublicKey(x)
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
@@ -111,9 +120,14 @@ func (s *stubAgents) challenge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Nonce string `json:"nonce"`
+		Nonce     string `json:"nonce"`
+		Signature string `json:"signature"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
+	sig, _ := base64.RawURLEncoding.DecodeString(req.Signature)
+	s.mu.Lock()
+	key := s.keys[domain]
+	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	switch {
 	case status != "VERIFICATION":
@@ -122,6 +136,9 @@ func (s *stubAgents) challenge(w http.ResponseWriter, r *http.Request) {
 	case req.Nonce != "nonce-"+domain:
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"error":"challenge_mismatch","message":"wrong or missing nonce"}`))
+	case len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, []byte(req.Nonce), sig):
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"signature_invalid","message":"bad signature"}`))
 	default:
 		s.mu.Lock()
 		s.state[domain] = "READY"

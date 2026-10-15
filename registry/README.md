@@ -61,6 +61,18 @@ package calls `time.Now` except through `Now`.
 outstanding challenge (nil otherwise). An unknown or malformed name is
 `ErrNotFound`.
 
+`AnswerChallenge(ctx, fqdn, nonce, signature)` is the proof of possession:
+in one `InTransaction` it moves the agent to VERIFYING (`ErrTransition`
+when it is not PROVISIONING, which is what a replay sees), compares the
+nonce with the outstanding one in constant time (`ErrChallengeMismatch`),
+checks the expiry (`ErrChallengeExpired`), verifies the signature over the
+nonce's bytes under the operational key (`ErrSignatureInvalid`; Ed25519, or
+R||S over SHA-256 for P-256, which is what dnsid-go's key provider
+produces), deletes the challenge and moves the agent to ACTIVE. A refusal
+rolls the transaction back, so the agent stays PROVISIONING and may answer
+again until the challenge expires. There is no reissue yet; an expired
+challenge leaves the agent in PROVISIONING for good.
+
 `NormalizeFQDN` is the one name syntax the registry accepts: lower case, no
 trailing dot, letters, digits and hyphens per label, DNS length limits.
 `cmd/dnsid-server` runs `--zone` and `--entity` through it too.

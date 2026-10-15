@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -253,6 +254,44 @@ func (a *agent) expectProvisioning(ctx context.Context, t *conformance.Target) (
 		return nil, fmt.Errorf("GET %s: challenge already expired at %s", a.statusPath(), detail.ChallengeExpiresAt.Format(time.RFC3339))
 	}
 	return detail, nil
+}
+
+// expectReady reads the agent's detail and checks the challenge has been
+// accepted: READY, ACTIVE, and no challenge any more.
+func (a *agent) expectReady(ctx context.Context, t *conformance.Target) error {
+	detail, err := a.status(ctx, t)
+	if err != nil {
+		return err
+	}
+	switch {
+	case detail.Status != statusReady:
+		return fmt.Errorf("GET %s: status = %q, want %q after the challenge was accepted", a.statusPath(), detail.Status, statusReady)
+	case detail.ProtocolStatus.State != "ACTIVE":
+		return fmt.Errorf("GET %s: protocolStatus.state = %q, want ACTIVE", a.statusPath(), detail.ProtocolStatus.State)
+	case detail.Challenge != "" || !detail.ChallengeExpiresAt.IsZero():
+		return fmt.Errorf("GET %s: challenge still reported after it was accepted", a.statusPath())
+	}
+	return nil
+}
+
+// challengePath is the agent's challenge route.
+func (a *agent) challengePath() string {
+	return "/api/v1/agent/" + url.PathEscape(a.domain) + "/challenge"
+}
+
+// sign signs the nonce with the operational key and returns the signature
+// as the challenge request carries it: unpadded base64url.
+func (a *agent) sign(nonce string) (string, error) {
+	sig, err := a.keys.Sign([]byte(nonce))
+	if err != nil {
+		return "", fmt.Errorf("signing the challenge: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(sig.Signature), nil
+}
+
+// submitChallenge posts an answer and returns the registry's verdict.
+func (a *agent) submitChallenge(ctx context.Context, t *conformance.Target, nonce, signature string) (int, error) {
+	return requestJSON(ctx, t, http.MethodPost, a.challengePath(), map[string]string{"nonce": nonce, "signature": signature}, nil)
 }
 
 // unknownAgentPath is a route of an agent that does not exist.

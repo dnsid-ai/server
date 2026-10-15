@@ -376,3 +376,134 @@ func TestGetAgentStatus(t *testing.T) {
 		}
 	})
 }
+
+// answer is a challenge request for the agent's outstanding nonce, signed
+// with priv.
+func answer(t *testing.T, store *registry.MemoryStore, domain string, priv ed25519.PrivateKey) ChallengeRequest {
+	t.Helper()
+	challenge, err := store.Challenge(t.Context(), domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ChallengeRequest{Nonce: challenge.Nonce, Signature: base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv, []byte(challenge.Nonce)))}
+}
+
+func TestSubmitChallenge(t *testing.T) {
+	priv, key := testAgentKey(t)
+	otherPriv, _ := testAgentKey(t)
+	tests := []struct {
+		name     string
+		path     string // "" means the registered agent's route
+		body     func(t *testing.T, store *registry.MemoryStore, domain string) any
+		before   func(t *testing.T, store *registry.MemoryStore, domain string)
+		wantCode int
+		wantErr  string
+	}{
+		{"right answer", "", func(t *testing.T, s *registry.MemoryStore, d string) any { return answer(t, s, d, priv) }, nil, http.StatusAccepted, ""},
+		{"padded signature", "", func(t *testing.T, s *registry.MemoryStore, d string) any {
+			a := answer(t, s, d, priv)
+			a.Signature = base64.URLEncoding.EncodeToString(ed25519.Sign(priv, []byte(a.Nonce)))
+			return a
+		}, nil, http.StatusAccepted, ""},
+		{"nonce withheld", "", func(t *testing.T, s *registry.MemoryStore, d string) any {
+			a := answer(t, s, d, priv)
+			a.Nonce = ""
+			return a
+		}, nil, http.StatusBadRequest, codeInvalidRequest},
+		{"signature withheld", "", func(t *testing.T, s *registry.MemoryStore, d string) any {
+			a := answer(t, s, d, priv)
+			a.Signature = ""
+			return a
+		}, nil, http.StatusBadRequest, codeInvalidRequest},
+		{"signature not base64url", "", func(t *testing.T, s *registry.MemoryStore, d string) any {
+			a := answer(t, s, d, priv)
+			a.Signature = "not base64!"
+			return a
+		}, nil, http.StatusBadRequest, codeInvalidRequest},
+		{"empty body", "", func(*testing.T, *registry.MemoryStore, string) any { return nil }, nil, http.StatusBadRequest, codeInvalidRequest},
+		{"wrong nonce", "", func(t *testing.T, s *registry.MemoryStore, d string) any {
+			a := answer(t, s, d, priv)
+			a.Nonce = "someone-elses"
+			return a
+		}, nil, http.StatusBadRequest, codeChallengeMismatch},
+		{"wrong key", "", func(t *testing.T, s *registry.MemoryStore, d string) any { return answer(t, s, d, otherPriv) }, nil, http.StatusBadRequest, codeSignatureInvalid},
+		{"expired", "", func(t *testing.T, s *registry.MemoryStore, d string) any { return answer(t, s, d, priv) },
+			func(t *testing.T, s *registry.MemoryStore, d string) {
+				c, err := s.Challenge(t.Context(), d)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.ExpiresAt = time.Now().Add(-time.Minute)
+				if err := s.PutChallenge(t.Context(), c); err != nil {
+					t.Fatal(err)
+				}
+			}, http.StatusBadRequest, codeChallengeExpired},
+		{"unknown agent", "/api/v1/agent/nobody." + testZone + "/challenge", func(*testing.T, *registry.MemoryStore, string) any {
+			return ChallengeRequest{Nonce: "x", Signature: "eA"}
+		}, nil, http.StatusNotFound, codeAgentNotFound},
+		{"replay", "", func(t *testing.T, s *registry.MemoryStore, d string) any { return answer(t, s, d, priv) },
+			func(t *testing.T, s *registry.MemoryStore, d string) {
+				// Answer once through the registry so the agent is ACTIVE and
+				// the challenge consumed; the request then replays the same
+				// nonce and signature.
+				c, err := s.Challenge(t.Context(), d)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r := &registry.Registry{Store: s, Zone: testZone}
+				if _, err := r.AnswerChallenge(t.Context(), d, c.Nonce, ed25519.Sign(priv, []byte(c.Nonce))); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.PutChallenge(t.Context(), c); err != nil { // so answer() can build the request
+					t.Fatal(err)
+				}
+			}, http.StatusConflict, codeAgentNotProvisioning},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, store := newTestServer(t, Deps{})
+			created := register(t, h, "alice", key)
+			if tt.before != nil {
+				tt.before(t, store, created.Domain)
+			}
+			path := tt.path
+			if path == "" {
+				path = "/api/v1/agent/" + created.Domain + "/challenge"
+			}
+			rec := do(t, h, http.MethodPost, path, tt.body(t, store, created.Domain))
+			if rec.Code != tt.wantCode {
+				t.Fatalf("status = %d, want %d; body %s", rec.Code, tt.wantCode, rec.Body.String())
+			}
+			agent, err := store.Agent(t.Context(), created.Domain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantErr != "" {
+				if got := decodeError(t, rec); got.Error != tt.wantErr {
+					t.Fatalf("error = %q, want %q (%s)", got.Error, tt.wantErr, got.Message)
+				}
+				if tt.wantCode != http.StatusConflict && agent.State != registry.StateProvisioning {
+					t.Fatalf("state after a refused answer = %s, want PROVISIONING", agent.State)
+				}
+				return
+			}
+			if rec.Body.Len() != 0 {
+				t.Fatalf("202 with a body: %s", rec.Body.String())
+			}
+			if agent.State != registry.StateActive {
+				t.Fatalf("state after the answer = %s, want ACTIVE", agent.State)
+			}
+			if _, err := store.Challenge(t.Context(), created.Domain); err == nil {
+				t.Fatal("challenge still stored after it was answered")
+			}
+			rec = do(t, h, http.MethodGet, "/api/v1/agent/"+created.Domain+"/status", nil)
+			var detail AgentDetail
+			if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+				t.Fatal(err)
+			}
+			if detail.Status != statusReady || detail.ProtocolStatus.State != ACTIVE || detail.Challenge != "" {
+				t.Fatalf("detail after the answer = %+v", detail)
+			}
+		})
+	}
+}

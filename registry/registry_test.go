@@ -2,6 +2,10 @@ package registry
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"strings"
 	"testing"
@@ -227,4 +231,130 @@ func TestLookup(t *testing.T) {
 			t.Fatalf("agent state = %s, challenge = %+v; want PROVISIONING and nil", agent.State, got)
 		}
 	})
+}
+
+// signNonce signs the nonce the way dnsid-go does for an Ed25519 key.
+func signNonce(priv ed25519.PrivateKey, nonce string) []byte {
+	return ed25519.Sign(priv, []byte(nonce))
+}
+
+func TestAnswerChallenge(t *testing.T) {
+	priv, key := ed25519JWK(t)
+	otherPriv, _ := ed25519JWK(t)
+
+	// setup registers alice and returns the registry and her challenge.
+	setup := func(t *testing.T) (*Registry, *Challenge) {
+		t.Helper()
+		r := newRegistry(t)
+		_, challenge, err := r.Register(t.Context(), Registration{Name: "alice", OperationalKey: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r, challenge
+	}
+
+	tests := []struct {
+		name    string
+		fqdn    string
+		nonce   func(c *Challenge) string
+		sig     func(c *Challenge) []byte
+		before  func(t *testing.T, r *Registry, c *Challenge)
+		wantErr error
+	}{
+		{"right answer", "alice.agents.example.test", func(c *Challenge) string { return c.Nonce }, func(c *Challenge) []byte { return signNonce(priv, c.Nonce) }, nil, nil},
+		{"name is normalised", "ALICE.agents.example.test.", func(c *Challenge) string { return c.Nonce }, func(c *Challenge) []byte { return signNonce(priv, c.Nonce) }, nil, nil},
+		{"unknown agent", "nobody.agents.example.test", func(c *Challenge) string { return c.Nonce }, func(c *Challenge) []byte { return signNonce(priv, c.Nonce) }, nil, ErrNotFound},
+		{"not a name", "not a name", func(c *Challenge) string { return c.Nonce }, func(c *Challenge) []byte { return signNonce(priv, c.Nonce) }, nil, ErrNotFound},
+		{"nonce withheld", "alice.agents.example.test", func(*Challenge) string { return "" }, func(c *Challenge) []byte { return signNonce(priv, c.Nonce) }, nil, ErrChallengeMismatch},
+		{"wrong nonce", "alice.agents.example.test", func(*Challenge) string { return "someone-elses-nonce" }, func(c *Challenge) []byte { return signNonce(priv, c.Nonce) }, nil, ErrChallengeMismatch},
+		{"wrong key", "alice.agents.example.test", func(c *Challenge) string { return c.Nonce }, func(c *Challenge) []byte { return signNonce(otherPriv, c.Nonce) }, nil, ErrSignatureInvalid},
+		{"signature over something else", "alice.agents.example.test", func(c *Challenge) string { return c.Nonce }, func(*Challenge) []byte { return signNonce(priv, "something else") }, nil, ErrSignatureInvalid},
+		{"empty signature", "alice.agents.example.test", func(c *Challenge) string { return c.Nonce }, func(*Challenge) []byte { return nil }, nil, ErrSignatureInvalid},
+		{"expired", "alice.agents.example.test", func(c *Challenge) string { return c.Nonce }, func(c *Challenge) []byte { return signNonce(priv, c.Nonce) },
+			func(_ *testing.T, r *Registry, _ *Challenge) {
+				r.Now = func() time.Time { return testNow.Add(DefaultChallengeTTL) }
+			}, ErrChallengeExpired},
+		{"no challenge stored", "alice.agents.example.test", func(c *Challenge) string { return c.Nonce }, func(c *Challenge) []byte { return signNonce(priv, c.Nonce) },
+			func(t *testing.T, r *Registry, c *Challenge) {
+				if err := r.Store.DeleteChallenge(t.Context(), c.FQDN); err != nil {
+					t.Fatal(err)
+				}
+			}, ErrChallengeMismatch},
+		{"already active", "alice.agents.example.test", func(c *Challenge) string { return c.Nonce }, func(c *Challenge) []byte { return signNonce(priv, c.Nonce) },
+			func(t *testing.T, r *Registry, c *Challenge) {
+				if _, err := r.AnswerChallenge(t.Context(), c.FQDN, c.Nonce, signNonce(priv, c.Nonce)); err != nil {
+					t.Fatal(err)
+				}
+			}, ErrTransition},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, challenge := setup(t)
+			if tt.before != nil {
+				tt.before(t, r, challenge)
+			}
+			agent, err := r.AnswerChallenge(t.Context(), tt.fqdn, tt.nonce(challenge), tt.sig(challenge))
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("AnswerChallenge = %v, want %v", err, tt.wantErr)
+				}
+				if errors.Is(err, ErrTransition) {
+					var te *TransitionError
+					if !errors.As(err, &te) || te.From != StateActive || te.To != StateVerifying {
+						t.Fatalf("transition error = %v, want ACTIVE to VERIFYING", err)
+					}
+					return
+				}
+				// A refused answer leaves the agent as it was.
+				stored, _, lookupErr := r.Lookup(t.Context(), "alice.agents.example.test")
+				if lookupErr != nil {
+					t.Fatal(lookupErr)
+				}
+				if stored.State != StateProvisioning {
+					t.Fatalf("state after a refused answer = %s, want PROVISIONING", stored.State)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("AnswerChallenge: %v", err)
+			}
+			if agent.State != StateActive || !agent.LastTransitionAt.Equal(testNow) {
+				t.Fatalf("agent = %+v, want ACTIVE at %v", agent, testNow)
+			}
+			stored, gotChallenge, err := r.Lookup(t.Context(), "alice.agents.example.test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.State != StateActive || gotChallenge != nil {
+				t.Fatalf("stored = %s with challenge %+v, want ACTIVE and none", stored.State, gotChallenge)
+			}
+			if _, err := r.Store.Challenge(t.Context(), stored.FQDN); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("challenge after the answer = %v, want ErrNotFound (consumed)", err)
+			}
+		})
+	}
+}
+
+func TestAnswerChallengeP256(t *testing.T) {
+	priv, key := p256JWK(t)
+	r := newRegistry(t)
+	_, challenge, err := r.Register(t.Context(), Registration{Name: "carol", OperationalKey: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte(challenge.Nonce))
+	rr, ss, err := ecdsa.Sign(rand.Reader, priv, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := make([]byte, 64)
+	rr.FillBytes(sig[:32])
+	ss.FillBytes(sig[32:])
+	agent, err := r.AnswerChallenge(t.Context(), challenge.FQDN, challenge.Nonce, sig)
+	if err != nil {
+		t.Fatalf("AnswerChallenge: %v", err)
+	}
+	if agent.State != StateActive {
+		t.Fatalf("state = %s, want ACTIVE", agent.State)
+	}
 }

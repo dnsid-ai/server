@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -66,6 +67,52 @@ func TestParsePublicKey(t *testing.T) {
 			}
 			if err != nil && !errors.Is(err, ErrInvalidKey) {
 				t.Fatalf("error %v does not match ErrInvalidKey", err)
+			}
+		})
+	}
+}
+
+func TestVerifySignature(t *testing.T) {
+	edPriv, edJWK := ed25519JWK(t)
+	ecPriv, ecJWK := p256JWK(t)
+	msg := []byte("the-nonce")
+	edSig := ed25519.Sign(edPriv, msg)
+	digest := sha256.Sum256(msg)
+	r, s, err := ecdsa.Sign(rand.Reader, ecPriv, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecSig := make([]byte, 64)
+	r.FillBytes(ecSig[:32])
+	s.FillBytes(ecSig[32:])
+	_, otherJWK := ed25519JWK(t)
+
+	tests := []struct {
+		name    string
+		jwk     []byte
+		msg     []byte
+		sig     []byte
+		wantErr error
+	}{
+		{"ed25519 verifies", edJWK, msg, edSig, nil},
+		{"p-256 verifies", ecJWK, msg, ecSig, nil},
+		{"ed25519 wrong message", edJWK, []byte("other"), edSig, ErrSignatureInvalid},
+		{"ed25519 wrong key", otherJWK, msg, edSig, ErrSignatureInvalid},
+		{"ed25519 truncated", edJWK, msg, edSig[:63], ErrSignatureInvalid},
+		{"ed25519 empty", edJWK, msg, nil, ErrSignatureInvalid},
+		{"p-256 wrong message", ecJWK, []byte("other"), ecSig, ErrSignatureInvalid},
+		{"p-256 wrong length", ecJWK, msg, ecSig[:63], ErrSignatureInvalid},
+		{"p-256 signature under ed25519 key", edJWK, msg, ecSig, ErrSignatureInvalid},
+		{"invalid key", []byte(`{}`), msg, edSig, ErrInvalidKey},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := verifySignature(tt.jwk, tt.msg, tt.sig)
+			if tt.wantErr == nil && err != nil {
+				t.Fatalf("verifySignature = %v, want nil", err)
+			}
+			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+				t.Fatalf("verifySignature = %v, want %v", err, tt.wantErr)
 			}
 		})
 	}

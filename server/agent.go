@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -154,6 +155,52 @@ func (s *server) GetAgentStatus(w http.ResponseWriter, r *http.Request, fqdn FQD
 		detail.ChallengeExpiresAt = challenge.ExpiresAt
 	}
 	writeJSON(w, http.StatusOK, detail)
+}
+
+// SubmitChallenge implements ServerInterface: POST /api/v1/agent/{fqdn}/challenge,
+// the agent's answer to its registration challenge. The registry checks
+// the nonce, its expiry and the signature under the agent's operational
+// key, consumes the nonce and moves the agent to ACTIVE in one
+// transaction; a right answer is 202 with no body, as dnsid-go expects.
+func (s *server) SubmitChallenge(w http.ResponseWriter, r *http.Request, fqdn FQDN) {
+	var req SubmitChallengeJSONRequestBody
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, err.Error())
+		return
+	}
+	if req.Nonce == "" || req.Signature == "" {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, "nonce and signature are required")
+		return
+	}
+	signature, err := decodeBase64URL(req.Signature)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, "signature is not base64url: "+err.Error())
+		return
+	}
+
+	_, err = s.registry.AnswerChallenge(r.Context(), fqdn, req.Nonce, signature)
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusAccepted)
+	case errors.Is(err, registry.ErrNotFound):
+		writeError(w, http.StatusNotFound, codeAgentNotFound, "no agent named "+fqdn)
+	case errors.Is(err, registry.ErrTransition):
+		writeError(w, http.StatusConflict, codeAgentNotProvisioning, err.Error())
+	case errors.Is(err, registry.ErrChallengeMismatch):
+		writeError(w, http.StatusBadRequest, codeChallengeMismatch, err.Error())
+	case errors.Is(err, registry.ErrChallengeExpired):
+		writeError(w, http.StatusBadRequest, codeChallengeExpired, err.Error())
+	case errors.Is(err, registry.ErrSignatureInvalid), errors.Is(err, registry.ErrInvalidKey):
+		writeError(w, http.StatusBadRequest, codeSignatureInvalid, err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, codeInternal, "checking the challenge failed")
+	}
+}
+
+// decodeBase64URL decodes unpadded base64url, and padded base64url for a
+// client that pads.
+func decodeBase64URL(s string) ([]byte, error) {
+	return base64.RawURLEncoding.DecodeString(strings.TrimRight(s, "="))
 }
 
 // sameName reports whether two names are the same after normalisation.
