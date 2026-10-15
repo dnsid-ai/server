@@ -81,7 +81,9 @@ func (a *Agent) Transition(to dnsidlog.AgentState, now time.Time) error {
 // Revoke moves the agent to REVOKED with the given reason and records now
 // as the transition time. It returns ErrInvalidRevocationReason for a
 // reason the specification does not define, and a TransitionError for an
-// agent in a terminal state. A refused call leaves the agent unchanged.
+// agent in a terminal state; the reason is checked first, so a call wrong
+// in both ways reports the reason. A refused call leaves the agent
+// unchanged.
 func (a *Agent) Revoke(reason string, now time.Time) error {
 	if !dnsidlog.ValidRevocationReason(reason) {
 		return ErrInvalidRevocationReason
