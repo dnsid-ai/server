@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/dnsid-ai/server/server"
@@ -44,9 +45,65 @@ func TestServeRejectsUnknownStore(t *testing.T) {
 func TestServeStopsOnContextCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, serveConfig{listen: "127.0.0.1:0", store: storeMemory}) }()
+	go func() {
+		done <- serve(ctx, serveConfig{listen: "127.0.0.1:0", store: storeMemory, dataDir: t.TempDir()})
+	}()
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("serve returned %v after cancel, want nil", err)
+	}
+}
+
+// TestServeCreatesIssuerKey checks that a first start writes the issuer key
+// under the data directory where the next start will find it.
+func TestServeCreatesIssuerKey(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, serveConfig{listen: "127.0.0.1:0", store: storeMemory, dataDir: dir})
+	}()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("serve returned %v after cancel, want nil", err)
+	}
+	if _, err := loadOrCreateRSAKey(filepath.Join(dir, issuerKeyFile)); err != nil {
+		t.Fatalf("issuer key was not written on first start: %v", err)
+	}
+}
+
+func TestResolveBaseURL(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		listen  string
+		want    string
+		wantErr bool
+	}{
+		{"derived from port only", "", ":8080", "http://localhost:8080", false},
+		{"derived from host and port", "", "127.0.0.1:9000", "http://127.0.0.1:9000", false},
+		{"derived from unspecified v4", "", "0.0.0.0:8080", "http://localhost:8080", false},
+		{"derived from v6", "", "[::1]:8080", "http://[::1]:8080", false},
+		{"derived from bad listen", "", "8080", "", true},
+		{"https origin", "https://registry.example", ":8080", "https://registry.example", false},
+		{"trailing slash trimmed", "https://registry.example/", ":8080", "https://registry.example", false},
+		{"with port", "http://localhost:8080", ":8080", "http://localhost:8080", false},
+		{"path prefix refused", "https://registry.example/dnsid", ":8080", "", true},
+		{"query refused", "https://registry.example?x=1", ":8080", "", true},
+		{"credentials refused", "https://user@registry.example", ":8080", "", true},
+		{"other scheme refused", "ftp://registry.example", ":8080", "", true},
+		{"no host refused", "https://", ":8080", "", true},
+		{"not a url", "registry.example", ":8080", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := resolveBaseURL(tt.raw, tt.listen)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

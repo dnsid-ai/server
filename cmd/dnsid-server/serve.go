@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
+	"path/filepath"
 	"time"
 
 	"github.com/urfave/cli/v3"
@@ -28,10 +31,15 @@ const defaultListen = ":8080"
 // defaultDataDir is the one persistent volume: store, log and key material.
 const defaultDataDir = "/data"
 
+// issuerKeyFile is where the OIDC issuer key lives under the data
+// directory. Other long-lived keys (entity, log) join it in keys/.
+const issuerKeyFile = "keys/oidc-issuer.pem"
+
 type serveConfig struct {
 	listen                 string
 	store                  string
 	dataDir                string
+	baseURL                string
 	allowInsecureAnonymous bool
 }
 
@@ -62,6 +70,12 @@ func serveCommand() *cli.Command {
 				Sources:     cli.EnvVars("DNSID_DATA"),
 				Destination: &cfg.dataDir,
 			},
+			&cli.StringFlag{
+				Name:        "base-url",
+				Usage:       "public origin of this server and its OIDC issuer, such as https://registry.example (default: http://localhost:<port> from --listen)",
+				Sources:     cli.EnvVars("DNSID_BASE_URL"),
+				Destination: &cfg.baseURL,
+			},
 			&cli.BoolFlag{
 				Name:        "allow-insecure-anonymous",
 				Usage:       "treat every API request as an admin; local profile only",
@@ -76,7 +90,8 @@ func serveCommand() *cli.Command {
 }
 
 // deps picks the concrete dependencies the flags select. It is the one
-// place that knows every package; serve hands its result to server.New.
+// place that knows every package; serve adds the base URL and the issuer
+// key it resolved and hands the result to server.New.
 func deps(cfg serveConfig) server.Deps {
 	var d server.Deps
 	if cfg.allowInsecureAnonymous {
@@ -95,10 +110,23 @@ func serve(ctx context.Context, cfg serveConfig) error {
 		return fmt.Errorf("unknown --store %q (want %s or %s)", cfg.store, storeMemory, storeSQLite)
 	}
 
-	log.Printf("dnsid-server %s listening on %s (store=%s)", buildinfo.Version, cfg.listen, cfg.store)
+	baseURL, err := resolveBaseURL(cfg.baseURL, cfg.listen)
+	if err != nil {
+		return err
+	}
+	issuerKey, err := loadOrCreateRSAKey(filepath.Join(cfg.dataDir, issuerKeyFile))
+	if err != nil {
+		return fmt.Errorf("loading the OIDC issuer key: %w", err)
+	}
+
+	d := deps(cfg)
+	d.BaseURL = baseURL
+	d.IssuerKey = issuerKey
+
+	log.Printf("dnsid-server %s listening on %s (store=%s base-url=%s)", buildinfo.Version, cfg.listen, cfg.store, baseURL)
 	httpSrv := &http.Server{
 		Addr:              cfg.listen,
-		Handler:           server.New(deps(cfg)),
+		Handler:           server.New(d),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -114,4 +142,43 @@ func serve(ctx context.Context, cfg serveConfig) error {
 		defer cancel()
 		return httpSrv.Shutdown(shutdownCtx)
 	}
+}
+
+// resolveBaseURL validates the operator's --base-url, or derives one from
+// the listen address when none was given. The result is an origin: scheme
+// and host only, no path, no trailing slash, because OIDC discovery lives at
+// a fixed path under it and the DNSid SDKs reject an issuer with a trailing
+// slash.
+func resolveBaseURL(raw, listen string) (string, error) {
+	if raw == "" {
+		return defaultBaseURL(listen)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("invalid --base-url %q: %w", raw, err)
+	}
+	switch {
+	case u.Scheme != "http" && u.Scheme != "https":
+		return "", fmt.Errorf("invalid --base-url %q: scheme must be http or https", raw)
+	case u.Host == "":
+		return "", fmt.Errorf("invalid --base-url %q: host is required", raw)
+	case u.User != nil || u.RawQuery != "" || u.Fragment != "":
+		return "", fmt.Errorf("invalid --base-url %q: no credentials, query or fragment", raw)
+	case u.Path != "" && u.Path != "/":
+		return "", fmt.Errorf("invalid --base-url %q: a path prefix is not supported", raw)
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
+// defaultBaseURL is the origin a local run is reached at: http on the
+// listen port, with localhost standing in for an unspecified host.
+func defaultBaseURL(listen string) (string, error) {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "", fmt.Errorf("cannot derive a base URL from --listen %q: %w", listen, err)
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "localhost"
+	}
+	return "http://" + net.JoinHostPort(host, port), nil
 }

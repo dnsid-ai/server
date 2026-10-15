@@ -3,20 +3,39 @@
 // It translates requests into calls on the packages it is handed through
 // Deps and writes the results back as JSON. It holds no domain logic; the
 // composition root (cmd/dnsid-server) chooses the concrete values and hands
-// them to New.
+// them to New. Today it serves health, version and the OIDC issuer's
+// discovery document and JWKS.
 package server
 
 import (
+	"crypto/rsa"
 	"net/http"
 )
 
 // Deps are the concrete values the handlers call. Each later slice adds a
 // field here as its surface lands; the composition root fills them in.
+// Every field has a working default so the zero value serves.
 type Deps struct {
 	// Authenticator decides who each request under /api/v1 comes from.
 	// Nil means nobody is authenticated and the whole of /api/v1 answers
 	// 401; the local profile passes Anonymous.
 	Authenticator Authenticator
+
+	// BaseURL is the public origin this server is reached at, such as
+	// https://registry.example: scheme and host, no path, no trailing
+	// slash. It is the OIDC issuer, and every URL this server publishes
+	// about itself derives from it. Empty means each response derives the
+	// origin from the request's Host and scheme, which suits a test or an
+	// embedded server with no fixed address; a deployed server sets it so
+	// the issuer is the same whatever hostname a request arrives on.
+	BaseURL string
+
+	// IssuerKey signs the tokens the OIDC issuer mints with RS256; its
+	// public half is the one key in the issuer JWKS. Nil means New
+	// generates a key that lives as long as the handler, so tokens stop
+	// verifying after a restart. cmd/dnsid-server loads one from the data
+	// directory.
+	IssuerKey *rsa.PrivateKey
 }
 
 // Option adjusts the handler New builds.
@@ -35,20 +54,24 @@ func WithHandler(pattern string, handler http.Handler) Option {
 // server holds the dependencies the handlers call and the mux they are
 // registered on. The handlers are its methods.
 type server struct {
-	deps Deps
-	mux  *http.ServeMux
+	deps   Deps
+	mux    *http.ServeMux
+	issuer issuer
 }
 
 // New returns the server's handler: a standard-library ServeMux with the
-// health and version routes, plus whatever the options mount, behind the
-// auth middleware that guards /api/v1.
+// health, version and OIDC issuer routes, plus whatever the options mount,
+// behind the auth middleware that guards /api/v1. The OIDC routes are
+// outside /api/v1, so a relying party reads them without credentials.
 func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
 	}
-	s := &server{deps: deps, mux: http.NewServeMux()}
+	s := &server{deps: deps, mux: http.NewServeMux(), issuer: newIssuer(deps)}
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("GET /version", s.handleVersion)
+	s.mux.HandleFunc("GET "+oidcDiscoveryPath, s.handleOIDCDiscovery)
+	s.mux.HandleFunc("GET "+oidcJWKSPath, s.handleOIDCJWKS)
 	for _, opt := range opts {
 		opt(s)
 	}
