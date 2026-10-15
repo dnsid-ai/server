@@ -102,7 +102,7 @@ Scenarios: `oidc-discovery`, `oidc-token-exchange` (oidc); completes `agent-life
 ### Slice 10: SQLite store
 
 - [x] **10.1 Store.** `store/sqlite` with a pure-Go driver so the static binary stays static, schema migrations applied on open, single-writer. Done when `storetest` passes against it.
-- [ ] **10.2 Wiring.** `serve --store=sqlite` on the `/data` volume, and CI runs every suite with `--release` against both stores. Done when both runs are green.
+- [x] **10.2 Wiring.** `serve --store=sqlite` on the `/data` volume, and CI runs every suite with `--release` against both stores. Done when both runs are green.
 
 ### Slice 11: DNS providers
 

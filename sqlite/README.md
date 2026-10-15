@@ -1,9 +1,9 @@
 # sqlite
 
 The `registry.Store` on SQLite: one database file under the data directory,
-one writer, the schema kept in embedded migrations. This is the store the
-`/data` volume profile uses (step 10.2 wires `--store=sqlite`); the memory
-store in `registry` is the local profile's.
+one writer, the schema kept in embedded migrations. This is the store
+`dnsid-server serve --store=sqlite` opens at `<data>/registry.db`; the
+memory store in `registry` is the local profile's.
 
 The package isolates the driver, [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite),
 a pure-Go translation of SQLite, so the binary builds with `CGO_ENABLED=0`
@@ -13,8 +13,7 @@ and stays static. Nothing exported mentions a driver type.
 
 - **Imports**: `registry` (the `Store`, `Tx` and `Agent` it implements and
   stores), `database/sql`, `modernc.org/sqlite`. Nothing else of ours.
-- **Imported by**: `cmd/dnsid-server` from step 10.2. Its tests import
-  `storetest`.
+- **Imported by**: `cmd/dnsid-server`. Its tests import `storetest`.
 - **Interfaces**: implements `registry.Store`; defines none.
 - **Flags and environment**: none. `Open` takes the file path from the
   caller.
@@ -123,9 +122,9 @@ forward migration is a new database.
 
 ## File layout under the data directory
 
-`Open` takes the file path; the composition root chooses it, for example
-`<data>/registry.db`. While the store is open SQLite keeps two more files
-beside it:
+`Open` takes the file path; `cmd/dnsid-server` passes `<data>/registry.db`
+and closes the store after the HTTP server has shut down. While the store
+is open SQLite keeps two more files beside it:
 
 ```
 <data>/

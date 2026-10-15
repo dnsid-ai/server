@@ -25,8 +25,11 @@ jobs:
       - name: Build image
         run: docker build -t dnsid-server:ci .
 
-      - name: Run every suite against the image
-        run: scripts/conformance-image.sh dnsid-server:ci bin/conformance-report.md
+      # Every suite runs twice with --release: once on the memory store and
+      # once on the SQLite store with a volume at /data. One red store
+      # fails the job; both reports are posted.
+      - name: Run every suite against the image on both stores
+        run: scripts/conformance-image.sh dnsid-server:ci bin/conformance-report
 
       # The token is read-only for a pull request from a fork, so the
       # comment is posted only for branches of this repository. The job
@@ -45,13 +48,18 @@ jobs:
         run: |
           {
             echo "$MARKER"
-            echo "Conformance run of every suite against the image built from ${SHA} ([workflow run](${RUN_URL}))."
+            echo "Conformance run of every suite against the image built from ${SHA}, once per store ([workflow run](${RUN_URL}))."
             echo
-            if [ -f bin/conformance-report.md ]; then
-              cat bin/conformance-report.md
-            else
-              echo "The runner produced no report; the server did not start or the build failed. See the workflow run."
-            fi
+            for store in memory sqlite; do
+              echo "## Store: ${store}"
+              echo
+              if [ -f "bin/conformance-report-${store}.md" ]; then
+                cat "bin/conformance-report-${store}.md"
+              else
+                echo "The runner produced no report for this store; the server did not start or the build failed. See the workflow run."
+              fi
+              echo
+            done
           } > comment.md
           id="$(gh api "repos/${REPO}/issues/${PR}/comments" --paginate \
             --jq "[.[] | select(.body | startswith(\"${MARKER}\"))][0].id // empty")"

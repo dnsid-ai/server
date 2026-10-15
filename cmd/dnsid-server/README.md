@@ -1,0 +1,63 @@
+# dnsid-server
+
+The Open DNSid Server binary and the default command of the container image. `dnsid-server serve` is the composition root: it reads flags, picks the store and the DNS provider, opens the transparency log and the issuer key under the data directory, and hands the concrete values to `server.New`. Nothing here holds domain logic; `main.go` and `serve.go` are the whole program.
+
+## Touchpoints
+
+- **Imports**: `server`, `registry`, `sqlite`, `tlog`, `dnsserver`, `dnsprovider/coredns`, `dnsprovider/route53`, `dnsprovider/namecom`, `buildinfo`, and `github.com/urfave/cli/v3` for the flags. It is the only package that knows every other package.
+- **Imported by**: nothing.
+- **Interfaces**: implements none; fills `server.Deps` with a `registry.Store`, a `registry.DNSProvider`, a `server.Authenticator` and a `tlog.Log`.
+- **Flags and environment**: the table below. Every flag has an environment variable; a flag on the command line wins.
+
+## Flags
+
+| Flag | Environment | Default | Meaning |
+|---|---|---|---|
+| `--listen` | `DNSID_LISTEN` | `:8080` | Address the HTTP server binds. The container does not terminate TLS and sits behind the operator's ingress. |
+| `--store` | `DNSID_STORE` | `memory` | Store profile. `memory` keeps agents in the process and forgets them on restart. `sqlite` keeps them in `<data>/registry.db`, created with its schema on first start. |
+| `--data` | `DNSID_DATA` | `/data` | Data directory, the one persistent volume: the SQLite database, the transparency log and the key material. |
+| `--base-url` | `DNSID_BASE_URL` | `http://localhost:<port>` from `--listen` | Public origin of this server and its OIDC issuer, such as `https://registry.example`. Scheme and host only, no path. |
+| `--log-prefix` | `DNSID_LOG_PREFIX` | `<base-url>/log` | URL the transparency log is published at. Its host and path are the checkpoint origin, and its path is where the read surface is mounted. |
+| `--log-scope` | `DNSID_LOG_SCOPE` | `testnet` | DNSid log scope written into `lr` references: `public`, `testnet` or `private-<name>`. |
+| `--zone` | `DNSID_ZONE` | none, required | The managed zone agents are registered under, such as `agents.example.com`. |
+| `--entity` | `DNSID_ENTITY` | the zone | The accountable entity behind every agent, the `gi` tag of their records. |
+| `--allow-insecure-anonymous` | `DNSID_ALLOW_INSECURE_ANONYMOUS` | off | Treat every API request as an admin. Local profile only; the server warns at start when it is set. Until API keys exist (slice 6) the conformance suites need it. |
+| `--dns-listen` | `DNSID_DNS_LISTEN` | off | Address of the local nameserver that answers `_dnsid` queries from the memory DNS provider. Local profile only: `serve` refuses it with any other `--store` or `--dns-provider`. |
+| `--dns-provider` | `DNSID_DNS_PROVIDER` | `memory` | Where `_dnsid` records are published: `memory` (the local nameserver), `coredns` (a zone file), `route53` or `namecom`. |
+| `--coredns-zone-file` | `DNSID_COREDNS_ZONE_FILE` | `<data>/coredns/<zone>.zone` | Zone file the `coredns` provider writes. |
+| `--coredns-nameserver` | `DNSID_COREDNS_NAMESERVER` | `ns1.<zone>` | NS record of the zone in the written file, repeatable; the first is the SOA primary. |
+| `--route53-hosted-zone-id` | `DNSID_ROUTE53_HOSTED_ZONE_ID` | none | Route 53 hosted zone of the managed zone, required by `--dns-provider=route53`. Credentials and region come from the AWS environment. |
+| `--namecom-username` | `DNSID_NAMECOM_USERNAME` | none | Name.com API username, required by `--dns-provider=namecom`; the managed zone is the domain. |
+| `--namecom-token` | `DNSID_NAMECOM_TOKEN` | none | Name.com API token, required by `--dns-provider=namecom`. |
+
+`dnsid-server --version` prints the version and commit `buildinfo` was built with.
+
+## The data directory
+
+```
+<data>/
+├── coredns/<zone>.zone    the zone file (--dns-provider=coredns only, unless --coredns-zone-file moves it)
+├── keys/oidc-issuer.pem   RSA issuer key, generated on first start
+├── registry.db            the SQLite store (--store=sqlite only), with -wal and -shm beside it while running
+└── tlog/                  the transparency log: log.key and tessera's tiles
+```
+
+Every file is created on first start and reused afterwards. Stop the server, or copy `registry.db` together with its `-wal` and `-shm` files, to take a backup. The memory store writes nothing under the directory, so a memory-profile restart starts empty.
+
+## Running
+
+```
+dnsid-server serve --zone agents.example.test --allow-insecure-anonymous
+dnsid-server serve --store sqlite --data ./data --zone agents.example.test --allow-insecure-anonymous
+docker run -p 8080:8080 -v dnsid-data:/data -e DNSID_STORE=sqlite -e DNSID_ZONE=agents.example.test dnsid-server serve
+```
+
+`scripts/conformance-image.sh IMAGE` is what CI runs: the image twice, once per store, with every suite under `--release`. `scripts/coredns-conformance.sh` runs the binary with the CoreDNS provider and a CoreDNS container serving the written zone.
+
+## Tests
+
+```
+go test -race ./cmd/dnsid-server/
+```
+
+`serve_test.go` covers the wiring: the store each `--store` value opens and that an unknown one is refused, that the sqlite profile creates `registry.db`, closes it on shutdown and finds its agents on the next start, the base URL and log prefix derivations, the `--dns-listen` guards, the provider each `--dns-provider` value builds, and that a first start writes the issuer key and the log. `keyfile_test.go` covers the issuer key file.

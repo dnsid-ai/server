@@ -21,15 +21,20 @@ import (
 	"github.com/dnsid-ai/server/dnsserver"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server"
+	"github.com/dnsid-ai/server/sqlite"
 	"github.com/dnsid-ai/server/tlog"
 )
 
-// Store profiles. The local profile is in-memory with a state.json
-// projection; the self-hosted profile is SQLite on the data volume.
+// Store profiles. The local profile is in-memory and forgets everything
+// on restart; the self-hosted profile is SQLite on the data volume.
 const (
 	storeMemory = "memory"
 	storeSQLite = "sqlite"
 )
+
+// registryDBFile is the SQLite store's database under the data directory.
+// SQLite keeps "-wal" and "-shm" files beside it while the server runs.
+const registryDBFile = "registry.db"
 
 // DNS providers. The memory provider holds records for the local
 // nameserver; the CoreDNS provider writes a zone file for a CoreDNS file
@@ -200,12 +205,13 @@ func serveCommand() *cli.Command {
 	}
 }
 
-// deps picks the concrete dependencies the flags select. It is the one
-// place that knows every package; serve adds the base URL and the issuer
-// key it resolved and hands the result to server.New. The zone and the
-// entity are validated here so a misspelt flag fails at start.
+// deps picks the concrete dependencies the flags select that cost nothing
+// to build: the zone, the entity and the authenticator. serve adds the
+// store, the base URL, the issuer key and the log it resolved and hands the
+// result to server.New. The zone and the entity are validated here so a
+// misspelt flag fails at start.
 func deps(cfg serveConfig) (server.Deps, error) {
-	d := server.Deps{Store: &registry.MemoryStore{}}
+	var d server.Deps
 	if cfg.zone == "" {
 		return d, errors.New("--zone is required: the managed zone agents are registered under")
 	}
@@ -226,9 +232,33 @@ func deps(cfg serveConfig) (server.Deps, error) {
 	return d, nil
 }
 
+// openStore opens the store the --store flag selects and returns it with
+// the function that closes it. The memory store needs nothing and closing
+// it does nothing. The SQLite store is registry.db under the data
+// directory, created with its schema on first start; it must be closed
+// once no request can reach it, so the write-ahead log is folded into the
+// file. An unknown profile is refused before anything touches the disk.
+func openStore(cfg serveConfig) (registry.Store, func() error, error) {
+	switch cfg.store {
+	case storeMemory:
+		return &registry.MemoryStore{}, func() error { return nil }, nil
+	case storeSQLite:
+		path := filepath.Join(cfg.dataDir, registryDBFile)
+		st, err := sqlite.Open(path)
+		if err != nil {
+			return nil, nil, fmt.Errorf("opening the SQLite store at %s: %w", path, err)
+		}
+		return st, st.Close, nil
+	default:
+		return nil, nil, fmt.Errorf("unknown --store %q (want %s or %s)", cfg.store, storeMemory, storeSQLite)
+	}
+}
+
 // serve runs the HTTP server, and the local nameserver when asked for
-// one, until ctx is cancelled or a listener fails. The transparency log is
-// open for as long as the server runs.
+// one, until ctx is cancelled or a listener fails. The store and the
+// transparency log are open for as long as the server runs. The flags
+// that can be checked without the disk are checked before the data
+// directory is touched.
 func serve(ctx context.Context, cfg serveConfig) (err error) {
 	if cfg.dnsListen != "" && cfg.store != storeMemory {
 		return fmt.Errorf("--dns-listen serves the memory profile's records; it needs --store=%s", storeMemory)
@@ -236,14 +266,6 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 	if cfg.dnsListen != "" && cmp.Or(cfg.dnsProvider, dnsProviderMemory) != dnsProviderMemory {
 		return fmt.Errorf("--dns-listen serves the memory provider's records; it needs --dns-provider=%s", dnsProviderMemory)
 	}
-	switch cfg.store {
-	case storeMemory:
-	case storeSQLite:
-		return errors.New("--store=sqlite is not implemented yet; use --store=memory")
-	default:
-		return fmt.Errorf("unknown --store %q (want %s or %s)", cfg.store, storeMemory, storeSQLite)
-	}
-
 	d, err := deps(cfg)
 	if err != nil {
 		return err
@@ -256,6 +278,13 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 	if err != nil {
 		return err
 	}
+	// The store is opened first and closed last, after the log, so no
+	// handler can still be writing to it when it is closed.
+	store, closeStore, err := openStore(cfg)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, closeStore()) }()
 	issuerKey, err := loadOrCreateRSAKey(filepath.Join(cfg.dataDir, issuerKeyFile))
 	if err != nil {
 		return fmt.Errorf("loading the OIDC issuer key: %w", err)
@@ -270,6 +299,7 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 	}
 	defer func() { err = errors.Join(err, lg.Close()) }()
 
+	d.Store = store
 	d.BaseURL = baseURL
 	d.IssuerKey = issuerKey
 	d.Log = lg

@@ -6,10 +6,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server"
+	"github.com/dnsid-ai/server/sqlite"
 )
 
 // TestDeps checks the wiring the flags select: the zone is required and
@@ -40,8 +43,8 @@ func TestDeps(t *testing.T) {
 			if err != nil {
 				return
 			}
-			if d.Zone != tt.wantZone || d.Entity != tt.wantEntity || d.Store == nil {
-				t.Fatalf("deps = zone %q entity %q store %v", d.Zone, d.Entity, d.Store)
+			if d.Zone != tt.wantZone || d.Entity != tt.wantEntity {
+				t.Fatalf("deps = zone %q entity %q", d.Zone, d.Entity)
 			}
 			h := server.New(d)
 			rec := httptest.NewRecorder()
@@ -54,11 +57,100 @@ func TestDeps(t *testing.T) {
 }
 
 func TestServeRejectsUnknownStore(t *testing.T) {
-	for _, store := range []string{"postgres", "sqlite"} {
-		err := serve(context.Background(), serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: store})
-		if err == nil {
-			t.Fatalf("store=%s: serve returned nil, want an error", store)
+	err := serve(context.Background(), serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: "postgres", dataDir: t.TempDir()})
+	if err == nil {
+		t.Fatal("serve returned nil, want an error")
+	}
+}
+
+// TestOpenStore checks that the flag picks the store: memory needs no
+// file, sqlite is registry.db under the data directory, anything else is
+// refused before anything is written.
+func TestOpenStore(t *testing.T) {
+	tests := []struct {
+		name     string
+		store    string
+		wantType registry.Store
+		wantFile bool
+		wantErr  bool
+	}{
+		{"memory", storeMemory, &registry.MemoryStore{}, false, false},
+		{"sqlite", storeSQLite, &sqlite.Store{}, true, false},
+		{"unknown", "postgres", nil, false, true},
+		{"empty", "", nil, false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			st, closeStore, err := openStore(serveConfig{store: tt.store, dataDir: dir})
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("openStore error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if _, statErr := os.Stat(filepath.Join(dir, registryDBFile)); (statErr == nil) != tt.wantFile {
+				t.Fatalf("stat %s = %v, want file %v", registryDBFile, statErr, tt.wantFile)
+			}
+			if err != nil {
+				return
+			}
+			if reflect.TypeOf(st) != reflect.TypeOf(tt.wantType) {
+				t.Fatalf("store is %T, want %T", st, tt.wantType)
+			}
+			if err := closeStore(); err != nil {
+				t.Fatalf("close: %v", err)
+			}
+		})
+	}
+}
+
+// TestServeSQLiteStore checks that serve on the sqlite profile creates the
+// database under the data directory with the schema applied, closes it
+// cleanly on shutdown, and that the next start finds the data it wrote.
+func TestServeSQLiteStore(t *testing.T) {
+	dir := t.TempDir()
+	cfg := serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: storeSQLite, dataDir: dir}
+	runOnce := func() {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- serve(ctx, cfg) }()
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("serve returned %v after cancel, want nil", err)
 		}
+	}
+	runOnce()
+	path := filepath.Join(dir, registryDBFile)
+	for _, name := range []string{registryDBFile + "-wal", registryDBFile + "-shm"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			t.Errorf("%s is still there after shutdown; the store was not closed", name)
+		}
+	}
+	st, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatalf("the database was not created on first start: %v", err)
+	}
+	if st.SchemaVersion() < 2 {
+		t.Fatalf("schema version = %d, want the migrations applied", st.SchemaVersion())
+	}
+	agent := registry.Agent{FQDN: "survivor.agents.example.test", State: registry.StateActive}
+	if err := st.CreateAgent(context.Background(), &agent); err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	runOnce()
+	st, err = sqlite.Open(path)
+	if err != nil {
+		t.Fatalf("reopen after second start: %v", err)
+	}
+	defer st.Close()
+	got, err := st.Agent(context.Background(), agent.FQDN)
+	if err != nil {
+		t.Fatalf("the agent written before the second start is gone: %v", err)
+	}
+	if got.State != registry.StateActive {
+		t.Fatalf("state = %s, want %s", got.State, registry.StateActive)
 	}
 }
 

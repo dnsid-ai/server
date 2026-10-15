@@ -37,7 +37,7 @@ A step returns `nil` for PASS, a `conformance.PreconditionError` when the target
 | 64 | bad flags, including a `--base-url` that is not an http or https origin, an unknown suite, format or `--skip` ID |
 | 130 | interrupted |
 
-Unreachable outranks the `--release` check so a caller waiting for a server to come up can retry on 2 and stop on 1. `scripts/conformance-image.sh` does exactly that in CI, where the Conformance workflow runs every suite against the built image and posts the Markdown report as a comment on the pull request.
+Unreachable outranks the `--release` check so a caller waiting for a server to come up can retry on 2 and stop on 1. `scripts/conformance-image.sh` does exactly that in CI, where the Conformance workflow runs every suite against the built image twice, once on the memory store and once on the SQLite store with a volume at `/data`, and posts both Markdown reports as one comment on the pull request.
 
 ## Usage
 
@@ -52,7 +52,7 @@ dnsid-conformance --base-url http://localhost:8080 --format markdown -o report.m
 
 `--format` is `pretty` (the default, coloured when stdout is a terminal and `NO_COLOR` is unset), `json` or `markdown`. `--list` prints the scenarios of the chosen suites with their steps in the same formats and never contacts the target. Run `dnsid-conformance -h` for every flag.
 
-The `core` suite registers agents, so against this server the target needs a managed zone and, until API keys exist, anonymous access: `dnsid-server serve --allow-insecure-anonymous --zone agents.example.test`. The runner plays the agent with a key it generates through dnsid-go and picks a fresh name per run, so it can be run repeatedly against one server. `scripts/conformance-image.sh` starts the container with those flags.
+The `core` suite registers agents, so against this server the target needs a managed zone and, until API keys exist, anonymous access: `dnsid-server serve --allow-insecure-anonymous --zone agents.example.test`. The runner plays the agent with a key it generates through dnsid-go and picks a fresh name per run, so it can be run repeatedly against one server. `scripts/conformance-image.sh` starts the container with those flags, once per store profile.
 
 ## Adding a scenario
 
