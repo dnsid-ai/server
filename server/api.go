@@ -53,6 +53,13 @@ const (
 
 	// Record (getIdentityRecord); submitSignature reuses signature_invalid.
 	codeSigningKeyUnknown = "signing_key_unknown"
+
+	// Log entries (prepareIssuance, prepareKeyRotation, submitLogEvent):
+	// no log to write to, an entry that is not the one prepared, and a
+	// stream that is not where the entry needs it.
+	codeLogUnavailable   = "log_unavailable"
+	codeLogEntryInvalid  = "log_entry_invalid"
+	codeLogEntryConflict = "log_entry_conflict"
 )
 
 // maxBodyBytes bounds a request body. No document the reference contract

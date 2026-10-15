@@ -170,6 +170,16 @@ func (r *Registry) LogRef(a *Agent) (string, error) {
 	return ref.String(), nil
 }
 
+// LogEntryRef is the final event reference of the entry at index in the
+// agent's stream, <lr>@<index>, which a submission result reports.
+func (r *Registry) LogEntryRef(a *Agent, index uint64) (string, error) {
+	ref := c2sptlog.Reference{Scope: r.logScope(), LogPrefix: r.logPrefix(), StreamID: a.LogStream}
+	if err := ref.Validate(); err != nil {
+		return "", fmt.Errorf("registry: log reference for %s: %w", a.FQDN, err)
+	}
+	return string(ref.FinalEventRef(index)), nil
+}
+
 // newStreamID returns the opaque identifier of a new agent's lifecycle
 // stream in the log, as dnsid-go generates one.
 func newStreamID() (string, error) {

@@ -198,16 +198,17 @@ type tx struct {
 
 var _ registry.Tx = (*tx)(nil)
 
-const agentColumns = "fqdn, state, operational_key, self_managed, revocation_reason, log_stream, created_at, updated_at, last_transition_at"
+const agentColumns = "fqdn, state, operational_key, self_managed, revocation_reason, log_stream, log_seq, log_index, log_event_id, log_entry_hash, created_at, updated_at, last_transition_at"
 
 func (tx *tx) CreateAgent(ctx context.Context, a *registry.Agent) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	res, err := tx.q.ExecContext(ctx,
-		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (fqdn) DO NOTHING`,
 		a.FQDN, string(a.State), blob(a.OperationalKey), a.SelfManaged, string(a.RevocationReason), a.LogStream,
+		a.LogHead.Seq, a.LogHead.Index, a.LogHead.EventID, a.LogHead.EntryHash,
 		formatTime(a.CreatedAt), formatTime(a.UpdatedAt), formatTime(a.LastTransitionAt))
 	if err != nil {
 		return fmt.Errorf("sqlite: create agent %s: %w", a.FQDN, err)
@@ -241,8 +242,10 @@ func (tx *tx) UpdateAgent(ctx context.Context, a *registry.Agent) error {
 	}
 	res, err := tx.q.ExecContext(ctx,
 		`UPDATE agents SET state = ?, operational_key = ?, self_managed = ?, revocation_reason = ?, log_stream = ?,
+		 log_seq = ?, log_index = ?, log_event_id = ?, log_entry_hash = ?,
 		 created_at = ?, updated_at = ?, last_transition_at = ? WHERE fqdn = ?`,
 		string(a.State), blob(a.OperationalKey), a.SelfManaged, string(a.RevocationReason), a.LogStream,
+		a.LogHead.Seq, a.LogHead.Index, a.LogHead.EventID, a.LogHead.EntryHash,
 		formatTime(a.CreatedAt), formatTime(a.UpdatedAt), formatTime(a.LastTransitionAt), a.FQDN)
 	if err != nil {
 		return fmt.Errorf("sqlite: update agent %s: %w", a.FQDN, err)
@@ -504,7 +507,9 @@ func scanAgent(row scanner) (*registry.Agent, error) {
 		state, reason                string
 		created, updated, transition string
 	)
-	if err := row.Scan(&a.FQDN, &state, &a.OperationalKey, &a.SelfManaged, &reason, &a.LogStream, &created, &updated, &transition); err != nil {
+	if err := row.Scan(&a.FQDN, &state, &a.OperationalKey, &a.SelfManaged, &reason, &a.LogStream,
+		&a.LogHead.Seq, &a.LogHead.Index, &a.LogHead.EventID, &a.LogHead.EntryHash,
+		&created, &updated, &transition); err != nil {
 		return nil, err
 	}
 	a.State = registry.State(state)

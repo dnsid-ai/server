@@ -1083,8 +1083,13 @@ type ClientInterface interface {
 	//
 	// The body is the signed entry exactly as prepared, 1 to 65535 bytes.
 	// The server appends those bytes as sent; `entry_hash` in the result is
-	// their SHA-256 and the client checks it. The same bytes with the same
-	// idempotency key may be resubmitted while the state is not terminal.
+	// their SHA-256 and the client checks it. The same bytes may be
+	// resubmitted and are accepted again at the same index. An entry that
+	// is not the one prepared for the agent is 400 `log_entry_invalid`, a
+	// signature that does not verify 400 `signature_invalid`, an agent not
+	// ACTIVE 409 `agent_not_active` (or the terminal state's code), a
+	// stream that already holds the entry 409 `log_entry_conflict`, a
+	// server with no log 503 `log_unavailable`.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -1095,8 +1100,13 @@ type ClientInterface interface {
 	//
 	// The body is the signed entry exactly as prepared, 1 to 65535 bytes.
 	// The server appends those bytes as sent; `entry_hash` in the result is
-	// their SHA-256 and the client checks it. The same bytes with the same
-	// idempotency key may be resubmitted while the state is not terminal.
+	// their SHA-256 and the client checks it. The same bytes may be
+	// resubmitted and are accepted again at the same index. An entry that
+	// is not the one prepared for the agent is 400 `log_entry_invalid`, a
+	// signature that does not verify 400 `signature_invalid`, an agent not
+	// ACTIVE 409 `agent_not_active` (or the terminal state's code), a
+	// stream that already holds the entry 409 `log_entry_conflict`, a
+	// server with no log 503 `log_unavailable`.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1105,9 +1115,13 @@ type ClientInterface interface {
 
 	// PrepareIssuance Prepare an ISSUANCE log entry for the agent to sign.
 	//
-	// The body is the unsigned entry, byte-exact. The client parses and
-	// validates it against the `DNSID-Log-Reference` header before signing
-	// and returning it through `submitLogEvent`.
+	// The body is the entry with the registry's signature in place,
+	// byte-exact. The client parses and validates it against the
+	// `DNSID-Log-Reference` header before countersigning and returning it
+	// through `submitLogEvent`. The agent must be ACTIVE (`agent_not_active`,
+	// or `agent_revoked` and `agent_retired`, 409) with no ISSUANCE in its
+	// stream yet (`log_entry_conflict`, 409); a server with no log answers
+	// 503 `log_unavailable`.
 	//
 	// Corresponds with POST /api/v1/agent/{fqdn}/tlog/issuance/prepare (the `PrepareIssuance` operationId).
 	PrepareIssuance(ctx context.Context, fqdn FQDN, params *PrepareIssuanceParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1762,8 +1776,13 @@ func (c *Client) GetAgentStatus(ctx context.Context, fqdn FQDN, reqEditors ...Re
 //
 // The body is the signed entry exactly as prepared, 1 to 65535 bytes.
 // The server appends those bytes as sent; `entry_hash` in the result is
-// their SHA-256 and the client checks it. The same bytes with the same
-// idempotency key may be resubmitted while the state is not terminal.
+// their SHA-256 and the client checks it. The same bytes may be
+// resubmitted and are accepted again at the same index. An entry that
+// is not the one prepared for the agent is 400 `log_entry_invalid`, a
+// signature that does not verify 400 `signature_invalid`, an agent not
+// ACTIVE 409 `agent_not_active` (or the terminal state's code), a
+// stream that already holds the entry 409 `log_entry_conflict`, a
+// server with no log 503 `log_unavailable`.
 //
 // Takes any type of body and a specified content type.
 //
@@ -1784,8 +1803,13 @@ func (c *Client) SubmitLogEventWithBody(ctx context.Context, fqdn FQDN, params *
 //
 // The body is the signed entry exactly as prepared, 1 to 65535 bytes.
 // The server appends those bytes as sent; `entry_hash` in the result is
-// their SHA-256 and the client checks it. The same bytes with the same
-// idempotency key may be resubmitted while the state is not terminal.
+// their SHA-256 and the client checks it. The same bytes may be
+// resubmitted and are accepted again at the same index. An entry that
+// is not the one prepared for the agent is 400 `log_entry_invalid`, a
+// signature that does not verify 400 `signature_invalid`, an agent not
+// ACTIVE 409 `agent_not_active` (or the terminal state's code), a
+// stream that already holds the entry 409 `log_entry_conflict`, a
+// server with no log 503 `log_unavailable`.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -1804,9 +1828,13 @@ func (c *Client) SubmitLogEvent(ctx context.Context, fqdn FQDN, params *SubmitLo
 
 // PrepareIssuance Prepare an ISSUANCE log entry for the agent to sign.
 //
-// The body is the unsigned entry, byte-exact. The client parses and
-// validates it against the `DNSID-Log-Reference` header before signing
-// and returning it through `submitLogEvent`.
+// The body is the entry with the registry's signature in place,
+// byte-exact. The client parses and validates it against the
+// `DNSID-Log-Reference` header before countersigning and returning it
+// through `submitLogEvent`. The agent must be ACTIVE (`agent_not_active`,
+// or `agent_revoked` and `agent_retired`, 409) with no ISSUANCE in its
+// stream yet (`log_entry_conflict`, 409); a server with no log answers
+// 503 `log_unavailable`.
 //
 // Corresponds with POST /api/v1/agent/{fqdn}/tlog/issuance/prepare (the `PrepareIssuance` operationId).
 func (c *Client) PrepareIssuance(ctx context.Context, fqdn FQDN, params *PrepareIssuanceParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3329,8 +3357,13 @@ type ClientWithResponsesInterface interface {
 	//
 	// The body is the signed entry exactly as prepared, 1 to 65535 bytes.
 	// The server appends those bytes as sent; `entry_hash` in the result is
-	// their SHA-256 and the client checks it. The same bytes with the same
-	// idempotency key may be resubmitted while the state is not terminal.
+	// their SHA-256 and the client checks it. The same bytes may be
+	// resubmitted and are accepted again at the same index. An entry that
+	// is not the one prepared for the agent is 400 `log_entry_invalid`, a
+	// signature that does not verify 400 `signature_invalid`, an agent not
+	// ACTIVE 409 `agent_not_active` (or the terminal state's code), a
+	// stream that already holds the entry 409 `log_entry_conflict`, a
+	// server with no log 503 `log_unavailable`.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -3341,8 +3374,13 @@ type ClientWithResponsesInterface interface {
 	//
 	// The body is the signed entry exactly as prepared, 1 to 65535 bytes.
 	// The server appends those bytes as sent; `entry_hash` in the result is
-	// their SHA-256 and the client checks it. The same bytes with the same
-	// idempotency key may be resubmitted while the state is not terminal.
+	// their SHA-256 and the client checks it. The same bytes may be
+	// resubmitted and are accepted again at the same index. An entry that
+	// is not the one prepared for the agent is 400 `log_entry_invalid`, a
+	// signature that does not verify 400 `signature_invalid`, an agent not
+	// ACTIVE 409 `agent_not_active` (or the terminal state's code), a
+	// stream that already holds the entry 409 `log_entry_conflict`, a
+	// server with no log 503 `log_unavailable`.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -3351,9 +3389,13 @@ type ClientWithResponsesInterface interface {
 
 	// PrepareIssuanceWithResponse Prepare an ISSUANCE log entry for the agent to sign.
 	//
-	// The body is the unsigned entry, byte-exact. The client parses and
-	// validates it against the `DNSID-Log-Reference` header before signing
-	// and returning it through `submitLogEvent`.
+	// The body is the entry with the registry's signature in place,
+	// byte-exact. The client parses and validates it against the
+	// `DNSID-Log-Reference` header before countersigning and returning it
+	// through `submitLogEvent`. The agent must be ACTIVE (`agent_not_active`,
+	// or `agent_revoked` and `agent_retired`, 409) with no ISSUANCE in its
+	// stream yet (`log_entry_conflict`, 409); a server with no log answers
+	// 503 `log_unavailable`.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -4301,6 +4343,8 @@ type SubmitLogEventResponse struct {
 	JSON409 *Conflict
 	// JSON501 the response for an HTTP 501 `application/json` response
 	JSON501 *NotImplemented
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ServiceUnavailable
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -4331,6 +4375,11 @@ func (r SubmitLogEventResponse) GetJSON409() *Conflict {
 // GetJSON501 returns the response for an HTTP 501 `application/json` response
 func (r SubmitLogEventResponse) GetJSON501() *NotImplemented {
 	return r.JSON501
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SubmitLogEventResponse) GetJSON503() *ServiceUnavailable {
+	return r.JSON503
 }
 
 // GetBody returns the raw response body bytes
@@ -4382,6 +4431,8 @@ type PrepareIssuanceResponse struct {
 	JSON409 *Conflict
 	// JSON501 the response for an HTTP 501 `application/json` response
 	JSON501 *NotImplemented
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ServiceUnavailable
 	// Headers200 the parsed response headers for an HTTP 200 response
 	Headers200 *PrepareIssuanceResponse200Headers
 }
@@ -4414,6 +4465,11 @@ func (r PrepareIssuanceResponse) GetJSON409() *Conflict {
 // GetJSON501 returns the response for an HTTP 501 `application/json` response
 func (r PrepareIssuanceResponse) GetJSON501() *NotImplemented {
 	return r.JSON501
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r PrepareIssuanceResponse) GetJSON503() *ServiceUnavailable {
+	return r.JSON503
 }
 
 // GetBody returns the raw response body bytes
@@ -5284,8 +5340,13 @@ func (c *ClientWithResponses) GetAgentStatusWithResponse(ctx context.Context, fq
 //
 // The body is the signed entry exactly as prepared, 1 to 65535 bytes.
 // The server appends those bytes as sent; `entry_hash` in the result is
-// their SHA-256 and the client checks it. The same bytes with the same
-// idempotency key may be resubmitted while the state is not terminal.
+// their SHA-256 and the client checks it. The same bytes may be
+// resubmitted and are accepted again at the same index. An entry that
+// is not the one prepared for the agent is 400 `log_entry_invalid`, a
+// signature that does not verify 400 `signature_invalid`, an agent not
+// ACTIVE 409 `agent_not_active` (or the terminal state's code), a
+// stream that already holds the entry 409 `log_entry_conflict`, a
+// server with no log 503 `log_unavailable`.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -5302,8 +5363,13 @@ func (c *ClientWithResponses) SubmitLogEventWithBodyWithResponse(ctx context.Con
 //
 // The body is the signed entry exactly as prepared, 1 to 65535 bytes.
 // The server appends those bytes as sent; `entry_hash` in the result is
-// their SHA-256 and the client checks it. The same bytes with the same
-// idempotency key may be resubmitted while the state is not terminal.
+// their SHA-256 and the client checks it. The same bytes may be
+// resubmitted and are accepted again at the same index. An entry that
+// is not the one prepared for the agent is 400 `log_entry_invalid`, a
+// signature that does not verify 400 `signature_invalid`, an agent not
+// ACTIVE 409 `agent_not_active` (or the terminal state's code), a
+// stream that already holds the entry 409 `log_entry_conflict`, a
+// server with no log 503 `log_unavailable`.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -5318,9 +5384,13 @@ func (c *ClientWithResponses) SubmitLogEventWithResponse(ctx context.Context, fq
 
 // PrepareIssuanceWithResponse Prepare an ISSUANCE log entry for the agent to sign.
 //
-// The body is the unsigned entry, byte-exact. The client parses and
-// validates it against the `DNSID-Log-Reference` header before signing
-// and returning it through `submitLogEvent`.
+// The body is the entry with the registry's signature in place,
+// byte-exact. The client parses and validates it against the
+// `DNSID-Log-Reference` header before countersigning and returning it
+// through `submitLogEvent`. The agent must be ACTIVE (`agent_not_active`,
+// or `agent_revoked` and `agent_retired`, 409) with no ISSUANCE in its
+// stream yet (`log_entry_conflict`, 409); a server with no log answers
+// 503 `log_unavailable`.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -6212,6 +6282,13 @@ func ParseSubmitLogEventResponse(rsp *http.Response) (*SubmitLogEventResponse, e
 		}
 		response.JSON501 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -6272,6 +6349,13 @@ func ParsePrepareIssuanceResponse(rsp *http.Response) (*PrepareIssuanceResponse,
 			return nil, err
 		}
 		response.JSON501 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

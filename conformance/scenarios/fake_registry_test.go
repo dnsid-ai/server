@@ -42,6 +42,10 @@ type fakeRegistry struct {
 	// entityKey signs every record; its public half is the ek document,
 	// served on the zone, the fake's entity.
 	entityKey ed25519.PrivateKey
+	// url is where the fake is served; its log is at url/log and every
+	// agent's log_ref names it.
+	url string
+	log fakeLog
 
 	// Defects, each off by default.
 	createStatus   int    // status to answer create with instead of 201
@@ -212,6 +216,29 @@ type fakeRegistry struct {
 	acceptMismatch        bool // a hosted key other than the registered one is accepted
 	skipTLSVerify         bool // the fetch does not check the host's certificate
 	mismatchAsUnreachable bool // a mismatch is reported with the unreachable code
+	// Log write defects.
+	logRefPrefix       string // log prefix to name in log_ref instead of the fake's own log
+	prepareStatus      int    // status to answer prepare with instead of 200
+	prepareOtherLR     bool   // the lr header names another stream
+	prepareForOther    string // the prepared ISSUANCE names this fqdn
+	prepareGI          string // the prepared ISSUANCE names this gi
+	prepareOtherKu     bool   // the prepared ISSUANCE embeds a key the agent did not register
+	prepareNoEntitySig bool   // the prepared ISSUANCE carries no entity signature
+	prepareWithOpSig   bool   // the prepared ISSUANCE already carries an op signature
+	submitState        string // state to report instead of accepted
+	submitWrongHash    bool   // entry_hash is not the hash of the bytes
+	submitOmitIndex    bool   // index left out of the result
+	submitWrongLR      bool   // lr names another index
+	submitWrongKeyID   bool   // key_id names another key
+	logDropsEntry      bool   // an accepted entry is not in the log
+	logOtherBytes      bool   // the log holds other bytes at the index
+	resubmitRefused    bool   // the same bytes again are 409
+	resubmitNewIndex   bool   // the same bytes again get a new index
+	issueTwice         bool   // a second ISSUANCE can be prepared
+	acceptTampered     bool   // an entry is accepted without verification
+	tlogAnyState       bool   // prepare and submit for an agent in any state
+	issueAs            string // issue stores an entry of this type
+	issueBadSig        bool   // issue stores an entry with a broken countersignature
 }
 
 // fakeKey is one API key the fake knows.
@@ -240,6 +267,9 @@ type fakeAgent struct {
 	rejected    bool
 	reason      string
 	lastTrans   time.Time
+	issued      bool   // the ISSUANCE has been submitted
+	entry       []byte // the accepted ISSUANCE bytes
+	index       uint64 // where the log holds it
 }
 
 func newFakeRegistry(t *testing.T, f *fakeRegistry) conformance.Target {
@@ -280,8 +310,12 @@ func newFakeRegistry(t *testing.T, f *fakeRegistry) conformance.Target {
 	}
 	mux.HandleFunc("GET /oidc/jwks.json", f.issuerJWKS)
 	mux.HandleFunc("POST /oidc/token", f.token)
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/issuance/prepare", f.member(f.prepareIssuance))
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/events", f.member(f.submitEntry))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	f.url = srv.URL
+	f.log.install(t, f, mux)
 	return conformance.Target{BaseURL: srv.URL, APIKey: f.adminKey, HTTPClient: srv.Client()}
 }
 
@@ -672,8 +706,14 @@ func (f *fakeRegistry) suURL(a *fakeAgent) string {
 	return "https://" + f.zone + "/status/" + a.domain
 }
 
+// logRef names the agent's stream in the fake's own log, which is served
+// under its URL, unless a defect names another log.
 func (f *fakeRegistry) logRef(a *fakeAgent) string {
-	return "c2sp-tlog:testnet:https://" + f.zone + "/log#" + base64.RawURLEncoding.EncodeToString([]byte(a.domain))[:16]
+	prefix := f.url + "/log"
+	if f.logRefPrefix != "" {
+		prefix = f.logRefPrefix
+	}
+	return "c2sp-tlog:testnet:" + prefix + "#" + base64.RawURLEncoding.EncodeToString([]byte(a.domain))[:16]
 }
 
 // recordTags are the agent's record tags without v and sg, as the fake

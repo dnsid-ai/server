@@ -498,9 +498,13 @@ paths:
       tags: [tlog-write]
       summary: Prepare an ISSUANCE log entry for the agent to sign.
       description: |
-        The body is the unsigned entry, byte-exact. The client parses and
-        validates it against the `DNSID-Log-Reference` header before signing
-        and returning it through `submitLogEvent`.
+        The body is the entry with the registry's signature in place,
+        byte-exact. The client parses and validates it against the
+        `DNSID-Log-Reference` header before countersigning and returning it
+        through `submitLogEvent`. The agent must be ACTIVE (`agent_not_active`,
+        or `agent_revoked` and `agent_retired`, 409) with no ISSUANCE in its
+        stream yet (`log_entry_conflict`, 409); a server with no log answers
+        503 `log_unavailable`.
       parameters:
         - $ref: "#/components/parameters/FQDN"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -524,6 +528,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "501":
           $ref: "#/components/responses/NotImplemented"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/v1/agent/{fqdn}/tlog/key-rotation/prepare:
     post:
@@ -568,8 +574,13 @@ paths:
       description: |
         The body is the signed entry exactly as prepared, 1 to 65535 bytes.
         The server appends those bytes as sent; `entry_hash` in the result is
-        their SHA-256 and the client checks it. The same bytes with the same
-        idempotency key may be resubmitted while the state is not terminal.
+        their SHA-256 and the client checks it. The same bytes may be
+        resubmitted and are accepted again at the same index. An entry that
+        is not the one prepared for the agent is 400 `log_entry_invalid`, a
+        signature that does not verify 400 `signature_invalid`, an agent not
+        ACTIVE 409 `agent_not_active` (or the terminal state's code), a
+        stream that already holds the entry 409 `log_entry_conflict`, a
+        server with no log 503 `log_unavailable`.
       parameters:
         - $ref: "#/components/parameters/FQDN"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -596,6 +607,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "501":
           $ref: "#/components/responses/NotImplemented"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/v1/api-keys:
     post:

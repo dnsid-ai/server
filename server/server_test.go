@@ -98,9 +98,7 @@ func TestGeneratedRoutes(t *testing.T) {
 		method string
 		path   string
 	}{
-		{http.MethodPost, "/api/v1/agent/a.example/tlog/issuance/prepare"},
 		{http.MethodPost, "/api/v1/agent/a.example/tlog/key-rotation/prepare"},
-		{http.MethodPost, "/api/v1/agent/a.example/tlog/events"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.method+" "+tt.path, func(t *testing.T) {

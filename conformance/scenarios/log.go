@@ -173,6 +173,13 @@ func tileIndexPath(index, width uint64) string {
 	return p
 }
 
+// leafHashInput is the plain SHA-256 of an entry's bytes, the entry_hash
+// a submission result reports.
+func leafHashInput(entry []byte) []byte {
+	sum := sha256.Sum256(entry)
+	return sum[:]
+}
+
 // leafHash is the RFC 6962 leaf hash: SHA-256 over 0x00 and the entry.
 func leafHash(entry []byte) []byte {
 	h := sha256.New()

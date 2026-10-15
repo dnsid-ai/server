@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"golang.org/x/mod/sumdb/note"
 
 	"github.com/dnsid-ai/server/conformance"
 	"github.com/dnsid-ai/server/conformance/scenarios"
@@ -50,7 +51,7 @@ func stub(t *testing.T, healthy bool) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agents := &stubAgents{state: map[string]string{}, keys: map[string]ed25519.PublicKey{}, reasons: map[string]string{}, entityKey: entityKey}
+	agents := &stubAgents{state: map[string]string{}, keys: map[string]ed25519.PublicKey{}, reasons: map[string]string{}, entityKey: entityKey, issued: map[string]stubEntry{}}
 	mux.HandleFunc("POST /api/v1/agent", agents.create)
 	mux.HandleFunc("GET /api/v1/agent", agents.list)
 	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", agents.status)
@@ -64,8 +65,12 @@ func stub(t *testing.T, healthy bool) string {
 	mux.HandleFunc("GET /.well-known/dnsid-ek.json", agents.entityKeyDocument)
 	mux.HandleFunc("GET /status/{fqdn}", agents.statusDocument)
 	agents.registerOIDC(mux)
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/issuance/prepare", agents.prepareIssuance)
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/events", agents.submitEntry)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	agents.url = srv.URL
+	agents.installLog(t, mux)
 	stubRegistries.Store(srv.URL, agents)
 	return srv.URL
 }
@@ -140,6 +145,22 @@ type stubAgents struct {
 	reasons   map[string]string
 	history   []stubEvent
 	entityKey ed25519.PrivateKey
+	// url is where the stub is served; its log is at url/log.
+	url string
+	// log is the stub's tiled log: the entries in order, signed by a
+	// note key under the origin derived from url.
+	log       [][]byte
+	logSigner note.Signer
+	logOrigin string
+	logVKey   string
+	// issued is each agent's accepted ISSUANCE.
+	issued map[string]stubEntry
+}
+
+// stubEntry is an accepted log entry and where the log holds it.
+type stubEntry struct {
+	entry []byte
+	index uint64
 }
 
 type stubEvent struct {
@@ -176,26 +197,27 @@ func (s *stubAgents) create(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"id": domain, "domain": domain, "domain_display": domain, "name": req.Name,
 		"status": "VERIFICATION", "status_url": "http://" + r.Host + "/api/v1/agent/" + domain + "/status",
-		"publication_config": publicationConfig(domain),
+		"publication_config": s.publicationConfig(domain),
 	})
 }
 
 // publicationConfig is where the stub says the agent's documents are:
-// everything on the zone, its entity.
-func publicationConfig(domain string) map[string]any {
-	return map[string]any{"publish_profile": "dnsid-draft-01", "governance_id": stubZone, "ku_url": kuURL(domain), "ek_url": ekURL, "log_ref": logRef(domain), "status_url": "https://" + stubZone + "/status/" + domain}
+// everything on the zone, its entity, except the log, which is on the
+// stub's own URL so the runner can read it.
+func (s *stubAgents) publicationConfig(domain string) map[string]any {
+	return map[string]any{"publish_profile": "dnsid-draft-01", "governance_id": stubZone, "ku_url": kuURL(domain), "ek_url": ekURL, "log_ref": s.logRef(domain), "status_url": "https://" + stubZone + "/status/" + domain}
 }
 
 const ekURL = "https://" + stubZone + "/.well-known/dnsid-ek.json"
 
-func logRef(domain string) string {
-	return "c2sp-tlog:testnet:https://" + stubZone + "/log#" + base64.RawURLEncoding.EncodeToString([]byte(domain))[:16]
+func (s *stubAgents) logRef(domain string) string {
+	return "c2sp-tlog:testnet:" + s.url + "/log#" + base64.RawURLEncoding.EncodeToString([]byte(domain))[:16]
 }
 
 // canonicalRecord is the agent's unsigned record in the draft-01 signing
 // form: every tag sorted by name.
-func canonicalRecord(domain string) string {
-	return "ek=" + ekURL + ";gi=" + stubZone + ";ku=" + kuURL(domain) + ";lr=" + logRef(domain) + ";su=https://" + stubZone + "/status/" + domain + ";v=dnsid-draft-01"
+func (s *stubAgents) canonicalRecord(domain string) string {
+	return "ek=" + ekURL + ";gi=" + stubZone + ";ku=" + kuURL(domain) + ";lr=" + s.logRef(domain) + ";su=https://" + stubZone + "/status/" + domain + ";v=dnsid-draft-01"
 }
 
 func (s *stubAgents) record(w http.ResponseWriter, r *http.Request) {
@@ -207,9 +229,9 @@ func (s *stubAgents) record(w http.ResponseWriter, r *http.Request) {
 		SigningKid string `json:"signingKid"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
-	tags := map[string]string{"v": "dnsid-draft-01", "ek": ekURL, "gi": stubZone, "ku": kuURL(domain), "lr": logRef(domain), "su": "https://" + stubZone + "/status/" + domain}
+	tags := map[string]string{"v": "dnsid-draft-01", "ek": ekURL, "gi": stubZone, "ku": kuURL(domain), "lr": s.logRef(domain), "su": "https://" + stubZone + "/status/" + domain}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"fqdn": domain, "canonicalContent": canonicalRecord(domain), "signingKid": req.SigningKid, "tags": tags})
+	_ = json.NewEncoder(w).Encode(map[string]any{"fqdn": domain, "canonicalContent": s.canonicalRecord(domain), "signingKid": req.SigningKid, "tags": tags})
 }
 
 func (s *stubAgents) signature(w http.ResponseWriter, r *http.Request) {
@@ -221,7 +243,7 @@ func (s *stubAgents) signature(w http.ResponseWriter, r *http.Request) {
 		Signature string `json:"signature"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
-	content := canonicalRecord(domain)
+	content := s.canonicalRecord(domain)
 	if req.Signature != "" {
 		sig, err := base64.RawURLEncoding.DecodeString(req.Signature)
 		if err != nil || !ed25519.Verify(s.entityKey.Public().(ed25519.PublicKey), []byte(content), sig) {
@@ -264,8 +286,8 @@ func (s *stubAgents) statusDocument(w http.ResponseWriter, r *http.Request) {
 
 // recordTXT is the agent's signed record as the stub publishes it.
 func (s *stubAgents) recordTXT(domain string) string {
-	sg := base64.RawURLEncoding.EncodeToString(ed25519.Sign(s.entityKey, []byte(canonicalRecord(domain))))
-	return "v=dnsid-draft-01;ek=" + ekURL + ";gi=" + stubZone + ";ku=" + kuURL(domain) + ";lr=" + logRef(domain) + ";sg=" + sg + ";su=https://" + stubZone + "/status/" + domain
+	sg := base64.RawURLEncoding.EncodeToString(ed25519.Sign(s.entityKey, []byte(s.canonicalRecord(domain))))
+	return "v=dnsid-draft-01;ek=" + ekURL + ";gi=" + stubZone + ";ku=" + kuURL(domain) + ";lr=" + s.logRef(domain) + ";sg=" + sg + ";su=https://" + stubZone + "/status/" + domain
 }
 
 // entityKeyDocument serves the entity key on the zone's name, kid the
@@ -338,7 +360,7 @@ func (s *stubAgents) status(w http.ResponseWriter, r *http.Request) {
 		"id": domain, "domain": domain, "domain_display": domain, "environment": "production",
 		"status": status, "status_url": "http://" + r.Host + r.URL.Path, "managed": "dnsid", "dns_published": status == "VERIFICATION" || status == "READY",
 		"protocolStatus":     map[string]any{"state": "ACTIVE", "lastTransitionAt": now},
-		"publication_config": publicationConfig(domain),
+		"publication_config": s.publicationConfig(domain),
 		"created_at":         now, "updated_at": now,
 	}
 	if status == "VERIFICATION" {

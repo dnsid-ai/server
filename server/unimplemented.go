@@ -8,16 +8,6 @@ import "net/http"
 // implements an operation deletes its method here and adds the real one
 // beside the code it calls.
 
-// PrepareIssuance implements ServerInterface. Step 7.3.
-func (s *server) PrepareIssuance(w http.ResponseWriter, r *http.Request, _ FQDN, _ PrepareIssuanceParams) {
-	notImplemented(w, r)
-}
-
-// SubmitLogEvent implements ServerInterface. Step 7.3.
-func (s *server) SubmitLogEvent(w http.ResponseWriter, r *http.Request, _ FQDN, _ SubmitLogEventParams) {
-	notImplemented(w, r)
-}
-
 // PrepareKeyRotation implements ServerInterface. Step 8.1.
 func (s *server) PrepareKeyRotation(w http.ResponseWriter, r *http.Request, _ FQDN, _ PrepareKeyRotationParams) {
 	notImplemented(w, r)

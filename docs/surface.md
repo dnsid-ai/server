@@ -12,7 +12,7 @@ The draft defines these by semantics and required properties, and names them onl
 | Operational key (`ku`) | JWKS on the agent's own host, exactly one current key, `kid` and `alg`, HTTPS | served on the agent's FQDN by host routing, at `/.well-known/jwks.json`; the key as registered, `kid` the RFC 7638 thumbprint; TLS is the ingress's job | `spec` |
 | Entity key (`ek`) | JWKS on the `gi` host or under it | served on the configured entity's host, the managed zone by default, at `/.well-known/dnsid-ek.json`; one Ed25519 key, `kid` the RFC 7638 thumbprint, generated on first start into the data directory | `spec` |
 | Status service (`su`) | current state, last transition timestamp, reason code when REVOKED, HTTPS | JSON document per agent at `<base URL>/status/<fqdn>`: `{"state", "lastTransitionAt", "revocationReason"}`, the shape dnsid-go reads, served `Cache-Control: no-store` | `spec` |
-| Log (`lr`) | C2SP tiled log: `checkpoint`, `tile/{L}/{N}`, `tile/entries/{N}`, optional `dnsid-policy`; Ed25519 checkpoint signature | tessera on posix storage under the data directory | `spec` |
+| Log (`lr`) | C2SP tiled log: `checkpoint`, `tile/{L}/{N}`, `tile/entries/{N}`, optional `dnsid-policy`; Ed25519 checkpoint signature; each agent's stream begins with its bilateral ISSUANCE | tessera on posix storage under the data directory; `lr` names the agent's stream in it, whose entries the registry builds and verifies with dnsid-go's `c2sptlog` and appends as the stream's only writer | `spec` |
 | States and events | PENDING, PROVISIONING, VERIFYING, ACTIVE, RETIRED, REVOKED; ISSUANCE, KEY_ROTATION, REVOCATION, RETIREMENT, MIGRATION | `registry` state machine | `spec` |
 
 ## Reference contract
@@ -27,7 +27,7 @@ This server's own API, described by `api/openapi.yaml`, from which the `server` 
 | `POST .../retire`, key rotation | `lifecycle` | |
 | `/api/v1/api-keys`, roles admin and member, `POST .../reject` | `auth` | No organisations: keys belong to the one tenant. |
 | OIDC discovery, issuer JWKS, token endpoint | `oidc` | Issuer URL from configuration. |
-| `POST .../tlog/issuance/prepare`, `.../tlog/key-rotation/prepare`, `.../tlog/events` | `tlog-write` | Entries are signed by the agent. |
+| `POST .../tlog/issuance/prepare`, `.../tlog/key-rotation/prepare`, `.../tlog/events` | `tlog-write` | The registry prepares the `dnsid.lifecycle` entry (dnsid-go's `c2sptlog` envelope) with its own signature where the profile wants one, the agent signs it and submits the exact bytes, and the registry verifies and appends them. Activation does not wait for the ISSUANCE: the agent is ACTIVE on its challenge and logs the ISSUANCE after, as dnsid-go's client does; the same bytes resubmitted are accepted at the same index. |
 | Self-managed registration | `self-managed` | Off by default, refused with `self_managed_disabled`; `--allow-self-managed` accepts an agent on its own name outside the zone, whose operational key the registry fetches from the agent's host over HTTPS and compares with the registered one before the challenge activates it. The registry neither serves nor publishes anything for such an agent: `managed: self`, `dns_published` false. |
 | `GET /health`, `GET /version` | `core` | |
 

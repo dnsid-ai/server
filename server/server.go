@@ -16,6 +16,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/rsa"
@@ -122,6 +123,12 @@ type Deps struct {
 	// path is where the read surface is mounted. Empty means
 	// <BaseURL>/log, which mounts at /log.
 	LogPrefix string
+
+	// LogWriter is the same log's write side, where the agents' lifecycle
+	// entries are appended. Nil means nothing is appended: the tlog-write
+	// routes answer 503 log_unavailable. cmd/dnsid-server hands the one
+	// *tlog.Log to both Log and LogWriter.
+	LogWriter LogWriter
 }
 
 // Option adjusts the handler New builds.
@@ -147,6 +154,7 @@ type server struct {
 	entityMux *http.ServeMux
 	issuer    *issuer
 	registry  *registry.Registry
+	entries   *logEntries
 }
 
 // New returns the server's handler. Outermost is the host router: a
@@ -180,6 +188,9 @@ func New(deps Deps, opts ...Option) http.Handler {
 		entityMux: http.NewServeMux(),
 		issuer:    newIssuer(deps),
 		registry:  newRegistry(deps),
+	}
+	if deps.LogWriter != nil {
+		s.entries = &logEntries{writer: deps.LogWriter, registry: s.registry, logger: cmp.Or(deps.Logger, slog.Default())}
 	}
 	publisher := &registry.RecordPublisher{Registry: s.registry, DNS: deps.DNSProvider, Logger: deps.Logger}
 	s.registry.Observer = publisher

@@ -5,20 +5,23 @@ The server's transparency log: one C2SP tiled log per server, stored by
 and signed by an Ed25519 log key kept beside it.
 
 The package isolates tessera. Nothing in its exported API mentions a tessera
-type, so the HTTP read surface in `server` and the registry (steps 7.3 and
-7.4) use the log without knowing how it is stored.
+type, so the HTTP read surface and the write side in `server` use the log
+without knowing how it is stored.
 
 ## Touchpoints
 
 - **Imports**: tessera and its posix driver, `golang.org/x/mod/sumdb/note`
   for the signed-note key format. Nothing of ours.
 - **Imported by**: `server`, which serves `Checkpoint`, `Tile`, `EntriesTile`
-  and `Policy` as the log's read surface and maps `ErrNotFound` to 404;
-  `cmd/dnsid-server`, which opens the log under `<data>/tlog` on start and
-  closes it on shutdown. Planned: `registry` for appending lifecycle entries.
+  and `Policy` as the log's read surface, maps `ErrNotFound` to 404, and
+  appends the agents' lifecycle entries through `Append`;
+  `cmd/dnsid-server`, which opens the log under `<data>/tlog` on start,
+  hands it to `server.Deps.Log` and `server.Deps.LogWriter`, and closes it
+  on shutdown.
 - **Interfaces**: none exported. `*Log` implements `server.Log`, the read
-  interface `server` defines for itself. Internally the log key implements
-  tessera's `note.Signer`.
+  interface, and `server.LogWriter`, the write interface, both defined by
+  `server` for itself. Internally the log key implements tessera's
+  `note.Signer`.
 - **Flags and environment**: none here. `cmd/dnsid-server` fills `Config`
   from `--log-prefix` (`DNSID_LOG_PREFIX`, default `<base-url>/log`, through
   `OriginFromLogPrefix`), `--log-scope` (`DNSID_LOG_SCOPE`, default
@@ -94,9 +97,13 @@ level-0 tile and entry bundle must reproduce the checkpoint's root.
 ## Entries
 
 An entry is opaque bytes, at most 65535 bytes as the tlog-tiles spec
-requires. The registry decides the content; for DNSid that is the signed
-JCS-canonical lifecycle event envelope. Identical bytes appended twice get
-two indexes: there is no antispam deduplication yet.
+requires. The registry decides the content: the signed JCS-canonical
+`dnsid.lifecycle` envelope dnsid-go's `c2sptlog` package produces, one
+stream per agent, which `registry` builds and verifies and `server` appends
+(`registry/README.md`, "Log entries"). Identical bytes appended twice get
+two indexes: there is no antispam deduplication, so `server` serialises the
+writes and answers a resubmission of accepted bytes from the agent's
+recorded position instead of appending again.
 
 ## Tests
 

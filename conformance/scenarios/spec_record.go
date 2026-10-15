@@ -10,13 +10,14 @@ import (
 	"github.com/dnsid-ai/server/conformance"
 )
 
-// ProvisionAgent registers an agent through the reference API and answers
-// its challenge, so the registry publishes its record and reports it
-// ACTIVE, and returns the agent's name. It is how the core suite's agent
-// code hands an agent to the spec suite: the runner calls it when
-// --agent-fqdn was not given and --base-url was, and gives the name to
-// Target.AgentFQDN. Against a registry without the reference API it
-// fails, and the spec scenarios report missing_agent_fqdn.
+// ProvisionAgent registers an agent through the reference API, answers
+// its challenge and logs its ISSUANCE, so the registry publishes its
+// record, reports it ACTIVE and its stream in the log holds the entry the
+// record's lr leads to, and returns the agent's name. It is how the core
+// suite's agent code hands an agent to the spec suite: the runner calls
+// it when --agent-fqdn was not given and --base-url was, and gives the
+// name to Target.AgentFQDN. Against a registry without the reference API
+// it fails, and the spec scenarios report missing_agent_fqdn.
 func ProvisionAgent(ctx context.Context, t *conformance.Target) (string, error) {
 	a, err := newAgent()
 	if err != nil {
@@ -26,6 +27,9 @@ func ProvisionAgent(ctx context.Context, t *conformance.Target) (string, error) 
 		return "", err
 	}
 	if err := a.answerChallenge(ctx, t); err != nil {
+		return "", err
+	}
+	if _, _, err := a.logIssuance(ctx, t); err != nil {
 		return "", err
 	}
 	return a.domain, nil

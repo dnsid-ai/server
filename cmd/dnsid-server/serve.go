@@ -440,6 +440,7 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 	d.IssuerKey = issuerKey
 	d.EntityKey = entityKey
 	d.Log = lg
+	d.LogWriter = lg
 	d.LogPrefix = logPrefix
 
 	// The registry publishes into the provider on every transition. The

@@ -45,8 +45,9 @@ HTTP layer's job.
 for an agent that hosts its own operational key on its own name, outside
 the zone; false, the zero value, is the main path), `RevocationReason`,
 `LogStream` (the opaque identifier of its lifecycle stream in the log, the
-fragment of its record's `lr`, assigned at registration) and `CreatedAt`,
-`UpdatedAt`, `LastTransitionAt`.
+fragment of its record's `lr`, assigned at registration), `LogHead` (where
+that stream ends, see "Log entries") and `CreatedAt`, `UpdatedAt`,
+`LastTransitionAt`.
 
 `PublishedKey(jwk)` is the key as the agent's JWKS serves it: every member
 the agent registered, verbatim, with `kid` set to the key's RFC 7638
@@ -311,11 +312,46 @@ One agent's failure does not stop the others; the failures come back
 joined. `server.PublishAll(ctx, deps)` wraps it for the composition root,
 which calls it when the provider is the memory one.
 
+## Log entries
+
+An agent's lifecycle stream in the transparency log is a chain of
+`dnsid.lifecycle` entries in the C2SP DNSid profile, which dnsid-go's
+`c2sptlog` package encodes and verifies. The registry is the stream's only
+writer, so it keeps the chain's head on the agent: `LogHead{Seq, Index,
+EventID, EntryHash}` is how many entries the stream holds (the next entry's
+`seq`), the latest entry's log index, logical event id and hex SHA-256; the
+zero value is an empty stream. `LogHead.Holds(entry)` recognises a
+resubmission of the latest entry's bytes.
+
+The ISSUANCE is bilateral and the agent signs it, so it crosses the API:
+`PrepareIssuance(agent)` builds the agent's ISSUANCE for its stream
+(`lr`, `gi`, the entity key as `ek`, the agent's published key as `ku`,
+`ts` now, `seq` 0) and signs it with the entity key; the agent countersigns
+through dnsid-go and submits the exact bytes; `VerifyIssuance(ctx, agent,
+entry)` parses them with dnsid-go against the stream, rebuilds the ISSUANCE
+it would have prepared at the entry's timestamp and requires the signed
+bytes to match, then has dnsid-go verify both signatures under the keys the
+entry embeds, which the match proves are the entity's and the agent's. It
+returns the `LogHead` the stream will have once the entry is appended, with
+`Index` for the caller to fill in; `RecordLogEntry(ctx, fqdn, head)` then
+moves the agent's head to it, refusing a head that does not follow the
+stored one. Both require the agent ACTIVE (`ErrTransition`) and the stream
+empty (`ErrLogPosition`): activation does not wait for the entry, the entry
+follows activation, which is the order dnsid-go's client expects. An entry
+that is not the one prepared matches `ErrLogEntry`; a signature that does
+not verify `ErrSignatureInvalid`. `EntryHash(entry)` and
+`LogEntryRef(agent, index)` (`<lr>@<index>`) are what a submission result
+reports. Nothing here appends: `server` holds the log's write side, calls
+these around its append, and serialises them so one agent's entries never
+race.
+
 ## Touchpoints
 
-- Imports: the standard library and `github.com/dnsid-ai/dnsid-go` (the
-  `TXTRecord` and its canonical form) with its `log/c2sptlog` package (the
-  `lr` reference and stream IDs).
+- Imports: the standard library, `github.com/dnsid-ai/dnsid-go` (the
+  `TXTRecord` and its canonical form) with its `log` and `log/c2sptlog`
+  packages (the `lr` reference, stream IDs, the lifecycle entry envelope
+  and its verification), and `github.com/lestrrat-go/jwx/v3/jwk` for the
+  keys a log entry embeds.
 - Imported by: `server`, `sqlite`, `dnsprovider/*`, `dnsserver`, `cmd/dnsid-server`, `storetest`.
 - Defines: `Store` and `Tx`, consumed here; `MemoryStore` and `sqlite.Store` implement them. `Registry` is what `server` calls.
   `DNSProvider`, consumed here; `MemoryDNSProvider` implements it. `Observer`, consumed here; `RecordPublisher` implements it.
@@ -333,3 +369,7 @@ go test ./registry/
 
 `TestMemoryStore` runs the `storetest` contract against `MemoryStore`, and
 `TestMemoryDNSProvider` runs `dnsprovidertest` against `MemoryDNSProvider`.
+`logentry_test.go` prepares an ISSUANCE, countersigns it with dnsid-go's own
+key provider and client, verifies and records it, and runs every refusal:
+an agent not ACTIVE, a stream already issued, another agent's entry, a
+missing or wrong countersignature, tampered content, garbage.

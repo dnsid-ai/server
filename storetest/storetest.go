@@ -117,6 +117,7 @@ func testUpdate(t *testing.T, s registry.Store) {
 	a.OperationalKey = []byte(`{"kty":"OKP","crv":"Ed25519","x":"updated"}`)
 	a.LogStream = "stream-after-update"
 	a.SelfManaged = true
+	a.LogHead = registry.LogHead{Seq: 2, Index: 41, EventID: "event-two", EntryHash: "hash-two"}
 	if err := s.UpdateAgent(ctx, a); err != nil {
 		t.Fatalf("UpdateAgent: %v", err)
 	}
@@ -916,6 +917,9 @@ func assertSameAgent(t *testing.T, got, want *registry.Agent) {
 	}
 	if got.LogStream != want.LogStream {
 		t.Errorf("LogStream = %q, want %q", got.LogStream, want.LogStream)
+	}
+	if got.LogHead != want.LogHead {
+		t.Errorf("LogHead = %+v, want %+v", got.LogHead, want.LogHead)
 	}
 	for _, ts := range []struct {
 		name      string

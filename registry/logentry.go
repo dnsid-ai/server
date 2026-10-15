@@ -1,0 +1,296 @@
+package registry
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+)
+
+// The agent's lifecycle stream in the transparency log is a chain of
+// dnsid.lifecycle entries in the C2SP DNSid profile, which dnsid-go's
+// c2sptlog package encodes: every entry names the stream, its position
+// (seq) and, after the first, the entry before it and the lifecycle state
+// it leaves behind. The registry is the stream's only writer, so it keeps
+// the chain's head on the agent and builds each next entry from it. An
+// agent-signed entry (ISSUANCE, KEY_ROTATION) is prepared here, signed by
+// the agent elsewhere and verified here before it is appended; a
+// registry-signed entry (REVOCATION, RETIREMENT) is built and signed here
+// with the entity key.
+
+// LogHead is where an agent's lifecycle stream in the log ends: what the
+// next entry chains from and what a resubmission is matched against. The
+// zero value is an empty stream whose next entry is its ISSUANCE.
+type LogHead struct {
+	// Seq is how many entries the stream holds, which is the seq of the
+	// next entry.
+	Seq uint64
+	// Index is the latest entry's index in the log.
+	Index uint64
+	// EventID is the latest entry's logical event id, the prev_event_id
+	// of the next entry.
+	EventID string
+	// EntryHash is the hex SHA-256 of the latest entry's bytes, the
+	// entry_hash a submission result reports.
+	EntryHash string
+}
+
+// Holds reports whether entry is the latest entry of the stream, by its
+// hash: a resubmission of accepted bytes.
+func (h LogHead) Holds(entry []byte) bool {
+	return h.Seq > 0 && h.EntryHash == EntryHash(entry)
+}
+
+// EntryHash is the hex SHA-256 of an entry's bytes, as a submission result
+// reports it.
+func EntryHash(entry []byte) string {
+	sum := sha256.Sum256(entry)
+	return hex.EncodeToString(sum[:])
+}
+
+// ErrLogEntry is matched when a submitted entry is not an entry this
+// registry prepared for the agent: malformed, for another stream, with
+// other content, or signed by another key. The error says which.
+var ErrLogEntry = errors.New("log entry invalid")
+
+// ErrLogPosition is matched when the stream is not where the operation
+// needs it: an ISSUANCE for a stream that already has one, or any later
+// entry for a stream that has none yet.
+var ErrLogPosition = errors.New("log stream position conflict")
+
+// stream is what every entry of an agent's stream is built with: the
+// c2sptlog client bound to the agent's lr, the entity key as the log
+// carries it and the thumbprints of the two keys.
+type stream struct {
+	client           *c2sptlog.Client
+	entityKey        jwk.Key
+	entityThumb      string
+	operationalThumb string
+}
+
+func (r *Registry) stream(a *Agent) (*stream, error) {
+	lr, err := r.LogRef(a)
+	if err != nil {
+		return nil, err
+	}
+	client, err := c2sptlog.New(lr)
+	if err != nil {
+		return nil, fmt.Errorf("registry: log client for %s: %w", a.FQDN, err)
+	}
+	entityJWK, err := r.EntityJWK()
+	if err != nil {
+		return nil, err
+	}
+	entityKey, err := parseJWKKey(entityJWK)
+	if err != nil {
+		return nil, fmt.Errorf("registry: entity key: %w", err)
+	}
+	entityThumb, err := r.EntityKeyID()
+	if err != nil {
+		return nil, err
+	}
+	operationalThumb, err := Thumbprint(a.OperationalKey)
+	if err != nil {
+		return nil, err
+	}
+	return &stream{client: client, entityKey: entityKey, entityThumb: entityThumb, operationalThumb: operationalThumb}, nil
+}
+
+// parseJWKKey turns a public JWK as this package keeps it into the form
+// dnsid-go's log events carry.
+func parseJWKKey(members map[string]json.RawMessage) (jwk.Key, error) {
+	raw, err := json.Marshal(members)
+	if err != nil {
+		return nil, err
+	}
+	key, err := jwk.ParseKey(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidKey, err)
+	}
+	return key, nil
+}
+
+// publishedJWKKey is the agent's key as the log carries it: the published
+// form, with kid and alg.
+func publishedJWKKey(raw []byte) (jwk.Key, error) {
+	members, err := PublishedKey(raw)
+	if err != nil {
+		return nil, err
+	}
+	return parseJWKKey(members)
+}
+
+// signEntity returns the entity key's signature over the signed bytes of
+// an entry, as the entry carries it.
+func (r *Registry) signEntity(signed []byte) (string, error) {
+	signer, _, err := r.entityKey()
+	if err != nil {
+		return "", err
+	}
+	sig, err := signer.Sign(rand.Reader, signed, crypto.Hash(0))
+	if err != nil {
+		return "", fmt.Errorf("registry: signing a log entry: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(sig), nil
+}
+
+// requireActive refuses an entry for an agent that is not ACTIVE.
+func requireActive(a *Agent) error {
+	if a.State != StateActive {
+		return &TransitionError{FQDN: a.FQDN, From: a.State, To: StateActive}
+	}
+	return nil
+}
+
+// issuanceEvent is the agent's ISSUANCE event at ts, unsigned: the
+// bilateral binding of the entity key and the agent's operational key to
+// its name.
+func (r *Registry) issuanceEvent(s *stream, a *Agent, ts time.Time) (dnsidlog.LogEvent, error) {
+	operational, err := publishedJWKKey(a.OperationalKey)
+	if err != nil {
+		return dnsidlog.LogEvent{}, err
+	}
+	return dnsidlog.LogEvent{
+		Type:                        dnsidlog.LogEventIssuance,
+		Domain:                      a.FQDN,
+		Timestamp:                   ts,
+		GovernanceID:                r.entity(),
+		InitialEntityPublicKey:      s.entityKey,
+		InitialOperationalPublicKey: operational,
+	}, nil
+}
+
+// PrepareIssuance returns the agent's ISSUANCE entry for the agent to
+// countersign: the canonical envelope for its stream, timestamped now,
+// carrying the entity key's signature. The agent adds its own through
+// dnsid-go and submits the result to VerifyIssuance. The agent must be
+// ACTIVE (ErrTransition otherwise) and its stream empty (ErrLogPosition
+// otherwise): activation does not wait for the entry, the entry follows
+// activation, as dnsid-go's client expects.
+func (r *Registry) PrepareIssuance(a *Agent) ([]byte, error) {
+	if err := requireActive(a); err != nil {
+		return nil, err
+	}
+	if a.LogHead.Seq != 0 {
+		return nil, fmt.Errorf("registry: agent %s: %w: the stream already has its ISSUANCE at index %d", a.FQDN, ErrLogPosition, a.LogHead.Index)
+	}
+	s, err := r.stream(a)
+	if err != nil {
+		return nil, err
+	}
+	event, err := r.issuanceEvent(s, a, r.now().Truncate(time.Second))
+	if err != nil {
+		return nil, err
+	}
+	signed, err := s.client.Canonical(event)
+	if err != nil {
+		return nil, fmt.Errorf("registry: preparing ISSUANCE for %s: %w", a.FQDN, err)
+	}
+	if event.InitialEntitySignature, err = r.signEntity(signed); err != nil {
+		return nil, err
+	}
+	event.InitialEntityKid = s.entityThumb
+	prepared, err := s.client.PrepareEvent(event)
+	if err != nil {
+		return nil, fmt.Errorf("registry: preparing ISSUANCE for %s: %w", a.FQDN, err)
+	}
+	entry, err := prepared.Bytes()
+	if err != nil {
+		return nil, fmt.Errorf("registry: preparing ISSUANCE for %s: %w", a.FQDN, err)
+	}
+	return entry, nil
+}
+
+// VerifyIssuance checks that entry is the agent's ISSUANCE as
+// PrepareIssuance prepared it, now signed by both keys: the same stream,
+// content and timestamp, the entity signature under the entity key and
+// the countersignature under the agent's operational key, as dnsid-go
+// verifies them. It returns the head the stream will have once the entry
+// is appended, with its Index still to be filled in. Anything else about
+// the entry matches ErrLogEntry; the state and position rules are
+// PrepareIssuance's.
+func (r *Registry) VerifyIssuance(ctx context.Context, a *Agent, entry []byte) (LogHead, error) {
+	if err := requireActive(a); err != nil {
+		return LogHead{}, err
+	}
+	if a.LogHead.Seq != 0 {
+		return LogHead{}, fmt.Errorf("registry: agent %s: %w: the stream already has its ISSUANCE at index %d", a.FQDN, ErrLogPosition, a.LogHead.Index)
+	}
+	s, err := r.stream(a)
+	if err != nil {
+		return LogHead{}, err
+	}
+	prepared, err := s.client.ParsePreparedEvent(entry)
+	if err != nil {
+		return LogHead{}, fmt.Errorf("registry: %w: %w", ErrLogEntry, err)
+	}
+	event, err := prepared.Event()
+	if err != nil {
+		return LogHead{}, fmt.Errorf("registry: %w: %w", ErrLogEntry, err)
+	}
+	if event.Type != dnsidlog.LogEventIssuance {
+		return LogHead{}, fmt.Errorf("registry: %w: the entry is a %s, want ISSUANCE", ErrLogEntry, event.Type)
+	}
+	expected, err := r.issuanceEvent(s, a, event.Timestamp)
+	if err != nil {
+		return LogHead{}, err
+	}
+	want, err := s.client.Canonical(expected)
+	if err != nil {
+		return LogHead{}, fmt.Errorf("registry: rebuilding ISSUANCE for %s: %w", a.FQDN, err)
+	}
+	if !bytes.Equal(want, prepared.SignedBytes()) {
+		return LogHead{}, fmt.Errorf("registry: %w: the entry is not the ISSUANCE prepared for %s", ErrLogEntry, a.FQDN)
+	}
+	// The signed bytes are the ones prepared here, so the keys they embed
+	// are the entity key and the agent's key; dnsid-go verifies both
+	// signatures under them and refuses an incomplete set.
+	canonical, err := s.client.PreparedEntryBytes(ctx, prepared)
+	if err != nil {
+		return LogHead{}, fmt.Errorf("registry: %w: %w", ErrSignatureInvalid, err)
+	}
+	if !bytes.Equal(canonical, entry) {
+		return LogHead{}, fmt.Errorf("registry: %w: the entry is not in canonical form", ErrLogEntry)
+	}
+	return LogHead{Seq: 1, EventID: c2sptlog.EventID(prepared.SignedBytes()), EntryHash: EntryHash(entry)}, nil
+}
+
+// RecordLogEntry moves the agent's stream head to head, once the entry it
+// describes has been appended to the log. head must follow the stored
+// head (ErrLogPosition otherwise), so a stale caller cannot move it back
+// or skip ahead. An unknown name matches ErrNotFound.
+func (r *Registry) RecordLogEntry(ctx context.Context, fqdn string, head LogHead) (*Agent, error) {
+	fqdn, err := NormalizeFQDN(fqdn)
+	if err != nil {
+		return nil, fmt.Errorf("registry: agent %q: %w", fqdn, ErrNotFound)
+	}
+	now := r.now()
+	var agent *Agent
+	err = r.store().InTransaction(ctx, func(tx Tx) error {
+		agent, err = tx.Agent(ctx, fqdn)
+		if err != nil {
+			return err
+		}
+		if head.Seq != agent.LogHead.Seq+1 {
+			return fmt.Errorf("registry: agent %s: %w: recording seq %d after seq %d", fqdn, ErrLogPosition, head.Seq, agent.LogHead.Seq)
+		}
+		agent.LogHead = head
+		agent.UpdatedAt = now
+		return tx.UpdateAgent(ctx, agent)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return agent, nil
+}

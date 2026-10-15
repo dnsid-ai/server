@@ -13,7 +13,7 @@ Every scenario belongs to exactly one suite. A target adopts suites in this orde
 
 | Suite | Covers | Needs |
 |---|---|---|
-| `spec` | TXT record, operational key, entity key, status service, log checkpoint and tiles | `--agent-fqdn`, `--resolver`; `--base-url` when the documents on the agent's and the entity's names must be fetched through the registry's own address; `--log-url` overrides the log prefix the record names |
+| `spec` | TXT record, operational key, entity key, status service, log checkpoint, tiles and the ISSUANCE entry | `--agent-fqdn`, `--resolver`; `--base-url` when the documents on the agent's and the entity's names must be fetched through the registry's own address; `--log-url` overrides the log prefix the record names |
 | `core` | health, register, challenge, status, operational key on the agent's name, record, events, revoke, list | `--base-url` |
 | `auth` | API keys, admin and member roles, reject | `--base-url`, an admin key |
 | `lifecycle` | retire, key rotation | `--base-url` |
@@ -21,7 +21,7 @@ Every scenario belongs to exactly one suite. A target adopts suites in this orde
 | `tlog-write` | issuance prepare and signed event submission | `--base-url` |
 | `self-managed` | registration where the agent hosts its own keys, and the registry's verification against the agent's host | `--base-url`; `--self-managed-ca-dir` and `--self-managed-listen` to host the agent, with the registry told to trust the CA and to reach the listener |
 
-Against this server the `core` suite's agent code creates an agent and passes its name to the `spec` suite: when `--agent-fqdn` is not given and `--base-url` is, the runner registers an agent through the reference API and answers its challenge before the suites run, so one invocation runs both. A registry without the reference API gets the `missing_agent_fqdn` precondition on the spec scenarios that need an agent. The record is read through `--resolver` (the system resolver when absent) once per run and shared by the spec scenarios; the log scenarios take the log prefix from its `lr`, and `--log-url` overrides it.
+Against this server the `core` suite's agent code creates an agent and passes its name to the `spec` suite: when `--agent-fqdn` is not given and `--base-url` is, the runner registers an agent through the reference API, answers its challenge and logs its ISSUANCE through the `tlog-write` routes before the suites run, so one invocation runs both and the record's `lr` leads to a stream with an entry. A registry without the reference API gets the `missing_agent_fqdn` precondition on the spec scenarios that need an agent. The record is read through `--resolver` (the system resolver when absent) once per run and shared by the spec scenarios; the log scenarios take the log prefix from its `lr`, and `--log-url` overrides it.
 
 The runner cannot resolve an agent's name and the registry may sit behind an ingress that terminates TLS for it, so a document the registry hosts on an agent's own name, such as the operational key JWKS, is fetched from `--base-url` with the `Host` header set to the agent's name: the request an ingress would forward. `Target.GetHosted` does this; the URL's scheme is checked but not followed.
 

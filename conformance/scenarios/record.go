@@ -74,60 +74,68 @@ func recordSigningKey(set *dnsid.JWKS, ekURL string) (*dnsid.JWK, error) {
 }
 
 // verifyRecordSignature checks sg over the record's canonical content, as
-// dnsid-go computes it, with the key: Ed25519 over the bytes, or ES256 as
-// R||S over SHA-256, the two algorithms the profile allows.
+// dnsid-go computes it, with the key.
 func verifyRecordSignature(rec *dnsid.TXTRecord, key *dnsid.JWK) error {
 	if rec.Signature == "" {
 		return errors.New("the record has no sg tag")
 	}
-	if strings.ContainsAny(rec.Signature, "=:") {
-		return fmt.Errorf("sg %q is not unpadded base64url", rec.Signature)
+	if err := verifySignature(key, rec.CanonicalContent(), rec.Signature); err != nil {
+		return fmt.Errorf("sg: %w", err)
 	}
-	sig, err := base64.RawURLEncoding.DecodeString(rec.Signature)
+	return nil
+}
+
+// verifySignature checks an unpadded base64url signature over message
+// with the key: Ed25519 over the bytes, or ES256 as R||S over SHA-256,
+// the two algorithms the profile allows for records and log entries.
+func verifySignature(key *dnsid.JWK, message []byte, signature string) error {
+	if strings.ContainsAny(signature, "=:") {
+		return fmt.Errorf("signature %q is not unpadded base64url", signature)
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(signature)
 	if err != nil {
-		return fmt.Errorf("sg is not base64url: %w", err)
+		return fmt.Errorf("signature is not base64url: %w", err)
 	}
 	raw, err := json.Marshal(key.Raw())
 	if err != nil {
-		return fmt.Errorf("encoding the ek key: %w", err)
+		return fmt.Errorf("encoding the key: %w", err)
 	}
 	var jwk struct {
 		Kty, Crv, X, Y string
 	}
 	if err := json.Unmarshal(raw, &jwk); err != nil {
-		return fmt.Errorf("decoding the ek key: %w", err)
+		return fmt.Errorf("decoding the key: %w", err)
 	}
 	x, err := base64.RawURLEncoding.DecodeString(jwk.X)
 	if err != nil {
-		return fmt.Errorf("the ek key's x is not base64url: %w", err)
+		return fmt.Errorf("the key's x is not base64url: %w", err)
 	}
-	canonical := rec.CanonicalContent()
 	switch key.Alg() {
 	case dnsid.JoseAlgEdDSA:
 		if jwk.Kty != "OKP" || jwk.Crv != "Ed25519" || len(x) != ed25519.PublicKeySize {
-			return fmt.Errorf("the ek key is not an Ed25519 key: kty %q crv %q", jwk.Kty, jwk.Crv)
+			return fmt.Errorf("the key is not an Ed25519 key: kty %q crv %q", jwk.Kty, jwk.Crv)
 		}
-		if !ed25519.Verify(ed25519.PublicKey(x), canonical, sig) {
-			return fmt.Errorf("sg does not verify over the canonical content %q with the ek key %s", canonical, key.Kid())
+		if !ed25519.Verify(ed25519.PublicKey(x), message, sig) {
+			return fmt.Errorf("the signature does not verify over %q with the key %s", message, key.Kid())
 		}
 	case dnsid.JoseAlgES256:
 		y, err := base64.RawURLEncoding.DecodeString(jwk.Y)
 		if err != nil || jwk.Kty != "EC" || jwk.Crv != "P-256" || len(x) != 32 || len(y) != 32 {
-			return fmt.Errorf("the ek key is not a P-256 key: kty %q crv %q", jwk.Kty, jwk.Crv)
+			return fmt.Errorf("the key is not a P-256 key: kty %q crv %q", jwk.Kty, jwk.Crv)
 		}
 		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append([]byte{4}, append(x, y...)...))
 		if err != nil {
-			return fmt.Errorf("the ek key is not on P-256: %w", err)
+			return fmt.Errorf("the key is not on P-256: %w", err)
 		}
 		if len(sig) != 64 {
-			return fmt.Errorf("an ES256 sg is 64 bytes, got %d", len(sig))
+			return fmt.Errorf("an ES256 signature is 64 bytes, got %d", len(sig))
 		}
-		digest := sha256.Sum256(canonical)
+		digest := sha256.Sum256(message)
 		if !ecdsa.Verify(pub, digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
-			return fmt.Errorf("sg does not verify over the canonical content %q with the ek key %s", canonical, key.Kid())
+			return fmt.Errorf("the signature does not verify over %q with the key %s", message, key.Kid())
 		}
 	default:
-		return fmt.Errorf("ek alg %q is not EdDSA or ES256", key.Alg())
+		return fmt.Errorf("alg %q is not EdDSA or ES256", key.Alg())
 	}
 	return nil
 }

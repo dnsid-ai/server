@@ -2,6 +2,7 @@ package scenarios_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/dnsid-ai/server/conformance"
@@ -14,11 +15,13 @@ import (
 func TestSpecSuitePasses(t *testing.T) {
 	f := &fakeRegistry{}
 	target := specTarget(t, f, "")
-	target.AgentFQDN = f.addAgent(t, "handed", "ACTIVE", "").domain
+	handed := f.addAgent(t, "handed", "ACTIVE", "")
+	f.issue(t, handed)
+	target.AgentFQDN = handed.domain
 	r, err := conformance.Run(t.Context(), conformance.Options{
 		Target:    target,
 		Suites:    []conformance.Suite{conformance.SuiteSpec},
-		Scenarios: only(scenarios.All(), "record-published", "ku-operational-key", "ek-entity-key", "su-status"),
+		Scenarios: only(scenarios.All(), "record-published", "ku-operational-key", "ek-entity-key", "su-status", "log-issuance-entry"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -28,6 +31,7 @@ func TestSpecSuitePasses(t *testing.T) {
 		"ku-operational-key": {"resolve-record", "fetch-jwks", "one-current-key"},
 		"ek-entity-key":      {"resolve-record", "fetch-jwks", "signature-verifies", "keys-distinct"},
 		"su-status":          {"resolve-record", "fetch-status", "valid-status"},
+		"log-issuance-entry": {"resolve-record", "stream-has-entries", "issuance-entry", "keys-match-record", "signatures-verify"},
 	}
 	for _, sc := range r.Suites[0].Scenarios {
 		want, ok := ids[sc.ID]
@@ -92,21 +96,21 @@ func TestSpecScenariosFail(t *testing.T) {
 // prefix from the record's lr when the runner has an agent and no
 // --log-url, and that --log-url still overrides it.
 func TestLogScenariosReadTheRecord(t *testing.T) {
-	f := &fakeRegistry{}
+	// The fake's lr names a log nothing serves, so the checkpoint fetch
+	// must go there and fail as unreachable, not to <base URL>/log, which
+	// the fake serves and which would pass.
+	nowhere := "https://" + strings.TrimPrefix(closedTarget(t).BaseURL, "http://") + "/log"
+	f := &fakeRegistry{logRefPrefix: nowhere}
 	target := specTarget(t, f, "")
 	target.AgentFQDN = f.addAgent(t, "handed", "ACTIVE", "").domain
-	// The fake's lr names https://<zone>/log, which GetURL cannot reach,
-	// so the checkpoint fetch must go there and fail as unreachable, not
-	// to <base URL>/log, which the fake does not serve either but would
-	// answer 404.
 	got := runSuite(t, target, conformance.SuiteSpec, "log-checkpoint")
 	if got.Status != conformance.Precondition || got.PreconditionCode != conformance.CodeTargetUnreachable {
 		t.Fatalf("with the record naming an unreachable log: status = %s %s, want PRECONDITION %s: %+v", got.Status, got.PreconditionCode, conformance.CodeTargetUnreachable, got.Steps)
 	}
 	target.LogURL = target.BaseURL + "/log"
 	got = runSuite(t, target, conformance.SuiteSpec, "log-checkpoint")
-	if got.Status != conformance.Precondition || got.PreconditionCode != scenarios.CodeLogPolicyUnavailable {
-		t.Fatalf("with --log-url: status = %s %s, want PRECONDITION %s from the base URL's 404: %+v", got.Status, got.PreconditionCode, scenarios.CodeLogPolicyUnavailable, got.Steps)
+	if got.Status != conformance.Pass {
+		t.Fatalf("with --log-url naming the fake's log: status = %s, want PASS: %+v", got.Status, got.Steps)
 	}
 }
 
@@ -122,8 +126,8 @@ func TestProvisionAgent(t *testing.T) {
 	f.mu.Lock()
 	a := f.agents[fqdn]
 	f.mu.Unlock()
-	if a == nil || a.state != "ACTIVE" {
-		t.Fatalf("agent %q = %+v, want ACTIVE", fqdn, a)
+	if a == nil || a.state != "ACTIVE" || !a.issued {
+		t.Fatalf("agent %q = %+v, want ACTIVE with its ISSUANCE logged", fqdn, a)
 	}
 	target.AgentFQDN = fqdn
 	if got := runSuite(t, target, conformance.SuiteSpec, "record-published"); got.Status != conformance.Pass {

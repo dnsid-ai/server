@@ -98,6 +98,9 @@ type Agent struct {
 	// in the transparency log, the fragment of its record's lr tag.
 	// Assigned at registration, one per identity instance.
 	LogStream string
+	// LogHead is where that stream ends: how many entries it holds and
+	// which one is latest. The zero value is an empty stream.
+	LogHead LogHead
 	// CreatedAt is when the agent was registered.
 	CreatedAt time.Time
 	// UpdatedAt is when any field last changed.

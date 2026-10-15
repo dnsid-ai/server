@@ -20,6 +20,7 @@ func All() []*conformance.Scenario {
 		suStatus(),
 		logCheckpoint(),
 		logTiles(),
+		logIssuanceEntry(),
 		serverHealth(),
 		agentRegister(),
 		agentChallenge(),
@@ -35,5 +36,6 @@ func All() []*conformance.Scenario {
 		oidcTokenExchange(),
 		selfManagedRegister(),
 		selfManagedVerify(),
+		tlogIssuance(),
 	}
 }
