@@ -1,17 +1,19 @@
 # Package map
 
-Three binaries, the packages below, one direction of imports. Everything points at `registry`, and `registry` points at nothing of ours. The conformance runner stands apart: nothing of ours points at it, and it points at nothing of ours.
+Four binaries, the packages below, one direction of imports. Everything points at `registry`, and `registry` points at nothing of ours. The conformance runner stands apart: nothing of ours points at it, and it points at nothing of ours.
 
 ```
 server/
 ├── cmd/
 │   ├── dnsid-server/        main: flags, wiring, serve
 │   ├── dnsid-conformance/   main: the runner CLI
+│   ├── dnsid/               main: an agent's commands against any registry:
+│   │                        register, status, challenge, events, retire, revoke
 │   └── dnsid-devenv/        main: up, down, env, reset
 ├── api/                     openapi.yaml, the reference contract (ADR 0002);
 │                            the document only, no Go code
 ├── client/                  generated client for the reference contract;
-│                            for programs that import the module and dnsid-devenv
+│                            for programs that import the module, dnsid and dnsid-devenv
 ├── registry/                the domain: Agent, states, transitions, challenge,
 │                            record build and sign, events, executor,
 │                            Store and DNSProvider interfaces,
@@ -56,6 +58,7 @@ dnsprovider/* ──► registry    (implement registry.DNSProvider)
 dnsserver ──► registry        (reads the memory provider)
 
 cmd/dnsid-conformance ──► conformance, conformance/scenarios, buildinfo
+cmd/dnsid ──► client, buildinfo, dnsid-go            (never server or registry)
 conformance/scenarios ──► conformance, dnsid-go   (never server or registry)
 conformance ──► nothing of ours                    (standard library only)
 ```

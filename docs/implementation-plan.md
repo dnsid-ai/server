@@ -114,7 +114,7 @@ Scenarios: `oidc-discovery`, `oidc-token-exchange` (oidc); completes `agent-life
 ### Slice 12: Developer environment and CLI
 
 - [ ] **12.1 `dnsid-devenv`.** `up`, `down`, `env` and `reset` over a state directory. `up` starts the server on the memory store with the local nameserver on, generates a private CA, and terminates TLS for the agent and zone hosts in front of the server, since the server itself never does. `env` prints the base URL, the resolver address, the CA file and the key, so the runner and the SDKs need no flags. Done when, after `up`, an agent registers and verifies with the standard SDK through the local resolver and the private CA, the spec and core suites pass, and after `down` and `up` the same agent verifies again with no new record or event written.
-- [ ] **12.2 Protocol CLI.** The `dnsid` commands that operate an agent against any registry: register, status, challenge, revoke. Done when the runner's agent-side steps can be replaced by CLI invocations in a shell test.
+- [x] **12.2 Protocol CLI.** The `dnsid` commands that operate an agent against any registry: register, status, challenge, revoke. Done when the runner's agent-side steps can be replaced by CLI invocations in a shell test.
 
 ### Slice 13: Self-managed agents (optional feature)
 
