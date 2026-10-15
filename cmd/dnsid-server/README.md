@@ -23,6 +23,8 @@ The Open DNSid Server binary and the default command of the container image. `dn
 | `--zone` | `DNSID_ZONE` | none, required | The managed zone agents are registered under, such as `agents.example.com`. |
 | `--entity` | `DNSID_ENTITY` | the zone | The accountable entity behind every agent, the `gi` tag of their records and the host their `ek` document is served on. |
 | `--allow-self-managed` | `DNSID_ALLOW_SELF_MANAGED` | off | Accept a registration with `managed` absent or false: an agent on a name of its own, outside the zone, that hosts its own operational key over HTTPS for the registry to verify against when the challenge is answered. The registry serves and publishes nothing for such an agent. |
+| `--agent-ca-file` | `DNSID_AGENT_CA_FILE` | none | PEM file of CA certificates trusted, besides the system roots, for the HTTPS hosts self-managed agents serve their operational key on; for agents under a private CA, such as the conformance runner's throwaway one. Read at start; a file with no certificate is refused. |
+| `--self-managed-resolve` | `DNSID_SELF_MANAGED_RESOLVE` | none | `name=host:port`, repeatable: dial the address for a self-managed agent at or below the name instead of resolving it; the TLS handshake is still for the agent's name. Test-only, for a runner that hosts an agent on a loopback port under a name nothing resolves; the server warns at start when it is set. Never for a deployment. |
 | `--allow-insecure-anonymous` | `DNSID_ALLOW_INSECURE_ANONYMOUS` | off | Treat every API request that carries no API key, or an unknown one, as an admin. Local profile only; the server warns at start when it is set. API keys still authenticate ahead of it. |
 | `--bootstrap-admin-key` | `DNSID_BOOTSTRAP_ADMIN_KEY` | generated | An admin API key to install at start, at least 16 characters; treat it like a password. Idempotent: a restart with the same value adds nothing. Without it, a store with no keys gets a generated key printed once in the log, which with the memory store is every start. |
 | `--dns-listen` | `DNSID_DNS_LISTEN` | off | Address of the local nameserver that answers `_dnsid` queries from the memory DNS provider, UDP and TCP. Local profile: `serve` refuses it with any other `--dns-provider`; with `--store=sqlite` the agents survive a restart but the memory provider's records do not, so an agent from before the restart has no record until its next transition. |
@@ -55,6 +57,13 @@ dnsid-server serve --zone agents.example.test                              # pri
 dnsid-server serve --zone agents.example.test --bootstrap-admin-key "$KEY"
 dnsid-server serve --store sqlite --data ./data --zone agents.example.test --bootstrap-admin-key "$KEY"
 docker run -p 8080:8080 -v dnsid-data:/data -e DNSID_STORE=sqlite -e DNSID_ZONE=agents.example.test -e DNSID_BOOTSTRAP_ADMIN_KEY="$KEY" dnsid-server serve
+```
+
+With `--allow-self-managed` an agent may also register on a name of its own, hosting its operational key there; the server verifies it against that host when the challenge is answered, over HTTPS with the system roots and `--agent-ca-file`. The conformance runner's `self-managed` suite hosts such an agent on a loopback port with a throwaway CA, so against it the server is started as:
+
+```
+dnsid-server serve --zone agents.example.test --bootstrap-admin-key "$KEY" --allow-self-managed \
+    --agent-ca-file /tmp/ca/ca.pem --self-managed-resolve self-managed.example.test=127.0.0.1:20443
 ```
 
 Every request under `/api/v1` needs `Authorization: Bearer <key>`; the bootstrap key is an admin and creates the others through `/api/v1/api-keys`. `scripts/conformance-image.sh IMAGE` is what CI runs: the image twice, once per store, with every suite under `--release` and a bootstrap key generated per run. `scripts/coredns-conformance.sh` runs the binary with the CoreDNS provider and a CoreDNS container serving the written zone.

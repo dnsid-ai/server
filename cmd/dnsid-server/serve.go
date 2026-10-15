@@ -3,13 +3,16 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/urfave/cli/v3"
@@ -90,6 +93,8 @@ type serveConfig struct {
 	logScope               string
 	allowInsecureAnonymous bool
 	allowSelfManaged       bool
+	agentCAFile            string
+	selfManagedResolve     []string
 	bootstrapAdminKey      string
 	dnsListen              string
 	zone                   string
@@ -180,6 +185,18 @@ func serveCommand() *cli.Command {
 				Destination: &cfg.allowSelfManaged,
 			},
 			&cli.StringFlag{
+				Name:        "agent-ca-file",
+				Usage:       "PEM file of CA certificates trusted, besides the system roots, for the HTTPS hosts of self-managed agents; for agents under a private CA",
+				Sources:     cli.EnvVars("DNSID_AGENT_CA_FILE"),
+				Destination: &cfg.agentCAFile,
+			},
+			&cli.StringSliceFlag{
+				Name:        "self-managed-resolve",
+				Usage:       "name=host:port, repeatable: dial the address for a self-managed agent at or below the name instead of resolving it; for a test that hosts an agent on a loopback port, never for a deployment",
+				Sources:     cli.EnvVars("DNSID_SELF_MANAGED_RESOLVE"),
+				Destination: &cfg.selfManagedResolve,
+			},
+			&cli.StringFlag{
 				Name:        "bootstrap-admin-key",
 				Usage:       "an admin API key to install at start, at least 16 characters (default: one is generated and printed when the store has no keys)",
 				Sources:     cli.EnvVars("DNSID_BOOTSTRAP_ADMIN_KEY"),
@@ -235,12 +252,13 @@ func serveCommand() *cli.Command {
 	}
 }
 
-// deps picks the concrete dependencies the flags select that cost nothing
-// to build: the zone, the entity, the token lifetime and the self-managed
-// switch. serve adds the store, the authenticator over it, the base URL,
-// the issuer key and the log it resolved and hands the result to
-// server.New. The zone and the entity are validated here so a misspelt
-// flag fails at start.
+// deps picks the concrete dependencies the flags select that need no
+// store or listener: the zone, the entity, the token lifetime, the
+// self-managed switch and the key fetcher for self-managed agents. serve
+// adds the store, the authenticator over it, the base URL, the issuer key
+// and the log it resolved and hands the result to server.New. The zone,
+// the entity, the CA file and the resolve entries are validated here so a
+// misspelt flag fails at start.
 func deps(cfg serveConfig) (server.Deps, error) {
 	d := server.Deps{AllowSelfManaged: cfg.allowSelfManaged}
 	if cfg.zone == "" {
@@ -260,7 +278,52 @@ func deps(cfg serveConfig) (server.Deps, error) {
 			return d, fmt.Errorf("invalid --entity %q: %w", cfg.entity, err)
 		}
 	}
+	if d.KeyFetcher, err = keyFetcher(cfg); err != nil {
+		return d, err
+	}
 	return d, nil
+}
+
+// keyFetcher is the registry.KeyFetcher the flags select for self-managed
+// agents: HTTPS on the system roots plus the CAs in --agent-ca-file, with
+// --self-managed-resolve's name=host:port entries as the dial overrides.
+// Nil when neither flag is set, which is the registry's own default.
+func keyFetcher(cfg serveConfig) (registry.KeyFetcher, error) {
+	if cfg.agentCAFile == "" && len(cfg.selfManagedResolve) == 0 {
+		return nil, nil
+	}
+	f := &registry.HTTPSKeyFetcher{}
+	if cfg.agentCAFile != "" {
+		pem, err := os.ReadFile(cfg.agentCAFile)
+		if err != nil {
+			return nil, fmt.Errorf("reading --agent-ca-file: %w", err)
+		}
+		pool, err := x509.SystemCertPool()
+		if err != nil {
+			pool = x509.NewCertPool()
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("--agent-ca-file %s holds no CA certificate", cfg.agentCAFile)
+		}
+		f.RootCAs = pool
+	}
+	for _, entry := range cfg.selfManagedResolve {
+		name, addr, ok := strings.Cut(entry, "=")
+		if !ok || name == "" || addr == "" {
+			return nil, fmt.Errorf("invalid --self-managed-resolve %q: want name=host:port", entry)
+		}
+		if name, err := registry.NormalizeFQDN(name); err != nil {
+			return nil, fmt.Errorf("invalid --self-managed-resolve %q: %w", entry, err)
+		} else if _, _, err := net.SplitHostPort(addr); err != nil {
+			return nil, fmt.Errorf("invalid --self-managed-resolve %q: %w", entry, err)
+		} else {
+			if f.Resolve == nil {
+				f.Resolve = map[string]string{}
+			}
+			f.Resolve[name] = addr
+		}
+	}
+	return f, nil
 }
 
 // authenticator is the Authenticator the flags select over the store the
@@ -387,6 +450,9 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 	}
 
 	log.Printf("dnsid-server %s listening on %s (store=%s dns-provider=%s base-url=%s zone=%s entity=%s token-lifetime=%s log-prefix=%s log-scope=%s self-managed=%v)", buildinfo.Version, cfg.listen, cfg.store, cmp.Or(cfg.dnsProvider, dnsProviderMemory), baseURL, d.Zone, d.Entity, cmp.Or(cfg.tokenLifetime, defaultTokenLifetime), logPrefix, logScope, cfg.allowSelfManaged)
+	if len(cfg.selfManagedResolve) > 0 {
+		log.Printf("warning: --self-managed-resolve is set, self-managed agents under %v are dialled at fixed addresses; this is for tests", cfg.selfManagedResolve)
+	}
 	httpSrv := &http.Server{
 		Addr:              cfg.listen,
 		Handler:           server.New(d),

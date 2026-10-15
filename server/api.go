@@ -37,6 +37,10 @@ const (
 	codeChallengeMismatch    = "challenge_mismatch"
 	codeChallengeExpired     = "challenge_expired"
 	codeSignatureInvalid     = "signature_invalid"
+	// A self-managed agent's hosted key could not be read, or is not the
+	// key it registered.
+	codeOperationalKeyUnreachable = "operational_key_unreachable"
+	codeOperationalKeyMismatch    = "operational_key_mismatch"
 
 	// Paged lists (listAgents and listAgentEvents).
 	codeInvalidCursor = "invalid_cursor"

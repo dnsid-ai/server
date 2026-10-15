@@ -835,12 +835,21 @@ type ClientInterface interface {
 	// (Ed25519, or R||S for ES256, as dnsid-go's key provider produces
 	// them) in unpadded base64url; padded base64url is accepted too.
 	//
+	// For a self-managed agent the server also fetches the JWKS from
+	// `https://<domain>/.well-known/jwks.json`, verifying the host's
+	// certificate for the agent's name, and requires the registered key
+	// in it, after the answer itself has been checked and before the
+	// agent is activated.
+	//
 	// Codes: `invalid_request` (400: no nonce, no signature, or a signature
 	// that is not base64url), `challenge_mismatch` (400: the nonce is not
 	// the agent's outstanding one), `challenge_expired` (400),
-	// `signature_invalid` (400), `agent_not_found` (404),
-	// `agent_not_provisioning` (409: the agent is not awaiting a challenge,
-	// which is what a replay sees).
+	// `signature_invalid` (400), `operational_key_unreachable` (400: a
+	// self-managed agent's key set could not be read from its host over
+	// trusted HTTPS), `operational_key_mismatch` (400: the key set the
+	// agent hosts does not hold the key it registered), `agent_not_found`
+	// (404), `agent_not_provisioning` (409: the agent is not awaiting a
+	// challenge, which is what a replay sees).
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -856,12 +865,21 @@ type ClientInterface interface {
 	// (Ed25519, or R||S for ES256, as dnsid-go's key provider produces
 	// them) in unpadded base64url; padded base64url is accepted too.
 	//
+	// For a self-managed agent the server also fetches the JWKS from
+	// `https://<domain>/.well-known/jwks.json`, verifying the host's
+	// certificate for the agent's name, and requires the registered key
+	// in it, after the answer itself has been checked and before the
+	// agent is activated.
+	//
 	// Codes: `invalid_request` (400: no nonce, no signature, or a signature
 	// that is not base64url), `challenge_mismatch` (400: the nonce is not
 	// the agent's outstanding one), `challenge_expired` (400),
-	// `signature_invalid` (400), `agent_not_found` (404),
-	// `agent_not_provisioning` (409: the agent is not awaiting a challenge,
-	// which is what a replay sees).
+	// `signature_invalid` (400), `operational_key_unreachable` (400: a
+	// self-managed agent's key set could not be read from its host over
+	// trusted HTTPS), `operational_key_mismatch` (400: the key set the
+	// agent hosts does not hold the key it registered), `agent_not_found`
+	// (404), `agent_not_provisioning` (409: the agent is not awaiting a
+	// challenge, which is what a replay sees).
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1366,12 +1384,21 @@ func (c *Client) CancelAgent(ctx context.Context, fqdn FQDN, reqEditors ...Reque
 // (Ed25519, or R||S for ES256, as dnsid-go's key provider produces
 // them) in unpadded base64url; padded base64url is accepted too.
 //
+// For a self-managed agent the server also fetches the JWKS from
+// `https://<domain>/.well-known/jwks.json`, verifying the host's
+// certificate for the agent's name, and requires the registered key
+// in it, after the answer itself has been checked and before the
+// agent is activated.
+//
 // Codes: `invalid_request` (400: no nonce, no signature, or a signature
 // that is not base64url), `challenge_mismatch` (400: the nonce is not
 // the agent's outstanding one), `challenge_expired` (400),
-// `signature_invalid` (400), `agent_not_found` (404),
-// `agent_not_provisioning` (409: the agent is not awaiting a challenge,
-// which is what a replay sees).
+// `signature_invalid` (400), `operational_key_unreachable` (400: a
+// self-managed agent's key set could not be read from its host over
+// trusted HTTPS), `operational_key_mismatch` (400: the key set the
+// agent hosts does not hold the key it registered), `agent_not_found`
+// (404), `agent_not_provisioning` (409: the agent is not awaiting a
+// challenge, which is what a replay sees).
 //
 // Takes any type of body and a specified content type.
 //
@@ -1397,12 +1424,21 @@ func (c *Client) SubmitChallengeWithBody(ctx context.Context, fqdn FQDN, content
 // (Ed25519, or R||S for ES256, as dnsid-go's key provider produces
 // them) in unpadded base64url; padded base64url is accepted too.
 //
+// For a self-managed agent the server also fetches the JWKS from
+// `https://<domain>/.well-known/jwks.json`, verifying the host's
+// certificate for the agent's name, and requires the registered key
+// in it, after the answer itself has been checked and before the
+// agent is activated.
+//
 // Codes: `invalid_request` (400: no nonce, no signature, or a signature
 // that is not base64url), `challenge_mismatch` (400: the nonce is not
 // the agent's outstanding one), `challenge_expired` (400),
-// `signature_invalid` (400), `agent_not_found` (404),
-// `agent_not_provisioning` (409: the agent is not awaiting a challenge,
-// which is what a replay sees).
+// `signature_invalid` (400), `operational_key_unreachable` (400: a
+// self-managed agent's key set could not be read from its host over
+// trusted HTTPS), `operational_key_mismatch` (400: the key set the
+// agent hosts does not hold the key it registered), `agent_not_found`
+// (404), `agent_not_provisioning` (409: the agent is not awaiting a
+// challenge, which is what a replay sees).
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3039,12 +3075,21 @@ type ClientWithResponsesInterface interface {
 	// (Ed25519, or R||S for ES256, as dnsid-go's key provider produces
 	// them) in unpadded base64url; padded base64url is accepted too.
 	//
+	// For a self-managed agent the server also fetches the JWKS from
+	// `https://<domain>/.well-known/jwks.json`, verifying the host's
+	// certificate for the agent's name, and requires the registered key
+	// in it, after the answer itself has been checked and before the
+	// agent is activated.
+	//
 	// Codes: `invalid_request` (400: no nonce, no signature, or a signature
 	// that is not base64url), `challenge_mismatch` (400: the nonce is not
 	// the agent's outstanding one), `challenge_expired` (400),
-	// `signature_invalid` (400), `agent_not_found` (404),
-	// `agent_not_provisioning` (409: the agent is not awaiting a challenge,
-	// which is what a replay sees).
+	// `signature_invalid` (400), `operational_key_unreachable` (400: a
+	// self-managed agent's key set could not be read from its host over
+	// trusted HTTPS), `operational_key_mismatch` (400: the key set the
+	// agent hosts does not hold the key it registered), `agent_not_found`
+	// (404), `agent_not_provisioning` (409: the agent is not awaiting a
+	// challenge, which is what a replay sees).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -3060,12 +3105,21 @@ type ClientWithResponsesInterface interface {
 	// (Ed25519, or R||S for ES256, as dnsid-go's key provider produces
 	// them) in unpadded base64url; padded base64url is accepted too.
 	//
+	// For a self-managed agent the server also fetches the JWKS from
+	// `https://<domain>/.well-known/jwks.json`, verifying the host's
+	// certificate for the agent's name, and requires the registered key
+	// in it, after the answer itself has been checked and before the
+	// agent is activated.
+	//
 	// Codes: `invalid_request` (400: no nonce, no signature, or a signature
 	// that is not base64url), `challenge_mismatch` (400: the nonce is not
 	// the agent's outstanding one), `challenge_expired` (400),
-	// `signature_invalid` (400), `agent_not_found` (404),
-	// `agent_not_provisioning` (409: the agent is not awaiting a challenge,
-	// which is what a replay sees).
+	// `signature_invalid` (400), `operational_key_unreachable` (400: a
+	// self-managed agent's key set could not be read from its host over
+	// trusted HTTPS), `operational_key_mismatch` (400: the key set the
+	// agent hosts does not hold the key it registered), `agent_not_found`
+	// (404), `agent_not_provisioning` (409: the agent is not awaiting a
+	// challenge, which is what a replay sees).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -4898,12 +4952,21 @@ func (c *ClientWithResponses) CancelAgentWithResponse(ctx context.Context, fqdn 
 // (Ed25519, or R||S for ES256, as dnsid-go's key provider produces
 // them) in unpadded base64url; padded base64url is accepted too.
 //
+// For a self-managed agent the server also fetches the JWKS from
+// `https://<domain>/.well-known/jwks.json`, verifying the host's
+// certificate for the agent's name, and requires the registered key
+// in it, after the answer itself has been checked and before the
+// agent is activated.
+//
 // Codes: `invalid_request` (400: no nonce, no signature, or a signature
 // that is not base64url), `challenge_mismatch` (400: the nonce is not
 // the agent's outstanding one), `challenge_expired` (400),
-// `signature_invalid` (400), `agent_not_found` (404),
-// `agent_not_provisioning` (409: the agent is not awaiting a challenge,
-// which is what a replay sees).
+// `signature_invalid` (400), `operational_key_unreachable` (400: a
+// self-managed agent's key set could not be read from its host over
+// trusted HTTPS), `operational_key_mismatch` (400: the key set the
+// agent hosts does not hold the key it registered), `agent_not_found`
+// (404), `agent_not_provisioning` (409: the agent is not awaiting a
+// challenge, which is what a replay sees).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -4925,12 +4988,21 @@ func (c *ClientWithResponses) SubmitChallengeWithBodyWithResponse(ctx context.Co
 // (Ed25519, or R||S for ES256, as dnsid-go's key provider produces
 // them) in unpadded base64url; padded base64url is accepted too.
 //
+// For a self-managed agent the server also fetches the JWKS from
+// `https://<domain>/.well-known/jwks.json`, verifying the host's
+// certificate for the agent's name, and requires the registered key
+// in it, after the answer itself has been checked and before the
+// agent is activated.
+//
 // Codes: `invalid_request` (400: no nonce, no signature, or a signature
 // that is not base64url), `challenge_mismatch` (400: the nonce is not
 // the agent's outstanding one), `challenge_expired` (400),
-// `signature_invalid` (400), `agent_not_found` (404),
-// `agent_not_provisioning` (409: the agent is not awaiting a challenge,
-// which is what a replay sees).
+// `signature_invalid` (400), `operational_key_unreachable` (400: a
+// self-managed agent's key set could not be read from its host over
+// trusted HTTPS), `operational_key_mismatch` (400: the key set the
+// agent hosts does not hold the key it registered), `agent_not_found`
+// (404), `agent_not_provisioning` (409: the agent is not awaiting a
+// challenge, which is what a replay sees).
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

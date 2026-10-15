@@ -118,7 +118,15 @@ nonce's bytes under the operational key (`ErrSignatureInvalid`; Ed25519, or
 R||S over SHA-256 for P-256, which is what dnsid-go's key provider
 produces), deletes the challenge, moves the agent to ACTIVE and records the
 `ISSUANCE` event. A refusal rolls the transaction back, so the agent stays
-PROVISIONING and may answer again until the challenge expires.
+PROVISIONING and may answer again until the challenge expires. For a
+self-managed agent the same checks run first, outside the transaction, and
+then the `KeyFetcher` reads the JWKS the agent hosts on its own name; the
+registered key must be in it, compared by thumbprint
+(`ErrOperationalKeyUnreachable` when it could not be read over trusted
+HTTPS, `ErrOperationalKeyMismatch` when another key is served). The fetch
+is outside the transaction so a slow host never holds the store's lock,
+and after the cheap checks so a wrong answer never makes the registry
+reach out.
 
 `Revoke(ctx, fqdn, reason, actor)` ends the agent from any non-terminal
 state: REVOKED with the reason, the outstanding challenge consumed, a
@@ -237,6 +245,26 @@ local profile has a handful of keys. Events are one append-only slice in
 
 The contract is in [storetest](../storetest/README.md); every store passes it.
 
+## KeyFetcher
+
+`KeyFetcher` reads a self-managed agent's operational key set from the
+agent's own host: `FetchOperationalKey(ctx, fqdn)` returns the document at
+`https://<fqdn>/.well-known/jwks.json` (`OperationalKeyPath`), or an error
+matching `ErrOperationalKeyUnreachable`. The registry is its only consumer,
+`Registry.KeyFetcher` nil means the default, and a verifier running as a
+separate process would implement it the same way.
+
+`HTTPSKeyFetcher{RootCAs, Resolve, Timeout}` is that default, in this
+process: HTTPS only, TLS 1.2 or better, the host's certificate verified for
+the agent's name against `RootCAs` (nil means the system roots; an
+operator with agents under a private CA adds it), no redirects followed,
+no proxy, at most 64 KiB read, `DefaultFetchTimeout` (10 s) per fetch.
+`Resolve` maps a name, and every name below it, to the `host:port` the
+fetch dials instead of resolving the name, with the TLS handshake still
+for the agent's name; it exists for a test that hosts an agent on a
+loopback port under a name nothing resolves, which is how the conformance
+runner works, and a deployment leaves it empty.
+
 ## DNSProvider
 
 `DNSProvider` publishes an agent's `_dnsid` TXT record into the managed
@@ -280,6 +308,7 @@ hold. `server.New` wires the publisher over `Deps.DNSProvider`.
 - Imported by: `server`, `sqlite`, `dnsprovider/*`, `dnsserver`, `cmd/dnsid-server`, `storetest`.
 - Defines: `Store` and `Tx`, consumed here; `MemoryStore` and `sqlite.Store` implement them. `Registry` is what `server` calls.
   `DNSProvider`, consumed here; `MemoryDNSProvider` implements it. `Observer`, consumed here; `RecordPublisher` implements it.
+  `KeyFetcher`, consumed here; `HTTPSKeyFetcher` implements it.
 - Tests also use dnsid-go's `log` package and its parser and JWKS wrapper to
   check that the state and reason vocabularies, the thumbprint and the
   algorithm names match the SDK's, and that a record this registry signs

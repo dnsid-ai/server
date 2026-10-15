@@ -1,13 +1,109 @@
 package server
 
 import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/dnsid-ai/server/registry"
 )
+
+// fakeFetcher is a registry.KeyFetcher serving a JWKS per name from
+// memory, or an error, so the handler's mapping of the registry's
+// verdicts is tested without TLS; the registry's own tests cover the
+// HTTPS fetcher.
+type fakeFetcher struct {
+	keys  map[string]JWK
+	err   error
+	calls []string
+}
+
+func (f *fakeFetcher) FetchOperationalKey(_ context.Context, fqdn string) ([]byte, error) {
+	f.calls = append(f.calls, fqdn)
+	if f.err != nil {
+		return nil, f.err
+	}
+	key, ok := f.keys[fqdn]
+	if !ok {
+		return nil, fmt.Errorf("registry: %w: no host for %s", registry.ErrOperationalKeyUnreachable, fqdn)
+	}
+	return json.Marshal(map[string]any{"keys": []any{key}})
+}
+
+// TestSelfManagedChallenge checks the challenge route of a self-managed
+// agent: activated when its host serves the registered key, refused with
+// the hosted-key codes otherwise, and a managed agent's challenge never
+// reaches the fetcher.
+func TestSelfManagedChallenge(t *testing.T) {
+	priv, key := testAgentKey(t)
+	_, otherKey := testAgentKey(t)
+	tests := []struct {
+		name     string
+		fetcher  *fakeFetcher
+		wantCode int
+		wantErr  string
+	}{
+		{"hosted key matches", &fakeFetcher{keys: map[string]JWK{selfManagedDomain: key}}, http.StatusAccepted, ""},
+		{"hosted key differs", &fakeFetcher{keys: map[string]JWK{selfManagedDomain: otherKey}}, http.StatusBadRequest, codeOperationalKeyMismatch},
+		{"no host", &fakeFetcher{}, http.StatusBadRequest, codeOperationalKeyUnreachable},
+		{"fetch fails", &fakeFetcher{err: errors.New("tls: bad certificate")}, http.StatusBadRequest, codeOperationalKeyUnreachable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, store := newTestServer(t, Deps{AllowSelfManaged: true, KeyFetcher: tt.fetcher})
+			created := registerSelfManaged(t, h, selfManagedDomain, key)
+			challenge, err := store.Challenge(t.Context(), created.Domain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sig := base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv, []byte(challenge.Nonce)))
+			rec := do(t, h, http.MethodPost, "/api/v1/agent/"+created.Domain+"/challenge", ChallengeRequest{Nonce: challenge.Nonce, Signature: sig})
+			if rec.Code != tt.wantCode {
+				t.Fatalf("status = %d, want %d; body %s", rec.Code, tt.wantCode, rec.Body.String())
+			}
+			if len(tt.fetcher.calls) != 1 || tt.fetcher.calls[0] != selfManagedDomain {
+				t.Fatalf("fetched %v, want one fetch of %s", tt.fetcher.calls, selfManagedDomain)
+			}
+			agent, err := store.Agent(t.Context(), created.Domain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantErr != "" {
+				if got := decodeError(t, rec); got.Error != tt.wantErr {
+					t.Fatalf("error = %q, want %q (%s)", got.Error, tt.wantErr, got.Message)
+				}
+				if agent.State != registry.StateProvisioning {
+					t.Fatalf("state after a refusal = %s, want PROVISIONING", agent.State)
+				}
+				return
+			}
+			if agent.State != registry.StateActive {
+				t.Fatalf("state = %s, want ACTIVE", agent.State)
+			}
+		})
+	}
+
+	t.Run("managed agent never fetches", func(t *testing.T) {
+		fetcher := &fakeFetcher{}
+		h, store := newTestServer(t, Deps{AllowSelfManaged: true, KeyFetcher: fetcher})
+		created := register(t, h, "alice", key)
+		challenge, err := store.Challenge(t.Context(), created.Domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sig := base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv, []byte(challenge.Nonce)))
+		rec := do(t, h, http.MethodPost, "/api/v1/agent/"+created.Domain+"/challenge", ChallengeRequest{Nonce: challenge.Nonce, Signature: sig})
+		if rec.Code != http.StatusAccepted || len(fetcher.calls) != 0 {
+			t.Fatalf("status = %d, fetches %v; want 202 and none", rec.Code, fetcher.calls)
+		}
+	})
+}
 
 // selfManagedDomain is a name of the agent's own, outside the test zone.
 const selfManagedDomain = "agent.example.org"

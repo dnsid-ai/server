@@ -121,7 +121,7 @@ Scenarios: `oidc-discovery`, `oidc-token-exchange` (oidc); completes `agent-life
 Scenarios: `self-managed-register`, `self-managed-verify` (self-managed).
 
 - [x] **13.1 Flag and gate.** `--allow-self-managed`, off by default; the create endpoint refuses with `self_managed_disabled` when off. Done when the self-managed suite reports PRECONDITION against a default server.
-- [ ] **13.2 Outbound verification.** TLS check and JWKS fetch from the agent's host, `--agent-ca-file` to trust a local CA, then the same challenge as managed. Done when the runner, hosting an HTTPS JWKS with a throwaway CA, passes `self-managed-verify`.
+- [x] **13.2 Outbound verification.** TLS check and JWKS fetch from the agent's host, `--agent-ca-file` to trust a local CA, then the same challenge as managed. Done when the runner, hosting an HTTPS JWKS with a throwaway CA, passes `self-managed-verify`.
 
 ## Not scheduled
 

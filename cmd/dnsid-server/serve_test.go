@@ -2,6 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +16,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server"
@@ -513,4 +521,92 @@ func TestServeDNSProvider(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestKeyFetcher checks the fetcher the self-managed flags build: none
+// without them, the CA file read into the roots, resolve entries parsed
+// and normalised, and a bad file or entry refused at start.
+func TestKeyFetcher(t *testing.T) {
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(caFile, testCAPEM(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	notCA := filepath.Join(t.TempDir(), "empty.pem")
+	if err := os.WriteFile(notCA, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name        string
+		cfg         serveConfig
+		wantNil     bool
+		wantErr     bool
+		wantRoots   bool
+		wantResolve map[string]string
+	}{
+		{"neither flag", serveConfig{}, true, false, false, nil},
+		{"ca file", serveConfig{agentCAFile: caFile}, false, false, true, nil},
+		{"resolve", serveConfig{selfManagedResolve: []string{"Self-Managed.Example.Test.=127.0.0.1:20443"}}, false, false, false, map[string]string{"self-managed.example.test": "127.0.0.1:20443"}},
+		{"both", serveConfig{agentCAFile: caFile, selfManagedResolve: []string{"a.test=127.0.0.1:1", "b.test=[::1]:2"}}, false, false, true, map[string]string{"a.test": "127.0.0.1:1", "b.test": "[::1]:2"}},
+		{"missing ca file", serveConfig{agentCAFile: filepath.Join(t.TempDir(), "nope.pem")}, false, true, false, nil},
+		{"ca file without a certificate", serveConfig{agentCAFile: notCA}, false, true, false, nil},
+		{"resolve without =", serveConfig{selfManagedResolve: []string{"a.test:127.0.0.1:1"}}, false, true, false, nil},
+		{"resolve without a port", serveConfig{selfManagedResolve: []string{"a.test=127.0.0.1"}}, false, true, false, nil},
+		{"resolve with a bad name", serveConfig{selfManagedResolve: []string{"not a name=127.0.0.1:1"}}, false, true, false, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, err := keyFetcher(tt.cfg)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("keyFetcher error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if (f == nil) != tt.wantNil {
+				t.Fatalf("fetcher = %v, want nil %v", f, tt.wantNil)
+			}
+			if f == nil {
+				return
+			}
+			https, ok := f.(*registry.HTTPSKeyFetcher)
+			if !ok {
+				t.Fatalf("fetcher is %T", f)
+			}
+			if (https.RootCAs != nil) != tt.wantRoots {
+				t.Fatalf("RootCAs set = %v, want %v", https.RootCAs != nil, tt.wantRoots)
+			}
+			if !reflect.DeepEqual(https.Resolve, tt.wantResolve) {
+				t.Fatalf("Resolve = %v, want %v", https.Resolve, tt.wantResolve)
+			}
+		})
+	}
+
+	t.Run("through deps", func(t *testing.T) {
+		d, err := deps(serveConfig{zone: "agents.example.test", agentCAFile: caFile})
+		if err != nil || d.KeyFetcher == nil {
+			t.Fatalf("deps = %+v, %v; want a key fetcher", d, err)
+		}
+		if _, err := deps(serveConfig{zone: "agents.example.test", agentCAFile: notCA}); err == nil {
+			t.Fatal("deps accepted a CA file without a certificate")
+		}
+	})
+}
+
+// testCAPEM is a self-signed CA certificate as PEM.
+func testCAPEM(t *testing.T) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test CA"},
+		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageCertSign, BasicConstraintsValid: true, IsCA: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }

@@ -42,6 +42,7 @@ Each seam is an interface defined in the package that consumes it, with a workin
 | `Authenticator` | `server` | anonymous (flagged) | API keys |
 | `Signer` for the entity key and the log key | `registry`, `tlog` | Ed25519 keys as files in the data directory | |
 | Log storage | `tlog` | tessera posix driver under the data directory | |
+| `KeyFetcher` for a self-managed agent's key | `registry` | `HTTPSKeyFetcher`, in-process HTTPS on the system roots, plus the CAs in `--agent-ca-file` | |
 | `Observer` of lifecycle events | `registry` | `RecordPublisher`, which publishes, republishes and withdraws the record through `DNSProvider` after each transition commits; the event store records every transition regardless | an extra observer through `server.Deps.Observer` |
 | Routes | `server` | the surfaces above | an option on `server.New` mounts extra handlers on the same mux |
 

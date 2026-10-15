@@ -88,6 +88,12 @@ type Deps struct {
 	// self_managed_disabled.
 	AllowSelfManaged bool
 
+	// KeyFetcher reads a self-managed agent's operational key from the
+	// agent's host when the agent answers its challenge. Nil means
+	// registry.HTTPSKeyFetcher on the system roots; cmd/dnsid-server
+	// builds one with --agent-ca-file and --self-managed-resolve.
+	KeyFetcher registry.KeyFetcher
+
 	// IssuerKey signs the tokens the OIDC issuer mints with RS256; its
 	// public half is the one key in the issuer JWKS. Nil means New
 	// generates a key that lives as long as the handler, so tokens stop
@@ -172,11 +178,12 @@ func New(deps Deps, opts ...Option) http.Handler {
 		entityMux: http.NewServeMux(),
 		issuer:    newIssuer(deps),
 		registry: &registry.Registry{
-			Store:     deps.Store,
-			Zone:      deps.Zone,
-			Entity:    deps.Entity,
-			EntityKey: deps.EntityKey,
-			Hosting:   hosting,
+			Store:      deps.Store,
+			Zone:       deps.Zone,
+			Entity:     deps.Entity,
+			EntityKey:  deps.EntityKey,
+			Hosting:    hosting,
+			KeyFetcher: deps.KeyFetcher,
 		},
 	}
 	publisher := &registry.RecordPublisher{Registry: s.registry, DNS: deps.DNSProvider, Logger: deps.Logger}

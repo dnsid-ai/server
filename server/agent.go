@@ -173,8 +173,10 @@ func (s *server) GetAgentStatus(w http.ResponseWriter, r *http.Request, fqdn FQD
 // SubmitChallenge implements ServerInterface: POST /api/v1/agent/{fqdn}/challenge,
 // the agent's answer to its registration challenge. The registry checks
 // the nonce, its expiry and the signature under the agent's operational
-// key, consumes the nonce and moves the agent to ACTIVE in one
-// transaction; a right answer is 202 with no body, as dnsid-go expects.
+// key, for a self-managed agent fetches the key set from the agent's own
+// host and requires the registered key in it, then consumes the nonce
+// and moves the agent to ACTIVE in one transaction; a right answer is 202
+// with no body, as dnsid-go expects.
 func (s *server) SubmitChallenge(w http.ResponseWriter, r *http.Request, fqdn FQDN) {
 	var req SubmitChallengeJSONRequestBody
 	if err := readJSON(r, &req); err != nil {
@@ -205,6 +207,10 @@ func (s *server) SubmitChallenge(w http.ResponseWriter, r *http.Request, fqdn FQ
 		writeError(w, http.StatusBadRequest, codeChallengeExpired, err.Error())
 	case errors.Is(err, registry.ErrSignatureInvalid), errors.Is(err, registry.ErrInvalidKey):
 		writeError(w, http.StatusBadRequest, codeSignatureInvalid, err.Error())
+	case errors.Is(err, registry.ErrOperationalKeyUnreachable):
+		writeError(w, http.StatusBadRequest, codeOperationalKeyUnreachable, err.Error())
+	case errors.Is(err, registry.ErrOperationalKeyMismatch):
+		writeError(w, http.StatusBadRequest, codeOperationalKeyMismatch, err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, codeInternal, "checking the challenge failed")
 	}

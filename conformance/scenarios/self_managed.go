@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"math/big"
 	"net"
 	"net/http"
@@ -363,6 +365,9 @@ func serveSelfManagedHost(cfg conformance.SelfManagedHost, keys map[string]*dnsi
 			return &trusted, nil
 		},
 	}
+	// The untrusted name's handshakes fail on purpose; keep the server
+	// from logging each one.
+	h.server.Config.ErrorLog = log.New(io.Discard, "", 0)
 	h.server.StartTLS()
 	return h, nil
 }

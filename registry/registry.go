@@ -28,6 +28,10 @@ type Registry struct {
 	// Observer is told of every event once its transaction has committed.
 	// Nil means no one is told.
 	Observer Observer
+	// KeyFetcher reads a self-managed agent's operational key from the
+	// agent's own host when the agent answers its challenge. Nil means an
+	// HTTPSKeyFetcher on the system roots.
+	KeyFetcher KeyFetcher
 	// Zone is the one managed zone, in the form NormalizeFQDN returns.
 	// Every agent's name is below it.
 	Zone string
@@ -309,45 +313,58 @@ func (r *Registry) Lookup(ctx context.Context, fqdn string) (*Agent, *Challenge,
 // transaction. A wrong answer leaves the agent as it was, so it can
 // answer again until the challenge expires.
 //
+// A self-managed agent must also be hosting the key it registered: after
+// the answer itself has been checked, and before the transaction, the
+// key set is fetched from the agent's own name over HTTPS through the
+// KeyFetcher and must hold the registered key. The fetch happens outside
+// the transaction so a slow host never holds the store's lock.
+//
 // An unknown name matches ErrNotFound. An agent not in PROVISIONING matches
 // ErrTransition, with the states in the *TransitionError. A nonce that is
 // not the outstanding one matches ErrChallengeMismatch, one past its
 // expiry ErrChallengeExpired, and a signature that does not verify over
-// the nonce under the agent's operational key ErrSignatureInvalid.
+// the nonce under the agent's operational key ErrSignatureInvalid. A
+// self-managed agent whose key could not be fetched matches
+// ErrOperationalKeyUnreachable, and one hosting another key
+// ErrOperationalKeyMismatch.
 func (r *Registry) AnswerChallenge(ctx context.Context, fqdn, nonce string, signature []byte) (*Agent, error) {
 	fqdn, err := NormalizeFQDN(fqdn)
 	if err != nil {
 		return nil, fmt.Errorf("registry: agent %q: %w", fqdn, ErrNotFound)
 	}
 	now := r.now()
-	var agent *Agent
+	agent, challenge, err := r.Lookup(ctx, fqdn)
+	if err != nil {
+		return nil, err
+	}
+	if agent.SelfManaged {
+		// The cheap checks first, so nobody can make the registry reach
+		// out to a host with an answer that is wrong anyway.
+		if err := checkAnswer(agent, challenge, nonce, signature, now); err != nil {
+			return nil, err
+		}
+		if err := r.verifyHostedKey(ctx, agent); err != nil {
+			return nil, err
+		}
+	}
 	var event *Event
 	err = r.store().InTransaction(ctx, func(tx Tx) error {
 		agent, err = tx.Agent(ctx, fqdn)
 		if err != nil {
 			return err
 		}
-		from := agent.State
-		if err := agent.Transition(StateVerifying, now); err != nil {
-			return err
-		}
 		challenge, err := tx.Challenge(ctx, fqdn)
-		if errors.Is(err, ErrNotFound) {
-			return fmt.Errorf("registry: agent %s has no outstanding challenge: %w", fqdn, ErrChallengeMismatch)
-		}
-		if err != nil {
+		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
-		if nonce == "" || subtle.ConstantTimeCompare([]byte(nonce), []byte(challenge.Nonce)) != 1 {
-			return fmt.Errorf("registry: agent %s: %w", fqdn, ErrChallengeMismatch)
-		}
-		if challenge.Expired(now) {
-			return fmt.Errorf("registry: agent %s: %w at %s", fqdn, ErrChallengeExpired, challenge.ExpiresAt.UTC().Format(time.RFC3339))
-		}
-		if err := VerifySignature(agent.OperationalKey, []byte(challenge.Nonce), signature); err != nil {
+		if err := checkAnswer(agent, challenge, nonce, signature, now); err != nil {
 			return err
 		}
 		if err := tx.DeleteChallenge(ctx, fqdn); err != nil {
+			return err
+		}
+		from := agent.State
+		if err := agent.Transition(StateVerifying, now); err != nil {
 			return err
 		}
 		if err := agent.Transition(StateActive, now); err != nil {
@@ -366,6 +383,27 @@ func (r *Registry) AnswerChallenge(ctx context.Context, fqdn, nonce string, sign
 	}
 	r.observe(ctx, agent, event)
 	return agent, nil
+}
+
+// checkAnswer judges an answer against the agent and its outstanding
+// challenge, nil when the agent has none, without changing either: the
+// agent must be able to enter VERIFYING, the nonce must be the outstanding
+// one and not expired, and the signature must verify over it under the
+// agent's operational key.
+func checkAnswer(agent *Agent, challenge *Challenge, nonce string, signature []byte, now time.Time) error {
+	if !CanTransition(agent.State, StateVerifying) {
+		return &TransitionError{FQDN: agent.FQDN, From: agent.State, To: StateVerifying}
+	}
+	if challenge == nil {
+		return fmt.Errorf("registry: agent %s has no outstanding challenge: %w", agent.FQDN, ErrChallengeMismatch)
+	}
+	if nonce == "" || subtle.ConstantTimeCompare([]byte(nonce), []byte(challenge.Nonce)) != 1 {
+		return fmt.Errorf("registry: agent %s: %w", agent.FQDN, ErrChallengeMismatch)
+	}
+	if challenge.Expired(now) {
+		return fmt.Errorf("registry: agent %s: %w at %s", agent.FQDN, ErrChallengeExpired, challenge.ExpiresAt.UTC().Format(time.RFC3339))
+	}
+	return VerifySignature(agent.OperationalKey, []byte(challenge.Nonce), signature)
 }
 
 // Events returns one page of the agent's history, newest first: at most
