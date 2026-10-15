@@ -466,13 +466,15 @@ type SubmissionState string
 
 // TokenRequest defines model for TokenRequest.
 type TokenRequest struct {
-	// Assertion A JWT signed by the agent's operational key whose sole audience is the issuer.
+	// Assertion A JWT signed by the agent's operational key whose iss and sub are the agent's FQDN and whose sole audience is the issuer.
 	Assertion string `json:"assertion"`
 
-	// Audience The audience of the token being requested.
+	// Audience The audience of the token being requested, its aud claim.
 	Audience  string                `json:"audience"`
 	GrantType TokenRequestGrantType `json:"grant_type"`
-	Scope     string                `json:"scope,omitempty,omitzero"`
+
+	// Scope The requested scope, echoed in the answer. dnsid-go sends `openid`.
+	Scope string `json:"scope,omitempty,omitzero"`
 }
 
 // TokenRequestGrantType defines model for TokenRequest.GrantType.

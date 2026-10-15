@@ -101,7 +101,6 @@ func TestGeneratedRoutes(t *testing.T) {
 		{http.MethodPost, "/api/v1/agent/a.example/tlog/issuance/prepare"},
 		{http.MethodPost, "/api/v1/agent/a.example/tlog/key-rotation/prepare"},
 		{http.MethodPost, "/api/v1/agent/a.example/tlog/events"},
-		{http.MethodPost, "/oidc/token"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
@@ -135,7 +134,7 @@ func TestGeneratedRoutesGuarded(t *testing.T) {
 		{http.MethodPost, "/api/v1/agent", http.StatusUnauthorized},
 		{http.MethodGet, "/api/v1/agent/a.example/status", http.StatusUnauthorized},
 		{http.MethodGet, "/health", http.StatusOK},
-		{http.MethodPost, "/oidc/token", http.StatusNotImplemented},
+		{http.MethodPost, "/oidc/token", http.StatusBadRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.method+" "+tt.path, func(t *testing.T) {

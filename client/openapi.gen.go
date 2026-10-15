@@ -469,13 +469,15 @@ type SubmissionState string
 
 // TokenRequest defines model for TokenRequest.
 type TokenRequest struct {
-	// Assertion A JWT signed by the agent's operational key whose sole audience is the issuer.
+	// Assertion A JWT signed by the agent's operational key whose iss and sub are the agent's FQDN and whose sole audience is the issuer.
 	Assertion string `json:"assertion"`
 
-	// Audience The audience of the token being requested.
+	// Audience The audience of the token being requested, its aud claim.
 	Audience  string                `json:"audience"`
 	GrantType TokenRequestGrantType `json:"grant_type"`
-	Scope     string                `json:"scope,omitempty,omitzero"`
+
+	// Scope The requested scope, echoed in the answer. dnsid-go sends `openid`.
+	Scope string `json:"scope,omitempty,omitzero"`
 }
 
 // TokenRequestGrantType defines model for TokenRequest.GrantType.
@@ -1149,11 +1151,29 @@ type ClientInterface interface {
 
 	// ExchangeTokenWithBody Exchange an agent-signed assertion for an issuer token.
 	//
-	// The OAuth 2.0 JWT-bearer grant (RFC 7523). The assertion is signed by
-	// the agent's operational key and its sole audience is the issuer. The
-	// issuer's discovery document, served at the issuer URL the operator
-	// configured, names this path as `token_endpoint`. A refused grant is
-	// answered in the shape RFC 6749 fixes rather than `ErrorResponse`.
+	// The OAuth 2.0 JWT-bearer grant (RFC 7523), as dnsid-go's OIDC client
+	// performs it. The assertion is a JWT signed by the agent's operational
+	// key with the key's own algorithm (EdDSA or ES256) and, when the
+	// header carries a `kid`, the key's RFC 7638 thumbprint; its `iss` and
+	// `sub` are the agent's FQDN, its sole audience the issuer URL or this
+	// endpoint, with `iat`, an `exp` at most fifteen minutes later and a
+	// `jti` no earlier assertion of the agent carried. Only an ACTIVE agent
+	// is issued a token. The token is an RS256 JWT signed by the issuer
+	// key the issuer JWKS publishes, with `iss` the issuer, `sub` the
+	// agent's FQDN, `aud` the requested `audience`, `iat`, `exp` and `jti`;
+	// the requested `scope` is echoed. The issuer's discovery document,
+	// served at the issuer URL the operator configured, names this path as
+	// `token_endpoint`.
+	//
+	// A refused grant is answered 400 in the shape RFC 6749 section 5.2
+	// fixes rather than `ErrorResponse`: `invalid_request` for a form that
+	// lacks `grant_type`, `assertion` or `audience`;
+	// `unsupported_grant_type` for any grant but JWT-bearer;
+	// `invalid_grant` for an assertion that is malformed, does not verify
+	// under the agent's key, is addressed to another issuer, is expired,
+	// too long-lived or already exchanged, or names an agent that is
+	// unknown or not ACTIVE, with `error_description` naming the state of a
+	// REVOKED or RETIRED agent.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -1162,11 +1182,29 @@ type ClientInterface interface {
 
 	// ExchangeTokenWithFormdataBody Exchange an agent-signed assertion for an issuer token.
 	//
-	// The OAuth 2.0 JWT-bearer grant (RFC 7523). The assertion is signed by
-	// the agent's operational key and its sole audience is the issuer. The
-	// issuer's discovery document, served at the issuer URL the operator
-	// configured, names this path as `token_endpoint`. A refused grant is
-	// answered in the shape RFC 6749 fixes rather than `ErrorResponse`.
+	// The OAuth 2.0 JWT-bearer grant (RFC 7523), as dnsid-go's OIDC client
+	// performs it. The assertion is a JWT signed by the agent's operational
+	// key with the key's own algorithm (EdDSA or ES256) and, when the
+	// header carries a `kid`, the key's RFC 7638 thumbprint; its `iss` and
+	// `sub` are the agent's FQDN, its sole audience the issuer URL or this
+	// endpoint, with `iat`, an `exp` at most fifteen minutes later and a
+	// `jti` no earlier assertion of the agent carried. Only an ACTIVE agent
+	// is issued a token. The token is an RS256 JWT signed by the issuer
+	// key the issuer JWKS publishes, with `iss` the issuer, `sub` the
+	// agent's FQDN, `aud` the requested `audience`, `iat`, `exp` and `jti`;
+	// the requested `scope` is echoed. The issuer's discovery document,
+	// served at the issuer URL the operator configured, names this path as
+	// `token_endpoint`.
+	//
+	// A refused grant is answered 400 in the shape RFC 6749 section 5.2
+	// fixes rather than `ErrorResponse`: `invalid_request` for a form that
+	// lacks `grant_type`, `assertion` or `audience`;
+	// `unsupported_grant_type` for any grant but JWT-bearer;
+	// `invalid_grant` for an assertion that is malformed, does not verify
+	// under the agent's key, is addressed to another issuer, is expired,
+	// too long-lived or already exchanged, or names an agent that is
+	// unknown or not ACTIVE, with `error_description` naming the state of a
+	// REVOKED or RETIRED agent.
 	//
 	// Takes a body of the `application/x-www-form-urlencoded` content type.
 	//
@@ -1862,11 +1900,29 @@ func (c *Client) GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (
 
 // ExchangeTokenWithBody Exchange an agent-signed assertion for an issuer token.
 //
-// The OAuth 2.0 JWT-bearer grant (RFC 7523). The assertion is signed by
-// the agent's operational key and its sole audience is the issuer. The
-// issuer's discovery document, served at the issuer URL the operator
-// configured, names this path as `token_endpoint`. A refused grant is
-// answered in the shape RFC 6749 fixes rather than `ErrorResponse`.
+// The OAuth 2.0 JWT-bearer grant (RFC 7523), as dnsid-go's OIDC client
+// performs it. The assertion is a JWT signed by the agent's operational
+// key with the key's own algorithm (EdDSA or ES256) and, when the
+// header carries a `kid`, the key's RFC 7638 thumbprint; its `iss` and
+// `sub` are the agent's FQDN, its sole audience the issuer URL or this
+// endpoint, with `iat`, an `exp` at most fifteen minutes later and a
+// `jti` no earlier assertion of the agent carried. Only an ACTIVE agent
+// is issued a token. The token is an RS256 JWT signed by the issuer
+// key the issuer JWKS publishes, with `iss` the issuer, `sub` the
+// agent's FQDN, `aud` the requested `audience`, `iat`, `exp` and `jti`;
+// the requested `scope` is echoed. The issuer's discovery document,
+// served at the issuer URL the operator configured, names this path as
+// `token_endpoint`.
+//
+// A refused grant is answered 400 in the shape RFC 6749 section 5.2
+// fixes rather than `ErrorResponse`: `invalid_request` for a form that
+// lacks `grant_type`, `assertion` or `audience`;
+// `unsupported_grant_type` for any grant but JWT-bearer;
+// `invalid_grant` for an assertion that is malformed, does not verify
+// under the agent's key, is addressed to another issuer, is expired,
+// too long-lived or already exchanged, or names an agent that is
+// unknown or not ACTIVE, with `error_description` naming the state of a
+// REVOKED or RETIRED agent.
 //
 // Takes any type of body and a specified content type.
 //
@@ -1885,11 +1941,29 @@ func (c *Client) ExchangeTokenWithBody(ctx context.Context, contentType string, 
 
 // ExchangeTokenWithFormdataBody Exchange an agent-signed assertion for an issuer token.
 //
-// The OAuth 2.0 JWT-bearer grant (RFC 7523). The assertion is signed by
-// the agent's operational key and its sole audience is the issuer. The
-// issuer's discovery document, served at the issuer URL the operator
-// configured, names this path as `token_endpoint`. A refused grant is
-// answered in the shape RFC 6749 fixes rather than `ErrorResponse`.
+// The OAuth 2.0 JWT-bearer grant (RFC 7523), as dnsid-go's OIDC client
+// performs it. The assertion is a JWT signed by the agent's operational
+// key with the key's own algorithm (EdDSA or ES256) and, when the
+// header carries a `kid`, the key's RFC 7638 thumbprint; its `iss` and
+// `sub` are the agent's FQDN, its sole audience the issuer URL or this
+// endpoint, with `iat`, an `exp` at most fifteen minutes later and a
+// `jti` no earlier assertion of the agent carried. Only an ACTIVE agent
+// is issued a token. The token is an RS256 JWT signed by the issuer
+// key the issuer JWKS publishes, with `iss` the issuer, `sub` the
+// agent's FQDN, `aud` the requested `audience`, `iat`, `exp` and `jti`;
+// the requested `scope` is echoed. The issuer's discovery document,
+// served at the issuer URL the operator configured, names this path as
+// `token_endpoint`.
+//
+// A refused grant is answered 400 in the shape RFC 6749 section 5.2
+// fixes rather than `ErrorResponse`: `invalid_request` for a form that
+// lacks `grant_type`, `assertion` or `audience`;
+// `unsupported_grant_type` for any grant but JWT-bearer;
+// `invalid_grant` for an assertion that is malformed, does not verify
+// under the agent's key, is addressed to another issuer, is expired,
+// too long-lived or already exchanged, or names an agent that is
+// unknown or not ACTIVE, with `error_description` naming the state of a
+// REVOKED or RETIRED agent.
 //
 // Takes a body of the `application/x-www-form-urlencoded` content type.
 //
@@ -3271,11 +3345,29 @@ type ClientWithResponsesInterface interface {
 
 	// ExchangeTokenWithBodyWithResponse Exchange an agent-signed assertion for an issuer token.
 	//
-	// The OAuth 2.0 JWT-bearer grant (RFC 7523). The assertion is signed by
-	// the agent's operational key and its sole audience is the issuer. The
-	// issuer's discovery document, served at the issuer URL the operator
-	// configured, names this path as `token_endpoint`. A refused grant is
-	// answered in the shape RFC 6749 fixes rather than `ErrorResponse`.
+	// The OAuth 2.0 JWT-bearer grant (RFC 7523), as dnsid-go's OIDC client
+	// performs it. The assertion is a JWT signed by the agent's operational
+	// key with the key's own algorithm (EdDSA or ES256) and, when the
+	// header carries a `kid`, the key's RFC 7638 thumbprint; its `iss` and
+	// `sub` are the agent's FQDN, its sole audience the issuer URL or this
+	// endpoint, with `iat`, an `exp` at most fifteen minutes later and a
+	// `jti` no earlier assertion of the agent carried. Only an ACTIVE agent
+	// is issued a token. The token is an RS256 JWT signed by the issuer
+	// key the issuer JWKS publishes, with `iss` the issuer, `sub` the
+	// agent's FQDN, `aud` the requested `audience`, `iat`, `exp` and `jti`;
+	// the requested `scope` is echoed. The issuer's discovery document,
+	// served at the issuer URL the operator configured, names this path as
+	// `token_endpoint`.
+	//
+	// A refused grant is answered 400 in the shape RFC 6749 section 5.2
+	// fixes rather than `ErrorResponse`: `invalid_request` for a form that
+	// lacks `grant_type`, `assertion` or `audience`;
+	// `unsupported_grant_type` for any grant but JWT-bearer;
+	// `invalid_grant` for an assertion that is malformed, does not verify
+	// under the agent's key, is addressed to another issuer, is expired,
+	// too long-lived or already exchanged, or names an agent that is
+	// unknown or not ACTIVE, with `error_description` naming the state of a
+	// REVOKED or RETIRED agent.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -3284,11 +3376,29 @@ type ClientWithResponsesInterface interface {
 
 	// ExchangeTokenWithFormdataBodyWithResponse Exchange an agent-signed assertion for an issuer token.
 	//
-	// The OAuth 2.0 JWT-bearer grant (RFC 7523). The assertion is signed by
-	// the agent's operational key and its sole audience is the issuer. The
-	// issuer's discovery document, served at the issuer URL the operator
-	// configured, names this path as `token_endpoint`. A refused grant is
-	// answered in the shape RFC 6749 fixes rather than `ErrorResponse`.
+	// The OAuth 2.0 JWT-bearer grant (RFC 7523), as dnsid-go's OIDC client
+	// performs it. The assertion is a JWT signed by the agent's operational
+	// key with the key's own algorithm (EdDSA or ES256) and, when the
+	// header carries a `kid`, the key's RFC 7638 thumbprint; its `iss` and
+	// `sub` are the agent's FQDN, its sole audience the issuer URL or this
+	// endpoint, with `iat`, an `exp` at most fifteen minutes later and a
+	// `jti` no earlier assertion of the agent carried. Only an ACTIVE agent
+	// is issued a token. The token is an RS256 JWT signed by the issuer
+	// key the issuer JWKS publishes, with `iss` the issuer, `sub` the
+	// agent's FQDN, `aud` the requested `audience`, `iat`, `exp` and `jti`;
+	// the requested `scope` is echoed. The issuer's discovery document,
+	// served at the issuer URL the operator configured, names this path as
+	// `token_endpoint`.
+	//
+	// A refused grant is answered 400 in the shape RFC 6749 section 5.2
+	// fixes rather than `ErrorResponse`: `invalid_request` for a form that
+	// lacks `grant_type`, `assertion` or `audience`;
+	// `unsupported_grant_type` for any grant but JWT-bearer;
+	// `invalid_grant` for an assertion that is malformed, does not verify
+	// under the agent's key, is addressed to another issuer, is expired,
+	// too long-lived or already exchanged, or names an agent that is
+	// unknown or not ACTIVE, with `error_description` naming the state of a
+	// REVOKED or RETIRED agent.
 	//
 	// Takes a body of the `application/x-www-form-urlencoded` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -4545,10 +4655,6 @@ type ExchangeTokenResponse struct {
 	JSON200 *TokenResponse
 	// JSON400 the response for an HTTP 400 `application/json` response
 	JSON400 *OAuthError
-	// JSON401 the response for an HTTP 401 `application/json` response
-	JSON401 *OAuthError
-	// JSON501 the response for an HTTP 501 `application/json` response
-	JSON501 *NotImplemented
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -4559,16 +4665,6 @@ func (r ExchangeTokenResponse) GetJSON200() *TokenResponse {
 // GetJSON400 returns the response for an HTTP 400 `application/json` response
 func (r ExchangeTokenResponse) GetJSON400() *OAuthError {
 	return r.JSON400
-}
-
-// GetJSON401 returns the response for an HTTP 401 `application/json` response
-func (r ExchangeTokenResponse) GetJSON401() *OAuthError {
-	return r.JSON401
-}
-
-// GetJSON501 returns the response for an HTTP 501 `application/json` response
-func (r ExchangeTokenResponse) GetJSON501() *NotImplemented {
-	return r.JSON501
 }
 
 // GetBody returns the raw response body bytes
@@ -5234,11 +5330,29 @@ func (c *ClientWithResponses) GetHealthWithResponse(ctx context.Context, reqEdit
 
 // ExchangeTokenWithBodyWithResponse Exchange an agent-signed assertion for an issuer token.
 //
-// The OAuth 2.0 JWT-bearer grant (RFC 7523). The assertion is signed by
-// the agent's operational key and its sole audience is the issuer. The
-// issuer's discovery document, served at the issuer URL the operator
-// configured, names this path as `token_endpoint`. A refused grant is
-// answered in the shape RFC 6749 fixes rather than `ErrorResponse`.
+// The OAuth 2.0 JWT-bearer grant (RFC 7523), as dnsid-go's OIDC client
+// performs it. The assertion is a JWT signed by the agent's operational
+// key with the key's own algorithm (EdDSA or ES256) and, when the
+// header carries a `kid`, the key's RFC 7638 thumbprint; its `iss` and
+// `sub` are the agent's FQDN, its sole audience the issuer URL or this
+// endpoint, with `iat`, an `exp` at most fifteen minutes later and a
+// `jti` no earlier assertion of the agent carried. Only an ACTIVE agent
+// is issued a token. The token is an RS256 JWT signed by the issuer
+// key the issuer JWKS publishes, with `iss` the issuer, `sub` the
+// agent's FQDN, `aud` the requested `audience`, `iat`, `exp` and `jti`;
+// the requested `scope` is echoed. The issuer's discovery document,
+// served at the issuer URL the operator configured, names this path as
+// `token_endpoint`.
+//
+// A refused grant is answered 400 in the shape RFC 6749 section 5.2
+// fixes rather than `ErrorResponse`: `invalid_request` for a form that
+// lacks `grant_type`, `assertion` or `audience`;
+// `unsupported_grant_type` for any grant but JWT-bearer;
+// `invalid_grant` for an assertion that is malformed, does not verify
+// under the agent's key, is addressed to another issuer, is expired,
+// too long-lived or already exchanged, or names an agent that is
+// unknown or not ACTIVE, with `error_description` naming the state of a
+// REVOKED or RETIRED agent.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -5253,11 +5367,29 @@ func (c *ClientWithResponses) ExchangeTokenWithBodyWithResponse(ctx context.Cont
 
 // ExchangeTokenWithFormdataBodyWithResponse Exchange an agent-signed assertion for an issuer token.
 //
-// The OAuth 2.0 JWT-bearer grant (RFC 7523). The assertion is signed by
-// the agent's operational key and its sole audience is the issuer. The
-// issuer's discovery document, served at the issuer URL the operator
-// configured, names this path as `token_endpoint`. A refused grant is
-// answered in the shape RFC 6749 fixes rather than `ErrorResponse`.
+// The OAuth 2.0 JWT-bearer grant (RFC 7523), as dnsid-go's OIDC client
+// performs it. The assertion is a JWT signed by the agent's operational
+// key with the key's own algorithm (EdDSA or ES256) and, when the
+// header carries a `kid`, the key's RFC 7638 thumbprint; its `iss` and
+// `sub` are the agent's FQDN, its sole audience the issuer URL or this
+// endpoint, with `iat`, an `exp` at most fifteen minutes later and a
+// `jti` no earlier assertion of the agent carried. Only an ACTIVE agent
+// is issued a token. The token is an RS256 JWT signed by the issuer
+// key the issuer JWKS publishes, with `iss` the issuer, `sub` the
+// agent's FQDN, `aud` the requested `audience`, `iat`, `exp` and `jti`;
+// the requested `scope` is echoed. The issuer's discovery document,
+// served at the issuer URL the operator configured, names this path as
+// `token_endpoint`.
+//
+// A refused grant is answered 400 in the shape RFC 6749 section 5.2
+// fixes rather than `ErrorResponse`: `invalid_request` for a form that
+// lacks `grant_type`, `assertion` or `audience`;
+// `unsupported_grant_type` for any grant but JWT-bearer;
+// `invalid_grant` for an assertion that is malformed, does not verify
+// under the agent's key, is addressed to another issuer, is expired,
+// too long-lived or already exchanged, or names an agent that is
+// unknown or not ACTIVE, with `error_description` naming the state of a
+// REVOKED or RETIRED agent.
 //
 // Takes a body of the `application/x-www-form-urlencoded` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -6293,20 +6425,6 @@ func ParseExchangeTokenResponse(rsp *http.Response) (*ExchangeTokenResponse, err
 			return nil, err
 		}
 		response.JSON400 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
-		var dest OAuthError
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON401 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 501:
-		var dest NotImplemented
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON501 = &dest
 
 	}
 

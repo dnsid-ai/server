@@ -664,11 +664,29 @@ paths:
       tags: [oidc]
       summary: Exchange an agent-signed assertion for an issuer token.
       description: |
-        The OAuth 2.0 JWT-bearer grant (RFC 7523). The assertion is signed by
-        the agent's operational key and its sole audience is the issuer. The
-        issuer's discovery document, served at the issuer URL the operator
-        configured, names this path as `token_endpoint`. A refused grant is
-        answered in the shape RFC 6749 fixes rather than `ErrorResponse`.
+        The OAuth 2.0 JWT-bearer grant (RFC 7523), as dnsid-go's OIDC client
+        performs it. The assertion is a JWT signed by the agent's operational
+        key with the key's own algorithm (EdDSA or ES256) and, when the
+        header carries a `kid`, the key's RFC 7638 thumbprint; its `iss` and
+        `sub` are the agent's FQDN, its sole audience the issuer URL or this
+        endpoint, with `iat`, an `exp` at most fifteen minutes later and a
+        `jti` no earlier assertion of the agent carried. Only an ACTIVE agent
+        is issued a token. The token is an RS256 JWT signed by the issuer
+        key the issuer JWKS publishes, with `iss` the issuer, `sub` the
+        agent's FQDN, `aud` the requested `audience`, `iat`, `exp` and `jti`;
+        the requested `scope` is echoed. The issuer's discovery document,
+        served at the issuer URL the operator configured, names this path as
+        `token_endpoint`.
+
+        A refused grant is answered 400 in the shape RFC 6749 section 5.2
+        fixes rather than `ErrorResponse`: `invalid_request` for a form that
+        lacks `grant_type`, `assertion` or `audience`;
+        `unsupported_grant_type` for any grant but JWT-bearer;
+        `invalid_grant` for an assertion that is malformed, does not verify
+        under the agent's key, is addressed to another issuer, is expired,
+        too long-lived or already exchanged, or names an agent that is
+        unknown or not ACTIVE, with `error_description` naming the state of a
+        REVOKED or RETIRED agent.
       security: []
       requestBody:
         required: true
@@ -684,19 +702,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/TokenResponse"
         "400":
-          description: The grant was refused.
+          description: The request was malformed or the grant was refused.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/OAuthError"
-        "401":
-          description: The assertion did not verify.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OAuthError"
-        "501":
-          $ref: "#/components/responses/NotImplemented"
 
 security:
   - bearerAuth: []
@@ -1318,12 +1328,13 @@ components:
           enum: ["urn:ietf:params:oauth:grant-type:jwt-bearer"]
         assertion:
           type: string
-          description: A JWT signed by the agent's operational key whose sole audience is the issuer.
+          description: A JWT signed by the agent's operational key whose iss and sub are the agent's FQDN and whose sole audience is the issuer.
         audience:
           type: string
-          description: The audience of the token being requested.
+          description: The audience of the token being requested, its aud claim.
         scope:
           type: string
+          description: The requested scope, echoed in the answer. dnsid-go sends `openid`.
 
     TokenResponse:
       type: object

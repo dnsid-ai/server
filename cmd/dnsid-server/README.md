@@ -17,6 +17,7 @@ The Open DNSid Server binary and the default command of the container image. `dn
 | `--store` | `DNSID_STORE` | `memory` | Store profile. `memory` keeps agents in the process and forgets them on restart. `sqlite` keeps them in `<data>/registry.db`, created with its schema on first start. |
 | `--data` | `DNSID_DATA` | `/data` | Data directory, the one persistent volume: the SQLite database, the transparency log and the key material. |
 | `--base-url` | `DNSID_BASE_URL` | `http://localhost:<port>` from `--listen` | Public origin of this server and its OIDC issuer, such as `https://registry.example`. Scheme and host only, no path. |
+| `--token-lifetime` | `DNSID_TOKEN_LIFETIME` | `15m` | How long a token the OIDC issuer mints is valid, as a Go duration such as `5m` or `1h`. Keep it short; a relying party verifies the agent's status by itself. |
 | `--log-prefix` | `DNSID_LOG_PREFIX` | `<base-url>/log` | URL the transparency log is published at. Its host and path are the checkpoint origin, and its path is where the read surface is mounted. |
 | `--log-scope` | `DNSID_LOG_SCOPE` | `testnet` | DNSid log scope written into `lr` references: `public`, `testnet` or `private-<name>`. |
 | `--zone` | `DNSID_ZONE` | none, required | The managed zone agents are registered under, such as `agents.example.com`. |

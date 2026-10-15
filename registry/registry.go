@@ -312,7 +312,7 @@ func (r *Registry) AnswerChallenge(ctx context.Context, fqdn, nonce string, sign
 		if challenge.Expired(now) {
 			return fmt.Errorf("registry: agent %s: %w at %s", fqdn, ErrChallengeExpired, challenge.ExpiresAt.UTC().Format(time.RFC3339))
 		}
-		if err := verifySignature(agent.OperationalKey, []byte(challenge.Nonce), signature); err != nil {
+		if err := VerifySignature(agent.OperationalKey, []byte(challenge.Nonce), signature); err != nil {
 			return err
 		}
 		if err := tx.DeleteChallenge(ctx, fqdn); err != nil {

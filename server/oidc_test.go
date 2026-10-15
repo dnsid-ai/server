@@ -96,7 +96,6 @@ func TestDiscoveryMetadata(t *testing.T) {
 		want string
 	}{
 		{"jwt-bearer grant", doc.GrantTypesSupported, "urn:ietf:params:oauth:grant-type:jwt-bearer"},
-		{"token-exchange grant", doc.GrantTypesSupported, "urn:ietf:params:oauth:grant-type:token-exchange"},
 		{"RS256", doc.IDTokenSigningAlgValuesSupported, "RS256"},
 		{"id_token response type", doc.ResponseTypesSupported, "id_token"},
 		{"public subjects", doc.SubjectTypesSupported, "public"},
@@ -112,6 +111,9 @@ func TestDiscoveryMetadata(t *testing.T) {
 	}
 	if len(doc.IDTokenSigningAlgValuesSupported) != 1 {
 		t.Fatalf("id_token_signing_alg_values_supported = %v, want RS256 only", doc.IDTokenSigningAlgValuesSupported)
+	}
+	if len(doc.GrantTypesSupported) != 1 {
+		t.Fatalf("grant_types_supported = %v, want the JWT-bearer grant only: nothing else is served", doc.GrantTypesSupported)
 	}
 }
 
@@ -186,8 +188,8 @@ func TestJWKSDefaultKey(t *testing.T) {
 }
 
 // TestOIDCRoutes pins the methods and paths of the issuer surface. The token
-// endpoint is named in discovery and registered from the document, but
-// answers 501 until step 9.2.
+// endpoint is named in discovery and registered from the document; with no
+// form to read it refuses the request.
 func TestOIDCRoutes(t *testing.T) {
 	h := New(Deps{})
 	tests := []struct {
@@ -200,7 +202,8 @@ func TestOIDCRoutes(t *testing.T) {
 		{"jwks", http.MethodGet, "/oidc/jwks.json", http.StatusOK},
 		{"discovery post", http.MethodPost, "/.well-known/openid-configuration", http.StatusMethodNotAllowed},
 		{"jwks post", http.MethodPost, "/oidc/jwks.json", http.StatusMethodNotAllowed},
-		{"token endpoint not yet implemented", http.MethodPost, "/oidc/token", http.StatusNotImplemented},
+		{"token endpoint without a form", http.MethodPost, "/oidc/token", http.StatusBadRequest},
+		{"token endpoint get", http.MethodGet, "/oidc/token", http.StatusMethodNotAllowed},
 		{"well-known root", http.MethodGet, "/.well-known/", http.StatusNotFound},
 	}
 	for _, tt := range tests {

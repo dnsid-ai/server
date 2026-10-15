@@ -70,6 +70,10 @@ const (
 // the log key and tessera's storage, as tlog lays them out.
 const logDir = "tlog"
 
+// defaultTokenLifetime is how long an OIDC token the issuer mints is
+// valid unless --token-lifetime says otherwise: short, as the SDKs advise.
+const defaultTokenLifetime = 15 * time.Minute
+
 // defaultLogScope is the DNSid log scope a server runs with unless told
 // otherwise: testnet, which verifiers accept without a witness quorum. An
 // empty serveConfig.logScope means this, so a config built without the
@@ -81,6 +85,7 @@ type serveConfig struct {
 	store                  string
 	dataDir                string
 	baseURL                string
+	tokenLifetime          time.Duration
 	logPrefix              string
 	logScope               string
 	allowInsecureAnonymous bool
@@ -128,6 +133,13 @@ func serveCommand() *cli.Command {
 				Usage:       "public origin of this server and its OIDC issuer, such as https://registry.example (default: http://localhost:<port> from --listen)",
 				Sources:     cli.EnvVars("DNSID_BASE_URL"),
 				Destination: &cfg.baseURL,
+			},
+			&cli.DurationFlag{
+				Name:        "token-lifetime",
+				Usage:       "how long a token the OIDC issuer mints is valid",
+				Value:       defaultTokenLifetime,
+				Sources:     cli.EnvVars("DNSID_TOKEN_LIFETIME"),
+				Destination: &cfg.tokenLifetime,
 			},
 			&cli.StringFlag{
 				Name:        "log-prefix",
@@ -217,15 +229,19 @@ func serveCommand() *cli.Command {
 }
 
 // deps picks the concrete dependencies the flags select that cost nothing
-// to build: the zone and the entity. serve adds the store, the
-// authenticator over it, the base URL, the issuer key and the log it
-// resolved and hands the result to server.New. The zone and the entity are
-// validated here so a misspelt flag fails at start.
+// to build: the zone, the entity and the token lifetime. serve adds the
+// store, the authenticator over it, the base URL, the issuer key and the
+// log it resolved and hands the result to server.New. The zone and the
+// entity are validated here so a misspelt flag fails at start.
 func deps(cfg serveConfig) (server.Deps, error) {
 	var d server.Deps
 	if cfg.zone == "" {
 		return d, errors.New("--zone is required: the managed zone agents are registered under")
 	}
+	if cfg.tokenLifetime < 0 {
+		return d, fmt.Errorf("invalid --token-lifetime %s: must be positive", cfg.tokenLifetime)
+	}
+	d.TokenLifetime = cfg.tokenLifetime
 	zone, err := registry.NormalizeFQDN(cfg.zone)
 	if err != nil {
 		return d, fmt.Errorf("invalid --zone %q: %w", cfg.zone, err)
@@ -362,7 +378,7 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 		log.Printf("dnsid-server nameserver listening on %s", ns.Addr())
 	}
 
-	log.Printf("dnsid-server %s listening on %s (store=%s dns-provider=%s base-url=%s zone=%s entity=%s log-prefix=%s log-scope=%s)", buildinfo.Version, cfg.listen, cfg.store, cmp.Or(cfg.dnsProvider, dnsProviderMemory), baseURL, d.Zone, d.Entity, logPrefix, logScope)
+	log.Printf("dnsid-server %s listening on %s (store=%s dns-provider=%s base-url=%s zone=%s entity=%s token-lifetime=%s log-prefix=%s log-scope=%s)", buildinfo.Version, cfg.listen, cfg.store, cmp.Or(cfg.dnsProvider, dnsProviderMemory), baseURL, d.Zone, d.Entity, cmp.Or(cfg.tokenLifetime, defaultTokenLifetime), logPrefix, logScope)
 	httpSrv := &http.Server{
 		Addr:              cfg.listen,
 		Handler:           server.New(d),

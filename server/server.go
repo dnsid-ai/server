@@ -21,6 +21,7 @@ import (
 	"crypto/rsa"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/dnsid-ai/server/registry"
 )
@@ -88,6 +89,10 @@ type Deps struct {
 	// directory.
 	IssuerKey *rsa.PrivateKey
 
+	// TokenLifetime is how long a token the OIDC issuer mints is valid,
+	// the distance from its iat to its exp. Zero means fifteen minutes.
+	TokenLifetime time.Duration
+
 	// Log is the transparency log whose read surface (checkpoint, tiles,
 	// entry bundles and policy) is served under LogPrefix. Nil means the
 	// server has no log and serves none of those routes; cmd/dnsid-server
@@ -122,7 +127,7 @@ type server struct {
 	mux       *http.ServeMux
 	agentMux  *http.ServeMux
 	entityMux *http.ServeMux
-	issuer    issuer
+	issuer    *issuer
 	registry  *registry.Registry
 }
 

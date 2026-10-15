@@ -22,8 +22,3 @@ func (s *server) SubmitLogEvent(w http.ResponseWriter, r *http.Request, _ FQDN, 
 func (s *server) PrepareKeyRotation(w http.ResponseWriter, r *http.Request, _ FQDN, _ PrepareKeyRotationParams) {
 	notImplemented(w, r)
 }
-
-// ExchangeToken implements ServerInterface. Step 9.2.
-func (s *server) ExchangeToken(w http.ResponseWriter, r *http.Request) {
-	notImplemented(w, r)
-}

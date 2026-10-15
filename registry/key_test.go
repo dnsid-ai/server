@@ -109,12 +109,12 @@ func TestVerifySignature(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := verifySignature(tt.jwk, tt.msg, tt.sig)
+			err := VerifySignature(tt.jwk, tt.msg, tt.sig)
 			if tt.wantErr == nil && err != nil {
-				t.Fatalf("verifySignature = %v, want nil", err)
+				t.Fatalf("VerifySignature = %v, want nil", err)
 			}
 			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
-				t.Fatalf("verifySignature = %v, want %v", err, tt.wantErr)
+				t.Fatalf("VerifySignature = %v, want %v", err, tt.wantErr)
 			}
 		})
 	}

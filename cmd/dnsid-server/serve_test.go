@@ -30,6 +30,7 @@ func TestDeps(t *testing.T) {
 		{"zone required", serveConfig{store: storeMemory}, true, "", "", 0},
 		{"zone invalid", serveConfig{store: storeMemory, zone: "not a zone"}, true, "", "", 0},
 		{"entity invalid", serveConfig{store: storeMemory, zone: "agents.example.test", entity: "-x"}, true, "", "", 0},
+		{"token lifetime negative", serveConfig{store: storeMemory, zone: "agents.example.test", tokenLifetime: -1}, true, "", "", 0},
 		{"default refuses the API", serveConfig{store: storeMemory, zone: "Agents.Example.Test."}, false, "agents.example.test", "agents.example.test", http.StatusUnauthorized},
 		{"entity set", serveConfig{store: storeMemory, zone: "agents.example.test", entity: "example.test"}, false, "agents.example.test", "example.test", http.StatusUnauthorized},
 		{"anonymous lets the request through", serveConfig{store: storeMemory, zone: "agents.example.test", allowInsecureAnonymous: true}, false, "agents.example.test", "agents.example.test", http.StatusNotFound},

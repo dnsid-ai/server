@@ -153,10 +153,25 @@ func PublishedKey(raw []byte) (map[string]json.RawMessage, error) {
 	return members, nil
 }
 
-// verifySignature checks sig over message under the public JWK. An ES256
+// KeyAlgorithm returns the JWS algorithm of an operational key, AlgEdDSA
+// or AlgES256 by its type: the alg the agent's JWKS publishes and the one
+// a JWT signed with the key must name. A key Register would refuse matches
+// ErrInvalidKey.
+func KeyAlgorithm(raw []byte) (string, error) {
+	k, _, err := parseJWK(raw)
+	if err != nil {
+		return "", err
+	}
+	return k.algorithm(), nil
+}
+
+// VerifySignature checks sig over message under the public JWK, which is
+// how the challenge answer and an OIDC assertion are checked. An ES256
 // signature is the JWS form, R and S concatenated, which is what dnsid-go
-// produces; an Ed25519 signature is the standard 64 bytes.
-func verifySignature(jwk, message, sig []byte) error {
+// produces; an Ed25519 signature is the standard 64 bytes. A signature
+// that does not verify matches ErrSignatureInvalid; a key Register would
+// refuse matches ErrInvalidKey.
+func VerifySignature(jwk, message, sig []byte) error {
 	pub, err := parsePublicKey(jwk)
 	if err != nil {
 		return err

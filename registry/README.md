@@ -52,7 +52,11 @@ thumbprint (`Thumbprint(jwk)`) and `alg` to `AlgEdDSA` or `AlgES256` for its
 type, the two members the draft-01 profile requires. dnsid-go gives its keys
 exactly that `kid`, so an SDK agent's `domain#kid` names the key served; a
 registered `kid` or `alg` that says otherwise is replaced. Both match
-`ErrInvalidKey` for a key `Register` would refuse.
+`ErrInvalidKey` for a key `Register` would refuse. `KeyAlgorithm(jwk)` is
+the `alg` alone, and `VerifySignature(jwk, message, signature)` checks a
+signature under the key the way `AnswerChallenge` checks the challenge
+answer; the server's OIDC token endpoint uses both to verify an agent's
+JWT-bearer assertion.
 
 ## Events
 
