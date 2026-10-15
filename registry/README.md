@@ -67,8 +67,9 @@ its log carries, `ISSUANCE`, `KEY_ROTATION`, `REVOCATION`, `RETIREMENT`,
 `REGISTRATION`, this registry's own audit event for the move into
 PROVISIONING, which the draft has no event for and which is never written
 to the transparency log. `EventTypes()` lists them; `Valid` asks about one.
-Today `Register` records `REGISTRATION` and `AnswerChallenge` records
-`ISSUANCE` (as PROVISIONING to ACTIVE, since VERIFYING is never persisted).
+`Register` records `REGISTRATION`, `AnswerChallenge` records `ISSUANCE` (as
+PROVISIONING to ACTIVE, since VERIFYING is never persisted), and `Revoke`
+and `Cancel` record `REVOCATION` with the reason.
 
 `Observer` is the seam for whatever must follow a transition outside the
 store: `Observe(ctx, agent, event)` is called on the request's goroutine
@@ -104,6 +105,16 @@ R||S over SHA-256 for P-256, which is what dnsid-go's key provider
 produces), deletes the challenge, moves the agent to ACTIVE and records the
 `ISSUANCE` event. A refusal rolls the transaction back, so the agent stays
 PROVISIONING and may answer again until the challenge expires.
+
+`Revoke(ctx, fqdn, reason, actor)` ends the agent from any non-terminal
+state: REVOKED with the reason, the outstanding challenge consumed, a
+`REVOCATION` event recorded, in one transaction. A RETIRED or REVOKED agent
+is `ErrTransition` with the states in the `*TransitionError`; an unknown
+reason is `ErrRevocationReason`. `Cancel(ctx, fqdn, actor)` ends a
+registration that has not completed, a PENDING or PROVISIONING agent, as a
+revocation with `cessationOfOperation`, since the specification has no
+cancelled state; any other state is `ErrTransition`. Both are in
+`lifecycle.go`.
 
 `Events(ctx, fqdn, before, limit)` is one page of the agent's history,
 newest first: at most `limit` events (0 means all) with `Seq` below

@@ -23,16 +23,6 @@ func (s *server) SubmitSignature(w http.ResponseWriter, r *http.Request, _ FQDN)
 	notImplemented(w, r)
 }
 
-// RevokeAgent implements ServerInterface. Step 5.2.
-func (s *server) RevokeAgent(w http.ResponseWriter, r *http.Request, _ FQDN) {
-	notImplemented(w, r)
-}
-
-// CancelAgent implements ServerInterface. Step 5.2.
-func (s *server) CancelAgent(w http.ResponseWriter, r *http.Request, _ FQDN) {
-	notImplemented(w, r)
-}
-
 // RetireAgent implements ServerInterface. Step 5.4.
 func (s *server) RetireAgent(w http.ResponseWriter, r *http.Request, _ FQDN) {
 	notImplemented(w, r)

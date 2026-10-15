@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -103,8 +104,8 @@ func expectAPIError(err error, what string, wantStatus int, wantCode string) err
 	if err == nil {
 		return fmt.Errorf("%s was accepted, want HTTP %d %s", what, wantStatus, wantCode)
 	}
-	apiErr, ok := err.(*apiError) //nolint:errorlint // requestJSON returns it unwrapped
-	if !ok {
+	var apiErr *apiError
+	if !errors.As(err, &apiErr) {
 		return err
 	}
 	if apiErr.Status != wantStatus {
@@ -154,6 +155,27 @@ type eventPage struct {
 	Events     []agentEvent `json:"events"`
 	NextCursor string       `json:"next_cursor"`
 }
+
+// lifecycleResult is the scenarios' view of the answer to revoke, cancel
+// and retire.
+type lifecycleResult struct {
+	ID         string `json:"id"`
+	Status     string `json:"status"`
+	StatusNote string `json:"status_note"`
+}
+
+// Specification states and REVOCATION reason codes as the status document
+// carries them, and the SDK's revoke reasons as dnsid-go names them.
+const (
+	stateRevoked                = "REVOKED"
+	stateRetired                = "RETIRED"
+	reasonCessationOfOperation  = "cessationOfOperation"
+	reasonKeyCompromise         = "keyCompromise"
+	revokeReasonOwnerRequest    = string(dnsid.RegistryRevocationReasonOwnerRequest)
+	revokeReasonKeyCompromise   = string(dnsid.RegistryRevocationReasonKeyCompromise)
+	tombstoneStatusRevoked      = "revoked"
+	lifecycleStatusCancelledBad = "CANCELLED"
+)
 
 // agent is the runner playing one agent: the name it asked for, what the
 // registry called it, and the operational key it holds through dnsid-go.
@@ -376,6 +398,97 @@ func (a *agent) events(ctx context.Context, t *conformance.Target, limit int, cu
 		}
 	}
 	return &page, nil
+}
+
+// lifecycle posts one of the lifecycle routes and returns the registry's
+// answer, checked to name the agent.
+func (a *agent) lifecycle(ctx context.Context, t *conformance.Target, suffix string, body any) (*lifecycleResult, error) {
+	var res lifecycleResult
+	status, err := requestJSON(ctx, t, http.MethodPost, a.path(suffix), body, &res)
+	if err != nil {
+		return nil, fmt.Errorf("POST %s: %w", a.path(suffix), err)
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("POST %s returned %d, want 200", a.path(suffix), status)
+	}
+	if res.ID != a.id {
+		return nil, fmt.Errorf("POST %s: id = %q, want %q", a.path(suffix), res.ID, a.id)
+	}
+	return &res, nil
+}
+
+// revoke asks the registry to revoke the agent with an SDK reason.
+func (a *agent) revoke(ctx context.Context, t *conformance.Target, reason string) (*lifecycleResult, error) {
+	return a.lifecycle(ctx, t, "/revoke", map[string]string{"agent_id": a.id, "reason": reason})
+}
+
+// cancel asks the registry to cancel the agent's registration.
+func (a *agent) cancel(ctx context.Context, t *conformance.Target) (*lifecycleResult, error) {
+	return a.lifecycle(ctx, t, "/cancel", nil)
+}
+
+// expectRevoked reads the agent's detail and checks it is REVOKED with
+// the given reason code, in both the SDK's status and the specification's
+// protocolStatus, with no challenge left to answer.
+func (a *agent) expectRevoked(ctx context.Context, t *conformance.Target, reason string) error {
+	detail, err := a.status(ctx, t)
+	if err != nil {
+		return err
+	}
+	return a.checkRevoked(detail, reason)
+}
+
+// checkRevoked is expectRevoked's judgement of a detail already read.
+func (a *agent) checkRevoked(detail *agentDetail, reason string) error {
+	switch {
+	case detail.Status != stateRevoked:
+		return fmt.Errorf("GET %s: status = %q, want %s", a.statusPath(), detail.Status, stateRevoked)
+	case detail.ProtocolStatus.State != stateRevoked:
+		return fmt.Errorf("GET %s: protocolStatus.state = %q, want %s", a.statusPath(), detail.ProtocolStatus.State, stateRevoked)
+	case detail.ProtocolStatus.RevocationReason != reason:
+		return fmt.Errorf("GET %s: protocolStatus.revocationReason = %q, want %q", a.statusPath(), detail.ProtocolStatus.RevocationReason, reason)
+	case detail.Challenge != "" || !detail.ChallengeExpiresAt.IsZero():
+		return fmt.Errorf("GET %s: a revoked agent still has a challenge to answer", a.statusPath())
+	}
+	return nil
+}
+
+// waitRevoked polls the status while the agent is still on its way to a
+// terminal state, for a registry that revokes asynchronously, and then
+// judges what it reached as expectRevoked does. A registry that never
+// gets there within the wait fails with the last detail seen.
+func (a *agent) waitRevoked(ctx context.Context, t *conformance.Target, reason string) error {
+	const wait, every = 10 * time.Second, 200 * time.Millisecond
+	deadline := time.Now().Add(wait)
+	for {
+		detail, err := a.status(ctx, t)
+		if err != nil {
+			return err
+		}
+		state := detail.ProtocolStatus.State
+		if state == stateRevoked || state == stateRetired || !time.Now().Before(deadline) {
+			return a.checkRevoked(detail, reason)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(every):
+		}
+	}
+}
+
+// kuURL reads where the registry says the agent's operational key is
+// served, checked the way agent-jwks checks it.
+func (a *agent) kuURL(ctx context.Context, t *conformance.Target) (*url.URL, error) {
+	detail, err := a.status(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	ku, err := parseKuURL(detail.PublicationConfig.KuURL, a.domain)
+	if err != nil {
+		return nil, fmt.Errorf("GET %s: publication_config.ku_url: %w", a.statusPath(), err)
+	}
+	return ku, nil
 }
 
 // unknownAgentPath is a route of an agent that does not exist.

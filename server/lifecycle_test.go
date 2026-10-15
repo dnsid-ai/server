@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/dnsid-ai/server/registry"
 )
@@ -111,4 +112,200 @@ func TestListAgentEvents(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestRevokeAgent(t *testing.T) {
+	tests := []struct {
+		name       string
+		setup      func(t *testing.T, h http.Handler, store *registry.MemoryStore) string // returns the path's fqdn
+		body       any
+		wantCode   int
+		wantErr    string
+		wantReason registry.RevocationReason
+	}{
+		{"owner request", activateAlice, RevokeAgentRequest{AgentID: "alice." + testZone, Reason: OwnerRequest}, http.StatusOK, "", registry.ReasonCessationOfOperation},
+		{"key compromise", activateAlice, RevokeAgentRequest{AgentID: "alice." + testZone, Reason: KeyCompromise}, http.StatusOK, "", registry.ReasonKeyCompromise},
+		{"no agent_id", activateAlice, map[string]string{"reason": "owner_request"}, http.StatusOK, "", registry.ReasonCessationOfOperation},
+		{"provisioning agent", registerAlice, RevokeAgentRequest{Reason: OwnerRequest}, http.StatusOK, "", registry.ReasonCessationOfOperation},
+		{"unknown reason", activateAlice, map[string]string{"reason": "because"}, http.StatusBadRequest, codeInvalidRequest, ""},
+		{"no reason", activateAlice, map[string]string{"agent_id": "alice." + testZone}, http.StatusBadRequest, codeInvalidRequest, ""},
+		{"empty body", activateAlice, nil, http.StatusBadRequest, codeInvalidRequest, ""},
+		{"agent_id is another agent", activateAlice, RevokeAgentRequest{AgentID: "bob." + testZone, Reason: OwnerRequest}, http.StatusBadRequest, codeInvalidRequest, ""},
+		{"already revoked", func(t *testing.T, h http.Handler, store *registry.MemoryStore) string {
+			fqdn := activateAlice(t, h, store)
+			if rec := do(t, h, http.MethodPost, "/api/v1/agent/"+fqdn+"/revoke", RevokeAgentRequest{Reason: OwnerRequest}); rec.Code != http.StatusOK {
+				t.Fatalf("first revoke = %d: %s", rec.Code, rec.Body.String())
+			}
+			return fqdn
+		}, RevokeAgentRequest{Reason: KeyCompromise}, http.StatusConflict, codeAgentRevoked, ""},
+		{"retired", func(t *testing.T, h http.Handler, store *registry.MemoryStore) string {
+			fqdn := activateAlice(t, h, store)
+			retireInStore(t, store, fqdn)
+			return fqdn
+		}, RevokeAgentRequest{Reason: KeyCompromise}, http.StatusConflict, codeAgentRetired, ""},
+		{"unknown agent", func(*testing.T, http.Handler, *registry.MemoryStore) string { return "nobody." + testZone }, RevokeAgentRequest{Reason: OwnerRequest}, http.StatusNotFound, codeAgentNotFound, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, store := newTestServer(t, Deps{})
+			fqdn := tt.setup(t, h, store)
+			rec := do(t, h, http.MethodPost, "/api/v1/agent/"+fqdn+"/revoke", tt.body)
+			if rec.Code != tt.wantCode {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tt.wantCode, rec.Body.String())
+			}
+			if tt.wantErr != "" {
+				if got := decodeError(t, rec); got.Error != tt.wantErr {
+					t.Fatalf("error = %q, want %q (%s)", got.Error, tt.wantErr, got.Message)
+				}
+				return
+			}
+			var res LifecycleResponse
+			decodeJSON(t, rec, &res)
+			if res.ID != fqdn || res.Status != "REVOKED" || res.StatusNote == "" {
+				t.Fatalf("response = %+v", res)
+			}
+			agent, err := store.Agent(t.Context(), fqdn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if agent.State != registry.StateRevoked || agent.RevocationReason != tt.wantReason {
+				t.Fatalf("stored = %+v, want REVOKED with %s", agent, tt.wantReason)
+			}
+			if _, err := store.Challenge(t.Context(), fqdn); err == nil {
+				t.Fatal("challenge still stored after revocation")
+			}
+
+			var detail AgentDetail
+			decodeJSON(t, do(t, h, http.MethodGet, "/api/v1/agent/"+fqdn+"/status", nil), &detail)
+			if detail.Status != "REVOKED" || detail.ProtocolStatus.State != REVOKED || detail.ProtocolStatus.RevocationReason != string(tt.wantReason) || detail.RevocationReason != string(tt.wantReason) || !detail.RevokedAt.Equal(agent.LastTransitionAt) || detail.Challenge != "" {
+				t.Fatalf("detail = %+v", detail)
+			}
+
+			var page EventListResponse
+			decodeJSON(t, do(t, h, http.MethodGet, "/api/v1/agent/"+fqdn+"/events?limit=1", nil), &page)
+			if len(page.Events) != 1 || page.Events[0].EventType != "REVOCATION" || page.Events[0].Details["reason"] != string(tt.wantReason) || page.Events[0].ActorID != "anonymous" {
+				t.Fatalf("newest event = %+v", page.Events)
+			}
+
+			rec = getHosted(t, h, http.MethodGet, fqdn, operationalKeyPath)
+			if rec.Code != http.StatusGone || rec.Header().Get("Content-Type") != "application/json" {
+				t.Fatalf("JWKS after revocation = %d %s: %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+			}
+			var tombstone map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &tombstone); err != nil {
+				t.Fatal(err)
+			}
+			if tombstone["status"] != tombstoneRevoked || tombstone["keys"] != nil {
+				t.Fatalf("tombstone = %v", tombstone)
+			}
+		})
+	}
+}
+
+func TestCancelAgent(t *testing.T) {
+	tests := []struct {
+		name     string
+		setup    func(t *testing.T, h http.Handler, store *registry.MemoryStore) string
+		wantCode int
+		wantErr  string
+	}{
+		{"provisioning agent", registerAlice, http.StatusOK, ""},
+		{"active agent", activateAlice, http.StatusConflict, codeAgentNotProvisioning},
+		{"already cancelled", func(t *testing.T, h http.Handler, store *registry.MemoryStore) string {
+			fqdn := registerAlice(t, h, store)
+			if rec := do(t, h, http.MethodPost, "/api/v1/agent/"+fqdn+"/cancel", nil); rec.Code != http.StatusOK {
+				t.Fatalf("first cancel = %d: %s", rec.Code, rec.Body.String())
+			}
+			return fqdn
+		}, http.StatusConflict, codeAgentRevoked},
+		{"retired", func(t *testing.T, h http.Handler, store *registry.MemoryStore) string {
+			fqdn := activateAlice(t, h, store)
+			retireInStore(t, store, fqdn)
+			return fqdn
+		}, http.StatusConflict, codeAgentRetired},
+		{"unknown agent", func(*testing.T, http.Handler, *registry.MemoryStore) string { return "nobody." + testZone }, http.StatusNotFound, codeAgentNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, store := newTestServer(t, Deps{})
+			fqdn := tt.setup(t, h, store)
+			rec := do(t, h, http.MethodPost, "/api/v1/agent/"+fqdn+"/cancel", nil)
+			if rec.Code != tt.wantCode {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tt.wantCode, rec.Body.String())
+			}
+			if tt.wantErr != "" {
+				if got := decodeError(t, rec); got.Error != tt.wantErr {
+					t.Fatalf("error = %q, want %q (%s)", got.Error, tt.wantErr, got.Message)
+				}
+				return
+			}
+			var res LifecycleResponse
+			decodeJSON(t, rec, &res)
+			if res.ID != fqdn || res.Status != "REVOKED" {
+				t.Fatalf("response = %+v", res)
+			}
+			agent, err := store.Agent(t.Context(), fqdn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if agent.State != registry.StateRevoked || agent.RevocationReason != registry.ReasonCessationOfOperation {
+				t.Fatalf("stored = %+v", agent)
+			}
+			if _, err := store.Challenge(t.Context(), fqdn); err == nil {
+				t.Fatal("challenge still stored after cancellation")
+			}
+			rec = do(t, h, http.MethodPost, "/api/v1/agent/"+fqdn+"/challenge", ChallengeRequest{Nonce: "x", Signature: "eA"})
+			if rec.Code != http.StatusConflict {
+				t.Fatalf("challenge after cancel = %d, want 409: %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+// registerAlice registers alice and leaves her in PROVISIONING.
+func registerAlice(t *testing.T, h http.Handler, _ *registry.MemoryStore) string {
+	t.Helper()
+	_, key := testAgentKey(t)
+	return register(t, h, "alice", key).Domain
+}
+
+// activateAlice registers alice and answers her challenge.
+func activateAlice(t *testing.T, h http.Handler, store *registry.MemoryStore) string {
+	t.Helper()
+	priv, key := testAgentKey(t)
+	return activate(t, h, store, "alice", priv, key)
+}
+
+// retireInStore moves an ACTIVE agent to RETIRED directly in the store.
+func retireInStore(t *testing.T, store *registry.MemoryStore, fqdn string) {
+	t.Helper()
+	agent, err := store.Agent(t.Context(), fqdn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.Transition(registry.StateRetired, agent.LastTransitionAt.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateAgent(t.Context(), agent); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRevocationReason(t *testing.T) {
+	tests := []struct {
+		reason RevokeAgentRequestReason
+		want   registry.RevocationReason
+		ok     bool
+	}{
+		{OwnerRequest, registry.ReasonCessationOfOperation, true},
+		{KeyCompromise, registry.ReasonKeyCompromise, true},
+		{"", "", false},
+		{"keyCompromise", "", false},
+	}
+	for _, tt := range tests {
+		got, ok := revocationReason(tt.reason)
+		if got != tt.want || ok != tt.ok {
+			t.Errorf("revocationReason(%q) = %q, %v; want %q, %v", tt.reason, got, ok, tt.want, tt.ok)
+		}
+	}
 }

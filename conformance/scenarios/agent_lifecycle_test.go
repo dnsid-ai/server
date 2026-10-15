@@ -1,0 +1,61 @@
+package scenarios_test
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/dnsid-ai/server/conformance"
+)
+
+func TestAgentLifecyclePasses(t *testing.T) {
+	got := runScenario(t, newFakeRegistry(t, nil), "agent-lifecycle")
+	if got.Status != conformance.Pass {
+		t.Fatalf("status = %s, want PASS: %+v", got.Status, got.Steps)
+	}
+	if !got.Required() {
+		t.Fatal("agent-lifecycle is not tagged required")
+	}
+	want := []string{"register", "answer-challenge", "revoke", "wait-revoked", "jwks-tombstone", "revoke-again", "events-revocation", "cancel", "cancelled-challenge-refused", "cancel-active-refused", "unknown-reason-refused", "revoke-key-compromise", "unknown-agent"}
+	if len(got.Steps) != len(want) {
+		t.Fatalf("steps = %+v, want %v", got.Steps, want)
+	}
+	for i, name := range want {
+		if got.Steps[i].Name != name {
+			t.Fatalf("step %d = %q, want %q", i, got.Steps[i].Name, name)
+		}
+	}
+}
+
+func TestAgentLifecycleFails(t *testing.T) {
+	cases := map[string]struct {
+		fake *fakeRegistry
+		step string
+	}{
+		"revoke answers another status": {&fakeRegistry{agentRevokeStatus: "CANCELLED"}, "revoke"},
+		"state not revoked":             {&fakeRegistry{revokeState: "ACTIVE"}, "wait-revoked"},
+		"reason missing":                {&fakeRegistry{omitReason: true}, "wait-revoked"},
+		"reason wrong":                  {&fakeRegistry{wrongReason: "keyCompromise"}, "wait-revoked"},
+		"key still served":              {&fakeRegistry{noTombstone: true}, "jwks-tombstone"},
+		"tombstone is 404":              {&fakeRegistry{tombstoneCode: http.StatusNotFound}, "jwks-tombstone"},
+		"tombstone names no status":     {&fakeRegistry{tombstoneBody: `{"keys":[]}`}, "jwks-tombstone"},
+		"tombstone keeps a key":         {&fakeRegistry{tombstoneBody: `{"status":"revoked","keys":[{}]}`}, "jwks-tombstone"},
+		"revoke twice accepted":         {&fakeRegistry{agentRevokeTwice: true}, "revoke-again"},
+		"no revocation event":           {&fakeRegistry{noRevocation: true}, "events-revocation"},
+		"cancel answers another status": {&fakeRegistry{cancelStatus: "CANCELLED"}, "cancel"},
+		"cancelled challenge accepted":  {&fakeRegistry{cancelKeeps: true}, "cancelled-challenge-refused"},
+		"active agent cancellable":      {&fakeRegistry{cancelAny: true}, "cancel-active-refused"},
+		"any reason accepted":           {&fakeRegistry{anyReason: true}, "unknown-reason-refused"},
+		"unknown agent revocable":       {&fakeRegistry{unknownIs: http.StatusOK}, "unknown-agent"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := runScenario(t, newFakeRegistry(t, tc.fake), "agent-lifecycle")
+			if got.Status != conformance.Fail {
+				t.Fatalf("status = %s, want FAIL: %+v", got.Status, got.Steps)
+			}
+			if failedStep(got) != tc.step {
+				t.Fatalf("failed at %q, want %q: %+v", failedStep(got), tc.step, got.Steps)
+			}
+		})
+	}
+}

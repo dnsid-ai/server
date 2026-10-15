@@ -20,6 +20,16 @@ type operationalKeySet struct {
 	Keys []map[string]json.RawMessage `json:"keys"`
 }
 
+// operationalKeyTombstone is what a REVOKED agent's ku URL serves instead
+// of a key set, with status 410: a relying party that still holds the old
+// key learns it is gone rather than finding nothing.
+type operationalKeyTombstone struct {
+	Status string `json:"status"`
+}
+
+// tombstoneRevoked is the one status a tombstone carries.
+const tombstoneRevoked = "revoked"
+
 // agentScheme is the scheme of every URL on an agent's own name: the base
 // URL's, so the local profile's http base URL gives http agent URLs a
 // local resolver can follow, and https when no base URL is configured,
@@ -41,12 +51,18 @@ func (s *server) operationalKeyURL(fqdn string) string {
 // handleOperationalKey serves the JWKS of the agent the host router found
 // for the request's Host. Every stored agent has a key to serve, in
 // PROVISIONING as much as ACTIVE, since the record is published before the
-// challenge is answered (ADR 0001); a revoked agent's tombstone is step
-// 5.2's.
+// challenge is answered (ADR 0001), and in RETIRED, since an identity
+// ended in good standing keeps its key verifiable. A REVOKED agent's key
+// must not be trusted, so its URL answers 410 with a tombstone and no
+// keys.
 func (s *server) handleOperationalKey(w http.ResponseWriter, r *http.Request) {
 	agent, ok := agentFrom(r.Context())
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if agent.State == registry.StateRevoked {
+		writeJSON(w, http.StatusGone, operationalKeyTombstone{Status: tombstoneRevoked})
 		return
 	}
 	key, err := registry.PublishedKey(agent.OperationalKey)

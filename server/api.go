@@ -40,6 +40,12 @@ const (
 
 	// Paged lists (listAgents and listAgentEvents).
 	codeInvalidCursor = "invalid_cursor"
+
+	// Lifecycle (revokeAgent, cancelAgent, retireAgent): the state the
+	// agent is in refuses the move.
+	codeAgentRevoked   = "agent_revoked"
+	codeAgentRetired   = "agent_retired"
+	codeAgentNotActive = "agent_not_active"
 )
 
 // maxBodyBytes bounds a request body. No document the reference contract

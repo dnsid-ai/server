@@ -91,6 +91,21 @@ type fakeRegistry struct {
 	rejectKeepsChallenge bool   // a rejected agent keeps showing its challenge
 	rejectAny            bool   // reject is accepted whatever the state
 	rejectActive         bool   // reject is accepted for an ACTIVE agent
+
+	// Lifecycle defects.
+	agentRevokeStatus string // status to answer revoke with instead of REVOKED
+	revokeState       string // protocolStatus.state after a revocation
+	omitReason        bool   // protocolStatus.revocationReason left out
+	wrongReason       string // revocationReason reported for owner_request
+	noTombstone       bool   // keep serving the key after revocation
+	tombstoneCode     int    // status of the tombstone instead of 410
+	tombstoneBody     string // body of the tombstone instead of {"status":"revoked"}
+	agentRevokeTwice  bool   // a second revocation is answered 200
+	noRevocation      bool   // record no REVOCATION event
+	cancelAny         bool   // cancel an ACTIVE agent too
+	cancelKeeps       bool   // a cancelled agent's challenge still answers
+	anyReason         bool   // accept any revoke reason
+	cancelStatus      string // status to answer cancel with instead of REVOKED
 }
 
 // fakeKey is one API key the fake knows.
@@ -140,6 +155,8 @@ func newFakeRegistry(t *testing.T, f *fakeRegistry) conformance.Target {
 	mux.HandleFunc("GET /api/v1/api-keys", f.admin(f.listKeys))
 	mux.HandleFunc("DELETE /api/v1/api-keys/{id}", f.admin(f.revokeKey))
 	mux.HandleFunc("GET /api/v1/agent/{fqdn}/events", f.member(f.listEvents))
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/revoke", f.member(f.revoke))
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/cancel", f.member(f.cancel))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return conformance.Target{BaseURL: srv.URL, APIKey: f.adminKey, HTTPClient: srv.Client()}
@@ -418,7 +435,7 @@ func (f *fakeRegistry) status(w http.ResponseWriter, r *http.Request) {
 		state = f.challengeState
 	}
 	protocol := map[string]any{"state": state, "lastTransitionAt": a.lastTrans}
-	if a.rejected {
+	if a.reason != "" && !f.omitReason {
 		protocol["revocationReason"] = a.reason
 	}
 	resp := map[string]any{
@@ -461,7 +478,7 @@ func (f *fakeRegistry) challenge(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if a.state != "PROVISIONING" && !f.acceptReplay {
+	if (a.state != "PROVISIONING" || a.nonce == "") && !f.acceptReplay && !f.cancelKeeps {
 		f.fail(w, http.StatusConflict, "agent_not_provisioning", "not provisioning")
 		return
 	}
@@ -516,6 +533,20 @@ func (f *fakeRegistry) jwks(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if a.state == "REVOKED" && !f.noTombstone {
+		w.Header().Set("Content-Type", "application/json")
+		code := http.StatusGone
+		if f.tombstoneCode != 0 {
+			code = f.tombstoneCode
+		}
+		w.WriteHeader(code)
+		body := `{"status":"revoked"}`
+		if f.tombstoneBody != "" {
+			body = f.tombstoneBody
+		}
+		_, _ = w.Write([]byte(body))
+		return
+	}
 	if f.jwksStatus != 0 {
 		w.WriteHeader(f.jwksStatus)
 		return
@@ -551,6 +582,78 @@ func (f *fakeRegistry) jwks(w http.ResponseWriter, r *http.Request) {
 func ed25519Thumbprint(pub ed25519.PublicKey) string {
 	sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + base64.RawURLEncoding.EncodeToString(pub) + `"}`))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// end revokes the agent with the draft's reason code and answers the
+// lifecycle shape. The caller holds the mutex.
+func (f *fakeRegistry) end(w http.ResponseWriter, a *fakeAgent, reason, status, note string) {
+	a.state, a.status, a.reason, a.lastTrans = "REVOKED", "REVOKED", reason, time.Now()
+	if f.revokeState != "" {
+		a.state = f.revokeState
+	}
+	if !f.cancelKeeps {
+		a.nonce = ""
+	}
+	if !f.noRevocation {
+		f.record(a.domain, "REVOCATION")
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"id": a.domain, "status": status, "status_note": note})
+}
+
+func (f *fakeRegistry) revoke(w http.ResponseWriter, r *http.Request) {
+	a := f.lookup(w, r)
+	if a == nil {
+		return
+	}
+	var req struct {
+		AgentID string `json:"agent_id"`
+		Reason  string `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		f.fail(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	reason := map[string]string{"owner_request": "cessationOfOperation", "key_compromise": "keyCompromise"}[req.Reason]
+	if reason == "" && !f.anyReason {
+		f.fail(w, http.StatusBadRequest, "invalid_request", "unknown reason")
+		return
+	}
+	if reason == "" {
+		reason = "cessationOfOperation"
+	}
+	if req.Reason == "owner_request" && f.wrongReason != "" {
+		reason = f.wrongReason
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if (a.state == "REVOKED" || a.state == "RETIRED") && !f.agentRevokeTwice {
+		f.fail(w, http.StatusConflict, "agent_"+strings.ToLower(a.state), "already ended")
+		return
+	}
+	status := "REVOKED"
+	if f.agentRevokeStatus != "" {
+		status = f.agentRevokeStatus
+	}
+	f.end(w, a, reason, status, "revoked")
+}
+
+func (f *fakeRegistry) cancel(w http.ResponseWriter, r *http.Request) {
+	a := f.lookup(w, r)
+	if a == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if a.state != "PROVISIONING" && !f.cancelAny {
+		f.fail(w, http.StatusConflict, "agent_not_provisioning", "not cancellable")
+		return
+	}
+	status := "REVOKED"
+	if f.cancelStatus != "" {
+		status = f.cancelStatus
+	}
+	f.end(w, a, "cessationOfOperation", status, "cancelled")
 }
 
 // record appends an event. The caller holds the mutex.
@@ -660,6 +763,29 @@ func runSuite(t *testing.T, target conformance.Target, suite conformance.Suite, 
 	for _, sc := range r.Suites[0].Scenarios {
 		if sc.ID == id {
 			return sc
+		}
+	}
+	t.Fatalf("%s not in report", id)
+	return conformance.Result{}
+}
+
+// runOnly runs the one scenario with the ID against target, with no other
+// scenario touching the target first, and returns its result.
+func runOnly(t *testing.T, target conformance.Target, id string) conformance.Result {
+	t.Helper()
+	r, err := conformance.Run(t.Context(), conformance.Options{
+		Target:    target,
+		Suites:    []conformance.Suite{conformance.SuiteCore, conformance.SuiteLifecycle},
+		Scenarios: only(scenarios.All(), id),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, suite := range r.Suites {
+		for _, sc := range suite.Scenarios {
+			if sc.ID == id {
+				return sc
+			}
 		}
 	}
 	t.Fatalf("%s not in report", id)

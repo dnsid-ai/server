@@ -303,7 +303,19 @@ paths:
       operationId: revokeAgent
       tags: [core]
       summary: Revoke the agent.
-      description: Terminal. Allowed from any non-terminal state.
+      description: |
+        Terminal. Allowed from any non-terminal state. `reason` is the
+        SDK's and is mapped onto the draft's REVOCATION code the status
+        document and the log carry: `key_compromise` to `keyCompromise`,
+        `owner_request` to `cessationOfOperation`. `agent_id`, when sent,
+        must name the agent in the path. The answer's `status` is the
+        specification state, `REVOKED`. Afterwards the agent's operational
+        key URL answers 410 with `{"status": "revoked"}` and its challenge,
+        if any, can no longer be answered.
+
+        Codes: `invalid_request` (400: no body, an unknown reason, or an
+        `agent_id` that is another agent), `agent_not_found` (404),
+        `agent_revoked` and `agent_retired` (409: already ended).
       parameters:
         - $ref: "#/components/parameters/FQDN"
       requestBody:
@@ -335,7 +347,16 @@ paths:
       operationId: cancelAgent
       tags: [core]
       summary: Cancel a registration that has not completed.
-      description: Allowed for a PENDING or PROVISIONING agent.
+      description: |
+        Allowed for a PENDING or PROVISIONING agent. The specification has
+        no cancelled state, so a cancellation is a revocation with reason
+        `cessationOfOperation`: the answer's `status` is `REVOKED`, the
+        status document carries the reason, and the challenge can no longer
+        be answered.
+
+        Codes: `agent_not_found` (404), `agent_not_provisioning` (409: the
+        agent is ACTIVE), `agent_revoked` and `agent_retired` (409: already
+        ended).
       parameters:
         - $ref: "#/components/parameters/FQDN"
       responses:

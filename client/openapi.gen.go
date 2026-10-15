@@ -787,7 +787,15 @@ type ClientInterface interface {
 
 	// CancelAgent Cancel a registration that has not completed.
 	//
-	// Allowed for a PENDING or PROVISIONING agent.
+	// Allowed for a PENDING or PROVISIONING agent. The specification has
+	// no cancelled state, so a cancellation is a revocation with reason
+	// `cessationOfOperation`: the answer's `status` is `REVOKED`, the
+	// status document carries the reason, and the challenge can no longer
+	// be answered.
+	//
+	// Codes: `agent_not_found` (404), `agent_not_provisioning` (409: the
+	// agent is ACTIVE), `agent_revoked` and `agent_retired` (409: already
+	// ended).
 	//
 	// Corresponds with POST /api/v1/agent/{fqdn}/cancel (the `CancelAgent` operationId).
 	CancelAgent(ctx context.Context, fqdn FQDN, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -903,7 +911,18 @@ type ClientInterface interface {
 
 	// RevokeAgentWithBody Revoke the agent.
 	//
-	// Terminal. Allowed from any non-terminal state.
+	// Terminal. Allowed from any non-terminal state. `reason` is the
+	// SDK's and is mapped onto the draft's REVOCATION code the status
+	// document and the log carry: `key_compromise` to `keyCompromise`,
+	// `owner_request` to `cessationOfOperation`. `agent_id`, when sent,
+	// must name the agent in the path. The answer's `status` is the
+	// specification state, `REVOKED`. Afterwards the agent's operational
+	// key URL answers 410 with `{"status": "revoked"}` and its challenge,
+	// if any, can no longer be answered.
+	//
+	// Codes: `invalid_request` (400: no body, an unknown reason, or an
+	// `agent_id` that is another agent), `agent_not_found` (404),
+	// `agent_revoked` and `agent_retired` (409: already ended).
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -912,7 +931,18 @@ type ClientInterface interface {
 
 	// RevokeAgent Revoke the agent.
 	//
-	// Terminal. Allowed from any non-terminal state.
+	// Terminal. Allowed from any non-terminal state. `reason` is the
+	// SDK's and is mapped onto the draft's REVOCATION code the status
+	// document and the log carry: `key_compromise` to `keyCompromise`,
+	// `owner_request` to `cessationOfOperation`. `agent_id`, when sent,
+	// must name the agent in the path. The answer's `status` is the
+	// specification state, `REVOKED`. Afterwards the agent's operational
+	// key URL answers 410 with `{"status": "revoked"}` and its challenge,
+	// if any, can no longer be answered.
+	//
+	// Codes: `invalid_request` (400: no body, an unknown reason, or an
+	// `agent_id` that is another agent), `agent_not_found` (404),
+	// `agent_revoked` and `agent_retired` (409: already ended).
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1165,7 +1195,15 @@ func (c *Client) CreateAgent(ctx context.Context, params *CreateAgentParams, bod
 
 // CancelAgent Cancel a registration that has not completed.
 //
-// Allowed for a PENDING or PROVISIONING agent.
+// Allowed for a PENDING or PROVISIONING agent. The specification has
+// no cancelled state, so a cancellation is a revocation with reason
+// `cessationOfOperation`: the answer's `status` is `REVOKED`, the
+// status document carries the reason, and the challenge can no longer
+// be answered.
+//
+// Codes: `agent_not_found` (404), `agent_not_provisioning` (409: the
+// agent is ACTIVE), `agent_revoked` and `agent_retired` (409: already
+// ended).
 //
 // Corresponds with POST /api/v1/agent/{fqdn}/cancel (the `CancelAgent` operationId).
 func (c *Client) CancelAgent(ctx context.Context, fqdn FQDN, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -1371,7 +1409,18 @@ func (c *Client) RetireAgent(ctx context.Context, fqdn FQDN, body RetireAgentJSO
 
 // RevokeAgentWithBody Revoke the agent.
 //
-// Terminal. Allowed from any non-terminal state.
+// Terminal. Allowed from any non-terminal state. `reason` is the
+// SDK's and is mapped onto the draft's REVOCATION code the status
+// document and the log carry: `key_compromise` to `keyCompromise`,
+// `owner_request` to `cessationOfOperation`. `agent_id`, when sent,
+// must name the agent in the path. The answer's `status` is the
+// specification state, `REVOKED`. Afterwards the agent's operational
+// key URL answers 410 with `{"status": "revoked"}` and its challenge,
+// if any, can no longer be answered.
+//
+// Codes: `invalid_request` (400: no body, an unknown reason, or an
+// `agent_id` that is another agent), `agent_not_found` (404),
+// `agent_revoked` and `agent_retired` (409: already ended).
 //
 // Takes any type of body and a specified content type.
 //
@@ -1390,7 +1439,18 @@ func (c *Client) RevokeAgentWithBody(ctx context.Context, fqdn FQDN, contentType
 
 // RevokeAgent Revoke the agent.
 //
-// Terminal. Allowed from any non-terminal state.
+// Terminal. Allowed from any non-terminal state. `reason` is the
+// SDK's and is mapped onto the draft's REVOCATION code the status
+// document and the log carry: `key_compromise` to `keyCompromise`,
+// `owner_request` to `cessationOfOperation`. `agent_id`, when sent,
+// must name the agent in the path. The answer's `status` is the
+// specification state, `REVOKED`. Afterwards the agent's operational
+// key URL answers 410 with `{"status": "revoked"}` and its challenge,
+// if any, can no longer be answered.
+//
+// Codes: `invalid_request` (400: no body, an unknown reason, or an
+// `agent_id` that is another agent), `agent_not_found` (404),
+// `agent_revoked` and `agent_retired` (409: already ended).
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2703,7 +2763,15 @@ type ClientWithResponsesInterface interface {
 
 	// CancelAgentWithResponse Cancel a registration that has not completed.
 	//
-	// Allowed for a PENDING or PROVISIONING agent.
+	// Allowed for a PENDING or PROVISIONING agent. The specification has
+	// no cancelled state, so a cancellation is a revocation with reason
+	// `cessationOfOperation`: the answer's `status` is `REVOKED`, the
+	// status document carries the reason, and the challenge can no longer
+	// be answered.
+	//
+	// Codes: `agent_not_found` (404), `agent_not_provisioning` (409: the
+	// agent is ACTIVE), `agent_revoked` and `agent_retired` (409: already
+	// ended).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -2825,7 +2893,18 @@ type ClientWithResponsesInterface interface {
 
 	// RevokeAgentWithBodyWithResponse Revoke the agent.
 	//
-	// Terminal. Allowed from any non-terminal state.
+	// Terminal. Allowed from any non-terminal state. `reason` is the
+	// SDK's and is mapped onto the draft's REVOCATION code the status
+	// document and the log carry: `key_compromise` to `keyCompromise`,
+	// `owner_request` to `cessationOfOperation`. `agent_id`, when sent,
+	// must name the agent in the path. The answer's `status` is the
+	// specification state, `REVOKED`. Afterwards the agent's operational
+	// key URL answers 410 with `{"status": "revoked"}` and its challenge,
+	// if any, can no longer be answered.
+	//
+	// Codes: `invalid_request` (400: no body, an unknown reason, or an
+	// `agent_id` that is another agent), `agent_not_found` (404),
+	// `agent_revoked` and `agent_retired` (409: already ended).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2834,7 +2913,18 @@ type ClientWithResponsesInterface interface {
 
 	// RevokeAgentWithResponse Revoke the agent.
 	//
-	// Terminal. Allowed from any non-terminal state.
+	// Terminal. Allowed from any non-terminal state. `reason` is the
+	// SDK's and is mapped onto the draft's REVOCATION code the status
+	// document and the log carry: `key_compromise` to `keyCompromise`,
+	// `owner_request` to `cessationOfOperation`. `agent_id`, when sent,
+	// must name the agent in the path. The answer's `status` is the
+	// specification state, `REVOKED`. Afterwards the agent's operational
+	// key URL answers 410 with `{"status": "revoked"}` and its challenge,
+	// if any, can no longer be answered.
+	//
+	// Codes: `invalid_request` (400: no body, an unknown reason, or an
+	// `agent_id` that is another agent), `agent_not_found` (404),
+	// `agent_revoked` and `agent_retired` (409: already ended).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -4427,7 +4517,15 @@ func (c *ClientWithResponses) CreateAgentWithResponse(ctx context.Context, param
 
 // CancelAgentWithResponse Cancel a registration that has not completed.
 //
-// Allowed for a PENDING or PROVISIONING agent.
+// Allowed for a PENDING or PROVISIONING agent. The specification has
+// no cancelled state, so a cancellation is a revocation with reason
+// `cessationOfOperation`: the answer's `status` is `REVOKED`, the
+// status document carries the reason, and the challenge can no longer
+// be answered.
+//
+// Codes: `agent_not_found` (404), `agent_not_provisioning` (409: the
+// agent is ACTIVE), `agent_revoked` and `agent_retired` (409: already
+// ended).
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -4603,7 +4701,18 @@ func (c *ClientWithResponses) RetireAgentWithResponse(ctx context.Context, fqdn 
 
 // RevokeAgentWithBodyWithResponse Revoke the agent.
 //
-// Terminal. Allowed from any non-terminal state.
+// Terminal. Allowed from any non-terminal state. `reason` is the
+// SDK's and is mapped onto the draft's REVOCATION code the status
+// document and the log carry: `key_compromise` to `keyCompromise`,
+// `owner_request` to `cessationOfOperation`. `agent_id`, when sent,
+// must name the agent in the path. The answer's `status` is the
+// specification state, `REVOKED`. Afterwards the agent's operational
+// key URL answers 410 with `{"status": "revoked"}` and its challenge,
+// if any, can no longer be answered.
+//
+// Codes: `invalid_request` (400: no body, an unknown reason, or an
+// `agent_id` that is another agent), `agent_not_found` (404),
+// `agent_revoked` and `agent_retired` (409: already ended).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -4618,7 +4727,18 @@ func (c *ClientWithResponses) RevokeAgentWithBodyWithResponse(ctx context.Contex
 
 // RevokeAgentWithResponse Revoke the agent.
 //
-// Terminal. Allowed from any non-terminal state.
+// Terminal. Allowed from any non-terminal state. `reason` is the
+// SDK's and is mapped onto the draft's REVOCATION code the status
+// document and the log carry: `key_compromise` to `keyCompromise`,
+// `owner_request` to `cessationOfOperation`. `agent_id`, when sent,
+// must name the agent in the path. The answer's `status` is the
+// specification state, `REVOKED`. Afterwards the agent's operational
+// key URL answers 410 with `{"status": "revoked"}` and its challenge,
+// if any, can no longer be answered.
+//
+// Codes: `invalid_request` (400: no body, an unknown reason, or an
+// `agent_id` that is another agent), `agent_not_found` (404),
+// `agent_revoked` and `agent_retired` (409: already ended).
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

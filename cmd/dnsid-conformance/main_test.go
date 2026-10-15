@@ -40,12 +40,14 @@ func stub(t *testing.T, healthy bool) string {
 	mux.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"version":"test"}`))
 	})
-	agents := &stubAgents{state: map[string]string{}, keys: map[string]ed25519.PublicKey{}}
+	agents := &stubAgents{state: map[string]string{}, keys: map[string]ed25519.PublicKey{}, reasons: map[string]string{}}
 	mux.HandleFunc("POST /api/v1/agent", agents.create)
 	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", agents.status)
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/challenge", agents.challenge)
 	mux.HandleFunc("GET /.well-known/jwks.json", agents.jwks)
 	mux.HandleFunc("GET /api/v1/agent/{fqdn}/events", agents.events)
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/revoke", agents.revoke)
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/cancel", agents.cancel)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -58,6 +60,7 @@ type stubAgents struct {
 	mu      sync.Mutex
 	state   map[string]string
 	keys    map[string]ed25519.PublicKey
+	reasons map[string]string
 	history []stubEvent
 }
 
@@ -103,9 +106,16 @@ func kuURL(domain string) string {
 func (s *stubAgents) jwks(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	key, ok := s.keys[strings.ToLower(r.Host)]
+	revoked := s.state[strings.ToLower(r.Host)] == "REVOKED"
 	s.mu.Unlock()
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if revoked {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusGone)
+		_, _ = w.Write([]byte(`{"status":"revoked"}`))
 		return
 	}
 	x := base64.RawURLEncoding.EncodeToString(key)
@@ -147,6 +157,11 @@ func (s *stubAgents) status(w http.ResponseWriter, r *http.Request) {
 		resp["challenge"] = "nonce-" + domain
 		resp["challenge_expires_at"] = now.Add(10 * time.Minute)
 	}
+	if status == "REVOKED" {
+		s.mu.Lock()
+		resp["protocolStatus"] = map[string]any{"state": "REVOKED", "lastTransitionAt": now, "revocationReason": s.reasons[domain]}
+		s.mu.Unlock()
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
 }
@@ -183,6 +198,54 @@ func (s *stubAgents) challenge(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		w.WriteHeader(http.StatusAccepted)
 	}
+}
+
+// end revokes the agent and answers the lifecycle shape.
+func (s *stubAgents) end(w http.ResponseWriter, domain, reason string) {
+	s.mu.Lock()
+	s.state[domain] = "REVOKED"
+	s.reasons[domain] = reason
+	s.history = append(s.history, stubEvent{domain, "REVOCATION", time.Now()})
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"id": domain, "status": "REVOKED"})
+}
+
+func (s *stubAgents) revoke(w http.ResponseWriter, r *http.Request) {
+	domain, status, ok := s.lookup(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	reason := map[string]string{"owner_request": "cessationOfOperation", "key_compromise": "keyCompromise"}[req.Reason]
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case reason == "":
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"invalid_request","message":"unknown reason"}`))
+	case status == "REVOKED":
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":"agent_revoked","message":"already revoked"}`))
+	default:
+		s.end(w, domain, reason)
+	}
+}
+
+func (s *stubAgents) cancel(w http.ResponseWriter, r *http.Request) {
+	domain, status, ok := s.lookup(w, r)
+	if !ok {
+		return
+	}
+	if status != "VERIFICATION" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":"agent_not_provisioning","message":"not cancellable"}`))
+		return
+	}
+	s.end(w, domain, "cessationOfOperation")
 }
 
 func (s *stubAgents) events(w http.ResponseWriter, r *http.Request) {

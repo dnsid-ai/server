@@ -63,7 +63,7 @@ func TestAgentJWKSFails(t *testing.T) {
 // as its Host, so a registry that routes by host can answer it.
 func TestAgentJWKSIsFetchedOnTheAgentHost(t *testing.T) {
 	fake := &fakeRegistry{}
-	got := runScenario(t, newFakeRegistry(t, fake), "agent-jwks")
+	got := runOnly(t, newFakeRegistry(t, fake), "agent-jwks")
 	if got.Status != conformance.Pass {
 		t.Fatalf("status = %s: %+v", got.Status, got.Steps)
 	}

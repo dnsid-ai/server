@@ -101,8 +101,6 @@ func TestGeneratedRoutes(t *testing.T) {
 		{http.MethodGet, "/api/v1/agent"},
 		{http.MethodPost, "/api/v1/agent/a.example/record"},
 		{http.MethodPost, "/api/v1/agent/a.example/signature"},
-		{http.MethodPost, "/api/v1/agent/a.example/revoke"},
-		{http.MethodPost, "/api/v1/agent/a.example/cancel"},
 		{http.MethodPost, "/api/v1/agent/a.example/retire"},
 		{http.MethodPost, "/api/v1/agent/a.example/tlog/issuance/prepare"},
 		{http.MethodPost, "/api/v1/agent/a.example/tlog/key-rotation/prepare"},

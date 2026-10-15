@@ -8,6 +8,103 @@ import (
 	"github.com/dnsid-ai/server/registry"
 )
 
+// revocationReason maps the SDK's revoke reasons onto the draft's
+// REVOCATION codes the registry records: a compromised key is
+// keyCompromise, and an owner asking for the end of the agent is
+// cessationOfOperation.
+func revocationReason(reason RevokeAgentRequestReason) (registry.RevocationReason, bool) {
+	switch reason {
+	case KeyCompromise:
+		return registry.ReasonKeyCompromise, true
+	case OwnerRequest:
+		return registry.ReasonCessationOfOperation, true
+	default:
+		return "", false
+	}
+}
+
+// transitionCode names the state that refused a lifecycle move: a
+// terminal state by its name, and otherwise by the state the move wanted.
+// Every refusal is 409.
+func transitionCode(err error) string {
+	var te *registry.TransitionError
+	if !errors.As(err, &te) {
+		return codeAgentNotProvisioning
+	}
+	switch {
+	case te.From == registry.StateRevoked:
+		return codeAgentRevoked
+	case te.From == registry.StateRetired:
+		return codeAgentRetired
+	case te.To == registry.StateRetired:
+		return codeAgentNotActive
+	default:
+		return codeAgentNotProvisioning
+	}
+}
+
+// writeLifecycleError answers a refused revoke, cancel or retire.
+func writeLifecycleError(w http.ResponseWriter, fqdn string, err error) {
+	switch {
+	case errors.Is(err, registry.ErrNotFound):
+		writeError(w, http.StatusNotFound, codeAgentNotFound, "no agent named "+fqdn)
+	case errors.Is(err, registry.ErrTransition):
+		writeError(w, http.StatusConflict, transitionCode(err), err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, codeInternal, "changing the agent's state failed")
+	}
+}
+
+// RevokeAgent implements ServerInterface: POST /api/v1/agent/{fqdn}/revoke.
+// The SDK's reason is mapped onto the draft's code, the registry revokes
+// the agent from any non-terminal state, and the answer is the SDK's
+// LifecycleResponse with the specification state as status. A revoked or
+// retired agent is 409 with the state's own code.
+func (s *server) RevokeAgent(w http.ResponseWriter, r *http.Request, fqdn FQDN) {
+	var req RevokeAgentJSONRequestBody
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, err.Error())
+		return
+	}
+	reason, ok := revocationReason(req.Reason)
+	if !ok {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, "reason must be "+string(OwnerRequest)+" or "+string(KeyCompromise))
+		return
+	}
+	if req.AgentID != "" && !sameName(req.AgentID, fqdn) {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, "agent_id "+req.AgentID+" is not the agent in the path")
+		return
+	}
+	agent, err := s.registry.Revoke(r.Context(), fqdn, reason, actor(r))
+	if err != nil {
+		writeLifecycleError(w, fqdn, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, LifecycleResponse{
+		ID:         agent.FQDN,
+		Status:     statusName(agent.State),
+		StatusNote: "revoked: " + string(agent.RevocationReason),
+	})
+}
+
+// CancelAgent implements ServerInterface: POST /api/v1/agent/{fqdn}/cancel.
+// A registration that has not completed is ended as a revocation with
+// reason cessationOfOperation, since the specification has no cancelled
+// state; the challenge can no longer be answered. An agent past
+// PROVISIONING is 409.
+func (s *server) CancelAgent(w http.ResponseWriter, r *http.Request, fqdn FQDN) {
+	agent, err := s.registry.Cancel(r.Context(), fqdn, actor(r))
+	if err != nil {
+		writeLifecycleError(w, fqdn, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, LifecycleResponse{
+		ID:         agent.FQDN,
+		Status:     statusName(agent.State),
+		StatusNote: "registration cancelled; revoked: " + string(agent.RevocationReason),
+	})
+}
+
 // Page sizes for the list routes. A caller that sends no limit gets
 // defaultPageSize; one that asks for more than maxPageSize gets that many.
 const (

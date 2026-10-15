@@ -155,6 +155,9 @@ func (s *server) GetAgentStatus(w http.ResponseWriter, r *http.Request, fqdn FQD
 		detail.Challenge = challenge.Nonce
 		detail.ChallengeExpiresAt = challenge.ExpiresAt
 	}
+	if agent.State == registry.StateRevoked {
+		detail.RevokedAt = agent.LastTransitionAt
+	}
 	writeJSON(w, http.StatusOK, detail)
 }
 
