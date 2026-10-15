@@ -1,0 +1,278 @@
+// Package sqlite is the registry.Store on SQLite: one database file under
+// the data directory, written by one connection, read and written through
+// database/sql over the pure-Go modernc.org/sqlite driver so the server
+// binary stays static.
+//
+// The package isolates the driver. Nothing in its exported API mentions a
+// driver type, and the schema lives in embedded SQL migrations applied by
+// Open, so the composition root only names a file.
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite" // registers the "sqlite" driver
+
+	"github.com/dnsid-ai/server/registry"
+)
+
+// busyTimeout is how long the connection waits for a lock held by another
+// process on the same file before failing. The server is the single writer
+// of its database, so this only matters when a second process, such as an
+// operator's shell, holds the file.
+const busyTimeout = 5 * time.Second
+
+// Store is a registry.Store on one SQLite database file. Open returns one;
+// it is safe for concurrent use and must be closed with Close.
+type Store struct {
+	db      *sql.DB
+	version int
+}
+
+var _ registry.Store = (*Store)(nil)
+
+// Open opens, or creates, the database at path and brings its schema up to
+// date. The parent directory is created when missing. The file is in WAL
+// mode, so SQLite keeps "-wal" and "-shm" files beside it while the store
+// is open.
+func Open(path string) (*Store, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, fmt.Errorf("sqlite: %w", err)
+	}
+	db, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: open %s: %w", path, err)
+	}
+	// One connection, so every statement and transaction is serialised in
+	// the order the pool hands it out, and a transaction never waits on a
+	// write lock held by another connection of this process.
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(0)
+
+	s := &Store{db: db}
+	if err := s.migrate(context.Background()); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("sqlite: migrate %s: %w", path, err)
+	}
+	return s, nil
+}
+
+// dsn builds the driver's data source name: the path, then the pragmas
+// applied to every connection and the transaction mode. _txlock=immediate
+// makes database/sql's BeginTx issue BEGIN IMMEDIATE, so a transaction
+// takes the write lock when it starts rather than at its first write.
+func dsn(path string) string {
+	return path +
+		"?_txlock=immediate" +
+		fmt.Sprintf("&_pragma=busy_timeout(%d)", busyTimeout.Milliseconds()) +
+		"&_pragma=journal_mode(WAL)" +
+		"&_pragma=synchronous(NORMAL)" +
+		"&_pragma=foreign_keys(ON)"
+}
+
+// Close closes the database. The store must not be used afterwards.
+func (s *Store) Close() error {
+	if err := s.db.Close(); err != nil {
+		return fmt.Errorf("sqlite: close: %w", err)
+	}
+	return nil
+}
+
+// SchemaVersion returns the version of the newest migration applied to the
+// database, which after Open is the newest migration this package knows.
+func (s *Store) SchemaVersion() int { return s.version }
+
+// CreateAgent implements registry.Store.
+func (s *Store) CreateAgent(ctx context.Context, a *registry.Agent) error {
+	return s.view().CreateAgent(ctx, a)
+}
+
+// Agent implements registry.Store.
+func (s *Store) Agent(ctx context.Context, fqdn string) (*registry.Agent, error) {
+	return s.view().Agent(ctx, fqdn)
+}
+
+// UpdateAgent implements registry.Store.
+func (s *Store) UpdateAgent(ctx context.Context, a *registry.Agent) error {
+	return s.view().UpdateAgent(ctx, a)
+}
+
+// ListAgents implements registry.Store.
+func (s *Store) ListAgents(ctx context.Context) ([]*registry.Agent, error) {
+	return s.view().ListAgents(ctx)
+}
+
+// InTransaction implements registry.Store. fn runs inside one BEGIN
+// IMMEDIATE transaction, committed when fn returns nil and rolled back
+// otherwise. Because the store has one connection, fn must not call the
+// Store itself; that would wait for the connection the transaction holds.
+func (s *Store) InTransaction(ctx context.Context, fn func(tx registry.Tx) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	sqlTx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("sqlite: begin: %w", err)
+	}
+	if err := fn(&tx{q: sqlTx}); err != nil {
+		_ = sqlTx.Rollback()
+		return err
+	}
+	if err := sqlTx.Commit(); err != nil {
+		return fmt.Errorf("sqlite: commit: %w", err)
+	}
+	return nil
+}
+
+// view returns the Tx over the database itself, where each statement is
+// its own implicit transaction.
+func (s *Store) view() *tx { return &tx{q: s.db} }
+
+// querier is what tx needs from the database: *sql.DB outside a
+// transaction and *sql.Tx inside one.
+type querier interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// tx is the registry.Tx over a querier. It owns no state; the database
+// holds everything, so every agent handed out is freshly scanned and every
+// one taken in is copied into a row.
+type tx struct {
+	q querier
+}
+
+var _ registry.Tx = (*tx)(nil)
+
+const agentColumns = "fqdn, state, operational_key, revocation_reason, created_at, updated_at, last_transition_at"
+
+func (tx *tx) CreateAgent(ctx context.Context, a *registry.Agent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	res, err := tx.q.ExecContext(ctx,
+		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT (fqdn) DO NOTHING`,
+		a.FQDN, string(a.State), blob(a.OperationalKey), string(a.RevocationReason),
+		formatTime(a.CreatedAt), formatTime(a.UpdatedAt), formatTime(a.LastTransitionAt))
+	if err != nil {
+		return fmt.Errorf("sqlite: create agent %s: %w", a.FQDN, err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("sqlite: create agent %s: %w", a.FQDN, err)
+	} else if n == 0 {
+		return fmt.Errorf("sqlite: agent %s: %w", a.FQDN, registry.ErrAlreadyExists)
+	}
+	return nil
+}
+
+func (tx *tx) Agent(ctx context.Context, fqdn string) (*registry.Agent, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	row := tx.q.QueryRowContext(ctx, `SELECT `+agentColumns+` FROM agents WHERE fqdn = ?`, fqdn)
+	a, err := scanAgent(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("sqlite: agent %s: %w", fqdn, registry.ErrNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: agent %s: %w", fqdn, err)
+	}
+	return a, nil
+}
+
+func (tx *tx) UpdateAgent(ctx context.Context, a *registry.Agent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	res, err := tx.q.ExecContext(ctx,
+		`UPDATE agents SET state = ?, operational_key = ?, revocation_reason = ?,
+		 created_at = ?, updated_at = ?, last_transition_at = ? WHERE fqdn = ?`,
+		string(a.State), blob(a.OperationalKey), string(a.RevocationReason),
+		formatTime(a.CreatedAt), formatTime(a.UpdatedAt), formatTime(a.LastTransitionAt), a.FQDN)
+	if err != nil {
+		return fmt.Errorf("sqlite: update agent %s: %w", a.FQDN, err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("sqlite: update agent %s: %w", a.FQDN, err)
+	} else if n == 0 {
+		return fmt.Errorf("sqlite: agent %s: %w", a.FQDN, registry.ErrNotFound)
+	}
+	return nil
+}
+
+func (tx *tx) ListAgents(ctx context.Context) ([]*registry.Agent, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	rows, err := tx.q.QueryContext(ctx, `SELECT `+agentColumns+` FROM agents ORDER BY fqdn`)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list agents: %w", err)
+	}
+	defer rows.Close()
+	var list []*registry.Agent
+	for rows.Next() {
+		a, err := scanAgent(rows)
+		if err != nil {
+			return nil, fmt.Errorf("sqlite: list agents: %w", err)
+		}
+		list = append(list, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: list agents: %w", err)
+	}
+	return list, nil
+}
+
+// scanner is the Scan shared by *sql.Row and *sql.Rows.
+type scanner interface {
+	Scan(dest ...any) error
+}
+
+// scanAgent reads one agents row in agentColumns order into a new Agent.
+func scanAgent(row scanner) (*registry.Agent, error) {
+	var (
+		a                            registry.Agent
+		state, reason                string
+		created, updated, transition string
+	)
+	if err := row.Scan(&a.FQDN, &state, &a.OperationalKey, &reason, &created, &updated, &transition); err != nil {
+		return nil, err
+	}
+	a.State = registry.State(state)
+	a.RevocationReason = registry.RevocationReason(reason)
+	var err error
+	if a.CreatedAt, err = parseTime(created); err != nil {
+		return nil, fmt.Errorf("created_at: %w", err)
+	}
+	if a.UpdatedAt, err = parseTime(updated); err != nil {
+		return nil, fmt.Errorf("updated_at: %w", err)
+	}
+	if a.LastTransitionAt, err = parseTime(transition); err != nil {
+		return nil, fmt.Errorf("last_transition_at: %w", err)
+	}
+	return &a, nil
+}
+
+// blob makes a nil key storable in a NOT NULL column. A caller cannot tell
+// the difference: bytes.Equal treats nil and empty alike.
+func blob(b []byte) []byte {
+	if b == nil {
+		return []byte{}
+	}
+	return b
+}
+
+// formatTime stores a timestamp as RFC 3339 text in UTC with nanoseconds,
+// the only form that keeps full precision and stays readable in the file.
+func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+
+func parseTime(s string) (time.Time, error) { return time.Parse(time.RFC3339Nano, s) }

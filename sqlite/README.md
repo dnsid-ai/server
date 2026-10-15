@@ -1,0 +1,134 @@
+# sqlite
+
+The `registry.Store` on SQLite: one database file under the data directory,
+one writer, the schema kept in embedded migrations. This is the store the
+`/data` volume profile uses (step 10.2 wires `--store=sqlite`); the memory
+store in `registry` is the local profile's.
+
+The package isolates the driver, [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite),
+a pure-Go translation of SQLite, so the binary builds with `CGO_ENABLED=0`
+and stays static. Nothing exported mentions a driver type.
+
+## Touchpoints
+
+- **Imports**: `registry` (the `Store`, `Tx` and `Agent` it implements and
+  stores), `database/sql`, `modernc.org/sqlite`. Nothing else of ours.
+- **Imported by**: `cmd/dnsid-server` from step 10.2. Its tests import
+  `storetest`.
+- **Interfaces**: implements `registry.Store`; defines none.
+- **Flags and environment**: none. `Open` takes the file path from the
+  caller.
+
+## API
+
+- `Open(path) (*Store, error)` opens or creates the database at `path`,
+  creates the parent directory when missing, and applies any migrations the
+  file has not seen. It refuses with `ErrSchemaTooNew` when the file was
+  last migrated by a newer server.
+- `(*Store).Close()` closes the connection. Required: SQLite checkpoints the
+  WAL on the last close.
+- `(*Store).SchemaVersion()` is the newest migration applied.
+- The `registry.Store` methods. Outside `InTransaction` each statement is
+  its own implicit transaction. `InTransaction` runs the callback inside one
+  `BEGIN IMMEDIATE` transaction, so the write lock is taken when the
+  transaction starts and concurrent transactions queue instead of failing
+  with `SQLITE_BUSY` at their first write.
+
+## How it is wired
+
+The `*sql.DB` is limited to one connection. Every statement and transaction
+of this process goes through it in turn, which is what "single writer"
+means here: a transaction never contends with another connection of the
+same process, and a read outside a transaction waits for any transaction in
+flight. The connection is opened with:
+
+| Setting | Value | Why |
+|---|---|---|
+| `_txlock` | `immediate` | `BeginTx` issues `BEGIN IMMEDIATE` |
+| `busy_timeout` | 5 s | wait for a lock held by another process on the file, such as an operator's `sqlite3` shell |
+| `journal_mode` | `WAL` | readers in other processes never block the writer |
+| `synchronous` | `NORMAL` | durable across a crash of the process; the WAL makes `FULL` unnecessary |
+| `foreign_keys` | `ON` | for later tables that reference `agents` |
+
+The callback given to `InTransaction` must not call the `Store` it came
+from. With one connection that call would wait for the connection the
+transaction holds and never return. The `registry.Store` contract already
+forbids it.
+
+Copies: every agent returned is freshly scanned from a row, and every one
+passed in is written to a row at once, so a caller never shares memory with
+the store.
+
+## Schema
+
+`migrations/0001_agents.sql`:
+
+```sql
+CREATE TABLE agents (
+    fqdn               TEXT PRIMARY KEY NOT NULL,
+    state              TEXT NOT NULL,
+    operational_key    BLOB NOT NULL,
+    revocation_reason  TEXT NOT NULL DEFAULT '',
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL,
+    last_transition_at TEXT NOT NULL
+);
+```
+
+Timestamps are RFC 3339 text in UTC with nanoseconds, so they round-trip at
+full precision and read naturally in the file. A nil operational key is
+stored as an empty blob, which reads back as an empty key.
+
+`schema_version (version INTEGER PRIMARY KEY, applied_at TEXT)` is created
+by `Open` itself, before any migration, and holds one row per applied
+migration.
+
+## Migrations
+
+The schema is the embedded SQL files under `migrations/`, named
+`<version>_<name>.sql` with a four-digit version: `0001_agents.sql`,
+`0002_challenges.sql`, and so on. `Open` reads them, sorts by version,
+refuses duplicates, and applies each one whose version is above the
+database's in its own transaction together with its `schema_version` row.
+A failed migration rolls back and leaves the database at the previous
+version, and `Open` returns the error.
+
+To add one:
+
+1. Add `migrations/<next version>_<name>.sql`. One file may hold several
+   statements. Never edit a file that has shipped; add a new one.
+2. Extend `agentColumns`, `scanAgent` and the statements in `sqlite.go` if
+   the `agents` table changed, or add the new table's methods on `tx`.
+3. Add the case to `storetest` first, if the `registry.Tx` contract grew,
+   and run the tests. `TestReopen` checks `SchemaVersion`; bump its
+   expectation.
+
+There is no down migration. Pre-1.0, a change that cannot be expressed as a
+forward migration is a new database.
+
+## File layout under the data directory
+
+`Open` takes the file path; the composition root chooses it, for example
+`<data>/registry.db`. While the store is open SQLite keeps two more files
+beside it:
+
+```
+<data>/
+├── registry.db        the database
+├── registry.db-wal    write-ahead log, folded into the database on checkpoint
+└── registry.db-shm    shared memory index for the WAL
+```
+
+The `-wal` and `-shm` files are part of the database until the last
+connection closes. Copy all three, or stop the server, to take a backup.
+
+## Tests
+
+```bash
+go test -race ./sqlite/
+```
+
+`TestStore` runs the `storetest` contract against a fresh temporary
+database per case, including the eight-way concurrent transaction case.
+`TestReopen` closes and reopens a file, `TestNewerSchemaRefused` checks
+`ErrSchemaTooNew`, and `TestNilOperationalKey` the empty-key round trip.

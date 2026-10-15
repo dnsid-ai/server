@@ -41,4 +41,5 @@ The package has no tests of its own; it is run through the stores.
 
 ```bash
 go test ./registry/        # memory store
+go test ./sqlite/          # SQLite store
 ```
