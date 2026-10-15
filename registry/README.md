@@ -1,8 +1,10 @@
 # registry
 
 The domain of the registry role: the agent, its lifecycle states, the
-transitions between them, the events that record them, and the `Store` the
-server keeps agents in. No HTTP. Imports nothing else of this module.
+transitions between them, the events that record them, the `_dnsid` record
+it builds and signs, and the `Store` and `DNSProvider` the server keeps
+agents and records in. No HTTP. Imports nothing else of this module;
+dnsid-go for the record.
 
 ## State machine
 
@@ -40,7 +42,9 @@ HTTP layer's job.
 
 `Agent` carries what the state machine and registration need: `FQDN`, `State`,
 `OperationalKey` (the registered public JWK as bytes), `RevocationReason`,
-and `CreatedAt`, `UpdatedAt`, `LastTransitionAt`.
+`LogStream` (the opaque identifier of its lifecycle stream in the log, the
+fragment of its record's `lr`, assigned at registration) and `CreatedAt`,
+`UpdatedAt`, `LastTransitionAt`.
 
 `PublishedKey(jwk)` is the key as the agent's JWKS serves it: every member
 the agent registered, verbatim, with `kid` set to the key's RFC 7638
@@ -80,9 +84,9 @@ told. Step 4.4's publisher is the intended implementation.
 
 ## Registry
 
-`Registry{Store, Observer, Zone, ChallengeTTL, Now}` is the registry role
-over a `Store`. `Register(ctx, Registration{Name, Domain, OperationalKey,
-Actor})` creates a managed agent below `Zone`: the name is `Domain` when given, which must be
+`Registry{Store, Observer, Zone, ChallengeTTL, Now, Entity, EntityKey, Hosting}`
+is the registry role over a `Store`. `Register(ctx, Registration{Name, Domain,
+OperationalKey, Actor})` creates a managed agent below `Zone`: the name is `Domain` when given, which must be
 below the zone, otherwise `Name.Zone`, otherwise `agent-<10 hex>.Zone`. The
 key must be a public Ed25519 or P-256 JWK (`key.go` parses it with the
 standard library and refuses a `d` member). The agent is stored PENDING, a
@@ -137,6 +141,34 @@ REVOKED with `ReasonPolicyViolation` and its challenge is deleted. The
 specification has no rejected state, so a rejected agent is a revoked one.
 An agent in any other state is `ErrTransition`; an unknown or malformed name
 is `ErrNotFound`.
+
+## The record
+
+`Hosting{Scheme, BaseURL, LogPrefix, LogScope}` says where the documents a
+record points at are served; every field has a default, and the defaults
+put everything on the zone: `gi` and `ek` on the zone, `ku` on the agent's
+name, `su` and the log on `https://<zone>`. `Entity` (default the zone) is
+`gi` and the host of `ek`. The URLs are `OperationalKeyURL(fqdn)`
+(`<scheme>://<fqdn>/.well-known/jwks.json`), `EntityKeyURL()`
+(`<scheme>://<entity>/.well-known/dnsid-ek.json`), `StatusURL(fqdn)`
+(`<base URL>/status/<fqdn>`) and `LogRef(agent)`
+(`c2sp-tlog:<scope>:<log prefix>#<stream>`, validated by dnsid-go's
+`c2sptlog.Reference`); the paths are the constants `OperationalKeyPath`,
+`EntityKeyPath` and `StatusPathPrefix`, which `server` registers its
+handlers under. `Scheme` defaults to the base URL's, or `https` when there
+is none.
+
+`UnsignedRecord(agent)` is the draft-01 record as a `dnsid.TXTRecord` with
+every required tag and no `sg`; `Record(agent)` signs it with `SignRecord`,
+and `RecordTXT(agent)` marshals the signed record to the one TXT value a
+`DNSProvider` publishes. `sg` is the entity key's Ed25519 signature over
+dnsid-go's canonical content as unpadded base64url; `VerifyRecordSignature`
+checks one (`ErrSignatureInvalid`). `EntityKey` is a `crypto.Signer` backed
+by an Ed25519 key (`ErrEntityKey` otherwise); nil means one generated on
+first use and lost with the process, which is fine for a test and wrong for
+a server, so `cmd/dnsid-server` loads one from the data directory.
+`EntityJWK()` is the one key of the `ek` document, `kid` its thumbprint and
+`alg` `EdDSA`; `EntityKeyID()` is that `kid`.
 
 `NormalizeFQDN` is the one name syntax the registry accepts: lower case, no
 trailing dot, letters, digits and hyphens per label, DNS length limits.
@@ -214,13 +246,16 @@ value ready. `Record(fqdn)` reads one back, which is how the
 
 ## Touchpoints
 
-- Imports: standard library only.
+- Imports: the standard library and `github.com/dnsid-ai/dnsid-go` (the
+  `TXTRecord` and its canonical form) with its `log/c2sptlog` package (the
+  `lr` reference and stream IDs).
 - Imported by: `server`, `sqlite`, `dnsprovider/*`, `dnsserver`, `cmd/dnsid-server`, `storetest`.
 - Defines: `Store` and `Tx`, consumed here; `MemoryStore` and `sqlite.Store` implement them. `Registry` is what `server` calls.
   `DNSProvider`, consumed here; `MemoryDNSProvider` implements it. `Observer`, consumed here; nothing implements it yet (step 4.4).
-- Tests also import `github.com/dnsid-ai/dnsid-go` and its `log` package to
+- Tests also use dnsid-go's `log` package and its parser and JWKS wrapper to
   check that the state and reason vocabularies, the thumbprint and the
-  algorithm names match the SDK's. The package itself does not.
+  algorithm names match the SDK's, and that a record this registry signs
+  parses, validates and verifies with the SDK.
 
 ## Tests
 

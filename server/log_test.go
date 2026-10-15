@@ -56,6 +56,8 @@ func (f *fakeLog) EntriesTile(_ context.Context, index uint64, width uint8) ([]b
 
 func (f *fakeLog) Policy() []byte { return f.policy }
 
+func (f *fakeLog) Scope() string { return "testnet" }
+
 func newFakeLog() *fakeLog {
 	return &fakeLog{
 		checkpoint: []byte("registry.test/log\n0\n47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=\n\n— registry.test/log sig\n"),

@@ -187,7 +187,7 @@ func TestRevokeAgent(t *testing.T) {
 				t.Fatalf("newest event = %+v", page.Events)
 			}
 
-			rec = getHosted(t, h, http.MethodGet, fqdn, operationalKeyPath)
+			rec = getHosted(t, h, http.MethodGet, fqdn, registry.OperationalKeyPath)
 			if rec.Code != http.StatusGone || rec.Header().Get("Content-Type") != "application/json" {
 				t.Fatalf("JWKS after revocation = %d %s: %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
 			}
@@ -479,11 +479,11 @@ func TestRetireAgent(t *testing.T) {
 				t.Fatalf("events = %+v, want one RETIREMENT, newest", page.Events)
 			}
 
-			rec = getHosted(t, h, http.MethodGet, fqdn, operationalKeyPath)
+			rec = getHosted(t, h, http.MethodGet, fqdn, registry.OperationalKeyPath)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("JWKS after retirement = %d, want 200: %s", rec.Code, rec.Body.String())
 			}
-			var set operationalKeySet
+			var set keySet
 			if err := json.Unmarshal(rec.Body.Bytes(), &set); err != nil || len(set.Keys) != 1 {
 				t.Fatalf("JWKS after retirement = %s, %v", rec.Body.String(), err)
 			}

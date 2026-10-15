@@ -20,7 +20,7 @@ The Open DNSid Server binary and the default command of the container image. `dn
 | `--log-prefix` | `DNSID_LOG_PREFIX` | `<base-url>/log` | URL the transparency log is published at. Its host and path are the checkpoint origin, and its path is where the read surface is mounted. |
 | `--log-scope` | `DNSID_LOG_SCOPE` | `testnet` | DNSid log scope written into `lr` references: `public`, `testnet` or `private-<name>`. |
 | `--zone` | `DNSID_ZONE` | none, required | The managed zone agents are registered under, such as `agents.example.com`. |
-| `--entity` | `DNSID_ENTITY` | the zone | The accountable entity behind every agent, the `gi` tag of their records. |
+| `--entity` | `DNSID_ENTITY` | the zone | The accountable entity behind every agent, the `gi` tag of their records and the host their `ek` document is served on. |
 | `--allow-insecure-anonymous` | `DNSID_ALLOW_INSECURE_ANONYMOUS` | off | Treat every API request that carries no API key, or an unknown one, as an admin. Local profile only; the server warns at start when it is set. API keys still authenticate ahead of it. |
 | `--bootstrap-admin-key` | `DNSID_BOOTSTRAP_ADMIN_KEY` | generated | An admin API key to install at start, at least 16 characters; treat it like a password. Idempotent: a restart with the same value adds nothing. Without it, a store with no keys gets a generated key printed once in the log, which with the memory store is every start. |
 | `--dns-listen` | `DNSID_DNS_LISTEN` | off | Address of the local nameserver that answers `_dnsid` queries from the memory DNS provider. Local profile only: `serve` refuses it with any other `--store` or `--dns-provider`. |
@@ -38,6 +38,7 @@ The Open DNSid Server binary and the default command of the container image. `dn
 ```
 <data>/
 ├── coredns/<zone>.zone    the zone file (--dns-provider=coredns only, unless --coredns-zone-file moves it)
+├── keys/entity.pem        Ed25519 entity key that signs every record, generated on first start
 ├── keys/oidc-issuer.pem   RSA issuer key, generated on first start
 ├── registry.db            the SQLite store (--store=sqlite only), with -wal and -shm beside it while running
 └── tlog/                  the transparency log: log.key and tessera's tiles
@@ -62,4 +63,4 @@ Every request under `/api/v1` needs `Authorization: Bearer <key>`; the bootstrap
 go test -race ./cmd/dnsid-server/
 ```
 
-`serve_test.go` covers the wiring: the store each `--store` value opens and that an unknown one is refused, the authenticator the flags select over the store and that a bootstrap key authenticates through it, that a short `--bootstrap-admin-key` is refused at start, that the sqlite profile creates `registry.db`, closes it on shutdown and finds its agents on the next start, the base URL and log prefix derivations, the `--dns-listen` guards, the provider each `--dns-provider` value builds, and that a first start writes the issuer key and the log. `keyfile_test.go` covers the issuer key file.
+`serve_test.go` covers the wiring: the store each `--store` value opens and that an unknown one is refused, the authenticator the flags select over the store and that a bootstrap key authenticates through it, that a short `--bootstrap-admin-key` is refused at start, that the sqlite profile creates `registry.db`, closes it on shutdown and finds its agents on the next start, the base URL and log prefix derivations, the `--dns-listen` guards, the provider each `--dns-provider` value builds, and that a first start writes the issuer key, the entity key and the log, and a second start finds the same entity key. `keyfile_test.go` covers the key files.

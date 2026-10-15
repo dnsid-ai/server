@@ -110,7 +110,7 @@ func (s *server) CreateAgent(w http.ResponseWriter, r *http.Request, _ CreateAge
 		Name:              s.agentName(agent.FQDN),
 		Status:            statusName(agent.State),
 		StatusURL:         statusURL(origin, agent.FQDN),
-		PublicationConfig: s.publicationConfig(origin, agent.FQDN),
+		PublicationConfig: s.publicationConfig(origin, agent),
 		OIDCIssuerURL:     origin,
 	})
 }
@@ -147,7 +147,7 @@ func (s *server) GetAgentStatus(w http.ResponseWriter, r *http.Request, fqdn FQD
 			RevocationReason: string(agent.RevocationReason),
 		},
 		RevocationReason:  string(agent.RevocationReason),
-		PublicationConfig: s.publicationConfig(origin, agent.FQDN),
+		PublicationConfig: s.publicationConfig(origin, agent),
 		CreatedAt:         agent.CreatedAt,
 		UpdatedAt:         agent.UpdatedAt,
 	}
@@ -255,15 +255,21 @@ func statusURL(origin, fqdn string) string {
 	return origin + "/api/v1/agent/" + url.PathEscape(fqdn) + "/status"
 }
 
-// publicationConfig says who hosts what for the agent: the operational key
-// on the agent's own name, the status URL on this server's origin. The
-// entity key and log URLs are empty until steps 4.1 and 7.3 serve those
-// documents.
-func (s *server) publicationConfig(origin, fqdn string) PublicationConfig {
+// publicationConfig says who hosts what for the agent, the URLs its
+// record carries: the operational key on the agent's own name, the entity
+// key on the entity's host, the log reference naming the agent's stream in
+// this server's log, and the status URL on this server's origin. The
+// registry derives them from its hosting configuration; a log reference
+// the configuration cannot make valid is reported empty rather than
+// wrong.
+func (s *server) publicationConfig(origin string, agent *registry.Agent) PublicationConfig {
+	logRef, _ := s.registry.LogRef(agent)
 	return PublicationConfig{
 		PublishProfile: publishProfile,
 		GovernanceID:   s.deps.Entity,
-		KuURL:          s.operationalKeyURL(fqdn),
-		StatusURL:      statusURL(origin, fqdn),
+		KuURL:          s.registry.OperationalKeyURL(agent.FQDN),
+		EkURL:          s.registry.EntityKeyURL(),
+		LogRef:         logRef,
+		StatusURL:      statusURL(origin, agent.FQDN),
 	}
 }

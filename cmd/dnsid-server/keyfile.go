@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -20,40 +22,73 @@ const keyPEMType = "PRIVATE KEY"
 const issuerKeyBits = 2048
 
 // loadOrCreateRSAKey returns the RSA private key stored at path as PKCS #8
-// PEM, creating it on the first call. The file is written with mode 0600 in
-// a directory created with mode 0700, through a temporary file and a
-// rename, so a crash mid-write leaves either the old key or none, never a
-// truncated one. A file that exists but does not hold an RSA key is an
-// error rather than something to overwrite.
+// PEM, creating it on the first call. It is the OIDC issuer's key. A file
+// that exists but does not hold an RSA key is an error rather than
+// something to overwrite.
 func loadOrCreateRSAKey(path string) (*rsa.PrivateKey, error) {
+	key, err := loadOrCreateKey(path, func() (crypto.PrivateKey, error) {
+		return rsa.GenerateKey(rand.Reader, issuerKeyBits)
+	})
+	if err != nil {
+		return nil, err
+	}
+	rsaKey, ok := key.(*rsa.PrivateKey)
+	if !ok {
+		return nil, fmt.Errorf("key file %s holds a %T, want an RSA key", path, key)
+	}
+	return rsaKey, nil
+}
+
+// loadOrCreateEd25519Key returns the Ed25519 private key stored at path as
+// PKCS #8 PEM, creating it on the first call. It is the entity key that
+// signs every record. A file that exists but does not hold an Ed25519 key
+// is an error rather than something to overwrite.
+func loadOrCreateEd25519Key(path string) (ed25519.PrivateKey, error) {
+	key, err := loadOrCreateKey(path, func() (crypto.PrivateKey, error) {
+		_, k, err := ed25519.GenerateKey(rand.Reader)
+		return k, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	edKey, ok := key.(ed25519.PrivateKey)
+	if !ok {
+		return nil, fmt.Errorf("key file %s holds a %T, want an Ed25519 key", path, key)
+	}
+	return edKey, nil
+}
+
+// loadOrCreateKey returns the private key stored at path as PKCS #8 PEM,
+// generating one with generate and writing it when the file does not
+// exist. The file is written with mode 0600 in a directory created with
+// mode 0700, through a temporary file and a rename, so a crash mid-write
+// leaves either the old key or none, never a truncated one. The caller
+// checks the key's type; an existing file is never overwritten.
+func loadOrCreateKey(path string, generate func() (crypto.PrivateKey, error)) (crypto.PrivateKey, error) {
 	data, err := os.ReadFile(path)
 	if err == nil {
-		return parseRSAKey(path, data)
+		return parseKey(path, data)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("reading key file %s: %w", path, err)
 	}
-	return createRSAKey(path)
+	return createKey(path, generate)
 }
 
-func parseRSAKey(path string, data []byte) (*rsa.PrivateKey, error) {
+func parseKey(path string, data []byte) (crypto.PrivateKey, error) {
 	block, _ := pem.Decode(data)
 	if block == nil || block.Type != keyPEMType {
 		return nil, fmt.Errorf("key file %s is not a %q PEM block", path, keyPEMType)
 	}
-	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
 		return nil, fmt.Errorf("parsing key file %s: %w", path, err)
-	}
-	key, ok := parsed.(*rsa.PrivateKey)
-	if !ok {
-		return nil, fmt.Errorf("key file %s holds a %T, want an RSA key", path, parsed)
 	}
 	return key, nil
 }
 
-func createRSAKey(path string) (*rsa.PrivateKey, error) {
-	key, err := rsa.GenerateKey(rand.Reader, issuerKeyBits)
+func createKey(path string, generate func() (crypto.PrivateKey, error)) (crypto.PrivateKey, error) {
+	key, err := generate()
 	if err != nil {
 		return nil, fmt.Errorf("generating key: %w", err)
 	}

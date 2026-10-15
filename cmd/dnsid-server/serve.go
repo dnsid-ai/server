@@ -58,9 +58,13 @@ const defaultListen = ":8080"
 // defaultDataDir is the one persistent volume: store, log and key material.
 const defaultDataDir = "/data"
 
-// issuerKeyFile is where the OIDC issuer key lives under the data
-// directory. Other long-lived keys (entity, log) join it in keys/.
-const issuerKeyFile = "keys/oidc-issuer.pem"
+// Where the long-lived keys live under the data directory: the OIDC
+// issuer's RSA key and the Ed25519 entity key that signs every record.
+// The log key lives beside the log instead.
+const (
+	issuerKeyFile = "keys/oidc-issuer.pem"
+	entityKeyFile = "keys/entity.pem"
+)
 
 // logDir is where the transparency log lives under the data directory:
 // the log key and tessera's storage, as tlog lays them out.
@@ -319,6 +323,10 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 	if err != nil {
 		return fmt.Errorf("loading the OIDC issuer key: %w", err)
 	}
+	entityKey, err := loadOrCreateEd25519Key(filepath.Join(cfg.dataDir, entityKeyFile))
+	if err != nil {
+		return fmt.Errorf("loading the entity key: %w", err)
+	}
 	// The log is opened before the listener so a server that cannot serve
 	// its checkpoint never answers at all, and closed after the listener
 	// so the last checkpoint is published once no request can append.
@@ -331,6 +339,7 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 
 	d.BaseURL = baseURL
 	d.IssuerKey = issuerKey
+	d.EntityKey = entityKey
 	d.Log = lg
 	d.LogPrefix = logPrefix
 

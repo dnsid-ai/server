@@ -218,9 +218,11 @@ func TestServeStopsOnContextCancel(t *testing.T) {
 	}
 }
 
-// TestServeCreatesIssuerKey checks that a first start writes the issuer key
-// under the data directory where the next start will find it.
-func TestServeCreatesIssuerKey(t *testing.T) {
+// TestServeCreatesKeys checks that a first start writes the issuer key and
+// the entity key under the data directory, and that a second start on the
+// same directory finds the same entity key, so records keep verifying
+// across a restart.
+func TestServeCreatesKeys(t *testing.T) {
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -233,6 +235,22 @@ func TestServeCreatesIssuerKey(t *testing.T) {
 	}
 	if _, err := loadOrCreateRSAKey(filepath.Join(dir, issuerKeyFile)); err != nil {
 		t.Fatalf("issuer key was not written on first start: %v", err)
+	}
+	entity, err := loadOrCreateEd25519Key(filepath.Join(dir, entityKeyFile))
+	if err != nil {
+		t.Fatalf("entity key was not written on first start: %v", err)
+	}
+	ctx, cancel = context.WithCancel(context.Background())
+	go func() {
+		done <- serve(ctx, serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: storeMemory, dataDir: dir})
+	}()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("second serve returned %v after cancel, want nil", err)
+	}
+	again, err := loadOrCreateEd25519Key(filepath.Join(dir, entityKeyFile))
+	if err != nil || !again.Equal(entity) {
+		t.Fatalf("entity key changed across a restart: %v", err)
 	}
 }
 

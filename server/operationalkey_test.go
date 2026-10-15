@@ -58,14 +58,14 @@ func TestOperationalKey(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			created := register(t, h, tt.name, tt.key)
-			rec := getHosted(t, h, http.MethodGet, created.Domain, operationalKeyPath)
+			rec := getHosted(t, h, http.MethodGet, created.Domain, registry.OperationalKeyPath)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d; body %s", rec.Code, rec.Body.String())
 			}
 			if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 				t.Fatalf("Content-Type = %q", ct)
 			}
-			var set operationalKeySet
+			var set keySet
 			if err := json.Unmarshal(rec.Body.Bytes(), &set); err != nil {
 				t.Fatalf("decoding %s: %v", rec.Body.String(), err)
 			}
@@ -96,7 +96,7 @@ func TestOperationalKey(t *testing.T) {
 	}
 
 	t.Run("host with a port and case", func(t *testing.T) {
-		rec := getHosted(t, h, http.MethodGet, "Ed25519."+testZone+":443", operationalKeyPath)
+		rec := getHosted(t, h, http.MethodGet, "Ed25519."+testZone+":443", registry.OperationalKeyPath)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d; body %s", rec.Code, rec.Body.String())
 		}
@@ -111,20 +111,20 @@ func TestOperationalKey(t *testing.T) {
 	})
 
 	t.Run("writes are 405", func(t *testing.T) {
-		if rec := getHosted(t, h, http.MethodPost, "ed25519."+testZone, operationalKeyPath); rec.Code != http.StatusMethodNotAllowed {
+		if rec := getHosted(t, h, http.MethodPost, "ed25519."+testZone, registry.OperationalKeyPath); rec.Code != http.StatusMethodNotAllowed {
 			t.Fatalf("POST = %d, want 405", rec.Code)
 		}
 	})
 
 	t.Run("not served on the api host", func(t *testing.T) {
-		if rec := getHosted(t, h, http.MethodGet, "registry.example", operationalKeyPath); rec.Code != http.StatusNotFound {
-			t.Fatalf("GET %s on the api host = %d, want 404", operationalKeyPath, rec.Code)
+		if rec := getHosted(t, h, http.MethodGet, "registry.example", registry.OperationalKeyPath); rec.Code != http.StatusNotFound {
+			t.Fatalf("GET %s on the api host = %d, want 404", registry.OperationalKeyPath, rec.Code)
 		}
 	})
 
 	t.Run("not served for an unregistered name", func(t *testing.T) {
-		if rec := getHosted(t, h, http.MethodGet, "nobody."+testZone, operationalKeyPath); rec.Code != http.StatusNotFound {
-			t.Fatalf("GET %s on an unregistered name = %d, want 404", operationalKeyPath, rec.Code)
+		if rec := getHosted(t, h, http.MethodGet, "nobody."+testZone, registry.OperationalKeyPath); rec.Code != http.StatusNotFound {
+			t.Fatalf("GET %s on an unregistered name = %d, want 404", registry.OperationalKeyPath, rec.Code)
 		}
 	})
 }
@@ -139,9 +139,9 @@ func TestOperationalKeyURL(t *testing.T) {
 		baseURL string
 		want    string
 	}{
-		{"no base url is https", "", "https://alice." + testZone + operationalKeyPath},
-		{"http base url", "http://localhost:8080", "http://alice." + testZone + operationalKeyPath},
-		{"https base url with a port", "https://registry.example:8443", "https://alice." + testZone + operationalKeyPath},
+		{"no base url is https", "", "https://alice." + testZone + registry.OperationalKeyPath},
+		{"http base url", "http://localhost:8080", "http://alice." + testZone + registry.OperationalKeyPath},
+		{"https base url with a port", "https://registry.example:8443", "https://alice." + testZone + registry.OperationalKeyPath},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -159,23 +159,5 @@ func TestOperationalKeyURL(t *testing.T) {
 				t.Fatalf("status ku_url = %q, want %q", detail.PublicationConfig.KuURL, tt.want)
 			}
 		})
-	}
-}
-
-func TestAgentScheme(t *testing.T) {
-	tests := []struct {
-		baseURL string
-		want    string
-	}{
-		{"", "https"},
-		{"https://registry.example", "https"},
-		{"http://localhost:8080", "http"},
-		{"ftp://x", "https"},
-		{"://bad", "https"},
-	}
-	for _, tt := range tests {
-		if got := agentScheme(tt.baseURL); got != tt.want {
-			t.Errorf("agentScheme(%q) = %q, want %q", tt.baseURL, got, tt.want)
-		}
 	}
 }

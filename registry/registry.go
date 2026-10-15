@@ -2,12 +2,14 @@ package registry
 
 import (
 	"context"
+	"crypto"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -35,6 +37,20 @@ type Registry struct {
 	// Now is the clock. Nil means time.Now. Nothing in the package calls
 	// time.Now directly, so a test can set the time.
 	Now func() time.Time
+	// Entity is the accountable entity behind every agent, the gi tag of
+	// their records and the host of the ek document. Empty means the zone.
+	Entity string
+	// EntityKey signs every record: an Ed25519 key, ed25519.PrivateKey or
+	// a Signer backed by one elsewhere. Nil means a key generated on first
+	// use and lost with the process; cmd/dnsid-server loads one from the
+	// data directory.
+	EntityKey crypto.Signer
+	// Hosting says where the documents the records point at are served.
+	// The zero value puts everything on the zone.
+	Hosting Hosting
+
+	entityOnce sync.Once
+	entityErr  error
 }
 
 // DefaultChallengeTTL is how long an agent has to answer its challenge when
@@ -113,12 +129,17 @@ func (r *Registry) Register(ctx context.Context, reg Registration) (*Agent, *Cha
 	if err != nil {
 		return nil, nil, err
 	}
+	stream, err := newStreamID()
+	if err != nil {
+		return nil, nil, err
+	}
 
 	now := r.now()
 	agent := &Agent{
 		FQDN:             fqdn,
 		State:            StatePending,
 		OperationalKey:   reg.OperationalKey,
+		LogStream:        stream,
 		CreatedAt:        now,
 		UpdatedAt:        now,
 		LastTransitionAt: now,

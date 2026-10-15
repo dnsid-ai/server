@@ -89,6 +89,10 @@ type Agent struct {
 	OperationalKey []byte
 	// RevocationReason is set when State is REVOKED and empty otherwise.
 	RevocationReason RevocationReason
+	// LogStream is the opaque identifier of the agent's lifecycle stream
+	// in the transparency log, the fragment of its record's lr tag.
+	// Assigned at registration, one per identity instance.
+	LogStream string
 	// CreatedAt is when the agent was registered.
 	CreatedAt time.Time
 	// UpdatedAt is when any field last changed.

@@ -12,10 +12,10 @@ import (
 
 // Log is the transparency log's read surface as the handlers call it: the
 // resources a C2SP tlog-tiles client fetches plus the DNSid policy document
-// that names the log key. *tlog.Log implements it; the interface lives here
-// because this package is its only consumer. A read of a resource the log
-// does not have returns an error wrapping tlog.ErrNotFound, which the
-// handlers answer with 404.
+// that names the log key, and the scope every record's lr carries.
+// *tlog.Log implements it; the interface lives here because this package
+// is its only consumer. A read of a resource the log does not have returns
+// an error wrapping tlog.ErrNotFound, which the handlers answer with 404.
 type Log interface {
 	// Checkpoint returns the latest signed checkpoint note.
 	Checkpoint(ctx context.Context) ([]byte, error)
@@ -27,6 +27,9 @@ type Log interface {
 	// Policy returns the tlog-policy document a verifier needs to trust
 	// this log.
 	Policy() []byte
+	// Scope is the DNSid log scope of every lr reference: public, testnet
+	// or private-<name>.
+	Scope() string
 }
 
 // defaultLogPath is where the log is mounted when Deps.LogPrefix is empty:

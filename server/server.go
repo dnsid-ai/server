@@ -5,17 +5,18 @@
 // composition root (cmd/dnsid-server) chooses the concrete values and hands
 // them to New. The reference contract's routes, types and ServeMux
 // registration are generated from api/openapi.yaml (ADR 0002); the
-// handlers are the ServerInterface methods on the server struct. Today
-// health and version are real, the OIDC issuer's discovery document and
-// JWKS and the transparency log's read surface are hand-written beside
-// them, and every other operation in the document answers 501 until its
-// slice lands. A host router in front of it all sends a request for a
-// registered agent's own name to the agent's handlers, which serve the
-// documents the agent's record points at there: today the operational
-// key JWKS.
+// handlers are the ServerInterface methods on the server struct. The
+// OIDC issuer's discovery document and JWKS, the transparency log's read
+// surface and the spec surface's documents are hand-written beside them,
+// and every operation in the document no slice has landed yet answers
+// 501. A host router in front of it all sends a request for a registered
+// agent's own name to the agent's handlers, which serve the operational
+// key JWKS there, and a request for the entity's name to the entity key
+// JWKS; everything else is the API.
 package server
 
 import (
+	"crypto"
 	"crypto/rsa"
 	"net/http"
 
@@ -52,8 +53,16 @@ type Deps struct {
 	Zone string
 
 	// Entity is the accountable entity behind every agent, the gi tag of
-	// their records, in the same form. Empty means the zone.
+	// their records and the host their ek document is served on, in the
+	// same form. Empty means the zone.
 	Entity string
+
+	// EntityKey signs every agent's record; its public half is the one
+	// key in the entity key JWKS. An Ed25519 key. Nil means the registry
+	// generates one that lives as long as the handler, so records stop
+	// verifying after a restart. cmd/dnsid-server loads one from the data
+	// directory.
+	EntityKey crypto.Signer
 
 	// IssuerKey signs the tokens the OIDC issuer mints with RS256; its
 	// public half is the one key in the issuer JWKS. Nil means New
@@ -68,10 +77,10 @@ type Deps struct {
 	// always opens one.
 	Log Log
 
-	// LogPrefix is the URL the log is published at, the prefix a record's
-	// lr tag names, such as https://registry.example/log. Its path is
-	// where the read surface is mounted. Empty means <BaseURL>/log, which
-	// mounts at /log.
+	// LogPrefix is the URL the log is published at, the prefix every
+	// record's lr tag names, such as https://registry.example/log. Its
+	// path is where the read surface is mounted. Empty means
+	// <BaseURL>/log, which mounts at /log.
 	LogPrefix string
 }
 
@@ -92,18 +101,18 @@ func WithHandler(pattern string, handler http.Handler) Option {
 // registered on. The handlers are its methods; the generated
 // ServerInterface is what it implements.
 type server struct {
-	deps     Deps
-	mux      *http.ServeMux
-	agentMux *http.ServeMux
-	issuer   issuer
-	registry *registry.Registry
-	// scheme is the scheme of every URL on an agent's own name.
-	scheme string
+	deps      Deps
+	mux       *http.ServeMux
+	agentMux  *http.ServeMux
+	entityMux *http.ServeMux
+	issuer    issuer
+	registry  *registry.Registry
 }
 
 // New returns the server's handler. Outermost is the host router: a
 // request whose Host is a registered agent's name goes to the agent's
-// handlers on their own ServeMux, and every other request to the API, a
+// handlers on their own ServeMux, one for the entity's name to the entity
+// key JWKS, and every other request to the API, a
 // standard-library ServeMux with every route of the reference contract
 // registered from the document, the OIDC discovery and JWKS routes and the
 // log's read routes, plus whatever the options mount, behind the auth
@@ -120,28 +129,48 @@ func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Entity == "" {
 		deps.Entity = deps.Zone
 	}
+	hosting := registry.Hosting{BaseURL: deps.BaseURL, LogPrefix: deps.LogPrefix}
+	if deps.Log != nil {
+		hosting.LogScope = deps.Log.Scope()
+	}
 	s := &server{
-		deps:     deps,
-		mux:      http.NewServeMux(),
-		agentMux: http.NewServeMux(),
-		issuer:   newIssuer(deps),
-		registry: &registry.Registry{Store: deps.Store, Zone: deps.Zone},
-		scheme:   agentScheme(deps.BaseURL),
+		deps:      deps,
+		mux:       http.NewServeMux(),
+		agentMux:  http.NewServeMux(),
+		entityMux: http.NewServeMux(),
+		issuer:    newIssuer(deps),
+		registry: &registry.Registry{
+			Store:     deps.Store,
+			Zone:      deps.Zone,
+			Entity:    deps.Entity,
+			EntityKey: deps.EntityKey,
+			Hosting:   hosting,
+		},
 	}
 	HandlerWithOptions(s, StdHTTPServerOptions{BaseRouter: s.mux, ErrorHandlerFunc: s.handleParamError})
 	s.mux.HandleFunc("GET "+oidcDiscoveryPath, s.handleOIDCDiscovery)
 	s.mux.HandleFunc("GET "+oidcJWKSPath, s.handleOIDCJWKS)
-	s.agentMux.HandleFunc("GET "+operationalKeyPath, s.handleOperationalKey)
+	s.agentMux.HandleFunc("GET "+registry.OperationalKeyPath, s.handleOperationalKey)
+	s.entityMux.HandleFunc("GET "+registry.EntityKeyPath, s.handleEntityKey)
 	if deps.Log != nil {
 		s.registerLog(logPath(deps.LogPrefix))
+	}
+	baseHost, entityHost := baseHostName(deps.BaseURL), hostName(deps.Entity)
+	if entityHost != "" && entityHost == baseHost {
+		// The entity is reached at the base URL, which the router answers
+		// as the API before it looks at the entity, so the ek document
+		// must be on the API mux too.
+		s.mux.HandleFunc("GET "+registry.EntityKeyPath, s.handleEntityKey)
 	}
 	for _, opt := range opts {
 		opt(s)
 	}
 	return &hostRouter{
-		baseHost: baseHostName(deps.BaseURL),
-		agents:   s.registry,
-		agent:    s.agentMux,
-		api:      requireAuth(deps.Authenticator, requireRole(s.mux)),
+		baseHost:   baseHost,
+		entityHost: entityHost,
+		agents:     s.registry,
+		agent:      s.agentMux,
+		entity:     s.entityMux,
+		api:        requireAuth(deps.Authenticator, requireRole(s.mux)),
 	}
 }

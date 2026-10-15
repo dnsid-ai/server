@@ -115,6 +115,7 @@ func testUpdate(t *testing.T, s registry.Store) {
 		t.Fatal(err)
 	}
 	a.OperationalKey = []byte(`{"kty":"OKP","crv":"Ed25519","x":"updated"}`)
+	a.LogStream = "stream-after-update"
 	if err := s.UpdateAgent(ctx, a); err != nil {
 		t.Fatalf("UpdateAgent: %v", err)
 	}
@@ -876,6 +877,7 @@ func newAgent(fqdn string) *registry.Agent {
 		FQDN:             fqdn,
 		State:            registry.StatePending,
 		OperationalKey:   []byte(`{"kty":"OKP","crv":"Ed25519","x":"` + fqdn + `"}`),
+		LogStream:        "stream-" + fqdn,
 		CreatedAt:        created,
 		UpdatedAt:        created,
 		LastTransitionAt: created,
@@ -907,6 +909,9 @@ func assertSameAgent(t *testing.T, got, want *registry.Agent) {
 	}
 	if got.RevocationReason != want.RevocationReason {
 		t.Errorf("RevocationReason = %q, want %q", got.RevocationReason, want.RevocationReason)
+	}
+	if got.LogStream != want.LogStream {
+		t.Errorf("LogStream = %q, want %q", got.LogStream, want.LogStream)
 	}
 	for _, ts := range []struct {
 		name      string

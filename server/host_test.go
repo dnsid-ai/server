@@ -95,13 +95,19 @@ func TestHostRouter(t *testing.T) {
 		{"empty host is the api", "registry.example", "", nil, "api", http.StatusOK, false},
 		{"no base host looks everything up", "", "registry.example", nil, "api", http.StatusOK, true},
 		{"lookup failure is 500", "registry.example", "alice.agents.example.test", errors.New("store down"), "", http.StatusInternalServerError, true},
+		{"entity host reaches the entity without a lookup", "registry.example", "Agents.Example.Test:8443", nil, "entity", http.StatusOK, false},
+		{"entity host beats a registered name", "registry.example", "agents.example.test", errors.New("store down"), "entity", http.StatusOK, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			lookup := &fakeLookup{agents: map[string]*registry.Agent{alice.FQDN: alice}, err: tt.err}
 			h := &hostRouter{
-				baseHost: tt.baseHost,
-				agents:   lookup,
+				baseHost:   tt.baseHost,
+				entityHost: "agents.example.test",
+				agents:     lookup,
+				entity: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					_, _ = io.WriteString(w, "entity")
+				}),
 				agent: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					a, ok := agentFrom(r.Context())
 					if !ok {

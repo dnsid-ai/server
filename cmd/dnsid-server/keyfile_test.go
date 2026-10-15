@@ -81,3 +81,36 @@ func TestLoadOrCreateRSAKeyRefusesBadFile(t *testing.T) {
 		})
 	}
 }
+
+// TestLoadOrCreateEd25519Key checks the entity key file: created on the
+// first call, reused on the second, and refused when it holds another
+// kind of key, such as the issuer's RSA key.
+func TestLoadOrCreateEd25519Key(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "keys", "entity.pem")
+	first, err := loadOrCreateEd25519Key(path)
+	if err != nil {
+		t.Fatalf("first call: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("key file was not created: %v", err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Fatalf("key file mode = %o, want 600", mode)
+	}
+	second, err := loadOrCreateEd25519Key(path)
+	if err != nil {
+		t.Fatalf("second call: %v", err)
+	}
+	if !first.Equal(second) {
+		t.Fatal("second call returned a different key; the file was not reused")
+	}
+
+	rsaPath := filepath.Join(t.TempDir(), "oidc-issuer.pem")
+	if _, err := loadOrCreateRSAKey(rsaPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadOrCreateEd25519Key(rsaPath); err == nil {
+		t.Fatal("an RSA key file was accepted as the entity key")
+	}
+}
