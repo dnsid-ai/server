@@ -9,7 +9,7 @@ The draft defines these by semantics and required properties, and names them onl
 | Surface | Draft requires | This server | Suite |
 |---|---|---|---|
 | `_dnsid` TXT record | tags `v`, `gi`, `ek`, `ku`, `lr`, `su`, `sg`; canonical form and signature per dnsid-go | built and signed by the `registry` package, published through `DNSProvider` | `spec` |
-| Operational key (`ku`) | JWKS on the agent's own host, exactly one current key, `kid` and `alg`, HTTPS | served on the agent's FQDN by host routing | `spec` |
+| Operational key (`ku`) | JWKS on the agent's own host, exactly one current key, `kid` and `alg`, HTTPS | served on the agent's FQDN by host routing, at `/.well-known/jwks.json`; the key as registered, `kid` the RFC 7638 thumbprint; TLS is the ingress's job | `spec` |
 | Entity key (`ek`) | JWKS on the `gi` host or under it | served on the configured entity's host, the managed zone by default | `spec` |
 | Status service (`su`) | current state, last transition timestamp, reason code when REVOKED, HTTPS | JSON document per agent | `spec` |
 | Log (`lr`) | C2SP tiled log: `checkpoint`, `tile/{L}/{N}`, `tile/entries/{N}`, optional `dnsid-policy`; Ed25519 checkpoint signature | tessera on posix storage under the data directory | `spec` |
@@ -21,7 +21,7 @@ This server's own API, described by `api/openapi.yaml`, from which the `server` 
 
 | Surface | Suite | Notes |
 |---|---|---|
-| `POST /api/v1/agent`, `GET .../status`, `POST .../challenge` | `core` | Registration issues a challenge and publishes in PROVISIONING; answering it makes the agent ACTIVE (ADR 0001). `status` keeps the SDK names, `protocolStatus` carries the spec state. |
+| `POST /api/v1/agent`, `GET .../status`, `POST .../challenge` | `core` | Registration issues a challenge and publishes in PROVISIONING; answering it makes the agent ACTIVE (ADR 0001). `status` keeps the SDK names, `protocolStatus` carries the spec state. `publication_config.ku_url` is the operational key's URL on the agent's own name. |
 | `POST .../record`, `POST .../signature` | `core` | Canonical record and entity signature on demand. |
 | `GET .../events`, `POST .../revoke`, `POST .../cancel`, `GET /api/v1/agent` | `core` | |
 | `POST .../retire`, key rotation | `lifecycle` | |

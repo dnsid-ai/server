@@ -14,7 +14,7 @@ Every scenario belongs to exactly one suite. A target adopts suites in this orde
 | Suite | Covers | Needs |
 |---|---|---|
 | `spec` | TXT record, operational key, entity key, status service, log checkpoint and tiles | `--agent-fqdn`, `--resolver`; until the runner reads the record (step 4.6), the log scenarios take `--log-url`, default `<base-url>/log` |
-| `core` | health, register, challenge, status, record, events, revoke, list | `--base-url` |
+| `core` | health, register, challenge, status, operational key on the agent's name, record, events, revoke, list | `--base-url` |
 | `auth` | API keys, admin and member roles, reject | `--base-url`, an admin key |
 | `lifecycle` | retire, key rotation | `--base-url` |
 | `oidc` | discovery, token exchange | `--base-url` |
@@ -22,6 +22,8 @@ Every scenario belongs to exactly one suite. A target adopts suites in this orde
 | `self-managed` | registration where the agent hosts its own keys | `--base-url`, the runner hosts the agent |
 
 Against this server the `core` suite creates an agent and passes its name to the `spec` suite, so one invocation can run both.
+
+The runner cannot resolve an agent's name and the registry may sit behind an ingress that terminates TLS for it, so a document the registry hosts on an agent's own name, such as the operational key JWKS, is fetched from `--base-url` with the `Host` header set to the agent's name: the request an ingress would forward. `Target.GetHosted` does this; the URL's scheme is checked but not followed.
 
 ## Scenarios
 

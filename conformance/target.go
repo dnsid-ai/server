@@ -91,6 +91,32 @@ func (t *Target) GetURL(ctx context.Context, rawURL string) (*Response, error) {
 	if err != nil {
 		return nil, fmt.Errorf("building GET %s: %w", rawURL, err)
 	}
+	return t.get(req)
+}
+
+// GetHosted fetches path from the target on behalf of host: the request
+// is dialled to BaseURL like every other, but carries host in its Host
+// header, which is what an ingress in front of the registry sends when a
+// relying party asks for a document on an agent's own name. The runner
+// cannot resolve that name, so this is how the documents a registry hosts
+// there, such as the operational key JWKS, are read. The scheme is the
+// base URL's whatever the document's URL says, since the registry under
+// test may sit behind something that terminates TLS for it.
+func (t *Target) GetHosted(ctx context.Context, host, path string) (*Response, error) {
+	if t.BaseURL == "" {
+		return nil, Preconditionf(CodeMissingBaseURL, "the scenario needs --base-url")
+	}
+	rawURL := strings.TrimRight(t.BaseURL, "/") + "/" + strings.TrimLeft(path, "/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("building GET %s for host %s: %w", rawURL, host, err)
+	}
+	req.Host = host
+	return t.get(req)
+}
+
+// get sends a GET and reads the whole body.
+func (t *Target) get(req *http.Request) (*Response, error) {
 	resp, err := t.Do(req)
 	if err != nil {
 		return nil, err
@@ -98,7 +124,7 @@ func (t *Target) GetURL(ctx context.Context, rawURL string) (*Response, error) {
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
-		return nil, fmt.Errorf("reading GET %s body: %w", rawURL, err)
+		return nil, fmt.Errorf("reading GET %s body: %w", req.URL, err)
 	}
 	return &Response{Status: resp.StatusCode, Header: resp.Header, Body: body}, nil
 }

@@ -9,7 +9,10 @@
 // health and version are real, the OIDC issuer's discovery document and
 // JWKS and the transparency log's read surface are hand-written beside
 // them, and every other operation in the document answers 501 until its
-// slice lands.
+// slice lands. A host router in front of it all sends a request for a
+// registered agent's own name to the agent's handlers, which serve the
+// documents the agent's record points at there: today the operational
+// key JWKS.
 package server
 
 import (
@@ -94,6 +97,8 @@ type server struct {
 	agentMux *http.ServeMux
 	issuer   issuer
 	registry *registry.Registry
+	// scheme is the scheme of every URL on an agent's own name.
+	scheme string
 }
 
 // New returns the server's handler. Outermost is the host router: a
@@ -120,10 +125,12 @@ func New(deps Deps, opts ...Option) http.Handler {
 		agentMux: http.NewServeMux(),
 		issuer:   newIssuer(deps),
 		registry: &registry.Registry{Store: deps.Store, Zone: deps.Zone},
+		scheme:   agentScheme(deps.BaseURL),
 	}
 	HandlerWithOptions(s, StdHTTPServerOptions{BaseRouter: s.mux, ErrorHandlerFunc: s.handleParamError})
 	s.mux.HandleFunc("GET "+oidcDiscoveryPath, s.handleOIDCDiscovery)
 	s.mux.HandleFunc("GET "+oidcJWKSPath, s.handleOIDCJWKS)
+	s.agentMux.HandleFunc("GET "+operationalKeyPath, s.handleOperationalKey)
 	if deps.Log != nil {
 		s.registerLog(logPath(deps.LogPrefix))
 	}

@@ -19,6 +19,7 @@ func All() []*conformance.Scenario {
 		serverHealth(),
 		agentRegister(),
 		agentChallenge(),
+		agentJWKS(),
 		oidcDiscovery(),
 	}
 }

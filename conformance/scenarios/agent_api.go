@@ -131,6 +131,9 @@ type agentDetail struct {
 		State            string    `json:"state"`
 		LastTransitionAt time.Time `json:"lastTransitionAt"`
 	} `json:"protocolStatus"`
+	PublicationConfig struct {
+		KuURL string `json:"ku_url"`
+	} `json:"publication_config"`
 }
 
 // agent is the runner playing one agent: the name it asked for, what the
@@ -292,6 +295,28 @@ func (a *agent) sign(nonce string) (string, error) {
 // submitChallenge posts an answer and returns the registry's verdict.
 func (a *agent) submitChallenge(ctx context.Context, t *conformance.Target, nonce, signature string) (int, error) {
 	return requestJSON(ctx, t, http.MethodPost, a.challengePath(), map[string]string{"nonce": nonce, "signature": signature}, nil)
+}
+
+// answerChallenge reads the outstanding nonce, signs it and submits the
+// answer, the happy path of agent-challenge, for a scenario that needs an
+// ACTIVE agent and is not itself about the challenge.
+func (a *agent) answerChallenge(ctx context.Context, t *conformance.Target) error {
+	detail, err := a.expectProvisioning(ctx, t)
+	if err != nil {
+		return err
+	}
+	signature, err := a.sign(detail.Challenge)
+	if err != nil {
+		return err
+	}
+	status, err := a.submitChallenge(ctx, t, detail.Challenge, signature)
+	if err != nil {
+		return fmt.Errorf("POST %s with the right answer: %w", a.challengePath(), err)
+	}
+	if status != http.StatusAccepted {
+		return fmt.Errorf("POST %s returned %d, want 202", a.challengePath(), status)
+	}
+	return nil
 }
 
 // unknownAgentPath is a route of an agent that does not exist.

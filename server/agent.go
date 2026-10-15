@@ -226,13 +226,15 @@ func statusURL(origin, fqdn string) string {
 	return origin + "/api/v1/agent/" + url.PathEscape(fqdn) + "/status"
 }
 
-// publicationConfig says who hosts what for the agent. The operational
-// key, entity key and log URLs are empty until slices 3, 4 and 7 serve
-// those documents; the entity and the status URL are known now.
+// publicationConfig says who hosts what for the agent: the operational key
+// on the agent's own name, the status URL on this server's origin. The
+// entity key and log URLs are empty until steps 4.1 and 7.3 serve those
+// documents.
 func (s *server) publicationConfig(origin, fqdn string) PublicationConfig {
 	return PublicationConfig{
 		PublishProfile: publishProfile,
 		GovernanceID:   s.deps.Entity,
+		KuURL:          s.operationalKeyURL(fqdn),
 		StatusURL:      statusURL(origin, fqdn),
 	}
 }

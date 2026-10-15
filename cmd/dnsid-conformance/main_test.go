@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -22,9 +23,9 @@ import (
 )
 
 // stub is a registry that answers the core suite the way dnsid-server
-// does, without the server's code: health and version, and the three
-// agent routes over an in-memory map. Signatures are not checked; the
-// scenarios' own tests cover that against a fuller fake.
+// does, without the server's code: health and version, the three agent
+// routes over an in-memory map, and each agent's JWKS on its own name.
+// The scenarios' own tests cover the failing shapes against a fuller fake.
 func stub(t *testing.T, healthy bool) string {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -41,6 +42,7 @@ func stub(t *testing.T, healthy bool) string {
 	mux.HandleFunc("POST /api/v1/agent", agents.create)
 	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", agents.status)
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/challenge", agents.challenge)
+	mux.HandleFunc("GET /.well-known/jwks.json", agents.jwks)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -75,8 +77,32 @@ func (s *stubAgents) create(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"id": domain, "domain": domain, "domain_display": domain, "name": req.Name,
 		"status": "VERIFICATION", "status_url": "http://" + r.Host + "/api/v1/agent/" + domain + "/status",
-		"publication_config": map[string]any{"publish_profile": "dnsid-draft-01", "governance_id": stubZone, "ku_url": "", "ek_url": "", "log_ref": "", "status_url": ""},
+		"publication_config": map[string]any{"publish_profile": "dnsid-draft-01", "governance_id": stubZone, "ku_url": kuURL(domain), "ek_url": "", "log_ref": "", "status_url": ""},
 	})
+}
+
+// kuURL is where the stub serves an agent's operational key: on the
+// agent's own name, as the draft requires.
+func kuURL(domain string) string {
+	return "https://" + domain + "/.well-known/jwks.json"
+}
+
+// jwks serves the key of the agent the request's Host names, with the kid
+// the draft-01 profile requires: the RFC 7638 thumbprint.
+func (s *stubAgents) jwks(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	key, ok := s.keys[strings.ToLower(r.Host)]
+	s.mu.Unlock()
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	x := base64.RawURLEncoding.EncodeToString(key)
+	sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + x + `"}`))
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"keys": []any{map[string]string{
+		"kty": "OKP", "crv": "Ed25519", "x": x, "use": "sig", "alg": "EdDSA", "kid": base64.RawURLEncoding.EncodeToString(sum[:]),
+	}}})
 }
 
 func (s *stubAgents) lookup(w http.ResponseWriter, r *http.Request) (string, string, bool) {
@@ -102,7 +128,7 @@ func (s *stubAgents) status(w http.ResponseWriter, r *http.Request) {
 		"id": domain, "domain": domain, "domain_display": domain, "environment": "production",
 		"status": status, "status_url": "http://" + r.Host + r.URL.Path, "managed": "dnsid", "dns_published": false,
 		"protocolStatus":     map[string]any{"state": "ACTIVE", "lastTransitionAt": now},
-		"publication_config": map[string]any{"publish_profile": "dnsid-draft-01", "governance_id": stubZone, "ku_url": "", "ek_url": "", "log_ref": "", "status_url": ""},
+		"publication_config": map[string]any{"publish_profile": "dnsid-draft-01", "governance_id": stubZone, "ku_url": kuURL(domain), "ek_url": "", "log_ref": "", "status_url": ""},
 		"created_at":         now, "updated_at": now,
 	}
 	if status == "VERIFICATION" {

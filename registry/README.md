@@ -39,9 +39,16 @@ HTTP layer's job.
 ## Agent
 
 `Agent` carries what the state machine and registration need: `FQDN`, `State`,
-`OperationalKey` (the registered public JWK as bytes, a placeholder until
-slice 3), `RevocationReason`, and `CreatedAt`, `UpdatedAt`,
-`LastTransitionAt`.
+`OperationalKey` (the registered public JWK as bytes), `RevocationReason`,
+and `CreatedAt`, `UpdatedAt`, `LastTransitionAt`.
+
+`PublishedKey(jwk)` is the key as the agent's JWKS serves it: every member
+the agent registered, verbatim, with `kid` set to the key's RFC 7638
+thumbprint (`Thumbprint(jwk)`) and `alg` to `AlgEdDSA` or `AlgES256` for its
+type, the two members the draft-01 profile requires. dnsid-go gives its keys
+exactly that `kid`, so an SDK agent's `domain#kid` names the key served; a
+registered `kid` or `alg` that says otherwise is replaced. Both match
+`ErrInvalidKey` for a key `Register` would refuse.
 
 ## Registry
 
@@ -134,8 +141,9 @@ value ready. `Record(fqdn)` reads one back, which is how the
 - Imported by: `server`, `sqlite`, `dnsprovider/*`, `dnsserver`, `cmd/dnsid-server`, `storetest`.
 - Defines: `Store` and `Tx`, consumed here; `MemoryStore` and `sqlite.Store` implement them. `Registry` is what `server` calls.
   `DNSProvider`, consumed here; `MemoryDNSProvider` implements it.
-- Tests also import `github.com/dnsid-ai/dnsid-go/log` to check that the
-  state and reason vocabularies match the SDK's. The package itself does not.
+- Tests also import `github.com/dnsid-ai/dnsid-go` and its `log` package to
+  check that the state and reason vocabularies, the thumbprint and the
+  algorithm names match the SDK's. The package itself does not.
 
 ## Tests
 

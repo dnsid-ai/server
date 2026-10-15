@@ -1,8 +1,10 @@
 package registry_test
 
 import (
+	"encoding/json"
 	"testing"
 
+	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 
 	"github.com/dnsid-ai/server/registry"
@@ -29,5 +31,39 @@ func TestRevocationReasonsMatchSDK(t *testing.T) {
 		if !dnsidlog.ValidRevocationReason(string(r)) {
 			t.Errorf("dnsid-go rejects reason %q", r)
 		}
+	}
+}
+
+// TestThumbprintMatchesSDK checks that the kid this registry publishes is
+// the kid dnsid-go gives a key it generates, for both key types, so an
+// SDK agent's keyid of domain#kid names the key the JWKS serves.
+func TestThumbprintMatchesSDK(t *testing.T) {
+	for name, provider := range map[string]*dnsid.LocalKeyProvider{
+		"ed25519": dnsid.GenerateEd25519KeyProvider(),
+		"es256":   dnsid.GenerateES256KeyProvider(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			key := provider.JWK()
+			raw, err := json.Marshal(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := registry.Thumbprint(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kid, _ := key.KeyID()
+			if got != kid {
+				t.Fatalf("Thumbprint = %q, dnsid-go kid = %q", got, kid)
+			}
+			published, err := registry.PublishedKey(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			alg, _ := key.Algorithm()
+			if string(published["alg"]) != `"`+alg.String()+`"` {
+				t.Fatalf("alg = %s, dnsid-go alg = %q", published["alg"], alg.String())
+			}
+		})
 	}
 }

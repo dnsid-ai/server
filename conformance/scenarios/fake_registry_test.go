@@ -2,8 +2,10 @@ package scenarios_test
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -38,6 +40,17 @@ type fakeRegistry struct {
 	stayProvision  bool   // never move to READY
 	unknownIs      int    // status for an unknown agent instead of 404
 	challengeState string // protocolStatus.state to report after the answer
+	omitKuURL      bool   // publication_config.ku_url left empty
+	kuURLHost      string // host to put in ku_url instead of the agent's name
+	jwksStatus     int    // status to answer the JWKS with instead of 200
+	jwksBody       string // body to serve instead of the JWKS
+	jwksKeys       int    // keys to serve instead of 1
+	jwksKid        string // kid to serve instead of the thumbprint; "-" omits it
+	jwksOmitAlg    bool   // leave alg out of the key
+	jwksOtherKey   bool   // serve a key the agent did not register
+
+	// jwksHosts records the Host of every JWKS request.
+	jwksHosts []string
 }
 
 type fakeAgent struct {
@@ -65,6 +78,7 @@ func newFakeRegistry(t *testing.T, f *fakeRegistry) conformance.Target {
 	mux.HandleFunc("POST /api/v1/agent", f.create)
 	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", f.status)
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/challenge", f.challenge)
+	mux.HandleFunc("GET /.well-known/jwks.json", f.jwks)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return conformance.Target{BaseURL: srv.URL, HTTPClient: srv.Client()}
@@ -138,7 +152,7 @@ func (f *fakeRegistry) create(w http.ResponseWriter, r *http.Request) {
 		"status_url":     "http://" + r.Host + "/api/v1/agent/" + a.domain + "/status",
 		"publication_config": map[string]any{
 			"publish_profile": "dnsid-draft-01", "governance_id": f.zone,
-			"ku_url": "", "ek_url": "", "log_ref": "", "status_url": "",
+			"ku_url": f.kuURL(a), "ek_url": "", "log_ref": "", "status_url": "",
 		},
 	}
 	if f.omitID {
@@ -203,7 +217,7 @@ func (f *fakeRegistry) status(w http.ResponseWriter, r *http.Request) {
 		"protocolStatus": map[string]any{"state": state, "lastTransitionAt": a.lastTrans},
 		"publication_config": map[string]any{
 			"publish_profile": "dnsid-draft-01", "governance_id": f.zone,
-			"ku_url": "", "ek_url": "", "log_ref": "", "status_url": "",
+			"ku_url": f.kuURL(a), "ek_url": "", "log_ref": "", "status_url": "",
 		},
 		"created_at": a.created,
 		"updated_at": a.lastTrans,
@@ -253,6 +267,71 @@ func (f *fakeRegistry) challenge(w http.ResponseWriter, r *http.Request) {
 		a.state, a.status, a.lastTrans = "ACTIVE", "READY", time.Now()
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// kuURL is where the fake says the agent's JWKS is: on the agent's own
+// name, as the draft requires, unless a defect says otherwise.
+func (f *fakeRegistry) kuURL(a *fakeAgent) string {
+	if f.omitKuURL {
+		return ""
+	}
+	host := a.domain
+	if f.kuURLHost != "" {
+		host = f.kuURLHost
+	}
+	return "https://" + host + "/.well-known/jwks.json"
+}
+
+// jwks serves the operational key of the agent named by the request's
+// Host, the way a registry hosting the agent's name does.
+func (f *fakeRegistry) jwks(w http.ResponseWriter, r *http.Request) {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	f.mu.Lock()
+	f.jwksHosts = append(f.jwksHosts, r.Host)
+	a := f.agents[strings.ToLower(host)]
+	f.mu.Unlock()
+	if a == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if f.jwksStatus != 0 {
+		w.WriteHeader(f.jwksStatus)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if f.jwksBody != "" {
+		_, _ = w.Write([]byte(f.jwksBody))
+		return
+	}
+	pub := a.key
+	if f.jwksOtherKey {
+		pub, _, _ = ed25519.GenerateKey(nil)
+	}
+	key := map[string]any{"kty": "OKP", "crv": "Ed25519", "x": base64.RawURLEncoding.EncodeToString(pub), "use": "sig", "kid": ed25519Thumbprint(pub), "alg": "EdDSA"}
+	switch {
+	case f.jwksKid == "-":
+		delete(key, "kid")
+	case f.jwksKid != "":
+		key["kid"] = f.jwksKid
+	}
+	if f.jwksOmitAlg {
+		delete(key, "alg")
+	}
+	keys := []any{key}
+	for i := 1; i < f.jwksKeys; i++ {
+		other, _, _ := ed25519.GenerateKey(nil)
+		keys = append(keys, map[string]any{"kty": "OKP", "crv": "Ed25519", "x": base64.RawURLEncoding.EncodeToString(other), "kid": ed25519Thumbprint(other), "alg": "EdDSA"})
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"keys": keys})
+}
+
+// ed25519Thumbprint is the RFC 7638 thumbprint of an Ed25519 public key.
+func ed25519Thumbprint(pub ed25519.PublicKey) string {
+	sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + base64.RawURLEncoding.EncodeToString(pub) + `"}`))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 // runScenario runs the core suite against target and returns the result of
