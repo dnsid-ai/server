@@ -3,8 +3,12 @@
 // It translates requests into calls on the packages it is handed through
 // Deps and writes the results back as JSON. It holds no domain logic; the
 // composition root (cmd/dnsid-server) chooses the concrete values and hands
-// them to New. Today it serves health, version and the OIDC issuer's
-// discovery document and JWKS.
+// them to New. The reference contract's routes, types and ServeMux
+// registration are generated from api/openapi.yaml (ADR 0002); the
+// handlers are the ServerInterface methods on the server struct. Today
+// health and version are real, the OIDC issuer's discovery document and
+// JWKS are hand-written beside them, and every other operation in the
+// document answers 501 until its slice lands.
 package server
 
 import (
@@ -52,24 +56,25 @@ func WithHandler(pattern string, handler http.Handler) Option {
 }
 
 // server holds the dependencies the handlers call and the mux they are
-// registered on. The handlers are its methods.
+// registered on. The handlers are its methods; the generated
+// ServerInterface is what it implements.
 type server struct {
 	deps   Deps
 	mux    *http.ServeMux
 	issuer issuer
 }
 
-// New returns the server's handler: a standard-library ServeMux with the
-// health, version and OIDC issuer routes, plus whatever the options mount,
-// behind the auth middleware that guards /api/v1. The OIDC routes are
-// outside /api/v1, so a relying party reads them without credentials.
+// New returns the server's handler: a standard-library ServeMux with every
+// route of the reference contract registered from the document, the OIDC
+// discovery and JWKS routes, plus whatever the options mount, behind the
+// auth middleware that guards /api/v1. The health, version and OIDC routes
+// are outside /api/v1, so a relying party reads them without credentials.
 func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
 	}
 	s := &server{deps: deps, mux: http.NewServeMux(), issuer: newIssuer(deps)}
-	s.mux.HandleFunc("GET /health", s.handleHealth)
-	s.mux.HandleFunc("GET /version", s.handleVersion)
+	HandlerWithOptions(s, StdHTTPServerOptions{BaseRouter: s.mux, ErrorHandlerFunc: s.handleParamError})
 	s.mux.HandleFunc("GET "+oidcDiscoveryPath, s.handleOIDCDiscovery)
 	s.mux.HandleFunc("GET "+oidcJWKSPath, s.handleOIDCJWKS)
 	for _, opt := range opts {

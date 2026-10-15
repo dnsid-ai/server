@@ -6,23 +6,13 @@ import (
 	"github.com/dnsid-ai/server/buildinfo"
 )
 
-// healthResponse is the JSON body of GET /health. Readiness is the same
-// endpoint until a readiness seam is wired.
-type healthResponse struct {
-	Status string            `json:"status"`
-	Checks map[string]string `json:"checks"`
+// GetHealth implements ServerInterface. Readiness is the same endpoint
+// until a readiness seam is wired, so Checks is empty.
+func (s *server) GetHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, HealthResponse{Status: "ok", Checks: map[string]string{}})
 }
 
-// versionResponse is the JSON body of GET /version.
-type versionResponse struct {
-	Version string `json:"version"`
-	Commit  string `json:"commit"`
-}
-
-func (s *server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, healthResponse{Status: "ok", Checks: map[string]string{}})
-}
-
-func (s *server) handleVersion(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, versionResponse{Version: buildinfo.Version, Commit: buildinfo.Commit})
+// GetVersion implements ServerInterface.
+func (s *server) GetVersion(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, VersionResponse{Version: buildinfo.Version, Commit: buildinfo.Commit})
 }

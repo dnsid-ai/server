@@ -62,7 +62,7 @@ func TestRequireAuth(t *testing.T) {
 			if tt.wantErrCode == "" {
 				return
 			}
-			var body errorResponse
+			var body ErrorResponse
 			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 				t.Fatalf("decoding error body %q: %v", rec.Body.String(), err)
 			}

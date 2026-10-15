@@ -17,7 +17,7 @@ The draft defines these by semantics and required properties, and names them onl
 
 ## Reference contract
 
-This server's own API. The wire shapes and the `/api/v1` prefix follow the dnsid-go client today; they may change, or become configurable, in a coordinated SDK release.
+This server's own API, described by `api/openapi.yaml`, from which the `server` routes and types and the `client` package are generated (ADR 0002). The wire shapes and the `/api/v1` prefix follow the dnsid-go client today; they may change, or become configurable, in a coordinated SDK release. Every error is `{"error": "<stable code>", "message": "..."}`; an operation the document describes but no slice has implemented yet answers 501 with the code `not_implemented`.
 
 | Surface | Suite | Notes |
 |---|---|---|

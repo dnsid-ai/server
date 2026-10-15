@@ -186,7 +186,8 @@ func TestJWKSDefaultKey(t *testing.T) {
 }
 
 // TestOIDCRoutes pins the methods and paths of the issuer surface. The token
-// endpoint is named in discovery but not served until step 9.2.
+// endpoint is named in discovery and registered from the document, but
+// answers 501 until step 9.2.
 func TestOIDCRoutes(t *testing.T) {
 	h := New(Deps{})
 	tests := []struct {
@@ -199,7 +200,7 @@ func TestOIDCRoutes(t *testing.T) {
 		{"jwks", http.MethodGet, "/oidc/jwks.json", http.StatusOK},
 		{"discovery post", http.MethodPost, "/.well-known/openid-configuration", http.StatusMethodNotAllowed},
 		{"jwks post", http.MethodPost, "/oidc/jwks.json", http.StatusMethodNotAllowed},
-		{"token endpoint not yet served", http.MethodPost, "/oidc/token", http.StatusNotFound},
+		{"token endpoint not yet implemented", http.MethodPost, "/oidc/token", http.StatusNotImplemented},
 		{"well-known root", http.MethodGet, "/.well-known/", http.StatusNotFound},
 	}
 	for _, tt := range tests {
