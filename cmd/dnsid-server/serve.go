@@ -16,6 +16,8 @@ import (
 
 	"github.com/dnsid-ai/server/buildinfo"
 	"github.com/dnsid-ai/server/dnsprovider/coredns"
+	"github.com/dnsid-ai/server/dnsprovider/namecom"
+	"github.com/dnsid-ai/server/dnsprovider/route53"
 	"github.com/dnsid-ai/server/dnsserver"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server"
@@ -29,12 +31,15 @@ const (
 	storeSQLite = "sqlite"
 )
 
-// DNS provider profiles. The memory provider holds records for the local
+// DNS providers. The memory provider holds records for the local
 // nameserver; the CoreDNS provider writes a zone file for a CoreDNS file
-// plugin to serve.
+// plugin to serve; Route 53 and Name.com publish into a hosted zone
+// through their APIs.
 const (
 	dnsProviderMemory  = "memory"
 	dnsProviderCoreDNS = "coredns"
+	dnsProviderRoute53 = "route53"
+	dnsProviderNamecom = "namecom"
 )
 
 // corednsDir is where the CoreDNS zone file lives under the data directory
@@ -76,6 +81,9 @@ type serveConfig struct {
 	dnsProvider            string
 	corednsZoneFile        string
 	corednsNameservers     []string
+	route53HostedZoneID    string
+	namecomUsername        string
+	namecomToken           string
 }
 
 func serveCommand() *cli.Command {
@@ -150,7 +158,7 @@ func serveCommand() *cli.Command {
 			},
 			&cli.StringFlag{
 				Name:        "dns-provider",
-				Usage:       "where _dnsid records are published: memory (local nameserver) or coredns (zone file)",
+				Usage:       "where _dnsid records are published: memory (local nameserver), coredns (zone file), route53 or namecom",
 				Value:       dnsProviderMemory,
 				Sources:     cli.EnvVars("DNSID_DNS_PROVIDER"),
 				Destination: &cfg.dnsProvider,
@@ -166,6 +174,24 @@ func serveCommand() *cli.Command {
 				Usage:       "NS record of the zone in the written file, repeatable; the first is the SOA primary (default: ns1.<zone>)",
 				Sources:     cli.EnvVars("DNSID_COREDNS_NAMESERVER"),
 				Destination: &cfg.corednsNameservers,
+			},
+			&cli.StringFlag{
+				Name:        "route53-hosted-zone-id",
+				Usage:       "Route 53 hosted zone of the managed zone; credentials and region come from the AWS environment",
+				Sources:     cli.EnvVars("DNSID_ROUTE53_HOSTED_ZONE_ID"),
+				Destination: &cfg.route53HostedZoneID,
+			},
+			&cli.StringFlag{
+				Name:        "namecom-username",
+				Usage:       "Name.com API username; the managed zone is the domain",
+				Sources:     cli.EnvVars("DNSID_NAMECOM_USERNAME"),
+				Destination: &cfg.namecomUsername,
+			},
+			&cli.StringFlag{
+				Name:        "namecom-token",
+				Usage:       "Name.com API token",
+				Sources:     cli.EnvVars("DNSID_NAMECOM_TOKEN"),
+				Destination: &cfg.namecomToken,
 			},
 		},
 		Action: func(ctx context.Context, _ *cli.Command) error {
@@ -294,7 +320,11 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 // openDNSProvider is the DNSProvider the flags select, for the managed
 // zone deps validated. The memory provider needs nothing; the CoreDNS
 // provider writes its zone file under the data directory unless told
-// where else.
+// where else; Route 53 needs the hosted zone and takes its client from
+// the AWS environment inside its own package, so the SDK stays there;
+// Name.com needs the credentials and publishes into the managed zone as
+// the domain. A hosted provider is not reached here: a bad credential
+// surfaces on the first publish.
 func openDNSProvider(ctx context.Context, cfg serveConfig, zone string) (registry.DNSProvider, error) {
 	switch cmp.Or(cfg.dnsProvider, dnsProviderMemory) {
 	case dnsProviderMemory:
@@ -307,8 +337,24 @@ func openDNSProvider(ctx context.Context, cfg serveConfig, zone string) (registr
 		}
 		log.Printf("dnsid-server publishing _dnsid records for %s into %s", zone, path)
 		return p, nil
+	case dnsProviderRoute53:
+		if cfg.route53HostedZoneID == "" {
+			return nil, fmt.Errorf("--dns-provider=%s needs --route53-hosted-zone-id", dnsProviderRoute53)
+		}
+		p, err := route53.NewFromEnvironment(ctx, cfg.route53HostedZoneID)
+		if err != nil {
+			return nil, fmt.Errorf("opening the Route 53 provider: %w", err)
+		}
+		log.Printf("dnsid-server publishing _dnsid records for %s into Route 53 hosted zone %s", zone, cfg.route53HostedZoneID)
+		return p, nil
+	case dnsProviderNamecom:
+		if cfg.namecomUsername == "" || cfg.namecomToken == "" {
+			return nil, fmt.Errorf("--dns-provider=%s needs --namecom-username and --namecom-token", dnsProviderNamecom)
+		}
+		log.Printf("dnsid-server publishing _dnsid records for %s into Name.com domain %s", zone, zone)
+		return &namecom.Provider{Username: cfg.namecomUsername, Token: cfg.namecomToken, Domain: zone}, nil
 	default:
-		return nil, fmt.Errorf("unknown --dns-provider %q (want %s or %s)", cfg.dnsProvider, dnsProviderMemory, dnsProviderCoreDNS)
+		return nil, fmt.Errorf("unknown --dns-provider %q (want %s, %s, %s or %s)", cfg.dnsProvider, dnsProviderMemory, dnsProviderCoreDNS, dnsProviderRoute53, dnsProviderNamecom)
 	}
 }
 

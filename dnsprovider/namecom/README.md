@@ -48,8 +48,11 @@ agent at once could both pass the lookup; the server is a single writer.
 ## Touchpoints
 
 - Imports: `registry` and the standard library.
-- Imported by: nothing yet. `cmd/dnsid-server` will select it by flag when
-  the provider flag lands (step 11.2 or 12.1).
+- Imported by: `cmd/dnsid-server`, which selects it with
+  `--dns-provider namecom` and fills `Username` and `Token` from
+  `--namecom-username` and `--namecom-token` (`DNSID_NAMECOM_USERNAME`,
+  `DNSID_NAMECOM_TOKEN`) and `Domain` from `--zone`; both credentials are
+  required at start.
 - Implements: `registry.DNSProvider`.
 - Defines: `Record`, the API's record shape, and `APIError`.
 - Flags and environment: none. `Provider` carries everything.

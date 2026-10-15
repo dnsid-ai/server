@@ -246,6 +246,63 @@ func TestServeDNSProvider(t *testing.T) {
 		}
 	})
 
+	t.Run("route53 needs a hosted zone id", func(t *testing.T) {
+		cfg := serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: storeMemory, dnsProvider: dnsProviderRoute53, dataDir: t.TempDir()}
+		err := serve(context.Background(), cfg)
+		if err == nil || !strings.Contains(err.Error(), "--route53-hosted-zone-id") {
+			t.Fatalf("serve returned %v, want an error naming --route53-hosted-zone-id", err)
+		}
+	})
+
+	t.Run("route53 starts from the AWS environment", func(t *testing.T) {
+		// The client is built from the default AWS configuration, with
+		// credentials resolved on the first request; point the SDK at an
+		// empty environment so the developer's own profile is not read.
+		t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "config"))
+		t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "credentials"))
+		t.Setenv("AWS_PROFILE", "")
+		t.Setenv("AWS_REGION", "us-east-1")
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- serve(ctx, serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: storeMemory, dnsProvider: dnsProviderRoute53, route53HostedZoneID: "Z123", dataDir: t.TempDir()})
+		}()
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("serve returned %v after cancel, want nil", err)
+		}
+	})
+
+	for _, tt := range []struct {
+		name     string
+		username string
+		token    string
+	}{
+		{"namecom needs a username", "", "t0k3n"},
+		{"namecom needs a token", "alice", ""},
+		{"namecom needs both", "", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: storeMemory, dnsProvider: dnsProviderNamecom, namecomUsername: tt.username, namecomToken: tt.token, dataDir: t.TempDir()}
+			err := serve(context.Background(), cfg)
+			if err == nil || !strings.Contains(err.Error(), "--namecom-username") || !strings.Contains(err.Error(), "--namecom-token") {
+				t.Fatalf("serve returned %v, want an error naming --namecom-username and --namecom-token", err)
+			}
+		})
+	}
+
+	t.Run("namecom starts with credentials", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- serve(ctx, serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: storeMemory, dnsProvider: dnsProviderNamecom, namecomUsername: "alice", namecomToken: "t0k3n", dataDir: t.TempDir()})
+		}()
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("serve returned %v after cancel, want nil", err)
+		}
+	})
+
 	t.Run("coredns writes the zone file under the data directory", func(t *testing.T) {
 		dir := t.TempDir()
 		ctx, cancel := context.WithCancel(context.Background())

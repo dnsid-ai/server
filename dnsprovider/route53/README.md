@@ -51,9 +51,10 @@ returned wrapped, so `errors.As` still finds the SDK's typed errors.
 
 - Imports: `registry`, `github.com/aws/aws-sdk-go-v2/aws`, `.../config`,
   `.../service/route53` and `.../service/route53/types`.
-- Imported by: nothing yet. `cmd/dnsid-server` will select it by flag when
-  the provider flag lands (step 11.2 or 12.1), through
-  `NewFromEnvironment` so that `main` imports no SDK.
+- Imported by: `cmd/dnsid-server`, which selects it with
+  `--dns-provider route53` and calls `NewFromEnvironment` with
+  `--route53-hosted-zone-id` (`DNSID_ROUTE53_HOSTED_ZONE_ID`), required
+  at start, so that `main` imports no SDK.
 - Defines: `API`, the two Route 53 client methods the provider calls, so a
   test fakes a hosted zone in a few lines. `*route53.Client` satisfies it.
   `Option` and `WithTTL` for the constructor.

@@ -92,8 +92,8 @@ container.
 
 | Flag | Environment | Meaning |
 |---|---|---|
-| `--dns-provider coredns` | `DNSID_DNS_PROVIDER` | use this provider; `memory` is the default |
-| `--zone` | `DNSID_ZONE` | the managed zone the file holds; required |
+| `--dns-provider coredns` | `DNSID_DNS_PROVIDER` | use this provider; `memory` is the default, `route53` and `namecom` the hosted ones |
+| `--zone` | `DNSID_ZONE` | the managed zone the file holds; required by `serve` for every provider |
 | `--coredns-zone-file` | `DNSID_COREDNS_ZONE_FILE` | path of the file; default `<data>/coredns/<zone>.zone` |
 | `--coredns-nameserver` | `DNSID_COREDNS_NAMESERVER` | an NS record at the apex, repeatable; the first is the SOA primary; default `ns1.<zone>` |
 
