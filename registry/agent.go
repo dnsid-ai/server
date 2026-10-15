@@ -67,7 +67,7 @@ func NewAgent(fqdn string, now time.Time) *Agent {
 	}
 }
 
-// Transition moves the agent to the state to, if the transition table
+// Transition moves the agent into the given state, if the transition table
 // allows it, and records now as the transition time. A move to REVOKED
 // returns ErrRevocationNeedsReason: Revoke carries the reason the
 // specification requires. A refused call leaves the agent unchanged.
