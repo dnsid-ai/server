@@ -268,3 +268,77 @@ func TestIssuanceEntryRefused(t *testing.T) {
 		}
 	})
 }
+
+func TestLifecycleEntries(t *testing.T) {
+	writer := &fakeWriter{}
+	h, store := newTestServer(t, Deps{LogWriter: writer})
+	alice := activateSDKAgent(t, h, "alice")
+	alice.submit(t, h, alice.countersign(t, alice.prepareIssuance(t, h)))
+	bob := activateSDKAgent(t, h, "bob")
+	bob.submit(t, h, bob.countersign(t, bob.prepareIssuance(t, h)))
+	carol := activateSDKAgent(t, h, "carol")
+	dave := registerSDKAgent(t, h, "dave")
+
+	t.Run("revocation is logged", func(t *testing.T) {
+		if rec := do(t, h, http.MethodPost, "/api/v1/agent/"+alice.domain+"/revoke", RevokeAgentRequest{Reason: OwnerRequest}); rec.Code != http.StatusOK {
+			t.Fatalf("revoke = %d: %s", rec.Code, rec.Body.String())
+		}
+		if len(writer.entries) != 3 {
+			t.Fatalf("the log holds %d entries, want alice's and bob's ISSUANCE and alice's REVOCATION", len(writer.entries))
+		}
+		event, err := c2sptlog.LogEventFromEntry(writer.entries[2])
+		if err != nil {
+			t.Fatalf("dnsid-go refuses the entry: %v", err)
+		}
+		if event.Type != "REVOCATION" || event.Domain != alice.domain || event.Reason != "cessationOfOperation" || event.InitialEntitySignature == "" {
+			t.Fatalf("event = %+v", event)
+		}
+		agent, _ := store.Agent(t.Context(), alice.domain)
+		if agent.LogHead.Seq != 2 || agent.LogHead.Index != 2 || !agent.LogHead.Holds(writer.entries[2]) {
+			t.Fatalf("LogHead = %+v", agent.LogHead)
+		}
+	})
+	t.Run("retirement is logged", func(t *testing.T) {
+		if rec := do(t, h, http.MethodPost, "/api/v1/agent/"+bob.domain+"/retire", nil); rec.Code != http.StatusOK {
+			t.Fatalf("retire = %d: %s", rec.Code, rec.Body.String())
+		}
+		event, err := c2sptlog.LogEventFromEntry(writer.entries[3])
+		if err != nil || event.Type != "RETIREMENT" || event.Domain != bob.domain {
+			t.Fatalf("entry 3 = %+v, %v", event, err)
+		}
+		if rec := do(t, h, http.MethodPost, "/api/v1/agent/"+bob.domain+"/retire", nil); rec.Code != http.StatusOK || len(writer.entries) != 4 {
+			t.Fatalf("a second retirement appended: %d entries", len(writer.entries))
+		}
+	})
+	t.Run("nothing without an issuance", func(t *testing.T) {
+		if rec := do(t, h, http.MethodPost, "/api/v1/agent/"+carol.domain+"/retire", nil); rec.Code != http.StatusOK {
+			t.Fatalf("retire = %d", rec.Code)
+		}
+		if rec := do(t, h, http.MethodPost, "/api/v1/agent/"+dave.domain+"/cancel", nil); rec.Code != http.StatusOK {
+			t.Fatalf("cancel = %d", rec.Code)
+		}
+		if len(writer.entries) != 4 {
+			t.Fatalf("the log holds %d entries after ending agents with no ISSUANCE", len(writer.entries))
+		}
+	})
+	t.Run("the transition stands when the log fails", func(t *testing.T) {
+		erin := activateSDKAgent(t, h, "erin")
+		erin.submit(t, h, erin.countersign(t, erin.prepareIssuance(t, h)))
+		writer.err = errors.New("disk full")
+		defer func() { writer.err = nil }()
+		if rec := do(t, h, http.MethodPost, "/api/v1/agent/"+erin.domain+"/revoke", RevokeAgentRequest{Reason: KeyCompromise}); rec.Code != http.StatusOK {
+			t.Fatalf("revoke = %d", rec.Code)
+		}
+		agent, _ := store.Agent(t.Context(), erin.domain)
+		if agent.State != registry.StateRevoked || agent.LogHead.Seq != 1 {
+			t.Fatalf("agent = %s with LogHead %+v", agent.State, agent.LogHead)
+		}
+	})
+	t.Run("no log writer", func(t *testing.T) {
+		h, _ := newTestServer(t, Deps{})
+		frank := activateSDKAgent(t, h, "frank")
+		if rec := do(t, h, http.MethodPost, "/api/v1/agent/"+frank.domain+"/revoke", RevokeAgentRequest{Reason: OwnerRequest}); rec.Code != http.StatusOK {
+			t.Fatalf("revoke = %d", rec.Code)
+		}
+	})
+}

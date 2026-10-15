@@ -221,3 +221,32 @@ func (e *logEntries) result(agent *registry.Agent, head registry.LogHead) (*Subm
 	index := int64(head.Index)
 	return &SubmissionResult{State: Accepted, EntryHash: head.EntryHash, Index: &index, KeyID: kid, Lr: lr}, nil
 }
+
+// Observe implements registry.Observer: a REVOCATION or RETIREMENT the
+// registry has committed is written to the agent's stream as an entry
+// signed by the entity key, chained to the ISSUANCE, so a relying party
+// rebuilding the stream sees the identity end. It runs after the
+// transition, on the request's goroutine, under the same lock as the
+// agent-signed entries. An agent whose stream has no ISSUANCE gets no
+// entry, since nothing could chain to it, and the status document still
+// says what happened; any other failure is logged with the agent and the
+// event, and the transition stands.
+func (e *logEntries) Observe(ctx context.Context, agent *registry.Agent, event *registry.Event) {
+	if event.Type != registry.EventRevocation && event.Type != registry.EventRetirement {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	entry, head, err := e.registry.LifecycleEntry(agent, event)
+	switch {
+	case errors.Is(err, registry.ErrLogPosition):
+		e.logger.InfoContext(ctx, "no log entry for the transition: the agent's stream has no ISSUANCE", "agent", agent.FQDN, "event", event.Type)
+		return
+	case err != nil:
+		e.logger.ErrorContext(ctx, "building the log entry failed; the transition stands", "agent", agent.FQDN, "event", event.Type, "err", err)
+		return
+	}
+	if _, err := e.append(ctx, agent, entry, head); err != nil {
+		e.logger.ErrorContext(ctx, "writing the log entry failed; the transition stands", "agent", agent.FQDN, "event", event.Type, "err", err)
+	}
+}

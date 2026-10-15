@@ -211,7 +211,8 @@ func (s *stubAgents) publicationConfig(domain string) map[string]any {
 const ekURL = "https://" + stubZone + "/.well-known/dnsid-ek.json"
 
 func (s *stubAgents) logRef(domain string) string {
-	return "c2sp-tlog:testnet:" + s.url + "/log#" + base64.RawURLEncoding.EncodeToString([]byte(domain))[:16]
+	sum := sha256.Sum256([]byte("stream:" + domain))
+	return "c2sp-tlog:testnet:" + s.url + "/log#" + base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
 // canonicalRecord is the agent's unsigned record in the draft-01 signing
@@ -449,6 +450,7 @@ func (s *stubAgents) end(w http.ResponseWriter, domain, reason string) {
 	s.state[domain] = "REVOKED"
 	s.reasons[domain] = reason
 	s.history = append(s.history, stubEvent{domain, "REVOCATION", time.Now()})
+	s.logRevocation(domain, reason)
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"id": domain, "status": "REVOKED"})
@@ -580,7 +582,7 @@ func TestExitCodes(t *testing.T) {
 		{"base url with wrong scheme", []string{"--base-url", "ftp://localhost:8080"}, exitUsage},
 		{"log url without scheme", []string{"--base-url", healthy, "--suite", "core", "--log-url", "localhost:8080/log"}, exitUsage},
 		{"log url with query", []string{"--base-url", healthy, "--suite", "core", "--log-url", "http://localhost:8080/log?x=1"}, exitUsage},
-		{"log url accepted", []string{"--base-url", healthy, "--suite", "core", "--log-url", "http://localhost:8080/log/"}, exitOK},
+		{"log url accepted", []string{"--base-url", healthy, "--suite", "core", "--log-url", healthy + "/log/"}, exitOK},
 		{"spec suite with the stub nameserver", []string{"--base-url", healthy, "--resolver", stubDNS, "--suite", "spec", "--skip", "log-checkpoint", "--skip", "log-tiles"}, exitOK},
 		{"spec suite without a resolver fails on the record", []string{"--base-url", healthy, "--suite", "spec", "--skip", "log-checkpoint", "--skip", "log-tiles"}, exitFail},
 		{"unknown suite", []string{"--base-url", healthy, "--suite", "nope"}, exitUsage},

@@ -75,7 +75,8 @@ type Deps struct {
 	DNSProvider registry.DNSProvider
 
 	// Observer is also told of every lifecycle event, after the record
-	// has been published or withdrawn. Nil means no one else is told.
+	// has been published or withdrawn and the log entry, when there is
+	// one, appended. Nil means no one else is told.
 	Observer registry.Observer
 
 	// Logger receives what the handlers have to say outside a response,
@@ -125,9 +126,12 @@ type Deps struct {
 	LogPrefix string
 
 	// LogWriter is the same log's write side, where the agents' lifecycle
-	// entries are appended. Nil means nothing is appended: the tlog-write
-	// routes answer 503 log_unavailable. cmd/dnsid-server hands the one
-	// *tlog.Log to both Log and LogWriter.
+	// entries are appended: the agent-signed ISSUANCE through the
+	// tlog-write routes, and the REVOCATION and RETIREMENT the registry
+	// signs itself on those transitions. Nil means nothing is appended:
+	// the tlog-write routes answer 503 log_unavailable and transitions
+	// are not logged. cmd/dnsid-server hands the one *tlog.Log to both
+	// Log and LogWriter.
 	LogWriter LogWriter
 }
 
@@ -192,11 +196,16 @@ func New(deps Deps, opts ...Option) http.Handler {
 	if deps.LogWriter != nil {
 		s.entries = &logEntries{writer: deps.LogWriter, registry: s.registry, logger: cmp.Or(deps.Logger, slog.Default())}
 	}
-	publisher := &registry.RecordPublisher{Registry: s.registry, DNS: deps.DNSProvider, Logger: deps.Logger}
-	s.registry.Observer = publisher
-	if deps.Observer != nil {
-		s.registry.Observer = observers{publisher, deps.Observer}
+	// The publisher first, so DNS reflects the transition before the log
+	// does; then the log; then whoever else wants to know.
+	told := observers{&registry.RecordPublisher{Registry: s.registry, DNS: deps.DNSProvider, Logger: deps.Logger}}
+	if s.entries != nil {
+		told = append(told, s.entries)
 	}
+	if deps.Observer != nil {
+		told = append(told, deps.Observer)
+	}
+	s.registry.Observer = told
 	HandlerWithOptions(s, StdHTTPServerOptions{BaseRouter: s.mux, ErrorHandlerFunc: s.handleParamError})
 	s.mux.HandleFunc("GET "+oidcDiscoveryPath, s.handleOIDCDiscovery)
 	s.mux.HandleFunc("GET "+oidcJWKSPath, s.handleOIDCJWKS)

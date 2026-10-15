@@ -253,3 +253,49 @@ func (s *stubAgents) submitEntry(w http.ResponseWriter, r *http.Request) {
 		"key_id": kid, "lr": s.logRef(domain) + "@" + fmt.Sprint(accepted.index),
 	})
 }
+
+// logRevocation appends the stub's entity-signed REVOCATION entry, chained
+// to the agent's ISSUANCE, for an agent that has one. The caller holds
+// s.mu.
+func (s *stubAgents) logRevocation(domain, reason string) {
+	accepted, ok := s.issued[domain]
+	if !ok {
+		return
+	}
+	entityPub := s.entityKey.Public().(ed25519.PublicKey)
+	entity, err := stubJWKKey(entityPub)
+	if err != nil {
+		panic(err)
+	}
+	operational, err := stubJWKKey(s.keys[domain])
+	if err != nil {
+		panic(err)
+	}
+	entityKid, _ := entity.KeyID()
+	operationalKid, _ := operational.KeyID()
+	signedIssuance, err := c2sptlog.CanonicalFromEntry(accepted.entry)
+	if err != nil {
+		panic(err)
+	}
+	state, _ := json.Marshal(map[string]string{"entity_thumb": entityKid, "fqdn": domain, "operational_thumb": operationalKid, "status": "ACTIVE"})
+	h := sha256.New()
+	h.Write([]byte("dnsid-c2sp-state-v1"))
+	h.Write(state)
+	chain := c2sptlog.Chain{Sequence: 1, PreviousEventID: c2sptlog.EventID(signedIssuance), PreviousStateHash: base64.RawURLEncoding.EncodeToString(h.Sum(nil))}
+	client, err := s.tlogClient(domain)
+	if err != nil {
+		panic(err)
+	}
+	event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: domain, Timestamp: time.Now().Truncate(time.Second), Reason: reason}
+	signed, err := client.CanonicalWithChain(event, chain)
+	if err != nil {
+		panic(err)
+	}
+	event.InitialEntityKid = entityKid
+	event.InitialEntitySignature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(s.entityKey, signed))
+	entry, err := client.EntryBytesWithChain(event, chain)
+	if err != nil {
+		panic(err)
+	}
+	s.log = append(s.log, entry)
+}

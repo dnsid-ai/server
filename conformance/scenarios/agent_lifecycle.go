@@ -7,6 +7,8 @@ import (
 	"mime"
 	"net/http"
 
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+
 	"github.com/dnsid-ai/server/conformance"
 )
 
@@ -20,7 +22,8 @@ const eventRevocation = "REVOCATION"
 // request it is REVOKED with the draft's cessationOfOperation reason in
 // its status document, its operational key URL answers the 410 tombstone,
 // the token endpoint refuses it naming the state, a second revocation is
-// refused, and the history records a REVOCATION. A registration that has
+// refused, the history records a REVOCATION and the transparency log
+// holds the registry's REVOCATION entry after the ISSUANCE. A registration that has
 // not completed can be cancelled, which is the same revocation and leaves
 // the challenge unanswerable; an ACTIVE agent cannot be cancelled; a
 // reason the SDK does not send is refused; and key_compromise maps onto
@@ -50,6 +53,13 @@ func agentLifecycle() *conformance.Scenario {
 						return err
 					}
 					return revoked.expectReady(ctx, t)
+				},
+			},
+			{
+				Name: "log-issuance",
+				Run: func(ctx context.Context, t *conformance.Target) error {
+					_, _, err := revoked.logIssuance(ctx, t)
+					return err
 				},
 			},
 			{
@@ -150,6 +160,12 @@ func agentLifecycle() *conformance.Scenario {
 						return fmt.Errorf("GET %s: newest event = %+v, want %s", revoked.path("/events"), page.Events, eventRevocation)
 					}
 					return nil
+				},
+			},
+			{
+				Name: "log-revocation-entry",
+				Run: func(ctx context.Context, t *conformance.Target) error {
+					return revoked.expectEnded(ctx, t, 2, dnsidlog.LogEventRevocation, reasonCessationOfOperation)
 				},
 			},
 			{

@@ -280,6 +280,7 @@ func (f *fakeRegistry) appendFor(a *fakeAgent, entry []byte) {
 	default:
 		a.index = f.log.append(entry)
 	}
+	a.advance(entry)
 }
 
 func (f *fakeRegistry) writeSubmission(w http.ResponseWriter, a *fakeAgent, entry []byte) {
@@ -340,4 +341,69 @@ func (f *fakeRegistry) issue(t *testing.T, a *fakeAgent) {
 	// The standard encoder sorts map keys, which for these ASCII members
 	// is the JCS order dnsid-go requires of a stored entry.
 	f.appendFor(a, entry)
+}
+
+// fakeStateHash is the prev_state_hash of an entry after the agent's
+// ISSUANCE, as dnsid-go computes it: SHA-256 over a domain prefix and the
+// JCS form of the lifecycle state, here the ACTIVE agent with its key.
+func fakeStateHash(fqdn, entityThumb, operationalThumb string) string {
+	state, _ := json.Marshal(map[string]string{"entity_thumb": entityThumb, "fqdn": fqdn, "operational_thumb": operationalThumb, "status": "ACTIVE"})
+	h := sha256.New()
+	h.Write([]byte("dnsid-c2sp-state-v1"))
+	h.Write(state)
+	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
+}
+
+// advance records an appended entry as the stream's latest. The caller
+// holds f.mu.
+func (a *fakeAgent) advance(entry []byte) {
+	a.seq++
+	if signed, err := c2sptlog.CanonicalFromEntry(entry); err == nil {
+		a.eventID = c2sptlog.EventID(signed)
+	}
+}
+
+// logEnd appends the registry-signed entry of a revocation or retirement
+// to the agent's stream, chained to its ISSUANCE, with the defects
+// applied. The caller holds f.mu. An agent with no ISSUANCE gets none.
+func (f *fakeRegistry) logEnd(a *fakeAgent, typ dnsidlog.LogEventType, reason string) {
+	if !a.issued || f.noLogEnd {
+		return
+	}
+	if f.logWrongReason && typ == dnsidlog.LogEventRevocation {
+		reason = "superseded"
+	}
+	entityPub := f.entityKey.Public().(ed25519.PublicKey)
+	chain := c2sptlog.Chain{
+		Sequence:          a.seq,
+		PreviousEventID:   a.eventID,
+		PreviousStateHash: fakeStateHash(a.domain, ed25519Thumbprint(entityPub), ed25519Thumbprint(a.key)),
+	}
+	if f.logBadChain {
+		chain.PreviousEventID = c2sptlog.EventID([]byte("elsewhere"))
+	}
+	client := f.tlogClient(a)
+	event := dnsidlog.LogEvent{Type: typ, Domain: a.domain, Timestamp: time.Now().Truncate(time.Second), Reason: reason}
+	signed, err := client.CanonicalWithChain(event, chain)
+	if err != nil {
+		panic(err)
+	}
+	sig := ed25519.Sign(f.entityKey, signed)
+	if f.logBadSig {
+		sig[0] ^= 1
+	}
+	if !f.logUnsigned {
+		event.InitialEntityKid = ed25519Thumbprint(entityPub)
+		event.InitialEntitySignature = base64.RawURLEncoding.EncodeToString(sig)
+	}
+	var entry []byte
+	if f.logUnsigned {
+		// dnsid-go refuses to encode an entry with no signature, so the
+		// defect is written by hand: the signed bytes as they are.
+		entry = signed
+	} else if entry, err = client.EntryBytesWithChain(event, chain); err != nil {
+		panic(err)
+	}
+	f.log.append(entry)
+	a.advance(entry)
 }

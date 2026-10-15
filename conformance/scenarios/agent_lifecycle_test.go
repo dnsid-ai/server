@@ -15,7 +15,7 @@ func TestAgentLifecyclePasses(t *testing.T) {
 	if !got.Required() {
 		t.Fatal("agent-lifecycle is not tagged required")
 	}
-	want := []string{"register", "answer-challenge", "oidc-token", "revoke", "wait-revoked", "oidc-token-refused", "jwks-tombstone", "revoke-again", "events-revocation", "cancel", "cancelled-challenge-refused", "cancel-active-refused", "unknown-reason-refused", "revoke-key-compromise", "unknown-agent"}
+	want := []string{"register", "answer-challenge", "log-issuance", "oidc-token", "revoke", "wait-revoked", "oidc-token-refused", "jwks-tombstone", "revoke-again", "events-revocation", "log-revocation-entry", "cancel", "cancelled-challenge-refused", "cancel-active-refused", "unknown-reason-refused", "revoke-key-compromise", "unknown-agent"}
 	if len(got.Steps) != len(want) {
 		t.Fatalf("steps = %+v, want %v", got.Steps, want)
 	}
@@ -50,6 +50,12 @@ func TestAgentLifecycleFails(t *testing.T) {
 		"active agent cancellable":          {&fakeRegistry{cancelAny: true}, "cancel-active-refused"},
 		"any reason accepted":               {&fakeRegistry{anyReason: true}, "unknown-reason-refused"},
 		"unknown agent revocable":           {&fakeRegistry{unknownIs: http.StatusOK}, "unknown-agent"},
+		"no revocation entry":               {&fakeRegistry{noLogEnd: true}, "log-revocation-entry"},
+		"revocation entry wrong reason":     {&fakeRegistry{logWrongReason: true}, "log-revocation-entry"},
+		"revocation entry unsigned":         {&fakeRegistry{logUnsigned: true}, "log-revocation-entry"},
+		"revocation entry bad signature":    {&fakeRegistry{logBadSig: true}, "log-revocation-entry"},
+		"revocation entry off the chain":    {&fakeRegistry{logBadChain: true}, "log-revocation-entry"},
+		"issuance refused":                  {&fakeRegistry{tlogAnyState: true, prepareStatus: http.StatusAccepted}, "log-issuance"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -341,9 +341,22 @@ follows activation, which is the order dnsid-go's client expects. An entry
 that is not the one prepared matches `ErrLogEntry`; a signature that does
 not verify `ErrSignatureInvalid`. `EntryHash(entry)` and
 `LogEntryRef(agent, index)` (`<lr>@<index>`) are what a submission result
-reports. Nothing here appends: `server` holds the log's write side, calls
-these around its append, and serialises them so one agent's entries never
-race.
+reports.
+
+A REVOCATION or RETIREMENT is the accountable entity's to sign, so the
+registry builds it itself: `LifecycleEntry(agent, event)` returns the entry
+for the event's type, reason and time, chained to the agent's head (`seq`,
+`prev_event_id`, and `prev_state_hash` over the ACTIVE state with the
+agent's current key, computed as dnsid-go computes it) and signed by the
+entity key, with the head the stream will then have. A stream with no
+ISSUANCE matches `ErrLogPosition`: nothing could chain to the entry and no
+verifier would see it, so the transition is logged nowhere but the status
+document and the audit history.
+
+Nothing here appends: `server` holds the log's write side, calls these
+around its append, and serialises them so one agent's entries never race;
+its log recorder is the `Observer` that calls `LifecycleEntry` after a
+revocation or retirement commits.
 
 ## Touchpoints
 
@@ -372,4 +385,6 @@ go test ./registry/
 `logentry_test.go` prepares an ISSUANCE, countersigns it with dnsid-go's own
 key provider and client, verifies and records it, and runs every refusal:
 an agent not ACTIVE, a stream already issued, another agent's entry, a
-missing or wrong countersignature, tampered content, garbage.
+missing or wrong countersignature, tampered content, garbage; and builds
+the REVOCATION and RETIREMENT entries after it, checking their chain fields
+and that dnsid-go accepts them for the stream.

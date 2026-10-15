@@ -43,7 +43,7 @@ Each seam is an interface defined in the package that consumes it, with a workin
 | `Signer` for the entity key and the log key | `registry`, `tlog` | Ed25519 keys as files in the data directory | |
 | Log storage | `tlog` | tessera posix driver under the data directory | |
 | `KeyFetcher` for a self-managed agent's key | `registry` | `HTTPSKeyFetcher`, in-process HTTPS on the system roots, plus the CAs in `--agent-ca-file` | |
-| `Observer` of lifecycle events | `registry` | `RecordPublisher`, which publishes, republishes and withdraws the record through `DNSProvider` after each transition commits; the event store records every transition regardless | an extra observer through `server.Deps.Observer` |
+| `Observer` of lifecycle events | `registry` | `RecordPublisher`, which publishes, republishes and withdraws the record through `DNSProvider` after each transition commits; then `server`'s log recorder, which appends the entity-signed REVOCATION or RETIREMENT entry to the agent's stream when the stream has its ISSUANCE; the event store records every transition regardless | an extra observer through `server.Deps.Observer` |
 | Routes | `server` | the surfaces above | an option on `server.New` mounts extra handlers on the same mux |
 
 The workflow executor is a concrete type that orders the steps around a transition. It becomes an interface when a second executor exists, not before.

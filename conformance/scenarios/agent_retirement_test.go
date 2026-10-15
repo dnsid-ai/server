@@ -14,7 +14,7 @@ func TestAgentRetirementPasses(t *testing.T) {
 	if !got.Required() {
 		t.Fatal("agent-retirement is not tagged required")
 	}
-	want := []string{"register", "answer-challenge", "retire", "status-retired", "retire-again", "revoke-refused", "cancel-refused", "jwks-still-served", "events-retirement", "retire-unverified-refused", "retire-revoked-refused", "unknown-agent"}
+	want := []string{"register", "answer-challenge", "log-issuance", "retire", "status-retired", "retire-again", "revoke-refused", "cancel-refused", "jwks-still-served", "events-retirement", "log-retirement-entry", "retire-unverified-refused", "retire-revoked-refused", "unknown-agent"}
 	if len(got.Steps) != len(want) {
 		t.Fatalf("steps = %+v, want %v", got.Steps, want)
 	}
@@ -30,16 +30,19 @@ func TestAgentRetirementFails(t *testing.T) {
 		fake *fakeRegistry
 		step string
 	}{
-		"retire answers another status": {&fakeRegistry{retireStatus: "RETIRING"}, "retire"},
-		"state unchanged":               {&fakeRegistry{retireNoop: true}, "status-retired"},
-		"second retirement refused":     {&fakeRegistry{retireOnce: true}, "retire-again"},
-		"second retirement moves time":  {&fakeRegistry{retireMoves: true}, "retire-again"},
-		"retired agent revocable":       {&fakeRegistry{revokeRetired: true}, "revoke-refused"},
-		"retired agent cancellable":     {&fakeRegistry{cancelRetired: true}, "cancel-refused"},
-		"key withdrawn":                 {&fakeRegistry{retireTombstone: true}, "jwks-still-served"},
-		"no retirement event":           {&fakeRegistry{noRetirement: true}, "events-retirement"},
-		"retirement recorded twice":     {&fakeRegistry{retireTwice: true}, "events-retirement"},
-		"unverified agent retirable":    {&fakeRegistry{retireAny: true}, "retire-unverified-refused"},
+		"retire answers another status":  {&fakeRegistry{retireStatus: "RETIRING"}, "retire"},
+		"state unchanged":                {&fakeRegistry{retireNoop: true}, "status-retired"},
+		"second retirement refused":      {&fakeRegistry{retireOnce: true}, "retire-again"},
+		"second retirement moves time":   {&fakeRegistry{retireMoves: true}, "retire-again"},
+		"retired agent revocable":        {&fakeRegistry{revokeRetired: true}, "revoke-refused"},
+		"retired agent cancellable":      {&fakeRegistry{cancelRetired: true}, "cancel-refused"},
+		"key withdrawn":                  {&fakeRegistry{retireTombstone: true}, "jwks-still-served"},
+		"no retirement event":            {&fakeRegistry{noRetirement: true}, "events-retirement"},
+		"no retirement entry":            {&fakeRegistry{noLogEnd: true}, "log-retirement-entry"},
+		"retirement entry twice":         {&fakeRegistry{logEndTwice: true}, "log-retirement-entry"},
+		"retirement entry bad signature": {&fakeRegistry{logBadSig: true}, "log-retirement-entry"},
+		"retirement recorded twice":      {&fakeRegistry{retireTwice: true}, "events-retirement"},
+		"unverified agent retirable":     {&fakeRegistry{retireAny: true}, "retire-unverified-refused"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

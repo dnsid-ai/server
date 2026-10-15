@@ -84,7 +84,7 @@ Scenarios: `log-checkpoint`, `log-tiles`, `log-issuance-entry` (spec), `tlog-iss
 - [x] **7.1 Log storage.** tessera with posix storage under the data directory, one log per server, Ed25519 log key generated on first start, scope and origin from configuration. Done when a checkpoint is served and verifies against the log key.
 - [x] **7.2 Read surface.** `checkpoint`, `tile/{L}/{N}`, `tile/entries/{N}` and `dnsid-policy` under the configured log prefix. Done when `log-checkpoint` and `log-tiles` pass.
 - [x] **7.3 Issuance entries.** `POST .../tlog/issuance/prepare` and `POST .../tlog/events` accepting an agent-signed ISSUANCE entry, appended on activation, with `lr` in the record now pointing at a live log. Done when `tlog-issuance` passes and `log-issuance-entry` finds the entry through the record.
-- [ ] **7.4 Lifecycle entries.** REVOCATION and RETIREMENT entries appended by the server on those transitions. Done when the entries appear in the log after `agent-lifecycle` and `agent-retirement`.
+- [x] **7.4 Lifecycle entries.** REVOCATION and RETIREMENT entries appended by the server on those transitions. Done when the entries appear in the log after `agent-lifecycle` and `agent-retirement`.
 
 ### Slice 8: Key rotation
 

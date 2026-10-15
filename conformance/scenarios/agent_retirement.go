@@ -8,6 +8,7 @@ import (
 	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 
 	"github.com/dnsid-ai/server/conformance"
 )
@@ -20,8 +21,9 @@ const eventRetirement = "RETIREMENT"
 // RetireAgent does and checks what a relying party then sees: the agent
 // is RETIRED with no revocation reason, retiring it again changes
 // nothing, it can no longer be revoked or cancelled, its operational key
-// is still served since what it signed stays verifiable, and the history
-// records one RETIREMENT. An agent that never answered its challenge, or
+// is still served since what it signed stays verifiable, the history
+// records one RETIREMENT and the transparency log holds the registry's one
+// RETIREMENT entry after the ISSUANCE. An agent that never answered its challenge, or
 // one already revoked, cannot be retired.
 func agentRetirement() *conformance.Scenario {
 	var a, unverified, revoked *agent
@@ -48,6 +50,13 @@ func agentRetirement() *conformance.Scenario {
 						return err
 					}
 					return a.expectReady(ctx, t)
+				},
+			},
+			{
+				Name: "log-issuance",
+				Run: func(ctx context.Context, t *conformance.Target) error {
+					_, _, err := a.logIssuance(ctx, t)
+					return err
 				},
 			},
 			{
@@ -160,6 +169,12 @@ func agentRetirement() *conformance.Scenario {
 						return fmt.Errorf("GET %s: two %s events; a second retirement must record nothing", a.path("/events"), eventRetirement)
 					}
 					return nil
+				},
+			},
+			{
+				Name: "log-retirement-entry",
+				Run: func(ctx context.Context, t *conformance.Target) error {
+					return a.expectEnded(ctx, t, 2, dnsidlog.LogEventRetirement, "")
 				},
 			},
 			{

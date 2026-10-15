@@ -69,6 +69,29 @@ var ErrLogEntry = errors.New("log entry invalid")
 // entry for a stream that has none yet.
 var ErrLogPosition = errors.New("log stream position conflict")
 
+// lifecycleStateHash is the hash of the lifecycle state an entry leaves
+// behind, as dnsid-go's c2sptlog computes it for prev_state_hash: SHA-256
+// over a domain prefix and the JCS form of the four-member state object.
+// The members are ASCII, so the standard encoder's output is the JCS
+// form. The server's SDK test verifies a whole chain through dnsid-go's
+// own verifier, which recomputes it.
+func lifecycleStateHash(fqdn, status, entityThumb, operationalThumb string) string {
+	state := struct {
+		EntityThumb      string `json:"entity_thumb"`
+		FQDN             string `json:"fqdn"`
+		OperationalThumb string `json:"operational_thumb"`
+		Status           string `json:"status"`
+	}{entityThumb, fqdn, operationalThumb, status}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(state)
+	h := sha256.New()
+	h.Write([]byte("dnsid-c2sp-state-v1"))
+	h.Write(bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
+	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
+}
+
 // stream is what every entry of an agent's stream is built with: the
 // c2sptlog client bound to the agent's lr, the entity key as the log
 // carries it and the thumbprints of the two keys.
@@ -105,6 +128,17 @@ func (r *Registry) stream(a *Agent) (*stream, error) {
 		return nil, err
 	}
 	return &stream{client: client, entityKey: entityKey, entityThumb: entityThumb, operationalThumb: operationalThumb}, nil
+}
+
+// chain is the stream-chain metadata of the agent's next entry: it
+// follows the head and leaves behind an ACTIVE agent with its current
+// key, which is the only state an entry after the ISSUANCE can follow.
+func (s *stream) chain(a *Agent) c2sptlog.Chain {
+	return c2sptlog.Chain{
+		Sequence:          a.LogHead.Seq,
+		PreviousEventID:   a.LogHead.EventID,
+		PreviousStateHash: lifecycleStateHash(a.FQDN, string(StateActive), s.entityThumb, s.operationalThumb),
+	}
 }
 
 // parseJWKKey turns a public JWK as this package keeps it into the form
@@ -293,4 +327,47 @@ func (r *Registry) RecordLogEntry(ctx context.Context, fqdn string, head LogHead
 		return nil, err
 	}
 	return agent, nil
+}
+
+// LifecycleEntry is the registry-signed entry of a REVOCATION or
+// RETIREMENT the agent has gone through: the event's type, reason and
+// time for the agent's stream, chained to the stream's head and signed by
+// the entity key, as the profile has the accountable entity sign the
+// events it authorises. It returns the entry and the head the stream will
+// have once it is appended, with Index to be filled in. An event of any
+// other type is a programming error; a stream with no ISSUANCE yet
+// matches ErrLogPosition, since nothing can chain to it and a verifier
+// would not see the entry anyway.
+func (r *Registry) LifecycleEntry(a *Agent, e *Event) ([]byte, LogHead, error) {
+	var typ dnsidlog.LogEventType
+	switch e.Type {
+	case EventRevocation:
+		typ = dnsidlog.LogEventRevocation
+	case EventRetirement:
+		typ = dnsidlog.LogEventRetirement
+	default:
+		return nil, LogHead{}, fmt.Errorf("registry: agent %s: a %s is not a registry-signed log entry", a.FQDN, e.Type)
+	}
+	if a.LogHead.Seq == 0 {
+		return nil, LogHead{}, fmt.Errorf("registry: agent %s: %w: the stream has no ISSUANCE to chain a %s to", a.FQDN, ErrLogPosition, e.Type)
+	}
+	s, err := r.stream(a)
+	if err != nil {
+		return nil, LogHead{}, err
+	}
+	event := dnsidlog.LogEvent{Type: typ, Domain: a.FQDN, Timestamp: e.At.Truncate(time.Second), Reason: string(e.Reason)}
+	chain := s.chain(a)
+	signed, err := s.client.CanonicalWithChain(event, chain)
+	if err != nil {
+		return nil, LogHead{}, fmt.Errorf("registry: building the %s entry for %s: %w", e.Type, a.FQDN, err)
+	}
+	if event.InitialEntitySignature, err = r.signEntity(signed); err != nil {
+		return nil, LogHead{}, err
+	}
+	event.InitialEntityKid = s.entityThumb
+	entry, err := s.client.EntryBytesWithChain(event, chain)
+	if err != nil {
+		return nil, LogHead{}, fmt.Errorf("registry: building the %s entry for %s: %w", e.Type, a.FQDN, err)
+	}
+	return entry, LogHead{Seq: a.LogHead.Seq + 1, EventID: c2sptlog.EventID(signed), EntryHash: EntryHash(entry)}, nil
 }

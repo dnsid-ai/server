@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+
 	"github.com/dnsid-ai/server/conformance"
 	"github.com/dnsid-ai/server/conformance/scenarios"
 )
@@ -239,6 +241,12 @@ type fakeRegistry struct {
 	tlogAnyState       bool   // prepare and submit for an agent in any state
 	issueAs            string // issue stores an entry of this type
 	issueBadSig        bool   // issue stores an entry with a broken countersignature
+	noLogEnd           bool   // no entry on revocation or retirement
+	logEndTwice        bool   // an entry on every retirement, the second one too
+	logWrongReason     bool   // the REVOCATION entry carries another reason
+	logUnsigned        bool   // the REVOCATION entry carries no entity signature
+	logBadSig          bool   // the end entry's entity signature is broken
+	logBadChain        bool   // the end entry names another previous event
 }
 
 // fakeKey is one API key the fake knows.
@@ -270,6 +278,8 @@ type fakeAgent struct {
 	issued      bool   // the ISSUANCE has been submitted
 	entry       []byte // the accepted ISSUANCE bytes
 	index       uint64 // where the log holds it
+	seq         uint64 // entries in the agent's stream
+	eventID     string // logical id of the stream's latest entry
 }
 
 func newFakeRegistry(t *testing.T, f *fakeRegistry) conformance.Target {
@@ -713,7 +723,7 @@ func (f *fakeRegistry) logRef(a *fakeAgent) string {
 	if f.logRefPrefix != "" {
 		prefix = f.logRefPrefix
 	}
-	return "c2sp-tlog:testnet:" + prefix + "#" + base64.RawURLEncoding.EncodeToString([]byte(a.domain))[:16]
+	return "c2sp-tlog:testnet:" + prefix + "#" + streamID(a.domain)
 }
 
 // recordTags are the agent's record tags without v and sg, as the fake
@@ -1119,6 +1129,13 @@ func (f *fakeRegistry) jwks(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"keys": keys})
 }
 
+// streamID is the fake's stream id for an agent: derived from the name,
+// since the fake keeps no state for it, and distinct per name.
+func streamID(domain string) string {
+	sum := sha256.Sum256([]byte("stream:" + domain))
+	return base64.RawURLEncoding.EncodeToString(sum[:16])
+}
+
 // ed25519Thumbprint is the RFC 7638 thumbprint of an Ed25519 public key.
 func ed25519Thumbprint(pub ed25519.PublicKey) string {
 	sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + base64.RawURLEncoding.EncodeToString(pub) + `"}`))
@@ -1138,6 +1155,7 @@ func (f *fakeRegistry) end(w http.ResponseWriter, a *fakeAgent, reason, status, 
 	if !f.noRevocation {
 		f.record(a.domain, "REVOCATION")
 	}
+	f.logEnd(a, dnsidlog.LogEventRevocation, reason)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"id": a.domain, "status": status, "status_note": note})
 }
@@ -1217,6 +1235,9 @@ func (f *fakeRegistry) retire(w http.ResponseWriter, r *http.Request) {
 		if f.retireTwice {
 			f.record(a.domain, "RETIREMENT")
 		}
+		if f.logEndTwice {
+			f.logEnd(a, dnsidlog.LogEventRetirement, "")
+		}
 	case a.state == "ACTIVE" || f.retireAny:
 		if !f.retireNoop {
 			a.state, a.status, a.lastTrans = "RETIRED", "RETIRED", time.Now()
@@ -1224,6 +1245,7 @@ func (f *fakeRegistry) retire(w http.ResponseWriter, r *http.Request) {
 		if !f.noRetirement {
 			f.record(a.domain, "RETIREMENT")
 		}
+		f.logEnd(a, dnsidlog.LogEventRetirement, "")
 	default:
 		code := "agent_not_active"
 		if a.state == "REVOKED" {

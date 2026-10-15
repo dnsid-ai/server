@@ -271,3 +271,98 @@ func TestIssuanceEntryRefused(t *testing.T) {
 		}
 	})
 }
+
+// issue logs alice's ISSUANCE through the registry and returns her as the
+// store then holds her, with the stream head at seq 1.
+func issue(t *testing.T, r *registry.Registry, a *sdkAgent, index uint64) *registry.Agent {
+	t.Helper()
+	prepared, err := r.PrepareIssuance(a.agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := r.VerifyIssuance(t.Context(), a.agent, a.countersign(t, r, prepared))
+	if err != nil {
+		t.Fatal(err)
+	}
+	head.Index = index
+	agent, err := r.RecordLogEntry(t.Context(), a.agent.FQDN, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return agent
+}
+
+func TestLifecycleEntry(t *testing.T) {
+	r := newSDKRegistry(t)
+	alice := registerSDKAgent(t, r, "alice", true)
+	issued := issue(t, r, alice, 3)
+	entityKid, _ := r.EntityKeyID()
+
+	for _, tt := range []struct {
+		event  *registry.Event
+		want   dnsidlog.LogEventType
+		reason string
+	}{
+		{&registry.Event{Type: registry.EventRevocation, Reason: registry.ReasonKeyCompromise, At: r.Now()}, dnsidlog.LogEventRevocation, "keyCompromise"},
+		{&registry.Event{Type: registry.EventRetirement, At: r.Now().Add(time.Hour)}, dnsidlog.LogEventRetirement, ""},
+	} {
+		t.Run(string(tt.event.Type), func(t *testing.T) {
+			entry, head, err := r.LifecycleEntry(issued, tt.event)
+			if err != nil {
+				t.Fatalf("LifecycleEntry: %v", err)
+			}
+			event, err := c2sptlog.LogEventFromEntry(entry)
+			if err != nil {
+				t.Fatalf("dnsid-go refuses the entry: %v", err)
+			}
+			switch {
+			case event.Type != tt.want || event.Domain != issued.FQDN || event.Reason != tt.reason:
+				t.Fatalf("event = %+v", event)
+			case event.InitialEntityKid != entityKid || event.InitialEntitySignature == "":
+				t.Fatalf("entity signature = %q by %q", event.InitialEntitySignature, event.InitialEntityKid)
+			case !event.Timestamp.Equal(tt.event.At.Truncate(time.Second)):
+				t.Fatalf("ts = %s", event.Timestamp)
+			}
+			var chain struct {
+				Seq       uint64 `json:"seq"`
+				PrevEvent string `json:"prev_event_id"`
+				PrevState string `json:"prev_state_hash"`
+			}
+			if err := json.Unmarshal(entry, &chain); err != nil {
+				t.Fatal(err)
+			}
+			if chain.Seq != 1 || chain.PrevEvent != issued.LogHead.EventID || chain.PrevState == "" {
+				t.Fatalf("chain = %+v, want seq 1 after %s", chain, issued.LogHead.EventID)
+			}
+			signed, err := c2sptlog.CanonicalFromEntry(entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if head.Seq != 2 || head.Index != 0 || head.EventID != c2sptlog.EventID(signed) || !head.Holds(entry) {
+				t.Fatalf("head = %+v", head)
+			}
+			// dnsid-go accepts the entry's shape and chain fields for the
+			// stream; its signature is verified end to end in server's SDK
+			// test, where the whole stream is rebuilt from a real log.
+			lr, _ := r.LogRef(issued)
+			client, _ := c2sptlog.New(lr)
+			if _, err := client.ParsePreparedEvent(entry); err != nil {
+				t.Fatalf("dnsid-go refuses the entry for the stream: %v", err)
+			}
+		})
+	}
+
+	t.Run("stream without an issuance", func(t *testing.T) {
+		bob := registerSDKAgent(t, r, "bob", true)
+		if _, _, err := r.LifecycleEntry(bob.agent, &registry.Event{Type: registry.EventRevocation, Reason: registry.ReasonSuperseded, At: r.Now()}); !errors.Is(err, registry.ErrLogPosition) {
+			t.Fatalf("LifecycleEntry = %v, want ErrLogPosition", err)
+		}
+	})
+	t.Run("not a registry-signed event", func(t *testing.T) {
+		for _, typ := range []registry.EventType{registry.EventIssuance, registry.EventKeyRotation, registry.EventRegistration} {
+			if _, _, err := r.LifecycleEntry(issued, &registry.Event{Type: typ, At: r.Now()}); err == nil || errors.Is(err, registry.ErrLogPosition) {
+				t.Fatalf("LifecycleEntry(%s) = %v, want a plain error", typ, err)
+			}
+		}
+	})
+}

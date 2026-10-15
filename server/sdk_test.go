@@ -14,6 +14,8 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	jwxkey "github.com/lestrrat-go/jwx/v3/jwk"
+	formatlog "github.com/transparency-dev/formats/log"
+	"golang.org/x/mod/sumdb/note"
 
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/tlog"
@@ -198,4 +200,57 @@ func TestSDKIssuance(t *testing.T) {
 			t.Fatalf("history after the resubmission has %d events", len(got))
 		}
 	})
+}
+
+// TestSDKLifecycle ends two issued agents and reads their streams back
+// through the SDK's verifier: the REVOCATION and RETIREMENT the registry
+// signed chain to the ISSUANCE, and non-revocation fails for the ended
+// agents and holds for a live one.
+func TestSDKLifecycle(t *testing.T) {
+	s := newSDKServer(t)
+	alice, bob, carol := s.registerAndActivate(t, "alice"), s.registerAndActivate(t, "bob"), s.registerAndActivate(t, "carol")
+	for _, a := range []*sdkAgent{alice, bob, carol} {
+		s.issue(t, a.domain, a.logRef, a.keys)
+	}
+	if rec := do(t, s.handler, http.MethodPost, "/api/v1/agent/"+alice.domain+"/revoke", RevokeAgentRequest{Reason: KeyCompromise}); rec.Code != http.StatusOK {
+		t.Fatalf("revoke = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(t, s.handler, http.MethodPost, "/api/v1/agent/"+bob.domain+"/retire", nil); rec.Code != http.StatusOK {
+		t.Fatalf("retire = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	events := s.history(t, alice.logRef, alice.domain)
+	if len(events) != 2 || events[1].Type != dnsidlog.LogEventRevocation || events[1].Reason != "keyCompromise" {
+		t.Fatalf("alice's history = %+v, want ISSUANCE then REVOCATION keyCompromise", events)
+	}
+	events = s.history(t, bob.logRef, bob.domain)
+	if len(events) != 2 || events[1].Type != dnsidlog.LogEventRetirement {
+		t.Fatalf("bob's history = %+v, want ISSUANCE then RETIREMENT", events)
+	}
+
+	policy, err := c2sptlog.ParsePolicy(s.log.Policy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Non-revocation needs a checkpoint time; with no witness to cosign
+	// one, the verifier's policy supplies it.
+	policy.MaxCheckpointAge = time.Hour
+	policy.CheckpointTime = func(*formatlog.Checkpoint, *note.Note) (time.Time, error) { return time.Now(), nil }
+	source, err := c2sptlog.NewScanSource(policy, c2sptlog.ScanSourceConfig{Transport: http.DefaultTransport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		agent *sdkAgent
+		live  bool
+	}{{alice, false}, {bob, false}, {carol, true}} {
+		verifier, err := c2sptlog.New(tc.agent.logRef, c2sptlog.WithSource(source), c2sptlog.WithPolicy(policy))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = verifier.VerifyNonRevocation(t.Context(), tc.agent.domain, time.Now())
+		if (err == nil) != tc.live {
+			t.Fatalf("VerifyNonRevocation(%s) = %v, want live=%v", tc.agent.domain, err, tc.live)
+		}
+	}
 }

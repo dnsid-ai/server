@@ -346,3 +346,80 @@ func streamEvent(ref c2sptlog.Reference, se streamEntry, domain string, want dns
 	}
 	return event, nil
 }
+
+// verifiedHistory rebuilds the agent's stream the way dnsid-go's verifier
+// does when it follows lr: the policy the log serves names the log key,
+// the SDK scans the tiled log at the reference's prefix, verifies the
+// checkpoint, every entry's inclusion, signatures and stream chain, and
+// returns the lifecycle events in order. An entry the SDK cannot verify is
+// simply absent from the result. The runner's own HTTP transport is used
+// so a private CA it trusts is trusted here too.
+func verifiedHistory(ctx context.Context, t *conformance.Target, ref c2sptlog.Reference, domain string) ([]dnsidlog.LogEvent, error) {
+	policyURL := strings.TrimRight(ref.LogPrefix, "/") + logPolicyPath
+	resp, err := t.GetURL(ctx, policyURL)
+	if err != nil {
+		return nil, err
+	}
+	if resp.Status != http.StatusOK {
+		return nil, conformance.Preconditionf(CodeLogPolicyUnavailable, "GET %s returned %d; dnsid-go cannot verify the stream without the log's policy", policyURL, resp.Status)
+	}
+	policy, err := c2sptlog.ParsePolicy(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("GET %s: %w", policyURL, err)
+	}
+	transport := http.DefaultTransport
+	if t.HTTPClient != nil && t.HTTPClient.Transport != nil {
+		transport = t.HTTPClient.Transport
+	}
+	source, err := c2sptlog.NewScanSource(policy, c2sptlog.ScanSourceConfig{Transport: transport})
+	if err != nil {
+		return nil, err
+	}
+	client, err := c2sptlog.New(ref.String(), c2sptlog.WithSource(source), c2sptlog.WithPolicy(policy))
+	if err != nil {
+		return nil, err
+	}
+	events, err := client.RebuildHistory(ctx, domain)
+	if err != nil {
+		return nil, fmt.Errorf("dnsid-go cannot rebuild the stream %s from the log at %s: %w", ref.StreamID, ref.LogPrefix, err)
+	}
+	return events, nil
+}
+
+// expectEnded checks that the agent's stream ends with the registry's
+// entry for the transition: the raw stream read out of the entry bundles
+// has exactly n entries, the last a canonical entry of the type for the
+// agent with the reason, signed by the entity key; and dnsid-go's
+// verifier accepts it as the last event of the stream.
+func (a *agent) expectEnded(ctx context.Context, t *conformance.Target, n int, want dnsidlog.LogEventType, reason string) error {
+	ref, err := a.logRef(ctx, t)
+	if err != nil {
+		return err
+	}
+	entries, err := streamEntries(ctx, t, ref)
+	if err != nil {
+		return err
+	}
+	if len(entries) != n {
+		return fmt.Errorf("the log holds %d entries of stream %s, want %d: the ISSUANCE and the %s", len(entries), ref.StreamID, n, want)
+	}
+	last := entries[len(entries)-1]
+	event, err := streamEvent(ref, last, a.domain, want)
+	if err != nil {
+		return err
+	}
+	switch {
+	case event.Reason != reason:
+		return fmt.Errorf("entry %d carries reason %q, want %q", last.Index, event.Reason, reason)
+	case event.InitialEntityKid == "" || event.InitialEntitySignature == "":
+		return fmt.Errorf("entry %d carries no entity signature; the registry signs a %s with the entity key", last.Index, want)
+	}
+	history, err := verifiedHistory(ctx, t, ref, a.domain)
+	if err != nil {
+		return err
+	}
+	if len(history) == 0 || history[len(history)-1].Type != want {
+		return fmt.Errorf("dnsid-go's verified history of %s ends with %d events and no %s: the entry does not verify or does not chain to the ISSUANCE", a.domain, len(history), want)
+	}
+	return nil
+}
