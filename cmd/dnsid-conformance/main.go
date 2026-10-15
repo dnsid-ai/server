@@ -64,6 +64,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 type config struct {
 	baseURL string
 	logURL  string
+	apiKey  string
 	suites  []string
 	skip    []string
 	release bool
@@ -96,6 +97,12 @@ func newApp() *cli.Command {
 				Usage:       "prefix of the registry's tiled log, read by the spec suite's log scenarios (default: <base-url>/log)",
 				Sources:     cli.EnvVars("DNSID_CONFORMANCE_LOG_URL"),
 				Destination: &cfg.logURL,
+			},
+			&cli.StringFlag{
+				Name:        "api-key",
+				Usage:       "API key sent as a bearer token on every request; the auth suite needs an admin key",
+				Sources:     cli.EnvVars("DNSID_CONFORMANCE_API_KEY"),
+				Destination: &cfg.apiKey,
 			},
 			&cli.StringSliceFlag{
 				Name:        "suite",
@@ -156,7 +163,7 @@ func runConformance(ctx context.Context, cfg config, stdout io.Writer) error {
 		cfg.logURL = logURL
 	}
 	opts := conformance.Options{
-		Target:    conformance.Target{BaseURL: cfg.baseURL, LogURL: cfg.logURL},
+		Target:    conformance.Target{BaseURL: cfg.baseURL, LogURL: cfg.logURL, APIKey: cfg.apiKey},
 		Skip:      cfg.skip,
 		Scenarios: scenarios.All(),
 	}

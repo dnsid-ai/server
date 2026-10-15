@@ -4,9 +4,9 @@
 # Usage: scripts/conformance-image.sh IMAGE [REPORT_PREFIX]
 #
 # For each store profile (memory, then sqlite; override the list with
-# DNSID_CONFORMANCE_STORES) the script starts the image with anonymous
-# access, a managed zone (DNSID_CONFORMANCE_ZONE) and DNSID_STORE set to the
-# profile, waits for /health to answer (Docker's port proxy accepts a
+# DNSID_CONFORMANCE_STORES) the script starts the image with a bootstrap
+# admin key it generates, a managed zone (DNSID_CONFORMANCE_ZONE) and
+# DNSID_STORE set to the profile, waits for /health to answer (Docker's port proxy accepts a
 # connection before the container listens, so the runner alone cannot tell
 # "not up yet" from a broken target), runs every suite with --release and
 # prints the Markdown report. The sqlite run mounts a fresh named volume at /data, which is
@@ -28,9 +28,11 @@ cd "$REPO_ROOT"
 
 go build -o bin/dnsid-conformance ./cmd/dnsid-conformance
 
-# The suites register agents, so the server needs a managed zone and, with
-# no API keys yet, anonymous access.
+# The suites register agents and manage keys, so the server needs a managed
+# zone and an admin key the runner knows. The key is random per run and
+# handed to both sides; nothing is written to disk.
 ZONE="${DNSID_CONFORMANCE_ZONE:-agents.example.test}"
+KEY="$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')"
 
 NAME=""
 VOLUME=""
@@ -62,7 +64,7 @@ run_store() {
   docker run -d --rm --name "$NAME" -p "$PORT:8080" \
     -e "DNSID_STORE=$store" -e "DNSID_BASE_URL=http://localhost:$PORT" \
     ${mount[@]+"${mount[@]}"} "$IMAGE" \
-    dnsid-server serve --allow-insecure-anonymous --zone "$ZONE" >/dev/null
+    dnsid-server serve --bootstrap-admin-key "$KEY" --zone "$ZONE" >/dev/null
 
   for _ in $(seq 1 60); do
     if curl -fsS -o /dev/null "http://localhost:$PORT/health"; then
@@ -70,7 +72,7 @@ run_store() {
     fi
     sleep 0.5
   done
-  if bin/dnsid-conformance --base-url "http://localhost:$PORT" --release --format markdown --output "$report"; then
+  if bin/dnsid-conformance --base-url "http://localhost:$PORT" --api-key "$KEY" --release --format markdown --output "$report"; then
     rc=0
   else
     rc=$?

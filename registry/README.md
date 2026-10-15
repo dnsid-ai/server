@@ -92,16 +92,28 @@ unpadded base64url; the signature covers exactly those bytes. An agent has at
 most one outstanding challenge. `Expired(now)` is true at and after
 `ExpiresAt`.
 
+## API key
+
+`APIKey{ID, Name, Role, Hash, CreatedAt}` is a credential of the reference
+contract as the store keeps it: the hash of the key, never the key, and the
+role as a string the `server` package assigns and interprets. The registry
+stores and finds them and does nothing else with them; the hashing and the
+roles are documented in [server](../server/README.md).
+
 ## Store
 
-`Store` keeps agents and their challenges. `Tx` is its data surface:
-`CreateAgent`, `Agent` (get by FQDN), `UpdateAgent` and `ListAgents` (ordered
-by FQDN), plus `PutChallenge` (upsert by FQDN; the agent need not exist),
-`Challenge` (get by FQDN) and `DeleteChallenge`, with `ErrNotFound` and
-`ErrAlreadyExists` as the sentinels. `DeleteChallenge` of a challenge that is
-not there is `ErrNotFound`, so consuming one twice fails. Every method hands out and takes in
-copies, so nothing a caller holds aliases the store. `Store` embeds `Tx` and
-adds `InTransaction(ctx, func(tx Tx) error)`.
+`Store` keeps agents, their challenges and the API keys. `Tx` is its data
+surface: `CreateAgent`, `Agent` (get by FQDN), `UpdateAgent` and `ListAgents`
+(ordered by FQDN); `PutChallenge` (upsert by FQDN; the agent need not exist),
+`Challenge` (get by FQDN) and `DeleteChallenge`; `CreateAPIKey` (refused with
+`ErrAlreadyExists` when the ID or the hash is taken), `APIKeyByHash`,
+`ListAPIKeys` (ordered by `CreatedAt`, then ID) and `DeleteAPIKey`; with
+`ErrNotFound` and `ErrAlreadyExists` as the sentinels. `DeleteChallenge` of a
+challenge that is not there, and `DeleteAPIKey` of a key that is not there,
+are `ErrNotFound`, so consuming a challenge or revoking a key twice fails.
+Every method hands out and takes in copies, so nothing a caller holds
+aliases the store. `Store` embeds `Tx` and adds
+`InTransaction(ctx, func(tx Tx) error)`.
 
 `InTransaction` passes the callback a transaction-scoped view: the same
 methods, but writes through it are visible to its own reads at once and to
@@ -114,8 +126,9 @@ callback and restores a snapshot when it fails.
 
 `MemoryStore` is that memory store, the local profile's store rather than a
 test double. Its zero value is ready to use. Agents and challenges live in
-maps by FQDN, stored by value with the key bytes cloned on the way in and
-out.
+maps by FQDN and API keys in a map by ID, stored by value with the byte
+slices cloned on the way in and out; a lookup by hash is a scan, since the
+local profile has a handful of keys.
 
 The contract is in [storetest](../storetest/README.md); every store passes it.
 

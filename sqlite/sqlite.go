@@ -124,6 +124,26 @@ func (s *Store) DeleteChallenge(ctx context.Context, fqdn string) error {
 	return s.view().DeleteChallenge(ctx, fqdn)
 }
 
+// CreateAPIKey implements registry.Store.
+func (s *Store) CreateAPIKey(ctx context.Context, k *registry.APIKey) error {
+	return s.view().CreateAPIKey(ctx, k)
+}
+
+// APIKeyByHash implements registry.Store.
+func (s *Store) APIKeyByHash(ctx context.Context, hash []byte) (*registry.APIKey, error) {
+	return s.view().APIKeyByHash(ctx, hash)
+}
+
+// ListAPIKeys implements registry.Store.
+func (s *Store) ListAPIKeys(ctx context.Context) ([]*registry.APIKey, error) {
+	return s.view().ListAPIKeys(ctx)
+}
+
+// DeleteAPIKey implements registry.Store.
+func (s *Store) DeleteAPIKey(ctx context.Context, id string) error {
+	return s.view().DeleteAPIKey(ctx, id)
+}
+
 // InTransaction implements registry.Store. fn runs inside one BEGIN
 // IMMEDIATE transaction, committed when fn returns nil and rolled back
 // otherwise. Because the store has one connection, fn must not call the
@@ -303,6 +323,101 @@ func (tx *tx) DeleteChallenge(ctx context.Context, fqdn string) error {
 		return fmt.Errorf("sqlite: challenge for %s: %w", fqdn, registry.ErrNotFound)
 	}
 	return nil
+}
+
+const apiKeyColumns = "id, name, role, hash, created_at"
+
+func (tx *tx) CreateAPIKey(ctx context.Context, k *registry.APIKey) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// ON CONFLICT with no target covers both unique constraints, the ID
+	// and the hash, so either collision is ErrAlreadyExists.
+	res, err := tx.q.ExecContext(ctx,
+		`INSERT INTO api_keys (`+apiKeyColumns+`) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT DO NOTHING`,
+		k.ID, k.Name, k.Role, blob(k.Hash), formatTime(k.CreatedAt))
+	if err != nil {
+		return fmt.Errorf("sqlite: create api key %s: %w", k.ID, err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("sqlite: create api key %s: %w", k.ID, err)
+	} else if n == 0 {
+		return fmt.Errorf("sqlite: api key %s: %w", k.ID, registry.ErrAlreadyExists)
+	}
+	return nil
+}
+
+func (tx *tx) APIKeyByHash(ctx context.Context, hash []byte) (*registry.APIKey, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	row := tx.q.QueryRowContext(ctx, `SELECT `+apiKeyColumns+` FROM api_keys WHERE hash = ?`, blob(hash))
+	k, err := scanAPIKey(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("sqlite: api key by hash: %w", registry.ErrNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: api key by hash: %w", err)
+	}
+	return k, nil
+}
+
+func (tx *tx) ListAPIKeys(ctx context.Context) ([]*registry.APIKey, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// created_at is RFC 3339 in UTC with nanoseconds, so text order is
+	// time order.
+	rows, err := tx.q.QueryContext(ctx, `SELECT `+apiKeyColumns+` FROM api_keys ORDER BY created_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list api keys: %w", err)
+	}
+	defer rows.Close()
+	var list []*registry.APIKey
+	for rows.Next() {
+		k, err := scanAPIKey(rows)
+		if err != nil {
+			return nil, fmt.Errorf("sqlite: list api keys: %w", err)
+		}
+		list = append(list, k)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: list api keys: %w", err)
+	}
+	return list, nil
+}
+
+func (tx *tx) DeleteAPIKey(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	res, err := tx.q.ExecContext(ctx, `DELETE FROM api_keys WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("sqlite: delete api key %s: %w", id, err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("sqlite: delete api key %s: %w", id, err)
+	} else if n == 0 {
+		return fmt.Errorf("sqlite: api key %s: %w", id, registry.ErrNotFound)
+	}
+	return nil
+}
+
+// scanAPIKey reads one api_keys row in apiKeyColumns order into a new APIKey.
+func scanAPIKey(row scanner) (*registry.APIKey, error) {
+	var (
+		k       registry.APIKey
+		created string
+	)
+	if err := row.Scan(&k.ID, &k.Name, &k.Role, &k.Hash, &created); err != nil {
+		return nil, err
+	}
+	var err error
+	if k.CreatedAt, err = parseTime(created); err != nil {
+		return nil, fmt.Errorf("created_at: %w", err)
+	}
+	return &k, nil
 }
 
 // scanner is the Scan shared by *sql.Row and *sql.Rows.

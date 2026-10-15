@@ -21,6 +21,10 @@ given, so a SQLite store can open a temporary database per case.
 - `PutChallenge`, `Challenge` and `DeleteChallenge` round-trip a challenge,
   replace on a second put, refuse an unknown agent and a second delete with
   `ErrNotFound`, copy in and out, and roll back with the transaction.
+- `CreateAPIKey`, `APIKeyByHash`, `ListAPIKeys` and `DeleteAPIKey` round-trip
+  a key, refuse a taken ID and a taken hash with `ErrAlreadyExists`, list
+  by creation time then ID, refuse an unknown hash and a second delete with
+  `ErrNotFound`, copy in and out, and roll back with the transaction.
 - `ErrNotFound` and `ErrAlreadyExists` come back where the interface says, and
   `errors.Is` matches them inside a transaction too.
 - Agents are copied in and out: changing one passed in or returned changes

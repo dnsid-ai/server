@@ -93,6 +93,23 @@ CREATE TABLE challenges (
 `PutChallenge` is an upsert on `fqdn`; `DeleteChallenge` maps zero rows to
 `ErrNotFound`, so consuming a challenge twice fails.
 
+`migrations/0003_api_keys.sql`, one row per key, only the hash of the key:
+
+```sql
+CREATE TABLE api_keys (
+    id         TEXT PRIMARY KEY NOT NULL,
+    name       TEXT NOT NULL DEFAULT '',
+    role       TEXT NOT NULL,
+    hash       BLOB NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+);
+```
+
+`CreateAPIKey` is an `INSERT ... ON CONFLICT DO NOTHING` with no conflict
+target, so a taken `id` and a taken `hash` are both `ErrAlreadyExists`;
+`APIKeyByHash` uses the unique index; `ListAPIKeys` orders by `created_at`
+then `id`, which is time order because the timestamps are RFC 3339 in UTC.
+
 `schema_version (version INTEGER PRIMARY KEY, applied_at TEXT)` is created
 by `Open` itself, before any migration, and holds one row per applied
 migration.
@@ -101,7 +118,7 @@ migration.
 
 The schema is the embedded SQL files under `migrations/`, named
 `<version>_<name>.sql` with a four-digit version: `0001_agents.sql`,
-`0002_challenges.sql`, and so on. `Open` reads them, sorts by version,
+`0002_challenges.sql`, `0003_api_keys.sql`, and so on. `Open` reads them, sorts by version,
 refuses duplicates, and applies each one whose version is above the
 database's in its own transaction together with its `schema_version` row.
 A failed migration rolls back and leaves the database at the previous

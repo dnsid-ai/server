@@ -50,9 +50,11 @@ dnsid-conformance --base-url http://localhost:8080 --format markdown -o report.m
 
 `--log-url` names the prefix of the registry's tiled log for the `spec` suite's `log-checkpoint` and `log-tiles` scenarios; it defaults to `<base-url>/log`, where `dnsid-server` serves its log, and must match the prefix the server was started with because the checkpoint's origin is derived from it. Once the runner reads the agent's record (step 4.6 of the plan) the `lr` tag supplies the log URL and the flag becomes an override.
 
+`--api-key` (`DNSID_CONFORMANCE_API_KEY`) is sent as `Authorization: Bearer` on every request that does not set its own; the `auth` suite needs an admin key here and reports the `missing_api_key` precondition without one. A scenario that must act as another key, or as nobody, uses `Target.WithAPIKey`.
+
 `--format` is `pretty` (the default, coloured when stdout is a terminal and `NO_COLOR` is unset), `json` or `markdown`. `--list` prints the scenarios of the chosen suites with their steps in the same formats and never contacts the target. Run `dnsid-conformance -h` for every flag.
 
-The `core` suite registers agents and reads each one's operational key JWKS on the agent's own name through `GetHosted`, so against this server the target needs a managed zone and, until API keys exist, anonymous access: `dnsid-server serve --allow-insecure-anonymous --zone agents.example.test`. The runner plays the agent with a key it generates through dnsid-go and picks a fresh name per run, so it can be run repeatedly against one server. `scripts/conformance-image.sh` starts the container with those flags, once per store profile.
+Every suite but `spec` calls `/api/v1`, so against this server the runner needs an admin key: start the server with `dnsid-server serve --bootstrap-admin-key <key> --zone agents.example.test` and pass the same value as `--api-key`, or read the key a server started without the flag prints once. `--allow-insecure-anonymous` still works for a local run without any key. The `core` suite registers agents and reads each one's operational key JWKS on the agent's own name through `GetHosted`, so the target also needs a managed zone. The runner plays the agent with a key it generates through dnsid-go and picks a fresh name per run, so it can be run repeatedly against one server. `scripts/conformance-image.sh` generates a key per run and hands it to both sides, once per store profile.
 
 ## Adding a scenario
 

@@ -26,9 +26,22 @@ type Target struct {
 	// takes it from --log-url until it can read the lr tag of the agent's
 	// record; empty means the log scenarios report a precondition.
 	LogURL string
+	// APIKey is the key Do sends as a bearer token on every request that
+	// carries no Authorization header of its own. The auth suite needs an
+	// admin key here; empty means requests go out with no credentials.
+	APIKey string
 	// HTTPClient makes every request. Nil means a client with a short
 	// timeout.
 	HTTPClient *http.Client
+}
+
+// WithAPIKey returns a copy of the target whose requests carry key, or no
+// credentials when key is empty. A scenario uses it to act as a key it
+// created, or as nobody.
+func (t *Target) WithAPIKey(key string) *Target {
+	c := *t
+	c.APIKey = key
+	return &c
 }
 
 // defaultTimeout bounds one request. A registry that takes longer than this
@@ -42,10 +55,15 @@ func (t *Target) client() *http.Client {
 	return &http.Client{Timeout: defaultTimeout}
 }
 
-// Do sends req and returns the response. A transport failure becomes a
-// PreconditionError with CodeTargetUnreachable so a scenario that cannot
-// reach the target is reported, not failed. The caller closes the body.
+// Do sends req and returns the response, adding the target's API key as
+// a bearer token when the request has no Authorization header. A
+// transport failure becomes a PreconditionError with CodeTargetUnreachable
+// so a scenario that cannot reach the target is reported, not failed. The
+// caller closes the body.
 func (t *Target) Do(req *http.Request) (*http.Response, error) {
+	if t.APIKey != "" && req.Header.Get("Authorization") == "" {
+		req.Header.Set("Authorization", "Bearer "+t.APIKey)
+	}
 	resp, err := t.client().Do(req)
 	if err != nil {
 		if isUnreachable(err) {

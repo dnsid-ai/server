@@ -80,6 +80,7 @@ type serveConfig struct {
 	logPrefix              string
 	logScope               string
 	allowInsecureAnonymous bool
+	bootstrapAdminKey      string
 	dnsListen              string
 	zone                   string
 	entity                 string
@@ -151,9 +152,15 @@ func serveCommand() *cli.Command {
 			},
 			&cli.BoolFlag{
 				Name:        "allow-insecure-anonymous",
-				Usage:       "treat every API request as an admin; local profile only",
+				Usage:       "treat every API request without an API key as an admin; local profile only",
 				Sources:     cli.EnvVars("DNSID_ALLOW_INSECURE_ANONYMOUS"),
 				Destination: &cfg.allowInsecureAnonymous,
+			},
+			&cli.StringFlag{
+				Name:        "bootstrap-admin-key",
+				Usage:       "an admin API key to install at start, at least 16 characters (default: one is generated and printed when the store has no keys)",
+				Sources:     cli.EnvVars("DNSID_BOOTSTRAP_ADMIN_KEY"),
+				Destination: &cfg.bootstrapAdminKey,
 			},
 			&cli.StringFlag{
 				Name:        "dns-listen",
@@ -206,10 +213,10 @@ func serveCommand() *cli.Command {
 }
 
 // deps picks the concrete dependencies the flags select that cost nothing
-// to build: the zone, the entity and the authenticator. serve adds the
-// store, the base URL, the issuer key and the log it resolved and hands the
-// result to server.New. The zone and the entity are validated here so a
-// misspelt flag fails at start.
+// to build: the zone and the entity. serve adds the store, the
+// authenticator over it, the base URL, the issuer key and the log it
+// resolved and hands the result to server.New. The zone and the entity are
+// validated here so a misspelt flag fails at start.
 func deps(cfg serveConfig) (server.Deps, error) {
 	var d server.Deps
 	if cfg.zone == "" {
@@ -225,11 +232,20 @@ func deps(cfg serveConfig) (server.Deps, error) {
 			return d, fmt.Errorf("invalid --entity %q: %w", cfg.entity, err)
 		}
 	}
-	if cfg.allowInsecureAnonymous {
-		log.Printf("warning: --allow-insecure-anonymous is set, every API request is treated as an admin")
-		d.Authenticator = server.Anonymous{}
-	}
 	return d, nil
+}
+
+// authenticator is the Authenticator the flags select over the store the
+// keys live in. API keys always authenticate; --allow-insecure-anonymous
+// adds the anonymous admin behind them, so a request with no key, or an
+// unknown one, is still let in on the local profile.
+func authenticator(cfg serveConfig, store registry.Store) server.Authenticator {
+	keys := server.APIKeys{Store: store}
+	if !cfg.allowInsecureAnonymous {
+		return keys
+	}
+	log.Printf("warning: --allow-insecure-anonymous is set, every API request without an API key is treated as an admin")
+	return server.Chain{keys, server.Anonymous{}}
 }
 
 // openStore opens the store the --store flag selects and returns it with
@@ -285,6 +301,20 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, closeStore()) }()
+	d.Store = store
+	d.Authenticator = authenticator(cfg, store)
+	// The store always has an admin key to start from. A generated one is
+	// printed here and nowhere else; with the memory store that is every
+	// start, since the store forgets it. The write is quick and local and
+	// must not be left half-done by a shutdown signal, so it ignores
+	// cancellation.
+	generated, err := server.EnsureBootstrapKey(context.WithoutCancel(ctx), store, cfg.bootstrapAdminKey)
+	if err != nil {
+		return err
+	}
+	if generated != "" {
+		log.Printf("bootstrap admin key (shown once, store it now): %s", generated)
+	}
 	issuerKey, err := loadOrCreateRSAKey(filepath.Join(cfg.dataDir, issuerKeyFile))
 	if err != nil {
 		return fmt.Errorf("loading the OIDC issuer key: %w", err)
@@ -299,7 +329,6 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 	}
 	defer func() { err = errors.Join(err, lg.Close()) }()
 
-	d.Store = store
 	d.BaseURL = baseURL
 	d.IssuerKey = issuerKey
 	d.Log = lg

@@ -137,6 +137,10 @@ const CodeTargetUnreachable = "target_unreachable"
 // --base-url when none was given.
 const CodeMissingBaseURL = "missing_base_url"
 
+// CodeMissingAPIKey is the precondition code for a scenario that needs an
+// admin key, which the auth suite does, when --api-key was not given.
+const CodeMissingAPIKey = "missing_api_key"
+
 // classify maps a step's error to its status and, for a precondition, its
 // code.
 func classify(err error) (Status, string) {

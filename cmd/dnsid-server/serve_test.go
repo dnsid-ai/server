@@ -17,7 +17,7 @@ import (
 
 // TestDeps checks the wiring the flags select: the zone is required and
 // normalised, the entity defaults to it, and the anonymous flag decides
-// who may call the API.
+// whether a request with no key may call the API.
 func TestDeps(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -46,6 +46,7 @@ func TestDeps(t *testing.T) {
 			if d.Zone != tt.wantZone || d.Entity != tt.wantEntity {
 				t.Fatalf("deps = zone %q entity %q", d.Zone, d.Entity)
 			}
+			d.Authenticator = authenticator(tt.cfg, &registry.MemoryStore{})
 			h := server.New(d)
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/nothing-here", nil))
@@ -53,6 +54,57 @@ func TestDeps(t *testing.T) {
 				t.Fatalf("status = %d, want %d", rec.Code, tt.wantAPI)
 			}
 		})
+	}
+}
+
+// TestAuthenticator checks that a key the bootstrap installed
+// authenticates as an admin through the authenticator the flags select,
+// with and without the anonymous fallback, and that a wrong key is
+// refused unless the fallback admits it.
+func TestAuthenticator(t *testing.T) {
+	for _, anonymous := range []bool{false, true} {
+		t.Run(map[bool]string{false: "api keys only", true: "api keys then anonymous"}[anonymous], func(t *testing.T) {
+			cfg := serveConfig{store: storeMemory, zone: "agents.example.test", allowInsecureAnonymous: anonymous}
+			d, err := deps(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := &registry.MemoryStore{}
+			d.Store, d.Authenticator = store, authenticator(cfg, store)
+			const key = "an-operator-key-of-decent-length"
+			if _, err := server.EnsureBootstrapKey(t.Context(), store, key); err != nil {
+				t.Fatal(err)
+			}
+			var got server.Principal
+			h := server.New(d, server.WithHandler("GET /api/v1/whoami", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got, _ = server.PrincipalFrom(r.Context())
+			})))
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/whoami", nil)
+			req.Header.Set("Authorization", "Bearer "+key)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || got.Role != server.RoleAdmin || got.Name == "anonymous" {
+				t.Fatalf("with the key: %d as %+v, want 200 as the key's admin principal", rec.Code, got)
+			}
+
+			req.Header.Set("Authorization", "Bearer wrong-key")
+			rec = httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			want := http.StatusUnauthorized
+			if anonymous {
+				want = http.StatusOK // the fallback admits it as anonymous
+			}
+			if rec.Code != want {
+				t.Fatalf("with a wrong key: %d, want %d", rec.Code, want)
+			}
+		})
+	}
+}
+
+func TestServeRefusesShortBootstrapKey(t *testing.T) {
+	err := serve(context.Background(), serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: storeMemory, dataDir: t.TempDir(), bootstrapAdminKey: "short"})
+	if err == nil || !strings.Contains(err.Error(), "bootstrap admin key") {
+		t.Fatalf("serve returned %v, want an error naming the bootstrap admin key", err)
 	}
 }
 

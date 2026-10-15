@@ -44,6 +44,15 @@ func Run(t *testing.T, open func(t *testing.T) registry.Store) {
 		{"delete unknown challenge is ErrNotFound", testDeleteUnknownChallenge},
 		{"challenges are copied in and out", testChallengeCopies},
 		{"transaction rolls back challenges", testTxRollbackChallenges},
+		{"create then get API key by hash", testCreateThenGetAPIKey},
+		{"get unknown API key hash is ErrNotFound", testGetUnknownAPIKey},
+		{"create API key with a taken ID is ErrAlreadyExists", testCreateAPIKeyDuplicateID},
+		{"create API key with a taken hash is ErrAlreadyExists", testCreateAPIKeyDuplicateHash},
+		{"list API keys is ordered by creation then ID", testListAPIKeys},
+		{"delete API key", testDeleteAPIKey},
+		{"delete unknown API key is ErrNotFound", testDeleteUnknownAPIKey},
+		{"API keys are copied in and out", testAPIKeyCopies},
+		{"transaction rolls back API keys", testTxRollbackAPIKeys},
 		{"cancelled context is refused", testCancelled},
 	}
 	for _, tt := range tests {
@@ -381,6 +390,10 @@ func testCancelled(t *testing.T, s registry.Store) {
 		{"PutChallenge", func() error { return s.PutChallenge(ctx, newChallenge(a.FQDN)) }},
 		{"Challenge", func() error { _, err := s.Challenge(ctx, a.FQDN); return err }},
 		{"DeleteChallenge", func() error { return s.DeleteChallenge(ctx, a.FQDN) }},
+		{"CreateAPIKey", func() error { return s.CreateAPIKey(ctx, newAPIKey("k1")) }},
+		{"APIKeyByHash", func() error { _, err := s.APIKeyByHash(ctx, newAPIKey("k1").Hash); return err }},
+		{"ListAPIKeys", func() error { _, err := s.ListAPIKeys(ctx); return err }},
+		{"DeleteAPIKey", func() error { return s.DeleteAPIKey(ctx, "k1") }},
 		{"InTransaction", func() error {
 			return s.InTransaction(ctx, func(registry.Tx) error {
 				t.Error("InTransaction ran the callback with a cancelled context")
@@ -398,6 +411,9 @@ func testCancelled(t *testing.T, s registry.Store) {
 	}
 	if _, err := s.Challenge(t.Context(), a.FQDN); !errors.Is(err, registry.ErrNotFound) {
 		t.Fatalf("PutChallenge with a cancelled context stored the challenge")
+	}
+	if _, err := s.APIKeyByHash(t.Context(), newAPIKey("k1").Hash); !errors.Is(err, registry.ErrNotFound) {
+		t.Fatalf("CreateAPIKey with a cancelled context stored the key")
 	}
 }
 
@@ -611,5 +627,248 @@ func assertSameAgent(t *testing.T, got, want *registry.Agent) {
 		if !ts.got.Equal(ts.want) {
 			t.Errorf("%s = %v, want %v", ts.name, ts.got, ts.want)
 		}
+	}
+}
+
+func testCreateThenGetAPIKey(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	want := newAPIKey("k1")
+	want.CreatedAt = time.Date(2026, 10, 15, 9, 0, 0, 123456789, time.FixedZone("plus2", 2*60*60))
+	if err := s.CreateAPIKey(ctx, want); err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	got, err := s.APIKeyByHash(ctx, want.Hash)
+	if err != nil {
+		t.Fatalf("APIKeyByHash: %v", err)
+	}
+	assertSameAPIKey(t, got, want)
+}
+
+func testGetUnknownAPIKey(t *testing.T, s registry.Store) {
+	mustCreateAPIKey(t, s, newAPIKey("k1"))
+	_, err := s.APIKeyByHash(t.Context(), []byte("no such hash"))
+	if !errors.Is(err, registry.ErrNotFound) {
+		t.Fatalf("APIKeyByHash(unknown) = %v, want ErrNotFound", err)
+	}
+}
+
+func testCreateAPIKeyDuplicateID(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	first := newAPIKey("k1")
+	mustCreateAPIKey(t, s, first)
+	second := newAPIKey("k1")
+	second.Hash = []byte("another hash")
+	second.Role = "admin"
+	if err := s.CreateAPIKey(ctx, second); !errors.Is(err, registry.ErrAlreadyExists) {
+		t.Fatalf("CreateAPIKey(duplicate ID) = %v, want ErrAlreadyExists", err)
+	}
+	got, err := s.APIKeyByHash(ctx, first.Hash)
+	if err != nil {
+		t.Fatalf("APIKeyByHash: %v", err)
+	}
+	assertSameAPIKey(t, got, first)
+	if _, err := s.APIKeyByHash(ctx, second.Hash); !errors.Is(err, registry.ErrNotFound) {
+		t.Fatalf("the refused key's hash is stored: %v", err)
+	}
+}
+
+func testCreateAPIKeyDuplicateHash(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	first := newAPIKey("k1")
+	mustCreateAPIKey(t, s, first)
+	second := newAPIKey("k2")
+	second.Hash = bytes.Clone(first.Hash)
+	if err := s.CreateAPIKey(ctx, second); !errors.Is(err, registry.ErrAlreadyExists) {
+		t.Fatalf("CreateAPIKey(duplicate hash) = %v, want ErrAlreadyExists", err)
+	}
+	got, err := s.APIKeyByHash(ctx, first.Hash)
+	if err != nil {
+		t.Fatalf("APIKeyByHash: %v", err)
+	}
+	assertSameAPIKey(t, got, first)
+	list, err := s.ListAPIKeys(ctx)
+	if err != nil {
+		t.Fatalf("ListAPIKeys: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("ListAPIKeys = %d keys after a refused create, want 1", len(list))
+	}
+}
+
+func testListAPIKeys(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	got, err := s.ListAPIKeys(ctx)
+	if err != nil {
+		t.Fatalf("ListAPIKeys: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("ListAPIKeys on an empty store = %d keys", len(got))
+	}
+
+	base := time.Date(2026, 10, 15, 9, 0, 0, 0, time.UTC)
+	// Created out of order on purpose: two share a timestamp, so the ID
+	// breaks the tie, and the newest is created first.
+	newest := newAPIKey("k9")
+	newest.CreatedAt = base.Add(time.Hour)
+	tieB := newAPIKey("kb")
+	tieB.CreatedAt = base
+	tieA := newAPIKey("ka")
+	tieA.CreatedAt = base
+	for _, k := range []*registry.APIKey{newest, tieB, tieA} {
+		mustCreateAPIKey(t, s, k)
+	}
+	want := []*registry.APIKey{tieA, tieB, newest}
+
+	got, err = s.ListAPIKeys(ctx)
+	if err != nil {
+		t.Fatalf("ListAPIKeys: %v", err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("ListAPIKeys = %d keys, want %d", len(got), len(want))
+	}
+	for i := range want {
+		assertSameAPIKey(t, got[i], want[i])
+	}
+}
+
+func testDeleteAPIKey(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	gone := newAPIKey("k1")
+	kept := newAPIKey("k2")
+	mustCreateAPIKey(t, s, gone)
+	mustCreateAPIKey(t, s, kept)
+	if err := s.DeleteAPIKey(ctx, gone.ID); err != nil {
+		t.Fatalf("DeleteAPIKey: %v", err)
+	}
+	if _, err := s.APIKeyByHash(ctx, gone.Hash); !errors.Is(err, registry.ErrNotFound) {
+		t.Fatalf("APIKeyByHash after delete = %v, want ErrNotFound", err)
+	}
+	if err := s.DeleteAPIKey(ctx, gone.ID); !errors.Is(err, registry.ErrNotFound) {
+		t.Fatalf("second DeleteAPIKey = %v, want ErrNotFound", err)
+	}
+	got, err := s.APIKeyByHash(ctx, kept.Hash)
+	if err != nil {
+		t.Fatalf("APIKeyByHash(kept) after deleting another: %v", err)
+	}
+	assertSameAPIKey(t, got, kept)
+}
+
+func testDeleteUnknownAPIKey(t *testing.T, s registry.Store) {
+	err := s.DeleteAPIKey(t.Context(), "nobody")
+	if !errors.Is(err, registry.ErrNotFound) {
+		t.Fatalf("DeleteAPIKey(unknown) = %v, want ErrNotFound", err)
+	}
+}
+
+func testAPIKeyCopies(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	k := newAPIKey("k1")
+	mustCreateAPIKey(t, s, k)
+	original := *k
+	original.Hash = bytes.Clone(k.Hash)
+
+	// Changing the key passed to CreateAPIKey changes nothing stored.
+	k.Role = "changed"
+	k.Hash[0] = '?'
+	got, err := s.APIKeyByHash(ctx, original.Hash)
+	if err != nil {
+		t.Fatalf("APIKeyByHash: %v", err)
+	}
+	assertSameAPIKey(t, got, &original)
+
+	// Changing a returned key changes nothing stored either.
+	got.Role = "changed again"
+	got.Hash[0] = '?'
+	again, err := s.APIKeyByHash(ctx, original.Hash)
+	if err != nil {
+		t.Fatalf("APIKeyByHash: %v", err)
+	}
+	assertSameAPIKey(t, again, &original)
+
+	list, err := s.ListAPIKeys(ctx)
+	if err != nil {
+		t.Fatalf("ListAPIKeys: %v", err)
+	}
+	list[0].Role = "changed through the list"
+	again, err = s.APIKeyByHash(ctx, original.Hash)
+	if err != nil {
+		t.Fatalf("APIKeyByHash: %v", err)
+	}
+	assertSameAPIKey(t, again, &original)
+}
+
+func testTxRollbackAPIKeys(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	kept := newAPIKey("k1")
+	mustCreateAPIKey(t, s, kept)
+
+	errBoom := errors.New("boom")
+	err := s.InTransaction(ctx, func(tx registry.Tx) error {
+		if err := tx.DeleteAPIKey(ctx, kept.ID); err != nil {
+			return err
+		}
+		if _, err := tx.APIKeyByHash(ctx, kept.Hash); !errors.Is(err, registry.ErrNotFound) {
+			return fmt.Errorf("key after DeleteAPIKey inside the transaction = %w, want ErrNotFound", err)
+		}
+		added := newAPIKey("k2")
+		if err := tx.CreateAPIKey(ctx, added); err != nil {
+			return err
+		}
+		if _, err := tx.APIKeyByHash(ctx, added.Hash); err != nil {
+			return fmt.Errorf("key after CreateAPIKey inside the transaction: %w", err)
+		}
+		return errBoom
+	})
+	if !errors.Is(err, errBoom) {
+		t.Fatalf("InTransaction = %v, want the callback's error", err)
+	}
+	got, err := s.APIKeyByHash(ctx, kept.Hash)
+	if err != nil {
+		t.Fatalf("APIKeyByHash after rollback: %v, want it kept", err)
+	}
+	assertSameAPIKey(t, got, kept)
+	if _, err := s.APIKeyByHash(ctx, newAPIKey("k2").Hash); !errors.Is(err, registry.ErrNotFound) {
+		t.Fatalf("APIKeyByHash(k2) after rollback = %v, want ErrNotFound", err)
+	}
+}
+
+// newAPIKey returns a key whose hash is derived from its ID, so two keys
+// with different IDs have different hashes unless a test says otherwise.
+func newAPIKey(id string) *registry.APIKey {
+	return &registry.APIKey{
+		ID:        id,
+		Name:      "key " + id,
+		Role:      "member",
+		Hash:      []byte("hash-of-" + id),
+		CreatedAt: time.Date(2026, 10, 15, 9, 0, 0, 500, time.UTC),
+	}
+}
+
+func mustCreateAPIKey(t *testing.T, s registry.Store, k *registry.APIKey) {
+	t.Helper()
+	if err := s.CreateAPIKey(t.Context(), k); err != nil {
+		t.Fatalf("CreateAPIKey(%s): %v", k.ID, err)
+	}
+}
+
+func assertSameAPIKey(t *testing.T, got, want *registry.APIKey) {
+	t.Helper()
+	if got == nil {
+		t.Fatal("got a nil API key")
+	}
+	if got.ID != want.ID {
+		t.Errorf("ID = %q, want %q", got.ID, want.ID)
+	}
+	if got.Name != want.Name {
+		t.Errorf("Name = %q, want %q", got.Name, want.Name)
+	}
+	if got.Role != want.Role {
+		t.Errorf("Role = %q, want %q", got.Role, want.Role)
+	}
+	if !bytes.Equal(got.Hash, want.Hash) {
+		t.Errorf("Hash = %q, want %q", got.Hash, want.Hash)
+	}
+	if !got.CreatedAt.Equal(want.CreatedAt) {
+		t.Errorf("CreatedAt = %v, want %v", got.CreatedAt, want.CreatedAt)
 	}
 }

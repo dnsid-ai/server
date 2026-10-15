@@ -21,7 +21,8 @@ The Open DNSid Server binary and the default command of the container image. `dn
 | `--log-scope` | `DNSID_LOG_SCOPE` | `testnet` | DNSid log scope written into `lr` references: `public`, `testnet` or `private-<name>`. |
 | `--zone` | `DNSID_ZONE` | none, required | The managed zone agents are registered under, such as `agents.example.com`. |
 | `--entity` | `DNSID_ENTITY` | the zone | The accountable entity behind every agent, the `gi` tag of their records. |
-| `--allow-insecure-anonymous` | `DNSID_ALLOW_INSECURE_ANONYMOUS` | off | Treat every API request as an admin. Local profile only; the server warns at start when it is set. Until API keys exist (slice 6) the conformance suites need it. |
+| `--allow-insecure-anonymous` | `DNSID_ALLOW_INSECURE_ANONYMOUS` | off | Treat every API request that carries no API key, or an unknown one, as an admin. Local profile only; the server warns at start when it is set. API keys still authenticate ahead of it. |
+| `--bootstrap-admin-key` | `DNSID_BOOTSTRAP_ADMIN_KEY` | generated | An admin API key to install at start, at least 16 characters; treat it like a password. Idempotent: a restart with the same value adds nothing. Without it, a store with no keys gets a generated key printed once in the log, which with the memory store is every start. |
 | `--dns-listen` | `DNSID_DNS_LISTEN` | off | Address of the local nameserver that answers `_dnsid` queries from the memory DNS provider. Local profile only: `serve` refuses it with any other `--store` or `--dns-provider`. |
 | `--dns-provider` | `DNSID_DNS_PROVIDER` | `memory` | Where `_dnsid` records are published: `memory` (the local nameserver), `coredns` (a zone file), `route53` or `namecom`. |
 | `--coredns-zone-file` | `DNSID_COREDNS_ZONE_FILE` | `<data>/coredns/<zone>.zone` | Zone file the `coredns` provider writes. |
@@ -47,12 +48,13 @@ Every file is created on first start and reused afterwards. Stop the server, or 
 ## Running
 
 ```
-dnsid-server serve --zone agents.example.test --allow-insecure-anonymous
-dnsid-server serve --store sqlite --data ./data --zone agents.example.test --allow-insecure-anonymous
-docker run -p 8080:8080 -v dnsid-data:/data -e DNSID_STORE=sqlite -e DNSID_ZONE=agents.example.test dnsid-server serve
+dnsid-server serve --zone agents.example.test                              # prints a bootstrap admin key once
+dnsid-server serve --zone agents.example.test --bootstrap-admin-key "$KEY"
+dnsid-server serve --store sqlite --data ./data --zone agents.example.test --bootstrap-admin-key "$KEY"
+docker run -p 8080:8080 -v dnsid-data:/data -e DNSID_STORE=sqlite -e DNSID_ZONE=agents.example.test -e DNSID_BOOTSTRAP_ADMIN_KEY="$KEY" dnsid-server serve
 ```
 
-`scripts/conformance-image.sh IMAGE` is what CI runs: the image twice, once per store, with every suite under `--release`. `scripts/coredns-conformance.sh` runs the binary with the CoreDNS provider and a CoreDNS container serving the written zone.
+Every request under `/api/v1` needs `Authorization: Bearer <key>`; the bootstrap key is an admin and creates the others through `/api/v1/api-keys`. `scripts/conformance-image.sh IMAGE` is what CI runs: the image twice, once per store, with every suite under `--release` and a bootstrap key generated per run. `scripts/coredns-conformance.sh` runs the binary with the CoreDNS provider and a CoreDNS container serving the written zone.
 
 ## Tests
 
@@ -60,4 +62,4 @@ docker run -p 8080:8080 -v dnsid-data:/data -e DNSID_STORE=sqlite -e DNSID_ZONE=
 go test -race ./cmd/dnsid-server/
 ```
 
-`serve_test.go` covers the wiring: the store each `--store` value opens and that an unknown one is refused, that the sqlite profile creates `registry.db`, closes it on shutdown and finds its agents on the next start, the base URL and log prefix derivations, the `--dns-listen` guards, the provider each `--dns-provider` value builds, and that a first start writes the issuer key and the log. `keyfile_test.go` covers the issuer key file.
+`serve_test.go` covers the wiring: the store each `--store` value opens and that an unknown one is refused, the authenticator the flags select over the store and that a bootstrap key authenticates through it, that a short `--bootstrap-admin-key` is refused at start, that the sqlite profile creates `registry.db`, closes it on shutdown and finds its agents on the next start, the base URL and log prefix derivations, the `--dns-listen` guards, the provider each `--dns-provider` value builds, and that a first start writes the issuer key and the log. `keyfile_test.go` covers the issuer key file.
