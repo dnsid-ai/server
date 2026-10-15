@@ -16,9 +16,9 @@ actions:
   - target: $.components.schemas.ErrorResponse
     update:
       x-go-type: api.ErrorResponse
-  - target: $.components.schemas.AgentStatus
+  - target: $.components.schemas.RegistryStatus
     update:
-      x-go-type: api.AgentStatus
+      x-go-type: api.RegistryStatus
   - target: $.components.schemas.ProtocolRevocationReason
     update:
       x-go-type: api.ProtocolRevocationReason

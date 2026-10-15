@@ -768,11 +768,12 @@ components:
           description: Human-readable detail.
       required: [error, message]
 
-    AgentStatus:
+    RegistryStatus:
       type: string
       description: |
-        The agent's status in the SDK's names. READY is the specification's
-        ACTIVE and VERIFICATION its PROVISIONING; `protocolStatus` carries the
+        The agent's status in the registry's own names, which the SDK keeps
+        as its registry status: READY is the specification's ACTIVE and
+        VERIFICATION its PROVISIONING. `protocolStatus` carries the
         specification's state.
       enum:
         - PENDING
@@ -934,7 +935,7 @@ components:
           type: string
           maxLength: 255
         status:
-          $ref: "#/components/schemas/AgentStatus"
+          $ref: "#/components/schemas/RegistryStatus"
         status_url:
           type: string
         publication_config:
@@ -959,7 +960,7 @@ components:
           type: string
           description: Always empty; there is one environment.
         status:
-          $ref: "#/components/schemas/AgentStatus"
+          $ref: "#/components/schemas/RegistryStatus"
         created_at:
           type: string
           format: date-time
@@ -998,7 +999,7 @@ components:
           type: string
           description: Always empty; there is one environment.
         status:
-          $ref: "#/components/schemas/AgentStatus"
+          $ref: "#/components/schemas/RegistryStatus"
         protocolStatus:
           $ref: "#/components/schemas/AgentProtocolStatus"
         serverStatus:
@@ -1223,7 +1224,7 @@ components:
         id:
           type: string
         status:
-          $ref: "#/components/schemas/AgentStatus"
+          $ref: "#/components/schemas/RegistryStatus"
         status_note:
           type: string
       required: [id, status]

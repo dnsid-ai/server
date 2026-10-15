@@ -45,11 +45,6 @@ type AgentListResponse = dnsid.AgentListResponse
 // AgentProtocolStatus The specification's state together with its transition metadata.
 type AgentProtocolStatus = dnsid.AgentStatus
 
-// AgentStatus The agent's status in the SDK's names. READY is the specification's
-// ACTIVE and VERIFICATION its PROVISIONING; `protocolStatus` carries the
-// specification's state.
-type AgentStatus = api.AgentStatus
-
 // ChallengeRequest defines model for ChallengeRequest.
 type ChallengeRequest = dnsid.ChallengeRequest
 
@@ -103,6 +98,12 @@ type PublicationConfig = dnsid.PublicationConfig
 
 // PublicationStatus defines model for PublicationStatus.
 type PublicationStatus = api.PublicationStatus
+
+// RegistryStatus The agent's status in the registry's own names, which the SDK keeps
+// as its registry status: READY is the specification's ACTIVE and
+// VERIFICATION its PROVISIONING. `protocolStatus` carries the
+// specification's state.
+type RegistryStatus = api.RegistryStatus
 
 // RetireRequest defines model for RetireRequest.
 type RetireRequest = dnsid.RetireAgentRequest

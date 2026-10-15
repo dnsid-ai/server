@@ -18,48 +18,6 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
-// Defines values for AgentStatus.
-const (
-	AgentStatusCANCELLED    AgentStatus = "CANCELLED"
-	AgentStatusERROR        AgentStatus = "ERROR"
-	AgentStatusPENDING      AgentStatus = "PENDING"
-	AgentStatusPROVISIONING AgentStatus = "PROVISIONING"
-	AgentStatusREADY        AgentStatus = "READY"
-	AgentStatusREJECTED     AgentStatus = "REJECTED"
-	AgentStatusRETIRED      AgentStatus = "RETIRED"
-	AgentStatusREVOKED      AgentStatus = "REVOKED"
-	AgentStatusVERIFICATION AgentStatus = "VERIFICATION"
-	AgentStatusVERIFIED     AgentStatus = "VERIFIED"
-)
-
-// Valid indicates whether the value is a known member of the AgentStatus enum.
-func (e AgentStatus) Valid() bool {
-	switch e {
-	case AgentStatusCANCELLED:
-		return true
-	case AgentStatusERROR:
-		return true
-	case AgentStatusPENDING:
-		return true
-	case AgentStatusPROVISIONING:
-		return true
-	case AgentStatusREADY:
-		return true
-	case AgentStatusREJECTED:
-		return true
-	case AgentStatusRETIRED:
-		return true
-	case AgentStatusREVOKED:
-		return true
-	case AgentStatusVERIFICATION:
-		return true
-	case AgentStatusVERIFIED:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for EventType.
 const (
 	EventTypeCANCELLED                       EventType = "CANCELLED"
@@ -195,6 +153,48 @@ func (e PublicationStatus) Valid() bool {
 	}
 }
 
+// Defines values for RegistryStatus.
+const (
+	RegistryStatusCANCELLED    RegistryStatus = "CANCELLED"
+	RegistryStatusERROR        RegistryStatus = "ERROR"
+	RegistryStatusPENDING      RegistryStatus = "PENDING"
+	RegistryStatusPROVISIONING RegistryStatus = "PROVISIONING"
+	RegistryStatusREADY        RegistryStatus = "READY"
+	RegistryStatusREJECTED     RegistryStatus = "REJECTED"
+	RegistryStatusRETIRED      RegistryStatus = "RETIRED"
+	RegistryStatusREVOKED      RegistryStatus = "REVOKED"
+	RegistryStatusVERIFICATION RegistryStatus = "VERIFICATION"
+	RegistryStatusVERIFIED     RegistryStatus = "VERIFIED"
+)
+
+// Valid indicates whether the value is a known member of the RegistryStatus enum.
+func (e RegistryStatus) Valid() bool {
+	switch e {
+	case RegistryStatusCANCELLED:
+		return true
+	case RegistryStatusERROR:
+		return true
+	case RegistryStatusPENDING:
+		return true
+	case RegistryStatusPROVISIONING:
+		return true
+	case RegistryStatusREADY:
+		return true
+	case RegistryStatusREJECTED:
+		return true
+	case RegistryStatusRETIRED:
+		return true
+	case RegistryStatusREVOKED:
+		return true
+	case RegistryStatusVERIFICATION:
+		return true
+	case RegistryStatusVERIFIED:
+		return true
+	default:
+		return false
+	}
+}
+
 // APIKeyCreateRequest defines model for APIKeyCreateRequest.
 type APIKeyCreateRequest struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
@@ -247,11 +247,6 @@ type AgentListResponse = dnsid.AgentListResponse
 
 // AgentProtocolStatus The specification's state together with its transition metadata.
 type AgentProtocolStatus = dnsid.AgentStatus
-
-// AgentStatus The agent's status in the SDK's names. READY is the specification's
-// ACTIVE and VERIFICATION its PROVISIONING; `protocolStatus` carries the
-// specification's state.
-type AgentStatus string
 
 // ChallengeRequest defines model for ChallengeRequest.
 type ChallengeRequest = dnsid.ChallengeRequest
@@ -319,6 +314,12 @@ type PublicationConfig = dnsid.PublicationConfig
 
 // PublicationStatus defines model for PublicationStatus.
 type PublicationStatus string
+
+// RegistryStatus The agent's status in the registry's own names, which the SDK keeps
+// as its registry status: READY is the specification's ACTIVE and
+// VERIFICATION its PROVISIONING. `protocolStatus` carries the
+// specification's state.
+type RegistryStatus string
 
 // RetireRequest defines model for RetireRequest.
 type RetireRequest = dnsid.RetireAgentRequest
