@@ -1,6 +1,6 @@
 # client
 
-The generated Go client for the reference contract in [`api/openapi.yaml`](../api/README.md). For programs that import the module, operators scripting a server, and `cmd/dnsid-devenv`. The conformance runner does not use it: a scenario declares its own view of the wire, which is how it stays a black-box test (ADR 0002).
+The generated Go client for the reference contract in [`api/openapi.yaml`](../api/README.md). For programs that import the module and operators scripting a server. The conformance runner does not use it: a scenario declares its own view of the wire, which is how it stays a black-box test (ADR 0002).
 
 ## Use
 
@@ -24,7 +24,7 @@ Every operation has a plain method returning `*http.Response` and a `...WithResp
 
 - **Generated**: `openapi.gen.go` by `make generate` from `api/openapi.yaml`; do not edit it. `oapi-codegen.yaml` is the generator's configuration.
 - **Imports**: the standard library and `github.com/oapi-codegen/runtime`, a small parameter-binding library that ships with the binary. Nothing of ours.
-- **Imported by**: `cmd/dnsid`, the agent's command line; `cmd/dnsid-devenv` will.
+- **Imported by**: `cmd/dnsid`, the agent's command line. `cmd/dnsid-devenv` does not: it runs the server binary and reaches it only to check its health.
 
 ## Tests
 

@@ -9,11 +9,12 @@ server/
 │   ├── dnsid-conformance/   main: the runner CLI
 │   ├── dnsid/               main: an agent's commands against any registry:
 │   │                        register, status, challenge, events, retire, revoke
-│   └── dnsid-devenv/        main: up, down, env, reset
+│   └── dnsid-devenv/        main: up, down, env, reset: dnsid-server as a child
+│                            process behind a TLS front and a resolver
 ├── api/                     openapi.yaml, the reference contract (ADR 0002);
 │                            the document only, no Go code
 ├── client/                  generated client for the reference contract;
-│                            for programs that import the module, dnsid and dnsid-devenv
+│                            for programs that import the module and dnsid
 ├── registry/                the domain: Agent, states, transitions, challenge,
 │                            record build and sign, events, executor,
 │                            Store and DNSProvider interfaces,
@@ -59,6 +60,7 @@ dnsserver ──► registry        (reads the memory provider)
 
 cmd/dnsid-conformance ──► conformance, conformance/scenarios, buildinfo
 cmd/dnsid ──► client, buildinfo, dnsid-go            (never server or registry)
+cmd/dnsid-devenv ──► buildinfo, miekg/dns             (runs the dnsid-server binary; never server, registry or client)
 conformance/scenarios ──► conformance, dnsid-go   (never server or registry)
 conformance ──► nothing of ours                    (standard library only)
 ```
