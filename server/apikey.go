@@ -167,3 +167,64 @@ func EnsureBootstrapKey(ctx context.Context, store registry.Store, operatorKey s
 	}
 	return generated, nil
 }
+
+// CreateAPIKey implements ServerInterface: POST /api/v1/api-keys. The key
+// is generated here, stored hashed, and returned this once.
+func (s *server) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
+	var req CreateAPIKeyJSONRequestBody
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, err.Error())
+		return
+	}
+	role := Role(req.Role)
+	if !role.Valid() {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, "role must be "+string(RoleAdmin)+" or "+string(RoleMember))
+		return
+	}
+	key, err := GenerateAPIKey()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, codeInternal, "generating the key failed")
+		return
+	}
+	id, err := newAPIKeyID()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, codeInternal, "generating the key failed")
+		return
+	}
+	k := &registry.APIKey{ID: id, Name: req.Name, Role: string(role), Hash: HashAPIKey(key), CreatedAt: time.Now().UTC()}
+	if err := s.deps.Store.CreateAPIKey(r.Context(), k); err != nil {
+		writeError(w, http.StatusInternalServerError, codeInternal, "storing the key failed")
+		return
+	}
+	writeJSON(w, http.StatusCreated, APIKeyCreated{ID: k.ID, Name: k.Name, Role: k.Role, CreatedAt: k.CreatedAt, Key: key})
+}
+
+// ListAPIKeys implements ServerInterface: GET /api/v1/api-keys. Oldest
+// first, never the key itself.
+func (s *server) ListAPIKeys(w http.ResponseWriter, r *http.Request) {
+	keys, err := s.deps.Store.ListAPIKeys(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, codeInternal, "listing the keys failed")
+		return
+	}
+	list := make([]APIKey, 0, len(keys))
+	for _, k := range keys {
+		list = append(list, APIKey{ID: k.ID, Name: k.Name, Role: k.Role, CreatedAt: k.CreatedAt})
+	}
+	writeJSON(w, http.StatusOK, APIKeyListResponse{APIKeys: list})
+}
+
+// RevokeAPIKey implements ServerInterface: DELETE /api/v1/api-keys/{id}.
+// The key is deleted, so it stops authenticating on the next request and
+// a second revoke is 404.
+func (s *server) RevokeAPIKey(w http.ResponseWriter, r *http.Request, id APIKeyID) {
+	err := s.deps.Store.DeleteAPIKey(r.Context(), id)
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, registry.ErrNotFound):
+		writeError(w, http.StatusNotFound, codeAPIKeyNotFound, "no API key with id "+id)
+	default:
+		writeError(w, http.StatusInternalServerError, codeInternal, "revoking the key failed")
+	}
+}

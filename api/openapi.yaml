@@ -26,7 +26,7 @@ tags:
   - name: lifecycle
     description: Retirement and key rotation.
   - name: auth
-    description: Operations that need the admin role.
+    description: API-key management and the other operations that need the admin role.
   - name: tlog-write
     description: Preparing and submitting agent-signed transparency-log entries.
   - name: oidc
@@ -380,7 +380,14 @@ paths:
       operationId: rejectAgent
       tags: [auth]
       summary: Reject a registration in PROVISIONING.
-      description: Needs the admin role.
+      description: |
+        Needs the admin role. The agent becomes REVOKED with the reason
+        `policyViolation` and its challenge is withdrawn; the specification
+        has no rejected state. `status` in the answer is `REVOKED`.
+
+        Codes: `forbidden` (403), `agent_not_found` (404),
+        `agent_not_provisioning` (409: the agent is not awaiting its
+        challenge).
       parameters:
         - $ref: "#/components/parameters/FQDN"
       responses:
@@ -506,6 +513,82 @@ paths:
         "501":
           $ref: "#/components/responses/NotImplemented"
 
+  /api/v1/api-keys:
+    post:
+      operationId: createAPIKey
+      tags: [auth]
+      summary: Create an API key.
+      description: |
+        Needs the admin role. The key is in the answer once and never again;
+        the server keeps only its hash. `role` is `admin` (every operation,
+        including this one) or `member` (every operation but key
+        management and reject). Keys belong to the one tenant.
+
+        Codes: `invalid_request` (400: no body, or a role that is not
+        `admin` or `member`), `forbidden` (403).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAPIKeyRequest"
+      responses:
+        "201":
+          description: The key was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIKeyCreated"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    get:
+      operationId: listAPIKeys
+      tags: [auth]
+      summary: List API keys.
+      description: |
+        Needs the admin role. Every key, oldest first, without the key
+        itself.
+
+        Codes: `forbidden` (403).
+      responses:
+        "200":
+          description: The keys.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIKeyListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/api-keys/{id}:
+    delete:
+      operationId: revokeAPIKey
+      tags: [auth]
+      summary: Revoke an API key.
+      description: |
+        Needs the admin role. The key stops authenticating at once. An
+        admin may revoke the key the request was made with.
+
+        Codes: `forbidden` (403), `api_key_not_found` (404: no such key,
+        or already revoked).
+      parameters:
+        - $ref: "#/components/parameters/APIKeyID"
+      responses:
+        "204":
+          description: The key was revoked. No body.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /oidc/token:
     post:
       operationId: exchangeToken
@@ -564,6 +647,13 @@ components:
       in: path
       required: true
       description: The agent's fully qualified domain name.
+      schema:
+        type: string
+    APIKeyID:
+      name: id
+      in: path
+      required: true
+      description: The key's ID, as a listing shows it.
       schema:
         type: string
     Limit:
@@ -631,7 +721,7 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     NotFound:
-      description: No such agent.
+      description: No such agent or key.
       content:
         application/json:
           schema:
@@ -1095,6 +1185,60 @@ components:
           type: string
         error_code:
           type: string
+
+    CreateAPIKeyRequest:
+      type: object
+      required: [role]
+      properties:
+        name:
+          type: string
+          description: A label for people. Not unique.
+        role:
+          type: string
+          description: "`admin` or `member`."
+
+    APIKey:
+      type: object
+      description: One key as a listing shows it. The key itself is never here.
+      required: [id, role, created_at]
+      properties:
+        id:
+          type: string
+          description: Identifies the key; what revoke takes. Not a secret.
+        name:
+          type: string
+        role:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    APIKeyCreated:
+      type: object
+      description: A new key, with the key itself shown this once.
+      required: [id, role, created_at, key]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        key:
+          type: string
+          description: The bearer token. Shown only here.
+
+    APIKeyListResponse:
+      type: object
+      required: [api_keys]
+      properties:
+        api_keys:
+          type: array
+          items:
+            $ref: "#/components/schemas/APIKey"
 
     TokenRequest:
       type: object

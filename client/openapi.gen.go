@@ -128,6 +128,32 @@ func (e TokenRequestGrantType) Valid() bool {
 	}
 }
 
+// APIKey One key as a listing shows it. The key itself is never here.
+type APIKey struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// ID Identifies the key; what revoke takes. Not a secret.
+	ID   string `json:"id"`
+	Name string `json:"name,omitempty,omitzero"`
+	Role string `json:"role"`
+}
+
+// APIKeyCreated A new key, with the key itself shown this once.
+type APIKeyCreated struct {
+	CreatedAt time.Time `json:"created_at"`
+	ID        string    `json:"id"`
+
+	// Key The bearer token. Shown only here.
+	Key  string `json:"key"`
+	Name string `json:"name,omitempty,omitzero"`
+	Role string `json:"role"`
+}
+
+// APIKeyListResponse defines model for APIKeyListResponse.
+type APIKeyListResponse struct {
+	APIKeys []APIKey `json:"api_keys"`
+}
+
 // AgentCreated defines model for AgentCreated.
 type AgentCreated struct {
 	Domain        string `json:"domain"`
@@ -242,6 +268,15 @@ type ChallengeRequest struct {
 
 	// Signature The nonce signed with the operational key.
 	Signature string `json:"signature"`
+}
+
+// CreateAPIKeyRequest defines model for CreateAPIKeyRequest.
+type CreateAPIKeyRequest struct {
+	// Name A label for people. Not unique.
+	Name string `json:"name,omitempty,omitzero"`
+
+	// Role `admin` or `member`.
+	Role string `json:"role"`
 }
 
 // CreateAgentRequest What dnsid-go's `CreateAgentRequest` sends. This server assigns the
@@ -461,6 +496,9 @@ type VersionResponse struct {
 	Version string `json:"version"`
 }
 
+// APIKeyID defines model for APIKeyID.
+type APIKeyID = string
+
 // Cursor defines model for Cursor.
 type Cursor = string
 
@@ -615,6 +653,9 @@ type SubmitLogEventJSONRequestBody = LogEntry
 
 // PrepareKeyRotationJSONRequestBody defines body for PrepareKeyRotation for application/json ContentType.
 type PrepareKeyRotationJSONRequestBody = KeyRotationPreparationRequest
+
+// CreateAPIKeyJSONRequestBody defines body for CreateAPIKey for application/json ContentType.
+type CreateAPIKeyJSONRequestBody = CreateAPIKeyRequest
 
 // ExchangeTokenFormdataRequestBody defines body for ExchangeToken for application/x-www-form-urlencoded ContentType.
 type ExchangeTokenFormdataRequestBody = TokenRequest
@@ -820,7 +861,13 @@ type ClientInterface interface {
 
 	// RejectAgent Reject a registration in PROVISIONING.
 	//
-	// Needs the admin role.
+	// Needs the admin role. The agent becomes REVOKED with the reason
+	// `policyViolation` and its challenge is withdrawn; the specification
+	// has no rejected state. `status` in the answer is `REVOKED`.
+	//
+	// Codes: `forbidden` (403), `agent_not_found` (404),
+	// `agent_not_provisioning` (409: the agent is not awaiting its
+	// challenge).
 	//
 	// Corresponds with POST /api/v1/agent/{fqdn}/reject (the `RejectAgent` operationId).
 	RejectAgent(ctx context.Context, fqdn FQDN, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -935,6 +982,57 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare (the `PrepareKeyRotation` operationId).
 	PrepareKeyRotation(ctx context.Context, fqdn FQDN, params *PrepareKeyRotationParams, body PrepareKeyRotationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListAPIKeys List API keys.
+	//
+	// Needs the admin role. Every key, oldest first, without the key
+	// itself.
+	//
+	// Codes: `forbidden` (403).
+	//
+	// Corresponds with GET /api/v1/api-keys (the `ListAPIKeys` operationId).
+	ListAPIKeys(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateAPIKeyWithBody Create an API key.
+	//
+	// Needs the admin role. The key is in the answer once and never again;
+	// the server keeps only its hash. `role` is `admin` (every operation,
+	// including this one) or `member` (every operation but key
+	// management and reject). Keys belong to the one tenant.
+	//
+	// Codes: `invalid_request` (400: no body, or a role that is not
+	// `admin` or `member`), `forbidden` (403).
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /api/v1/api-keys (the `CreateAPIKey` operationId).
+	CreateAPIKeyWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateAPIKey Create an API key.
+	//
+	// Needs the admin role. The key is in the answer once and never again;
+	// the server keeps only its hash. `role` is `admin` (every operation,
+	// including this one) or `member` (every operation but key
+	// management and reject). Keys belong to the one tenant.
+	//
+	// Codes: `invalid_request` (400: no body, or a role that is not
+	// `admin` or `member`), `forbidden` (403).
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /api/v1/api-keys (the `CreateAPIKey` operationId).
+	CreateAPIKey(ctx context.Context, body CreateAPIKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeAPIKey Revoke an API key.
+	//
+	// Needs the admin role. The key stops authenticating at once. An
+	// admin may revoke the key the request was made with.
+	//
+	// Codes: `forbidden` (403), `api_key_not_found` (404: no such key,
+	// or already revoked).
+	//
+	// Corresponds with DELETE /api/v1/api-keys/{id} (the `RevokeAPIKey` operationId).
+	RevokeAPIKey(ctx context.Context, id APIKeyID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetHealth Liveness probe.
 	//
@@ -1190,7 +1288,13 @@ func (c *Client) GetIdentityRecord(ctx context.Context, fqdn FQDN, body GetIdent
 
 // RejectAgent Reject a registration in PROVISIONING.
 //
-// Needs the admin role.
+// Needs the admin role. The agent becomes REVOKED with the reason
+// `policyViolation` and its challenge is withdrawn; the specification
+// has no rejected state. `status` in the answer is `REVOKED`.
+//
+// Codes: `forbidden` (403), `agent_not_found` (404),
+// `agent_not_provisioning` (409: the agent is not awaiting its
+// challenge).
 //
 // Corresponds with POST /api/v1/agent/{fqdn}/reject (the `RejectAgent` operationId).
 func (c *Client) RejectAgent(ctx context.Context, fqdn FQDN, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -1426,6 +1530,97 @@ func (c *Client) PrepareKeyRotationWithBody(ctx context.Context, fqdn FQDN, para
 // Corresponds with POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare (the `PrepareKeyRotation` operationId).
 func (c *Client) PrepareKeyRotation(ctx context.Context, fqdn FQDN, params *PrepareKeyRotationParams, body PrepareKeyRotationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPrepareKeyRotationRequest(c.Server, fqdn, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListAPIKeys List API keys.
+//
+// Needs the admin role. Every key, oldest first, without the key
+// itself.
+//
+// Codes: `forbidden` (403).
+//
+// Corresponds with GET /api/v1/api-keys (the `ListAPIKeys` operationId).
+func (c *Client) ListAPIKeys(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListAPIKeysRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateAPIKeyWithBody Create an API key.
+//
+// Needs the admin role. The key is in the answer once and never again;
+// the server keeps only its hash. `role` is `admin` (every operation,
+// including this one) or `member` (every operation but key
+// management and reject). Keys belong to the one tenant.
+//
+// Codes: `invalid_request` (400: no body, or a role that is not
+// `admin` or `member`), `forbidden` (403).
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /api/v1/api-keys (the `CreateAPIKey` operationId).
+func (c *Client) CreateAPIKeyWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateAPIKeyRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateAPIKey Create an API key.
+//
+// Needs the admin role. The key is in the answer once and never again;
+// the server keeps only its hash. `role` is `admin` (every operation,
+// including this one) or `member` (every operation but key
+// management and reject). Keys belong to the one tenant.
+//
+// Codes: `invalid_request` (400: no body, or a role that is not
+// `admin` or `member`), `forbidden` (403).
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /api/v1/api-keys (the `CreateAPIKey` operationId).
+func (c *Client) CreateAPIKey(ctx context.Context, body CreateAPIKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateAPIKeyRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeAPIKey Revoke an API key.
+//
+// Needs the admin role. The key stops authenticating at once. An
+// admin may revoke the key the request was made with.
+//
+// Codes: `forbidden` (403), `api_key_not_found` (404: no such key,
+// or already revoked).
+//
+// Corresponds with DELETE /api/v1/api-keys/{id} (the `RevokeAPIKey` operationId).
+func (c *Client) RevokeAPIKey(ctx context.Context, id APIKeyID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeAPIKeyRequest(c.Server, id)
 	if err != nil {
 		return nil, err
 	}
@@ -2192,6 +2387,107 @@ func NewPrepareKeyRotationRequestWithBody(server string, fqdn FQDN, params *Prep
 	return req, nil
 }
 
+// NewListAPIKeysRequest constructs an http.Request for the ListAPIKeys method
+func NewListAPIKeysRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/api-keys")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateAPIKeyRequest calls the generic CreateAPIKey builder with application/json body
+func NewCreateAPIKeyRequest(server string, body CreateAPIKeyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateAPIKeyRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateAPIKeyRequestWithBody constructs an http.Request for the CreateAPIKey method, with any body, and a specified content type
+func NewCreateAPIKeyRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/api-keys")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRevokeAPIKeyRequest constructs an http.Request for the RevokeAPIKey method
+func NewRevokeAPIKeyRequest(server string, id APIKeyID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/api-keys/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetHealthRequest constructs an http.Request for the GetHealth method
 func NewGetHealthRequest(server string) (*http.Request, error) {
 	var err error
@@ -2463,7 +2759,13 @@ type ClientWithResponsesInterface interface {
 
 	// RejectAgentWithResponse Reject a registration in PROVISIONING.
 	//
-	// Needs the admin role.
+	// Needs the admin role. The agent becomes REVOKED with the reason
+	// `policyViolation` and its challenge is withdrawn; the specification
+	// has no rejected state. `status` in the answer is `REVOKED`.
+	//
+	// Codes: `forbidden` (403), `agent_not_found` (404),
+	// `agent_not_provisioning` (409: the agent is not awaiting its
+	// challenge).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -2584,6 +2886,61 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare (the `PrepareKeyRotation` operationId).
 	PrepareKeyRotationWithResponse(ctx context.Context, fqdn FQDN, params *PrepareKeyRotationParams, body PrepareKeyRotationJSONRequestBody, reqEditors ...RequestEditorFn) (*PrepareKeyRotationResponse, error)
+
+	// ListAPIKeysWithResponse List API keys.
+	//
+	// Needs the admin role. Every key, oldest first, without the key
+	// itself.
+	//
+	// Codes: `forbidden` (403).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/api-keys (the `ListAPIKeys` operationId).
+	ListAPIKeysWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAPIKeysResponse, error)
+
+	// CreateAPIKeyWithBodyWithResponse Create an API key.
+	//
+	// Needs the admin role. The key is in the answer once and never again;
+	// the server keeps only its hash. `role` is `admin` (every operation,
+	// including this one) or `member` (every operation but key
+	// management and reject). Keys belong to the one tenant.
+	//
+	// Codes: `invalid_request` (400: no body, or a role that is not
+	// `admin` or `member`), `forbidden` (403).
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/api-keys (the `CreateAPIKey` operationId).
+	CreateAPIKeyWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAPIKeyResponse, error)
+
+	// CreateAPIKeyWithResponse Create an API key.
+	//
+	// Needs the admin role. The key is in the answer once and never again;
+	// the server keeps only its hash. `role` is `admin` (every operation,
+	// including this one) or `member` (every operation but key
+	// management and reject). Keys belong to the one tenant.
+	//
+	// Codes: `invalid_request` (400: no body, or a role that is not
+	// `admin` or `member`), `forbidden` (403).
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/api-keys (the `CreateAPIKey` operationId).
+	CreateAPIKeyWithResponse(ctx context.Context, body CreateAPIKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAPIKeyResponse, error)
+
+	// RevokeAPIKeyWithResponse Revoke an API key.
+	//
+	// Needs the admin role. The key stops authenticating at once. An
+	// admin may revoke the key the request was made with.
+	//
+	// Codes: `forbidden` (403), `api_key_not_found` (404: no such key,
+	// or already revoked).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /api/v1/api-keys/{id} (the `RevokeAPIKey` operationId).
+	RevokeAPIKeyWithResponse(ctx context.Context, id APIKeyID, reqEditors ...RequestEditorFn) (*RevokeAPIKeyResponse, error)
 
 	// GetHealthWithResponse Liveness probe.
 	//
@@ -3648,6 +4005,178 @@ func (r PrepareKeyRotationResponse) ContentType() string {
 	return ""
 }
 
+type ListAPIKeysResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *APIKeyListResponse
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListAPIKeysResponse) GetJSON200() *APIKeyListResponse {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListAPIKeysResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListAPIKeysResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAPIKeysResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListAPIKeysResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListAPIKeysResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListAPIKeysResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateAPIKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *APIKeyCreated
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateAPIKeyResponse) GetJSON201() *APIKeyCreated {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateAPIKeyResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateAPIKeyResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateAPIKeyResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateAPIKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateAPIKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateAPIKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateAPIKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RevokeAPIKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RevokeAPIKeyResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RevokeAPIKeyResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RevokeAPIKeyResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r RevokeAPIKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokeAPIKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokeAPIKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeAPIKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetHealthResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -3979,7 +4508,13 @@ func (c *ClientWithResponses) GetIdentityRecordWithResponse(ctx context.Context,
 
 // RejectAgentWithResponse Reject a registration in PROVISIONING.
 //
-// Needs the admin role.
+// Needs the admin role. The agent becomes REVOKED with the reason
+// `policyViolation` and its challenge is withdrawn; the specification
+// has no rejected state. `status` in the answer is `REVOKED`.
+//
+// Codes: `forbidden` (403), `agent_not_found` (404),
+// `agent_not_provisioning` (409: the agent is not awaiting its
+// challenge).
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -4177,6 +4712,85 @@ func (c *ClientWithResponses) PrepareKeyRotationWithResponse(ctx context.Context
 		return nil, err
 	}
 	return ParsePrepareKeyRotationResponse(rsp)
+}
+
+// ListAPIKeysWithResponse List API keys.
+//
+// Needs the admin role. Every key, oldest first, without the key
+// itself.
+//
+// Codes: `forbidden` (403).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/api-keys (the `ListAPIKeys` operationId).
+func (c *ClientWithResponses) ListAPIKeysWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAPIKeysResponse, error) {
+	rsp, err := c.ListAPIKeys(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListAPIKeysResponse(rsp)
+}
+
+// CreateAPIKeyWithBodyWithResponse Create an API key.
+//
+// Needs the admin role. The key is in the answer once and never again;
+// the server keeps only its hash. `role` is `admin` (every operation,
+// including this one) or `member` (every operation but key
+// management and reject). Keys belong to the one tenant.
+//
+// Codes: `invalid_request` (400: no body, or a role that is not
+// `admin` or `member`), `forbidden` (403).
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/api-keys (the `CreateAPIKey` operationId).
+func (c *ClientWithResponses) CreateAPIKeyWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAPIKeyResponse, error) {
+	rsp, err := c.CreateAPIKeyWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateAPIKeyResponse(rsp)
+}
+
+// CreateAPIKeyWithResponse Create an API key.
+//
+// Needs the admin role. The key is in the answer once and never again;
+// the server keeps only its hash. `role` is `admin` (every operation,
+// including this one) or `member` (every operation but key
+// management and reject). Keys belong to the one tenant.
+//
+// Codes: `invalid_request` (400: no body, or a role that is not
+// `admin` or `member`), `forbidden` (403).
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/api-keys (the `CreateAPIKey` operationId).
+func (c *ClientWithResponses) CreateAPIKeyWithResponse(ctx context.Context, body CreateAPIKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAPIKeyResponse, error) {
+	rsp, err := c.CreateAPIKey(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateAPIKeyResponse(rsp)
+}
+
+// RevokeAPIKeyWithResponse Revoke an API key.
+//
+// Needs the admin role. The key stops authenticating at once. An
+// admin may revoke the key the request was made with.
+//
+// Codes: `forbidden` (403), `api_key_not_found` (404: no such key,
+// or already revoked).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /api/v1/api-keys/{id} (the `RevokeAPIKey` operationId).
+func (c *ClientWithResponses) RevokeAPIKeyWithResponse(ctx context.Context, id APIKeyID, reqEditors ...RequestEditorFn) (*RevokeAPIKeyResponse, error) {
+	rsp, err := c.RevokeAPIKey(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeAPIKeyResponse(rsp)
 }
 
 // GetHealthWithResponse Liveness probe.
@@ -5065,6 +5679,136 @@ func ParsePrepareKeyRotationResponse(rsp *http.Response) (*PrepareKeyRotationRes
 			headers.DNSIDLogReference = value
 		}
 		response.Headers200 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListAPIKeysResponse parses an HTTP response from a ListAPIKeysWithResponse call
+func ParseListAPIKeysResponse(rsp *http.Response) (*ListAPIKeysResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListAPIKeysResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest APIKeyListResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateAPIKeyResponse parses an HTTP response from a CreateAPIKeyWithResponse call
+func ParseCreateAPIKeyResponse(rsp *http.Response) (*CreateAPIKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateAPIKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest APIKeyCreated
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRevokeAPIKeyResponse parses an HTTP response from a RevokeAPIKeyWithResponse call
+func ParseRevokeAPIKeyResponse(rsp *http.Response) (*RevokeAPIKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokeAPIKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
 	}
 
 	return response, nil

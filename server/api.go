@@ -17,6 +17,10 @@ const (
 	codeInvalidRequest  = "invalid_request"
 	codeNotImplemented  = "not_implemented"
 	codeUnauthenticated = "unauthenticated"
+	codeForbidden       = "forbidden"
+
+	// API keys (createAPIKey, listAPIKeys, revokeAPIKey).
+	codeAPIKeyNotFound = "api_key_not_found"
 
 	// Registration (createAgent).
 	codeSelfManagedDisabled = "self_managed_disabled"

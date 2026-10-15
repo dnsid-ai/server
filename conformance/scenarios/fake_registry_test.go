@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,14 +18,19 @@ import (
 	"github.com/dnsid-ai/server/conformance/scenarios"
 )
 
-// fakeRegistry is a registry that answers the three agent routes the way
-// this server does, with knobs to make it answer wrongly. It is the
-// scenarios' test double; the real server never appears in these tests.
+// fakeRegistry is a registry that answers the agent and API-key routes
+// the way this server does, with knobs to make it answer wrongly. It is
+// the scenarios' test double; the real server never appears in these
+// tests. Every /api/v1 request needs a bearer key: adminKey is the one
+// the target is given, and keys the scenario creates are added to keys.
 type fakeRegistry struct {
 	zone string
 	mu   sync.Mutex
 	// agents by domain.
 	agents map[string]*fakeAgent
+	// keys by the key string itself; adminKey is always present.
+	keys     map[string]*fakeKey
+	adminKey string
 
 	// Defects, each off by default.
 	createStatus   int    // status to answer create with instead of 201
@@ -51,6 +57,25 @@ type fakeRegistry struct {
 
 	// jwksHosts records the Host of every JWKS request.
 	jwksHosts []string
+
+	// API-key defects.
+	noAuth          bool   // a request with no key is an admin
+	keyCreateStatus int    // status to answer key creation with instead of 201
+	omitKey         bool   // leave the key out of the create response
+	keyRole         string // role to report on create instead of the requested one
+	listShowsKey    bool   // the listing includes each key's secret
+	listEmpty       bool   // the listing never shows anything
+	memberIsNobody  bool   // a member key is refused everywhere
+	memberIsAdmin   bool   // a member key may call admin routes
+	revokeStatus    int    // status to answer a revoke with instead of 204
+	keepRevoked     bool   // a revoked key keeps authenticating
+	revokeTwice     bool   // revoking a revoked key answers 204 again
+}
+
+// fakeKey is one API key the fake knows.
+type fakeKey struct {
+	id, name, role string
+	revoked        bool
 }
 
 type fakeAgent struct {
@@ -74,14 +99,138 @@ func newFakeRegistry(t *testing.T, f *fakeRegistry) conformance.Target {
 		f.zone = "agents.example.test"
 	}
 	f.agents = map[string]*fakeAgent{}
+	f.adminKey = "fake-admin-key"
+	f.keys = map[string]*fakeKey{f.adminKey: {id: "bootstrap", name: "bootstrap", role: "admin"}}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/v1/agent", f.create)
-	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", f.status)
-	mux.HandleFunc("POST /api/v1/agent/{fqdn}/challenge", f.challenge)
+	mux.HandleFunc("POST /api/v1/agent", f.member(f.create))
+	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", f.member(f.status))
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/challenge", f.member(f.challenge))
 	mux.HandleFunc("GET /.well-known/jwks.json", f.jwks)
+	mux.HandleFunc("POST /api/v1/api-keys", f.admin(f.createKey))
+	mux.HandleFunc("GET /api/v1/api-keys", f.admin(f.listKeys))
+	mux.HandleFunc("DELETE /api/v1/api-keys/{id}", f.admin(f.revokeKey))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return conformance.Target{BaseURL: srv.URL, HTTPClient: srv.Client()}
+	return conformance.Target{BaseURL: srv.URL, APIKey: f.adminKey, HTTPClient: srv.Client()}
+}
+
+// authenticate finds the key of the request, or nil.
+func (f *fakeRegistry) authenticate(r *http.Request) *fakeKey {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		if f.noAuth {
+			return &fakeKey{id: "anyone", role: "admin"}
+		}
+		return nil
+	}
+	k := f.keys[key]
+	if k == nil || (k.revoked && !f.keepRevoked) {
+		return nil
+	}
+	if k.role == "member" && f.memberIsNobody {
+		return nil
+	}
+	return k
+}
+
+// member guards a route any key may call.
+func (f *fakeRegistry) member(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if f.authenticate(r) == nil {
+			f.fail(w, http.StatusUnauthorized, "unauthenticated", "no key")
+			return
+		}
+		next(w, r)
+	}
+}
+
+// admin guards a route only an admin key may call.
+func (f *fakeRegistry) admin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		k := f.authenticate(r)
+		if k == nil {
+			f.fail(w, http.StatusUnauthorized, "unauthenticated", "no key")
+			return
+		}
+		if k.role != "admin" && !f.memberIsAdmin {
+			f.fail(w, http.StatusForbidden, "forbidden", "admin only")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (f *fakeRegistry) createKey(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+		Role string `json:"role"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Role != "admin" && req.Role != "member") {
+		f.fail(w, http.StatusBadRequest, "invalid_request", "bad body")
+		return
+	}
+	f.mu.Lock()
+	n := len(f.keys)
+	id := "key-" + strconv.Itoa(n)
+	secret := "secret-" + strconv.Itoa(n)
+	k := &fakeKey{id: id, name: req.Name, role: req.Role}
+	f.keys[secret] = k
+	f.mu.Unlock()
+	resp := map[string]any{"id": id, "name": req.Name, "role": req.Role, "key": secret, "created_at": time.Now()}
+	if f.keyRole != "" {
+		resp["role"] = f.keyRole
+	}
+	if f.omitKey {
+		delete(resp, "key")
+	}
+	status := http.StatusCreated
+	if f.keyCreateStatus != 0 {
+		status = f.keyCreateStatus
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (f *fakeRegistry) listKeys(w http.ResponseWriter, _ *http.Request) {
+	f.mu.Lock()
+	list := []map[string]any{}
+	for secret, k := range f.keys {
+		if k.revoked || f.listEmpty {
+			continue
+		}
+		item := map[string]any{"id": k.id, "name": k.name, "role": k.role, "created_at": time.Now()}
+		if f.listShowsKey {
+			item["key"] = secret
+		}
+		list = append(list, item)
+	}
+	f.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"api_keys": list})
+}
+
+func (f *fakeRegistry) revokeKey(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, k := range f.keys {
+		if k.id != r.PathValue("id") {
+			continue
+		}
+		if k.revoked && !f.revokeTwice {
+			break
+		}
+		k.revoked = true
+		if f.revokeStatus != 0 {
+			w.WriteHeader(f.revokeStatus)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	f.fail(w, http.StatusNotFound, "api_key_not_found", "no such key")
 }
 
 func (f *fakeRegistry) fail(w http.ResponseWriter, status int, code, msg string) {
@@ -338,9 +487,16 @@ func ed25519Thumbprint(pub ed25519.PublicKey) string {
 // the scenario with the ID.
 func runScenario(t *testing.T, target conformance.Target, id string) conformance.Result {
 	t.Helper()
+	return runSuite(t, target, conformance.SuiteCore, id)
+}
+
+// runSuite runs one suite against target and returns the result of the
+// scenario with the ID.
+func runSuite(t *testing.T, target conformance.Target, suite conformance.Suite, id string) conformance.Result {
+	t.Helper()
 	r, err := conformance.Run(t.Context(), conformance.Options{
 		Target:    target,
-		Suites:    []conformance.Suite{conformance.SuiteCore},
+		Suites:    []conformance.Suite{suite},
 		Scenarios: scenarios.All(),
 	})
 	if err != nil {

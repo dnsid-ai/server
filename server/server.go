@@ -107,8 +107,9 @@ type server struct {
 // standard-library ServeMux with every route of the reference contract
 // registered from the document, the OIDC discovery and JWKS routes and the
 // log's read routes, plus whatever the options mount, behind the auth
-// middleware that guards /api/v1. The health, version, OIDC and log routes
-// are outside /api/v1, so a relying party reads them without credentials.
+// middleware that guards /api/v1 and the role middleware that enforces the
+// route table. The health, version, OIDC and log routes are outside
+// /api/v1, so a relying party reads them without credentials.
 func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
@@ -141,6 +142,6 @@ func New(deps Deps, opts ...Option) http.Handler {
 		baseHost: baseHostName(deps.BaseURL),
 		agents:   s.registry,
 		agent:    s.agentMux,
-		api:      requireAuth(deps.Authenticator, s.mux),
+		api:      requireAuth(deps.Authenticator, requireRole(s.mux)),
 	}
 }

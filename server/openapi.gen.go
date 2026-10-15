@@ -125,6 +125,32 @@ func (e TokenRequestGrantType) Valid() bool {
 	}
 }
 
+// APIKey One key as a listing shows it. The key itself is never here.
+type APIKey struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// ID Identifies the key; what revoke takes. Not a secret.
+	ID   string `json:"id"`
+	Name string `json:"name,omitempty,omitzero"`
+	Role string `json:"role"`
+}
+
+// APIKeyCreated A new key, with the key itself shown this once.
+type APIKeyCreated struct {
+	CreatedAt time.Time `json:"created_at"`
+	ID        string    `json:"id"`
+
+	// Key The bearer token. Shown only here.
+	Key  string `json:"key"`
+	Name string `json:"name,omitempty,omitzero"`
+	Role string `json:"role"`
+}
+
+// APIKeyListResponse defines model for APIKeyListResponse.
+type APIKeyListResponse struct {
+	APIKeys []APIKey `json:"api_keys"`
+}
+
 // AgentCreated defines model for AgentCreated.
 type AgentCreated struct {
 	Domain        string `json:"domain"`
@@ -239,6 +265,15 @@ type ChallengeRequest struct {
 
 	// Signature The nonce signed with the operational key.
 	Signature string `json:"signature"`
+}
+
+// CreateAPIKeyRequest defines model for CreateAPIKeyRequest.
+type CreateAPIKeyRequest struct {
+	// Name A label for people. Not unique.
+	Name string `json:"name,omitempty,omitzero"`
+
+	// Role `admin` or `member`.
+	Role string `json:"role"`
 }
 
 // CreateAgentRequest What dnsid-go's `CreateAgentRequest` sends. This server assigns the
@@ -458,6 +493,9 @@ type VersionResponse struct {
 	Version string `json:"version"`
 }
 
+// APIKeyID defines model for APIKeyID.
+type APIKeyID = string
+
 // Cursor defines model for Cursor.
 type Cursor = string
 
@@ -613,6 +651,9 @@ type SubmitLogEventJSONRequestBody = LogEntry
 // PrepareKeyRotationJSONRequestBody defines body for PrepareKeyRotation for application/json ContentType.
 type PrepareKeyRotationJSONRequestBody = KeyRotationPreparationRequest
 
+// CreateAPIKeyJSONRequestBody defines body for CreateAPIKey for application/json ContentType.
+type CreateAPIKeyJSONRequestBody = CreateAPIKeyRequest
+
 // ExchangeTokenFormdataRequestBody defines body for ExchangeToken for application/x-www-form-urlencoded ContentType.
 type ExchangeTokenFormdataRequestBody = TokenRequest
 
@@ -660,6 +701,15 @@ type ServerInterface interface {
 	// PrepareKeyRotation Prepare a KEY_ROTATION log entry for the agent to sign.
 	// (POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare)
 	PrepareKeyRotation(w http.ResponseWriter, r *http.Request, fqdn FQDN, params PrepareKeyRotationParams)
+	// ListAPIKeys List API keys.
+	// (GET /api/v1/api-keys)
+	ListAPIKeys(w http.ResponseWriter, r *http.Request)
+	// CreateAPIKey Create an API key.
+	// (POST /api/v1/api-keys)
+	CreateAPIKey(w http.ResponseWriter, r *http.Request)
+	// RevokeAPIKey Revoke an API key.
+	// (DELETE /api/v1/api-keys/{id})
+	RevokeAPIKey(w http.ResponseWriter, r *http.Request, id APIKeyID)
 	// GetHealth Liveness probe.
 	// (GET /health)
 	GetHealth(w http.ResponseWriter, r *http.Request)
@@ -1192,6 +1242,60 @@ func (siw *ServerInterfaceWrapper) PrepareKeyRotation(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ListAPIKeys operation middleware
+func (siw *ServerInterfaceWrapper) ListAPIKeys(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAPIKeys(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateAPIKey operation middleware
+func (siw *ServerInterfaceWrapper) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateAPIKey(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeAPIKey operation middleware
+func (siw *ServerInterfaceWrapper) RevokeAPIKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id APIKeyID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeAPIKey(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetHealth operation middleware
 func (siw *ServerInterfaceWrapper) GetHealth(w http.ResponseWriter, r *http.Request) {
 
@@ -1370,6 +1474,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/tlog/issuance/prepare", wrapper.PrepareIssuance)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/tlog/key-rotation/prepare", wrapper.PrepareKeyRotation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/tlog/events", wrapper.SubmitLogEvent)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/api-keys", wrapper.ListAPIKeys)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/api-keys", wrapper.CreateAPIKey)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/api-keys/{id}", wrapper.RevokeAPIKey)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/oidc/token", wrapper.ExchangeToken)
 
 	return m

@@ -74,7 +74,7 @@ Scenarios: `agent-lifecycle` minus OIDC steps (core), `agent-retirement` (lifecy
 Scenarios: `api-keys` (auth), `agent-reject` (auth).
 
 - [x] **6.1 Bootstrap admin key.** A `--bootstrap-admin-key` flag or a key generated and printed once on first start, stored hashed. The API key authenticator joins the chain ahead of anonymous. Done when a request with the key is an admin principal and `--allow-insecure-anonymous` is no longer needed for the suite.
-- [ ] **6.2 Key management.** `/api/v1/api-keys` create, list, revoke, with roles admin and member and a route table that names the role each route needs. Done when `api-keys` passes and a member gets 403 on an admin route.
+- [x] **6.2 Key management.** `/api/v1/api-keys` create, list, revoke, with roles admin and member and a route table that names the role each route needs. Done when `api-keys` passes and a member gets 403 on an admin route.
 - [ ] **6.3 Reject.** `POST .../reject` for an admin on a PROVISIONING agent. Done when `agent-reject` passes.
 
 ### Slice 7: Transparency log

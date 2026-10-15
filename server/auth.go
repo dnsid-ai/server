@@ -6,9 +6,8 @@ import (
 	"strings"
 )
 
-// Role is what a Principal may do. Slice 6 adds the route table that names
-// the role each route needs; until then every authenticated principal may
-// call every route.
+// Role is what a Principal may do. The route table in routes.go names the
+// role each operation needs, and requireRole enforces it.
 type Role string
 
 // The roles. There is one tenant, so a role is the whole of a principal's
@@ -19,6 +18,23 @@ const (
 	// RoleMember may operate agents but not manage keys or other members.
 	RoleMember Role = "member"
 )
+
+// Valid reports whether r is one of the two roles.
+func (r Role) Valid() bool { return r == RoleAdmin || r == RoleMember }
+
+// Allows reports whether a principal with role r may call an operation
+// that needs the required role: an admin may call everything, a member
+// what members may. A role that is neither allows nothing.
+func (r Role) Allows(required Role) bool {
+	switch r {
+	case RoleAdmin:
+		return true
+	case RoleMember:
+		return required == RoleMember
+	default:
+		return false
+	}
+}
 
 // Principal is who a request comes from, as an Authenticator established it.
 type Principal struct {

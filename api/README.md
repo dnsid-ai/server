@@ -4,15 +4,16 @@
 
 ## What is in it
 
-- The routes in the reference-contract table of [docs/surface.md](../docs/surface.md): registration, status, challenge, record, signature, events, revoke, cancel, retire, reject, the transparency-log prepare and submit routes, the OIDC token endpoint, and `/health` and `/version`.
+- The routes in the reference-contract table of [docs/surface.md](../docs/surface.md): registration, status, challenge, record, signature, events, revoke, cancel, retire, reject, API keys, the transparency-log prepare and submit routes, the OIDC token endpoint, and `/health` and `/version`.
 - One error shape, `ErrorResponse`: `{"error": "<stable code>", "message": "..."}`, the two keys dnsid-go's `RegistryAPIError` decodes.
-- Wire shapes seeded from what dnsid-go's registry client sends and expects. Nothing in the document is a field dnsid-go does not use.
+- Wire shapes seeded from what dnsid-go's registry client sends and expects. Nothing in the document is a field dnsid-go does not use, except the API-key operations, which dnsid-go does not have.
 
 ## What is not
 
 - The spec surface: operational key, entity key and status documents and the log tiles. The draft fixes their semantics, not their paths or schemas, so they stay hand-written in `server`.
 - OIDC discovery and the issuer JWKS, fixed by OpenID Connect rather than by this server.
-- API-key management. dnsid-go has no client for it, so there was nothing to seed from; slice 6 adds those operations when it defines them.
+
+The API-key operations (`/api/v1/api-keys`) are this server's own: dnsid-go has no client for them, so their shapes were defined here in slice 6 and kept small.
 
 ## Changing the contract
 
