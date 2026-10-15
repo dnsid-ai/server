@@ -397,7 +397,7 @@ func TestReject(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := r.Reject(t.Context(), agent.FQDN); err != nil {
+			if _, err := r.Reject(t.Context(), agent.FQDN, "admin"); err != nil {
 				t.Fatal(err)
 			}
 			return agent.FQDN
@@ -410,7 +410,7 @@ func TestReject(t *testing.T) {
 			before, _ := r.store().Agent(t.Context(), fqdn)
 			later := testNow.Add(time.Minute)
 			r.Now = func() time.Time { return later }
-			agent, err := r.Reject(t.Context(), fqdn)
+			agent, err := r.Reject(t.Context(), fqdn, "admin")
 			if tt.wantErr != nil {
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("Reject error = %v, want %v", err, tt.wantErr)

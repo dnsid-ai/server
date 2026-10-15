@@ -113,6 +113,13 @@ paths:
       operationId: listAgents
       tags: [core]
       summary: List agents.
+      description: |
+        Every agent, ordered by name. `limit` defaults to 50 and is capped
+        at 200; `next_cursor` is present when more follow and is passed
+        back as `cursor`. `status` is the SDK's workflow status, as in the
+        detail. There is one tenant, so a member sees every agent.
+
+        Codes: `invalid_request` (400: `limit` below 1 or not an integer).
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"

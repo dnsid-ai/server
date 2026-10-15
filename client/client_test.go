@@ -54,12 +54,12 @@ func TestErrorShape(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resp, err := c.ListAgentsWithResponse(t.Context(), &client.ListAgentsParams{})
+	resp, err := c.PrepareKeyRotationWithResponse(t.Context(), "a.example", &client.PrepareKeyRotationParams{IdempotencyKey: "k"}, client.KeyRotationPreparationRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if resp.StatusCode() != http.StatusNotImplemented || resp.JSON501 == nil {
-		t.Fatalf("GET /api/v1/agent = %d %s, want 501 with a JSON body", resp.StatusCode(), resp.Body)
+		t.Fatalf("POST .../tlog/key-rotation/prepare = %d %s, want 501 with a JSON body", resp.StatusCode(), resp.Body)
 	}
 	if resp.JSON501.Error != "not_implemented" || resp.JSON501.Message == "" {
 		t.Fatalf("error = %+v, want code not_implemented and a message", resp.JSON501)

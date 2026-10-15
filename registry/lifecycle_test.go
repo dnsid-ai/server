@@ -178,3 +178,31 @@ func TestCancel(t *testing.T) {
 		})
 	}
 }
+
+func TestRejectRecordsRevocation(t *testing.T) {
+	r := newRegistry(t)
+	obs := &recorder{store: r.store()}
+	r.Observer = obs
+	fqdn := registerOnly(t, r)
+	agent, err := r.Reject(t.Context(), fqdn, "admin")
+	if err != nil {
+		t.Fatalf("Reject: %v", err)
+	}
+	if agent.State != StateRevoked || agent.RevocationReason != ReasonPolicyViolation {
+		t.Fatalf("agent = %+v", agent)
+	}
+	events, err := r.Events(t.Context(), fqdn, 0, 1)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("Events = %v, %v", events, err)
+	}
+	e := events[0]
+	if e.Type != EventRevocation || e.From != StateProvisioning || e.To != StateRevoked || e.Reason != ReasonPolicyViolation || e.Actor != "admin" {
+		t.Fatalf("event = %+v", e)
+	}
+	if len(obs.events) != 2 || obs.events[1].Seq != e.Seq {
+		t.Fatalf("observer saw %+v", obs.events)
+	}
+	if _, err := r.Store.Challenge(t.Context(), fqdn); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("challenge after reject = %v, want gone", err)
+	}
+}

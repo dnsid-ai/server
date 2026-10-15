@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -106,6 +107,12 @@ type fakeRegistry struct {
 	cancelKeeps       bool   // a cancelled agent's challenge still answers
 	anyReason         bool   // accept any revoke reason
 	cancelStatus      string // status to answer cancel with instead of REVOKED
+
+	// List defects.
+	listHides    bool // the newest agent is never listed
+	listRepeats  bool // every page starts again from the first agent
+	listNoLimit  bool // limit is ignored
+	listNoCursor bool // next_cursor is never given
 }
 
 // fakeKey is one API key the fake knows.
@@ -156,6 +163,7 @@ func newFakeRegistry(t *testing.T, f *fakeRegistry) conformance.Target {
 	mux.HandleFunc("DELETE /api/v1/api-keys/{id}", f.admin(f.revokeKey))
 	mux.HandleFunc("GET /api/v1/agent/{fqdn}/events", f.member(f.listEvents))
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/revoke", f.member(f.revoke))
+	mux.HandleFunc("GET /api/v1/agent", f.member(f.list))
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/cancel", f.member(f.cancel))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -654,6 +662,54 @@ func (f *fakeRegistry) cancel(w http.ResponseWriter, r *http.Request) {
 		status = f.cancelStatus
 	}
 	f.end(w, a, "cessationOfOperation", status, "cancelled")
+}
+
+func (f *fakeRegistry) list(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	limit := 50
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || (n < 1 && !f.acceptLimit0) {
+			f.fail(w, http.StatusBadRequest, "invalid_request", "limit must be at least 1")
+			return
+		}
+		limit = max(n, 1)
+	}
+	if f.listNoLimit {
+		limit = len(f.agents) + 1
+	}
+	after := r.URL.Query().Get("cursor")
+	if f.listRepeats {
+		after = ""
+	}
+	domains := make([]string, 0, len(f.agents))
+	var newest *fakeAgent
+	for d, a := range f.agents {
+		if newest == nil || a.created.After(newest.created) {
+			newest = a
+		}
+		domains = append(domains, d)
+	}
+	sort.Strings(domains)
+	items := []map[string]any{}
+	resp := map[string]any{"agents": items}
+	for _, d := range domains {
+		if d <= after || (f.listHides && f.agents[d] == newest) {
+			continue
+		}
+		if len(items) == limit {
+			if !f.listNoCursor {
+				resp["next_cursor"] = items[len(items)-1]["domain"]
+			}
+			break
+		}
+		a := f.agents[d]
+		items = append(items, map[string]any{"id": a.domain, "domain": a.domain, "domain_display": a.domain, "environment": "production", "status": a.status, "created_at": a.created, "updated_at": a.lastTrans})
+	}
+	resp["agents"] = items
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 // record appends an event. The caller holds the mutex.

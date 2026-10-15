@@ -156,6 +156,23 @@ type eventPage struct {
 	NextCursor string       `json:"next_cursor"`
 }
 
+// agentListItem is the scenarios' view of one agent in a listing.
+type agentListItem struct {
+	ID            string    `json:"id"`
+	Domain        string    `json:"domain"`
+	DomainDisplay string    `json:"domain_display"`
+	Environment   string    `json:"environment"`
+	Status        string    `json:"status"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// agentPage is one page of a listing.
+type agentPage struct {
+	Agents     []agentListItem `json:"agents"`
+	NextCursor string          `json:"next_cursor"`
+}
+
 // lifecycleResult is the scenarios' view of the answer to revoke, cancel
 // and retire.
 type lifecycleResult struct {
@@ -395,6 +412,38 @@ func (a *agent) events(ctx context.Context, t *conformance.Target, limit int, cu
 			return nil, fmt.Errorf("GET %s: event %s has no created_at", path, e.ID)
 		case i > 0 && e.CreatedAt.After(page.Events[i-1].CreatedAt):
 			return nil, fmt.Errorf("GET %s: event %s is newer than the one before it; events are newest first", path, e.ID)
+		}
+	}
+	return &page, nil
+}
+
+// listAgents reads one page of the registry's agents. limit 0 and an
+// empty cursor leave the parameter out. Every item is checked for the
+// fields the SDK requires.
+func listAgents(ctx context.Context, t *conformance.Target, limit int, cursor string) (*agentPage, error) {
+	query := url.Values{}
+	if limit != 0 {
+		query.Set("limit", fmt.Sprint(limit))
+	}
+	if cursor != "" {
+		query.Set("cursor", cursor)
+	}
+	path := "/api/v1/agent"
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	var page agentPage
+	if _, err := requestJSON(ctx, t, http.MethodGet, path, nil, &page); err != nil {
+		return nil, fmt.Errorf("GET %s: %w", path, err)
+	}
+	for i, item := range page.Agents {
+		switch {
+		case item.ID == "" || item.Domain == "" || item.DomainDisplay == "":
+			return nil, fmt.Errorf("GET %s: agent %d lacks id, domain or domain_display: %+v", path, i, item)
+		case item.Status == "" || item.Environment == "":
+			return nil, fmt.Errorf("GET %s: agent %s lacks status or environment", path, item.Domain)
+		case item.CreatedAt.IsZero() || item.UpdatedAt.IsZero():
+			return nil, fmt.Errorf("GET %s: agent %s lacks created_at or updated_at", path, item.Domain)
 		}
 	}
 	return &page, nil

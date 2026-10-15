@@ -116,6 +116,9 @@ revocation with `cessationOfOperation`, since the specification has no
 cancelled state; any other state is `ErrTransition`. Both are in
 `lifecycle.go`.
 
+`List(ctx, after, limit)` is one page of every agent ordered by name, the
+store's `ListAgents` as it is.
+
 `Events(ctx, fqdn, before, limit)` is one page of the agent's history,
 newest first: at most `limit` events (0 means all) with `Seq` below
 `before` (0 means from the newest). An unknown name is `ErrNotFound`. There is no reissue yet; an expired

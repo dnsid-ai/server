@@ -8,11 +8,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,6 +44,7 @@ func stub(t *testing.T, healthy bool) string {
 	})
 	agents := &stubAgents{state: map[string]string{}, keys: map[string]ed25519.PublicKey{}, reasons: map[string]string{}}
 	mux.HandleFunc("POST /api/v1/agent", agents.create)
+	mux.HandleFunc("GET /api/v1/agent", agents.list)
 	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", agents.status)
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/challenge", agents.challenge)
 	mux.HandleFunc("GET /.well-known/jwks.json", agents.jwks)
@@ -198,6 +201,38 @@ func (s *stubAgents) challenge(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		w.WriteHeader(http.StatusAccepted)
 	}
+}
+
+func (s *stubAgents) list(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	limit := 50
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid_request","message":"limit must be at least 1"}`))
+			return
+		}
+		limit = n
+	}
+	after := r.URL.Query().Get("cursor")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	domains := slices.Sorted(maps.Keys(s.state))
+	items := []map[string]any{}
+	resp := map[string]any{"agents": items}
+	for _, d := range domains {
+		if d <= after {
+			continue
+		}
+		if len(items) == limit {
+			resp["next_cursor"] = items[len(items)-1]["domain"]
+			break
+		}
+		items = append(items, map[string]any{"id": d, "domain": d, "domain_display": d, "environment": "production", "status": s.state[d], "created_at": time.Now(), "updated_at": time.Now()})
+	}
+	resp["agents"] = items
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 // end revokes the agent and answers the lifecycle shape.

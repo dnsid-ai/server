@@ -209,7 +209,7 @@ func (s *server) SubmitChallenge(w http.ResponseWriter, r *http.Request, fqdn FQ
 // rejected state. 409 outside PROVISIONING, 404 for an unknown agent; the
 // admin role is enforced by the route table before this runs.
 func (s *server) RejectAgent(w http.ResponseWriter, r *http.Request, fqdn FQDN) {
-	agent, err := s.registry.Reject(r.Context(), fqdn)
+	agent, err := s.registry.Reject(r.Context(), fqdn, actor(r))
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, LifecycleResponse{

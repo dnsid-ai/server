@@ -309,3 +309,85 @@ func TestRevocationReason(t *testing.T) {
 		}
 	}
 }
+
+func TestListAgents(t *testing.T) {
+	_, key := testAgentKey(t)
+	h, store := newTestServer(t, Deps{})
+
+	t.Run("empty", func(t *testing.T) {
+		rec := do(t, h, http.MethodGet, "/api/v1/agent", nil)
+		var page AgentListResponse
+		decodeJSON(t, rec, &page)
+		if len(page.Agents) != 0 || page.NextCursor != "" {
+			t.Fatalf("page = %+v", page)
+		}
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatal(err)
+		}
+		if string(raw["agents"]) != "[]" {
+			t.Errorf("agents on an empty page = %s, want []", raw["agents"])
+		}
+	})
+
+	for _, name := range []string{"carol", "alice", "bob"} {
+		register(t, h, name, key)
+	}
+	bob, err := store.Agent(t.Context(), "bob."+testZone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bob.Revoke(registry.ReasonKeyCompromise, bob.LastTransitionAt.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateAgent(t.Context(), bob); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("ordered by name with the sdk fields", func(t *testing.T) {
+		var page AgentListResponse
+		decodeJSON(t, do(t, h, http.MethodGet, "/api/v1/agent", nil), &page)
+		if len(page.Agents) != 3 || page.NextCursor != "" {
+			t.Fatalf("page = %+v", page)
+		}
+		for i, want := range []string{"alice", "bob", "carol"} {
+			item := page.Agents[i]
+			if item.Domain != want+"."+testZone || item.ID != item.Domain || item.DomainDisplay != item.Domain || item.Environment != defaultEnvironment || item.CreatedAt.IsZero() || item.UpdatedAt.IsZero() {
+				t.Errorf("item %d = %+v, want %s", i, item, want)
+			}
+		}
+		if page.Agents[0].Status != statusVerification || page.Agents[1].Status != "REVOKED" {
+			t.Errorf("statuses = %q %q", page.Agents[0].Status, page.Agents[1].Status)
+		}
+	})
+
+	t.Run("paged", func(t *testing.T) {
+		var first AgentListResponse
+		decodeJSON(t, do(t, h, http.MethodGet, "/api/v1/agent?limit=2", nil), &first)
+		if len(first.Agents) != 2 || first.NextCursor != "bob."+testZone {
+			t.Fatalf("first page = %+v", first)
+		}
+		var second AgentListResponse
+		decodeJSON(t, do(t, h, http.MethodGet, "/api/v1/agent?limit=2&cursor="+first.NextCursor, nil), &second)
+		if len(second.Agents) != 1 || second.Agents[0].Domain != "carol."+testZone || second.NextCursor != "" {
+			t.Fatalf("second page = %+v", second)
+		}
+		var past AgentListResponse
+		decodeJSON(t, do(t, h, http.MethodGet, "/api/v1/agent?cursor=zzz", nil), &past)
+		if len(past.Agents) != 0 {
+			t.Fatalf("page past the last name = %+v", past)
+		}
+	})
+
+	t.Run("refusals", func(t *testing.T) {
+		for _, path := range []string{"/api/v1/agent?limit=0", "/api/v1/agent?limit=-1", "/api/v1/agent?limit=ten"} {
+			rec := do(t, h, http.MethodGet, path, nil)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("GET %s = %d, want 400: %s", path, rec.Code, rec.Body.String())
+			}
+			if got := decodeError(t, rec); got.Error != codeInvalidRequest {
+				t.Fatalf("GET %s error = %q", path, got.Error)
+			}
+		}
+	})
+}

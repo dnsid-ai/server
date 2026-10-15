@@ -8,11 +8,6 @@ import "net/http"
 // implements an operation deletes its method here and adds the real one
 // beside the code it calls.
 
-// ListAgents implements ServerInterface. Slice 5.
-func (s *server) ListAgents(w http.ResponseWriter, r *http.Request, _ ListAgentsParams) {
-	notImplemented(w, r)
-}
-
 // GetIdentityRecord implements ServerInterface. Step 4.2.
 func (s *server) GetIdentityRecord(w http.ResponseWriter, r *http.Request, _ FQDN) {
 	notImplemented(w, r)

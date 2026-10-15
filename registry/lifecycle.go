@@ -36,7 +36,30 @@ func (r *Registry) Cancel(ctx context.Context, fqdn, actor string) (*Agent, erro
 	}, ReasonCessationOfOperation, actor)
 }
 
-// end is Revoke and Cancel: load the agent, let allow refuse it, revoke it
+// List returns one page of every agent ordered by name: at most limit of
+// them (0 or less means all), starting after the given name ("" means the
+// first). The name of the last agent returned is the cursor for the next
+// page; a cursor that is not a name is used as given, since any string
+// sorts somewhere.
+func (r *Registry) List(ctx context.Context, after string, limit int) ([]*Agent, error) {
+	return r.store().ListAgents(ctx, after, limit)
+}
+
+// Reject turns away a registration whose challenge has not been answered:
+// a PROVISIONING agent is revoked with ReasonPolicyViolation and its
+// challenge withdrawn, since the specification has no rejected state. An
+// agent in any other state matches ErrTransition with the states in the
+// *TransitionError. An unknown name matches ErrNotFound.
+func (r *Registry) Reject(ctx context.Context, fqdn, actor string) (*Agent, error) {
+	return r.end(ctx, fqdn, func(a *Agent) error {
+		if a.State != StateProvisioning {
+			return &TransitionError{FQDN: a.FQDN, From: a.State, To: StateRevoked}
+		}
+		return nil
+	}, ReasonPolicyViolation, actor)
+}
+
+// end is Revoke, Cancel and Reject: load the agent, let allow refuse it, revoke it
 // with the reason, drop its challenge and record the event, then tell the
 // Observer once committed.
 func (r *Registry) end(ctx context.Context, fqdn string, allow func(*Agent) error, reason RevocationReason, actor string) (*Agent, error) {

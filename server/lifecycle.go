@@ -166,6 +166,45 @@ func agentEvent(e *registry.Event) AgentEvent {
 	}
 }
 
+// agentListItem renders an agent in dnsid-go's AgentListItem shape.
+func agentListItem(a *registry.Agent) AgentListItem {
+	return AgentListItem{
+		ID:            a.FQDN,
+		Domain:        a.FQDN,
+		DomainDisplay: a.FQDN,
+		Environment:   defaultEnvironment,
+		Status:        statusName(a.State),
+		CreatedAt:     a.CreatedAt,
+		UpdatedAt:     a.UpdatedAt,
+	}
+}
+
+// ListAgents implements ServerInterface: GET /api/v1/agent, one page of
+// every agent ordered by name. The cursor is the name of the last agent
+// of the previous page, so a page is one indexed read whatever the
+// store's size; a cursor that names no agent is harmless and pages on
+// from where it sorts.
+func (s *server) ListAgents(w http.ResponseWriter, r *http.Request, params ListAgentsParams) {
+	limit, ok := pageLimit(r, params.Limit)
+	if !ok {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, "limit must be at least 1")
+		return
+	}
+	agents, err := s.registry.List(r.Context(), params.Cursor, limit+1)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, codeInternal, "listing the agents failed")
+		return
+	}
+	resp := AgentListResponse{Agents: make([]AgentListItem, 0, min(len(agents), limit))}
+	for _, a := range agents[:min(len(agents), limit)] {
+		resp.Agents = append(resp.Agents, agentListItem(a))
+	}
+	if len(agents) > limit {
+		resp.NextCursor = agents[limit-1].FQDN
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 // ListAgentEvents implements ServerInterface: GET /api/v1/agent/{fqdn}/events,
 // one page of the agent's history, newest first. The registry is asked
 // for one event more than the page holds, which is how the handler knows

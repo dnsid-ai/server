@@ -736,6 +736,13 @@ type ClientInterface interface {
 
 	// ListAgents List agents.
 	//
+	// Every agent, ordered by name. `limit` defaults to 50 and is capped
+	// at 200; `next_cursor` is present when more follow and is passed
+	// back as `cursor`. `status` is the SDK's workflow status, as in the
+	// detail. There is one tenant, so a member sees every agent.
+	//
+	// Codes: `invalid_request` (400: `limit` below 1 or not an integer).
+	//
 	// Corresponds with GET /api/v1/agent (the `ListAgents` operationId).
 	ListAgents(ctx context.Context, params *ListAgentsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -1113,6 +1120,13 @@ type ClientInterface interface {
 }
 
 // ListAgents List agents.
+//
+// Every agent, ordered by name. `limit` defaults to 50 and is capped
+// at 200; `next_cursor` is present when more follow and is passed
+// back as `cursor`. `status` is the SDK's workflow status, as in the
+// detail. There is one tenant, so a member sees every agent.
+//
+// Codes: `invalid_request` (400: `limit` below 1 or not an integer).
 //
 // Corresponds with GET /api/v1/agent (the `ListAgents` operationId).
 func (c *Client) ListAgents(ctx context.Context, params *ListAgentsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2709,6 +2723,13 @@ func WithBaseURL(baseURL string) ClientOption {
 type ClientWithResponsesInterface interface {
 
 	// ListAgentsWithResponse List agents.
+	//
+	// Every agent, ordered by name. `limit` defaults to 50 and is capped
+	// at 200; `next_cursor` is present when more follow and is passed
+	// back as `cursor`. `status` is the SDK's workflow status, as in the
+	// detail. There is one tenant, so a member sees every agent.
+	//
+	// Codes: `invalid_request` (400: `limit` below 1 or not an integer).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -4445,6 +4466,13 @@ func (r GetVersionResponse) ContentType() string {
 }
 
 // ListAgentsWithResponse List agents.
+//
+// Every agent, ordered by name. `limit` defaults to 50 and is capped
+// at 200; `next_cursor` is present when more follow and is passed
+// back as `cursor`. `status` is the SDK's workflow status, as in the
+// detail. There is one tenant, so a member sees every agent.
+//
+// Codes: `invalid_request` (400: `limit` below 1 or not an integer).
 //
 // Returns a wrapper object for the known response body format(s).
 //
