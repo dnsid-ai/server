@@ -18,6 +18,10 @@ The behaviour the IETF draft and the C2SP log extension require of a registry: t
 
 The HTTP API this server defines beyond the spec surface, such as agent registration and lifecycle under `/api/v1`. A second implementation may adopt it for compatibility but the specification does not require it.
 
+## Memory store
+
+The `sqlite` store opened at `:memory:`: the local profile's store, the same code as the durable store under `/data` with nothing kept past exit. Not a test double.
+
 ## Managed agent
 
 An agent whose operational key and status documents the registry hosts on the agent's behalf under a zone the registry controls. The main path here.

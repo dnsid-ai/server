@@ -1,6 +1,6 @@
 # Package map
 
-Eleven packages, three binaries, one direction of imports. Everything points at `registry`, and `registry` points at nothing of ours. The conformance runner stands apart: nothing of ours points at it, and it points at nothing of ours.
+Twelve packages, three binaries, one direction of imports. Everything points at `registry`, and `registry` points at nothing of ours. The conformance runner stands apart: nothing of ours points at it, and it points at nothing of ours.
 
 ```
 server/
@@ -11,13 +11,16 @@ server/
 ├── registry/                the domain: Agent, states, transitions, challenge,
 │                            record build and sign, events, executor,
 │                            Store and DNSProvider interfaces,
-│                            memory Store, memory DNSProvider
+│                            memory DNSProvider
 ├── server/                  HTTP: ServeMux, host routing, auth middleware,
 │                            API handlers, agent and zone host handlers,
 │                            log read handlers, OIDC, API keys,
 │                            Authenticator interface, anonymous and key authenticators
 ├── tlog/                    tessera wrapper: append, checkpoint, tiles
-├── sqlite/                  Store on SQLite
+├── storetest/               the Store contract: Run drives any Store through
+│                            what registry relies on
+├── sqlite/                  Store on SQLite; a file under /data, or :memory:
+│                            for the local profile
 ├── dnsserver/               local nameserver over the memory DNSProvider
 ├── dnsprovider/
 │   ├── coredns/             DNSProvider writing zone files
@@ -41,6 +44,7 @@ server ──► registry, tlog, dnsid-go
 registry ──► tlog, dnsid-go
 tlog ──► tessera
 
+storetest ──► registry        (the contract every Store passes)
 sqlite ──► registry           (implements registry.Store)
 dnsprovider/* ──► registry    (implement registry.DNSProvider)
 dnsserver ──► registry        (reads the memory provider)
@@ -52,7 +56,7 @@ conformance ──► nothing of ours                    (standard library only)
 
 ## Rules
 
-- **`registry` is the only package with domain logic.** It defines the two interfaces it consumes, `Store` and `DNSProvider`, and ships the memory implementation of each, so a `registry` test needs no other package. The memory store is the local profile's store, not a test double.
+- **`registry` is the only package with domain logic.** It defines the two interfaces it consumes, `Store` and `DNSProvider`, and ships the memory `DNSProvider`, so a `registry` test needs no other package. `Store` has one implementation, `sqlite`: the local profile opens it at `:memory:` and a persistent deployment at a file under the data directory, so the memory store is the same code as the durable one and not a test double. `storetest.Run` is the one suite every `Store` passes; only test files import it, so it sits beside `registry` without joining the runtime graph.
 - **`server` is HTTP only.** It translates requests to `registry` calls and back, and serves the log's read surface from `tlog`. `Authenticator` lives here because `server` is its only consumer. API keys stay here until they outgrow it.
 - **A package exists only to isolate a dependency or to implement an interface.** `tlog` isolates tessera, `sqlite` the driver, `dnsserver` the DNS library, each provider its client. None of them know about `server`.
 - **`conformance` is a client.** The harness in `conformance` needs only the standard library; the scenarios in `conformance/scenarios` add dnsid-go, which is how a relying party reads a registry. Neither imports server code, so the runner stays a black-box test: a scenario declares its own view of the wire even when the server has an identical type. `cmd/dnsid-conformance` is the one place that joins the catalogue to the harness. The depguard rule in `.golangci.yml` exists to enforce that black-box nature: it refuses an import of any other package of ours from under `conformance`, so the runner can only ever know what a client knows.
