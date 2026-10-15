@@ -66,11 +66,28 @@ stored by value with the key bytes cloned on the way in and out.
 
 The contract is in [storetest](../storetest/README.md); every store passes it.
 
+## DNSProvider
+
+`DNSProvider` publishes an agent's `_dnsid` TXT record into the managed
+zone: `PublishRecord(ctx, fqdn, record)` creates it, `UpdateRecord` replaces
+its content, `RemoveRecord` deletes it. `fqdn` is the agent's name; the
+provider derives the owner name `_dnsid.<fqdn>` itself. The record content
+is opaque here: step 4.2 builds and signs it, step 4.4 calls the provider on
+each transition. Publishing an agent that already has a record is
+`ErrAlreadyExists`; updating or removing one that has none is `ErrNotFound`.
+Names are DNS names, so case and a trailing dot do not matter.
+
+`MemoryDNSProvider` is the local profile's provider: records in a map, zero
+value ready. `Record(fqdn)` reads one back, which is how the
+[dnsserver](../dnsserver/README.md) answers queries. The contract is in
+[dnsprovidertest](../dnsprovidertest/README.md); every provider passes it.
+
 ## Touchpoints
 
 - Imports: standard library only.
 - Imported by: `server`, `sqlite`, `dnsprovider/*`, `dnsserver`, `cmd/dnsid-server`, `storetest`.
 - Defines: `Store` and `Tx`, consumed here; `MemoryStore` implements them.
+  `DNSProvider`, consumed here; `MemoryDNSProvider` implements it.
 - Tests also import `github.com/dnsid-ai/dnsid-go/log` to check that the
   state and reason vocabularies match the SDK's. The package itself does not.
 
@@ -80,4 +97,5 @@ The contract is in [storetest](../storetest/README.md); every store passes it.
 go test ./registry/
 ```
 
-`TestMemoryStore` runs the `storetest` contract against `MemoryStore`.
+`TestMemoryStore` runs the `storetest` contract against `MemoryStore`, and
+`TestMemoryDNSProvider` runs `dnsprovidertest` against `MemoryDNSProvider`.

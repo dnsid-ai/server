@@ -5,10 +5,12 @@ import (
 	"errors"
 )
 
-// ErrNotFound is returned when no agent has the given FQDN.
+// ErrNotFound is returned when no agent, or no published record, has the
+// given FQDN.
 var ErrNotFound = errors.New("not found")
 
-// ErrAlreadyExists is returned when an agent with the FQDN is already stored.
+// ErrAlreadyExists is returned when an agent with the FQDN is already
+// stored, or a record for it is already published.
 var ErrAlreadyExists = errors.New("already exists")
 
 // Tx is the view of a Store that is available inside one transaction, and

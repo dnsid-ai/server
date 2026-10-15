@@ -4,6 +4,7 @@ go 1.26.6
 
 require (
 	github.com/dnsid-ai/dnsid-go v0.40.0
+	github.com/miekg/dns v1.1.73
 	github.com/transparency-dev/tessera v1.0.4
 	github.com/urfave/cli/v3 v3.11.0
 	golang.org/x/mod v0.41.0
@@ -33,7 +34,8 @@ require (
 	go.opentelemetry.io/otel/trace v1.40.0 // indirect
 	golang.org/x/crypto v0.56.0 // indirect
 	golang.org/x/exp v0.0.0-20240325151524-a685a6edb6d8 // indirect
-	golang.org/x/sync v0.19.0 // indirect
+	golang.org/x/net v0.58.0 // indirect
+	golang.org/x/sync v0.22.0 // indirect
 	golang.org/x/sys v0.47.0 // indirect
 	k8s.io/klog/v2 v2.130.1 // indirect
 )

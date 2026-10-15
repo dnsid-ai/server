@@ -14,6 +14,8 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/dnsid-ai/server/buildinfo"
+	"github.com/dnsid-ai/server/dnsserver"
+	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server"
 )
 
@@ -41,6 +43,7 @@ type serveConfig struct {
 	dataDir                string
 	baseURL                string
 	allowInsecureAnonymous bool
+	dnsListen              string
 }
 
 func serveCommand() *cli.Command {
@@ -82,6 +85,12 @@ func serveCommand() *cli.Command {
 				Sources:     cli.EnvVars("DNSID_ALLOW_INSECURE_ANONYMOUS"),
 				Destination: &cfg.allowInsecureAnonymous,
 			},
+			&cli.StringFlag{
+				Name:        "dns-listen",
+				Usage:       "address of the local nameserver that serves the memory profile's _dnsid records; off when empty",
+				Sources:     cli.EnvVars("DNSID_DNS_LISTEN"),
+				Destination: &cfg.dnsListen,
+			},
 		},
 		Action: func(ctx context.Context, _ *cli.Command) error {
 			return serve(ctx, cfg)
@@ -101,7 +110,12 @@ func deps(cfg serveConfig) server.Deps {
 	return d
 }
 
+// serve runs the HTTP server, and the local nameserver when asked for
+// one, until ctx is cancelled or a listener fails.
 func serve(ctx context.Context, cfg serveConfig) error {
+	if cfg.dnsListen != "" && cfg.store != storeMemory {
+		return fmt.Errorf("--dns-listen serves the memory profile's records; it needs --store=%s", storeMemory)
+	}
 	switch cfg.store {
 	case storeMemory:
 	case storeSQLite:
@@ -123,6 +137,19 @@ func serve(ctx context.Context, cfg serveConfig) error {
 	d.BaseURL = baseURL
 	d.IssuerKey = issuerKey
 
+	// The memory provider is the memory profile's DNSProvider. Nothing
+	// hands it records yet; step 4.4 publishes on each transition.
+	provider := &registry.MemoryDNSProvider{}
+	closeNameserver := func() error { return nil }
+	if cfg.dnsListen != "" {
+		ns, err := dnsserver.Listen(ctx, dnsserver.Config{Addr: cfg.dnsListen, Records: provider})
+		if err != nil {
+			return err
+		}
+		closeNameserver = ns.Close
+		log.Printf("dnsid-server nameserver listening on %s", ns.Addr())
+	}
+
 	log.Printf("dnsid-server %s listening on %s (store=%s base-url=%s)", buildinfo.Version, cfg.listen, cfg.store, baseURL)
 	httpSrv := &http.Server{
 		Addr:              cfg.listen,
@@ -136,11 +163,11 @@ func serve(ctx context.Context, cfg serveConfig) error {
 	go func() { serveErr <- httpSrv.ListenAndServe() }()
 	select {
 	case err := <-serveErr:
-		return err
+		return errors.Join(err, closeNameserver())
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return httpSrv.Shutdown(shutdownCtx)
+		return errors.Join(httpSrv.Shutdown(shutdownCtx), closeNameserver())
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dnsid-ai/server/server"
@@ -106,4 +107,33 @@ func TestResolveBaseURL(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestServeDNSListen(t *testing.T) {
+	t.Run("needs the memory store", func(t *testing.T) {
+		cfg := serveConfig{listen: "127.0.0.1:0", store: storeSQLite, dnsListen: "127.0.0.1:0", dataDir: t.TempDir()}
+		err := serve(context.Background(), cfg)
+		if err == nil || !strings.Contains(err.Error(), "--dns-listen") {
+			t.Fatalf("serve returned %v, want an error naming --dns-listen", err)
+		}
+	})
+
+	t.Run("bad address fails at start", func(t *testing.T) {
+		cfg := serveConfig{listen: "127.0.0.1:0", store: storeMemory, dnsListen: "127.0.0.1:notaport", dataDir: t.TempDir()}
+		if err := serve(context.Background(), cfg); err == nil {
+			t.Fatal("serve returned nil for an unusable --dns-listen")
+		}
+	})
+
+	t.Run("stops with the server", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- serve(ctx, serveConfig{listen: "127.0.0.1:0", store: storeMemory, dnsListen: "127.0.0.1:0", dataDir: t.TempDir()})
+		}()
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("serve returned %v after cancel, want nil", err)
+		}
+	})
 }
