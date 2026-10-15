@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"log/slog"
@@ -126,4 +128,44 @@ type observerFunc func(context.Context, *registry.Agent, *registry.Event)
 
 func (f observerFunc) Observe(ctx context.Context, a *registry.Agent, e *registry.Event) {
 	f(ctx, a, e)
+}
+
+// TestPublishAll is the start-time resync: a second server over the same
+// store and entity key, with a provider that starts empty, publishes the
+// same record the first one did for the live agent, and none for the
+// revoked one.
+func TestPublishAll(t *testing.T) {
+	first := &registry.MemoryDNSProvider{}
+	_, key := testAgentKey(t)
+	_, entityKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := Deps{BaseURL: "http://localhost:8080", DNSProvider: first, EntityKey: entityKey}
+	h, store := newTestServer(t, deps)
+	created := register(t, h, "alice", key)
+	_, key2 := testAgentKey(t)
+	revoked := register(t, h, "bob", key2)
+	if rec := do(t, h, http.MethodPost, "/api/v1/agent/"+revoked.Domain+"/revoke", map[string]string{"reason": "key_compromise"}); rec.Code != http.StatusOK {
+		t.Fatalf("revoke = %d: %s", rec.Code, rec.Body.String())
+	}
+	want, ok := first.Record(created.Domain)
+	if !ok {
+		t.Fatal("the first server published nothing")
+	}
+
+	second := &registry.MemoryDNSProvider{}
+	deps.Store, deps.DNSProvider, deps.Zone = store, second, testZone
+	if err := PublishAll(t.Context(), deps); err != nil {
+		t.Fatalf("PublishAll: %v", err)
+	}
+	if got, ok := second.Record(created.Domain); !ok || got != want {
+		t.Fatalf("after the resync: record %q, %v; want %q", got, ok, want)
+	}
+	if _, ok := second.Record(revoked.Domain); ok {
+		t.Fatal("after the resync the revoked agent has a record")
+	}
+	if err := PublishAll(t.Context(), Deps{}); err != nil {
+		t.Fatalf("PublishAll with no store or provider = %v, want nil", err)
+	}
 }

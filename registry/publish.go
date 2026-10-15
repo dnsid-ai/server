@@ -154,3 +154,38 @@ func (p *RecordPublisher) logger() *slog.Logger {
 	}
 	return p.Logger
 }
+
+// publishAllPage is how many agents PublishAll lists at a time.
+const publishAllPage = 100
+
+// PublishAll publishes the signed record of every agent whose state keeps
+// one published, replacing whatever the provider holds for it, and
+// withdraws nothing. It is the resync a provider that forgets its records
+// on restart needs at start, so an agent registered before the restart is
+// answered for again with no new transition; a provider that remembers
+// gets the records it already has. One agent's failure does not stop the
+// others; every failure is returned, joined. A cancelled context stops the
+// walk.
+func (r *Registry) PublishAll(ctx context.Context, dns DNSProvider) error {
+	p := &RecordPublisher{Registry: r, DNS: dns}
+	var errs []error
+	after := ""
+	for {
+		agents, err := r.List(ctx, after, publishAllPage)
+		if err != nil {
+			return fmt.Errorf("registry: listing agents to publish: %w", err)
+		}
+		for _, a := range agents {
+			if !a.Published() {
+				continue
+			}
+			if err := p.Publish(ctx, a); err != nil {
+				errs = append(errs, fmt.Errorf("publishing %s: %w", a.FQDN, err))
+			}
+		}
+		if len(agents) < publishAllPage {
+			return errors.Join(errs...)
+		}
+		after = agents[len(agents)-1].FQDN
+	}
+}

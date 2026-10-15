@@ -3,12 +3,16 @@ package main
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -609,4 +613,77 @@ func testCAPEM(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+// TestServeRepublishesAtStart is the memory provider's resync: an agent
+// the sqlite store remembers from before a restart is answered for by
+// the nameserver again once the server is back, with no new transition.
+func TestServeRepublishesAtStart(t *testing.T) {
+	dir := t.TempDir()
+	st, err := sqlite.Open(filepath.Join(dir, registryDBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwk, err := json.Marshal(map[string]string{"kty": "OKP", "crv": "Ed25519", "x": base64.RawURLEncoding.EncodeToString(pub)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &registry.Registry{Store: st, Zone: "agents.example.test"}
+	agent, _, err := r.Register(context.Background(), registry.Registration{Name: "alice", OperationalKey: jwk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dnsAddr := ln.Addr().String()
+	ln.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: storeSQLite, dataDir: dir, dnsListen: dnsAddr})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("serve returned %v after cancel, want nil", err)
+		}
+	})
+
+	resolver := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, dnsAddr)
+	}}
+	name := "_dnsid." + agent.FQDN + "."
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		values, err := resolver.LookupTXT(ctx, name)
+		if err == nil && len(values) == 1 && strings.HasPrefix(values[0], "v=") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("TXT %s = %v, %v after the restart; want the republished record", name, values, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	st, err = sqlite.Open(filepath.Join(dir, registryDBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	events, err := st.Events(context.Background(), agent.FQDN, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("%d events after the restart, want the one registration: the resync must not transition", len(events))
+	}
 }

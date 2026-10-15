@@ -253,3 +253,82 @@ func TestPublishRetriesAndLogs(t *testing.T) {
 func signWith(priv ed25519.PrivateKey, nonce string) []byte {
 	return ed25519.Sign(priv, []byte(nonce))
 }
+
+// TestPublishAll is the start-time resync: a provider that has forgotten
+// its records gets one for every live agent, with the same content the
+// transitions published, none for an agent that has ended, and a stale
+// record it still holds is replaced.
+func TestPublishAll(t *testing.T) {
+	r := publishingRegistry(t, &MemoryDNSProvider{}, &bytes.Buffer{})
+	_, key := ed25519JWK(t)
+	provisioning, _, err := r.Register(t.Context(), Registration{Name: "alice", OperationalKey: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	priv, key2 := ed25519JWK(t)
+	active, challenge, err := r.Register(t.Context(), Registration{Name: "bob", OperationalKey: key2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.AnswerChallenge(t.Context(), active.FQDN, challenge.Nonce, signWith(priv, challenge.Nonce)); err != nil {
+		t.Fatal(err)
+	}
+	_, key3 := ed25519JWK(t)
+	revoked, _, err := r.Register(t.Context(), Registration{Name: "carol", OperationalKey: key3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Revoke(t.Context(), revoked.FQDN, ReasonKeyCompromise, "operator"); err != nil {
+		t.Fatal(err)
+	}
+
+	// A provider restarted empty, except for one stale record.
+	fresh := &MemoryDNSProvider{}
+	if err := fresh.PublishRecord(t.Context(), active.FQDN, "stale"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.PublishAll(t.Context(), fresh); err != nil {
+		t.Fatalf("PublishAll: %v", err)
+	}
+	for _, fqdn := range []string{provisioning.FQDN, active.FQDN} {
+		agent, _, err := r.Lookup(t.Context(), fqdn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := r.RecordTXT(agent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := fresh.Record(fqdn); !ok || got != want {
+			t.Errorf("%s: record %q, %v; want %q", fqdn, got, ok, want)
+		}
+	}
+	if _, ok := fresh.Record(revoked.FQDN); ok {
+		t.Errorf("%s: a revoked agent got a record", revoked.FQDN)
+	}
+
+	t.Run("one failure does not stop the others", func(t *testing.T) {
+		dns := &refusingDNS{refuse: provisioning.FQDN}
+		err := r.PublishAll(t.Context(), dns)
+		if err == nil || !strings.Contains(err.Error(), provisioning.FQDN) {
+			t.Fatalf("PublishAll returned %v, want an error naming %s", err, provisioning.FQDN)
+		}
+		if _, ok := dns.Record(active.FQDN); !ok {
+			t.Fatalf("%s was not published because %s failed", active.FQDN, provisioning.FQDN)
+		}
+	})
+}
+
+// refusingDNS is a MemoryDNSProvider that refuses every write for one
+// name.
+type refusingDNS struct {
+	MemoryDNSProvider
+	refuse string
+}
+
+func (d *refusingDNS) PublishRecord(ctx context.Context, fqdn, record string) error {
+	if fqdn == d.refuse {
+		return errors.New("refused")
+	}
+	return d.MemoryDNSProvider.PublishRecord(ctx, fqdn, record)
+}

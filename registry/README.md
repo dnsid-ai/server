@@ -300,6 +300,15 @@ and the next transition republishes. `dns_published` in the status route is
 `Agent.Published()`: what the registry intends, not what DNS was confirmed to
 hold. `server.New` wires the publisher over `Deps.DNSProvider`.
 
+`Registry.PublishAll(ctx, dns)` is the start-time resync for a provider that
+forgets its records on restart: it walks `List` and publishes the signed
+record of every agent whose `Published()` is true, replacing what the
+provider holds, and withdraws nothing. No transition and no event result,
+so an agent registered before a restart is answered for again as it was.
+One agent's failure does not stop the others; the failures come back
+joined. `server.PublishAll(ctx, deps)` wraps it for the composition root,
+which calls it when the provider is the memory one.
+
 ## Touchpoints
 
 - Imports: the standard library and `github.com/dnsid-ai/dnsid-go` (the

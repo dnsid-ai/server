@@ -435,6 +435,15 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 		return err
 	}
 	d.DNSProvider = provider
+	if _, ok := provider.(*registry.MemoryDNSProvider); ok {
+		// The memory provider starts empty, so every live agent the store
+		// remembers is published again before anything can ask for it. A
+		// record that cannot be built is logged, as a failed publish on a
+		// transition is, and the server serves.
+		if err := server.PublishAll(ctx, d); err != nil {
+			log.Printf("warning: republishing the stored agents' records at start: %v", err)
+		}
+	}
 	closeNameserver := func() error { return nil }
 	if cfg.dnsListen != "" {
 		memory, ok := provider.(*registry.MemoryDNSProvider)

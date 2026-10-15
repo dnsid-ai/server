@@ -167,24 +167,13 @@ func New(deps Deps, opts ...Option) http.Handler {
 	if deps.DNSProvider == nil {
 		deps.DNSProvider = &registry.MemoryDNSProvider{}
 	}
-	hosting := registry.Hosting{BaseURL: deps.BaseURL, LogPrefix: deps.LogPrefix}
-	if deps.Log != nil {
-		hosting.LogScope = deps.Log.Scope()
-	}
 	s := &server{
 		deps:      deps,
 		mux:       http.NewServeMux(),
 		agentMux:  http.NewServeMux(),
 		entityMux: http.NewServeMux(),
 		issuer:    newIssuer(deps),
-		registry: &registry.Registry{
-			Store:      deps.Store,
-			Zone:       deps.Zone,
-			Entity:     deps.Entity,
-			EntityKey:  deps.EntityKey,
-			Hosting:    hosting,
-			KeyFetcher: deps.KeyFetcher,
-		},
+		registry:  newRegistry(deps),
 	}
 	publisher := &registry.RecordPublisher{Registry: s.registry, DNS: deps.DNSProvider, Logger: deps.Logger}
 	s.registry.Observer = publisher
@@ -218,6 +207,40 @@ func New(deps Deps, opts ...Option) http.Handler {
 		entity:     s.entityMux,
 		api:        requireAuth(deps.Authenticator, requireRole(s.mux)),
 	}
+}
+
+// newRegistry is the registry New builds over deps: the store, the zone,
+// the entity and its key, and the hosting the record URLs derive from.
+func newRegistry(deps Deps) *registry.Registry {
+	hosting := registry.Hosting{BaseURL: deps.BaseURL, LogPrefix: deps.LogPrefix}
+	if deps.Log != nil {
+		hosting.LogScope = deps.Log.Scope()
+	}
+	return &registry.Registry{
+		Store:      deps.Store,
+		Zone:       deps.Zone,
+		Entity:     deps.Entity,
+		EntityKey:  deps.EntityKey,
+		Hosting:    hosting,
+		KeyFetcher: deps.KeyFetcher,
+	}
+}
+
+// PublishAll publishes the record of every live agent in deps.Store into
+// deps.DNSProvider, as the registry New builds from the same deps would
+// have on each agent's transitions. The composition root calls it before
+// serving when the provider forgets its records on restart, as the memory
+// provider does, so an agent registered before the restart is answered
+// for again without a new transition or event. Every failure is returned,
+// joined; the server still serves.
+func PublishAll(ctx context.Context, deps Deps) error {
+	if deps.Store == nil || deps.DNSProvider == nil {
+		return nil
+	}
+	if deps.Entity == "" {
+		deps.Entity = deps.Zone
+	}
+	return newRegistry(deps).PublishAll(ctx, deps.DNSProvider)
 }
 
 // observers tells each Observer in turn.
