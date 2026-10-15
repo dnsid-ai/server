@@ -10,7 +10,7 @@ import (
 
 func TestHealthAndVersion(t *testing.T) {
 	srv := httptest.NewServer(New(Deps{}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	t.Run("health", func(t *testing.T) {
 		resp, err := http.Get(srv.URL + "/health")
@@ -86,7 +86,7 @@ func TestWithHandler(t *testing.T) {
 		_, _ = io.WriteString(w, "extra")
 	})
 	srv := httptest.NewServer(New(Deps{}, WithHandler("GET /extra", extra)))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	resp, err := http.Get(srv.URL + "/extra")
 	if err != nil {

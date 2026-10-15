@@ -7,3 +7,7 @@ generate:
   std-http-server: true
 compatibility:
   always-prefix-enum-values: true
+# Lets a schema bind to a dnsid-go type with x-go-type alone.
+additional-imports:
+  - alias: dnsid
+    package: github.com/dnsid-ai/dnsid-go

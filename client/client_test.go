@@ -1,7 +1,6 @@
 package client_test
 
 import (
-	"context"
 	"net/http/httptest"
 	"testing"
 
@@ -14,13 +13,13 @@ import (
 // paths and the response shapes.
 func TestHealthAndVersion(t *testing.T) {
 	srv := httptest.NewServer(server.New(server.Deps{}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	c, err := client.NewClientWithResponses(srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 
 	health, err := c.GetHealthWithResponse(ctx)
 	if err != nil {

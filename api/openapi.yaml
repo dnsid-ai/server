@@ -730,8 +730,9 @@ components:
 
   schemas:
     # Schemas with x-go-type are bound to the dnsid-go type of the same wire
-    # shape, so the server, the client and the SDK share one definition and
-    # the generator emits no struct for them. Their property lists below
+    # shape (the dnsid import comes from the generator's configuration), so
+    # the server, the client and the SDK share one definition and the
+    # generator emits no struct for them. Their property lists below
     # document the Go type; dnsid-go is authoritative for the shape.
 
     HealthResponse:
@@ -789,9 +790,6 @@ components:
       type: string
       description: The specification's lifecycle state.
       x-go-type: dnsid.AgentState
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       enum:
         - PENDING
         - PROVISIONING
@@ -813,9 +811,6 @@ components:
       type: object
       description: The specification's state together with its transition metadata.
       x-go-type: dnsid.AgentStatus
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         state:
           $ref: "#/components/schemas/ProtocolStatus"
@@ -837,9 +832,6 @@ components:
       type: object
       description: The values the registry uses when it builds the agent's `_dnsid` record.
       x-go-type: dnsid.PublicationConfig
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         publish_profile:
           type: string
@@ -866,9 +858,6 @@ components:
     AgentError:
       type: object
       x-go-type: dnsid.AgentError
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         code:
           type: string
@@ -887,9 +876,6 @@ components:
         `name`, `public_key` and `capabilities_url`; the other fields exist
         for SDK compatibility and are ignored.
       x-go-type: dnsid.CreateAgentRequest
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         domain:
           type: string
@@ -936,9 +922,6 @@ components:
     CreatedAgent:
       type: object
       x-go-type: dnsid.CreateAgentResponse
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         id:
           type: string
@@ -965,9 +948,6 @@ components:
       type: object
       description: One agent as the list route returns it.
       x-go-type: dnsid.AgentListItem
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         id:
           type: string
@@ -991,9 +971,6 @@ components:
     AgentListResponse:
       type: object
       x-go-type: dnsid.AgentListResponse
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         agents:
           type: array
@@ -1007,9 +984,6 @@ components:
     AgentDetail:
       type: object
       x-go-type: dnsid.AgentDetail
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         id:
           type: string
@@ -1100,9 +1074,6 @@ components:
     ChallengeRequest:
       type: object
       x-go-type: dnsid.ChallengeRequest
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         nonce:
           type: string
@@ -1115,9 +1086,6 @@ components:
     IdentityRecordRequest:
       type: object
       x-go-type: dnsid.IdentityRecordRequest
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         signingKid:
           type: string
@@ -1127,9 +1095,6 @@ components:
     IdentityRecordResponse:
       type: object
       x-go-type: dnsid.IdentityRecordResponse
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         fqdn:
           type: string
@@ -1151,9 +1116,6 @@ components:
     SignatureRequest:
       type: object
       x-go-type: dnsid.SignatureRequest
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         signature:
           type: string
@@ -1167,9 +1129,6 @@ components:
     DNSRecord:
       type: object
       x-go-type: dnsid.DNSRecord
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         name:
           type: string
@@ -1188,9 +1147,6 @@ components:
         publishes them and `message` says so; for a self-managed agent
         `zoneFile` carries them in zone-file syntax, ready to paste.
       x-go-type: dnsid.SignatureResponse
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         fqdn:
           type: string
@@ -1228,9 +1184,6 @@ components:
     AgentEvent:
       type: object
       x-go-type: dnsid.AgentEvent
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         id:
           type: string
@@ -1253,9 +1206,6 @@ components:
     EventListResponse:
       type: object
       x-go-type: dnsid.EventListResponse
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         events:
           type: array
@@ -1269,9 +1219,6 @@ components:
     LifecycleResponse:
       type: object
       x-go-type: dnsid.LifecycleResponse
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         id:
           type: string
@@ -1285,17 +1232,11 @@ components:
       type: string
       description: The reasons a revoke request may give. The status document maps them to the specification's codes.
       x-go-type: dnsid.RegistryRevocationReason
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       enum: [owner_request, key_compromise]
 
     RevokeRequest:
       type: object
       x-go-type: dnsid.RevokeAgentRequest
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         agent_id:
           type: string
@@ -1306,9 +1247,6 @@ components:
     RetireRequest:
       type: object
       x-go-type: dnsid.RetireAgentRequest
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         agent_id:
           type: string
@@ -1317,9 +1255,6 @@ components:
     PrepareKeyRotationRequest:
       type: object
       x-go-type: dnsid.KeyRotationPreparationRequest
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         previous_key_id:
           type: string
@@ -1332,17 +1267,11 @@ components:
     SubmissionState:
       type: string
       x-go-type: dnsid.SubmissionState
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       enum: [pending, prepared, submitting, accepted, rejected, indeterminate]
 
     SubmissionResult:
       type: object
       x-go-type: dnsid.SubmissionResult
-      x-go-type-import:
-        path: github.com/dnsid-ai/dnsid-go
-        name: dnsid
       properties:
         state:
           $ref: "#/components/schemas/SubmissionState"

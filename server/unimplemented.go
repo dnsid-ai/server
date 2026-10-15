@@ -4,8 +4,10 @@ import "net/http"
 
 // unimplemented answers 501 for the routes of the reference contract that
 // no slice has landed yet. The generated route registration needs every
-// method of ServerInterface; each slice moves its routes from here onto
-// server by defining the method there.
+// method of ServerInterface. A slice that lands a route deletes its stub
+// here and defines the method on server; it never overrides the stub,
+// because a misspelt method on server would compile and leave the stub
+// answering. The file is empty when the contract is complete.
 type unimplemented struct{}
 
 func notImplemented(w http.ResponseWriter) {

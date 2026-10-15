@@ -2076,7 +2076,7 @@ SOFTWARE.
 
 ================================================================================
 golang.org/x/net (BSD-3-Clause)
-https://cs.opensource.google/go/x/net/+/v0.58.0:LICENSE
+https://cs.opensource.google/go/x/net/+/v0.59.0:LICENSE
 ================================================================================
 
 --- LICENSE ---
@@ -2144,7 +2144,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 golang.org/x/text (BSD-3-Clause)
-https://cs.opensource.google/go/x/text/+/v0.41.0:LICENSE
+https://cs.opensource.google/go/x/text/+/v0.42.0:LICENSE
 ================================================================================
 
 --- LICENSE ---
