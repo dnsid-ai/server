@@ -244,6 +244,22 @@ value ready. `Record(fqdn)` reads one back, which is how the
 [dnsserver](../dnsserver/README.md) answers queries. The contract is in
 [dnsprovidertest](../dnsprovidertest/README.md); every provider passes it.
 
+## Publishing
+
+`RecordPublisher{Registry, DNS, Logger, Attempts, Backoff}` is the `Observer`
+that keeps DNS in step with the registry: on every event it publishes the
+agent's signed record when `Agent.Published()` is true (PROVISIONING,
+VERIFYING, ACTIVE) and withdraws it otherwise (RETIRED, REVOKED, by revoke,
+cancel or reject alike). `Publish` tries `PublishRecord` and falls back to
+`UpdateRecord` for a record that is already there; `Withdraw` ignores a record
+that is already gone. It runs after the transaction has committed, so a DNS
+API call never holds the store's lock. A failure is retried (`Attempts`,
+default 3, `Backoff`, default 200 ms) and then logged at ERROR with the agent
+and the event; the transition stands, since the store is the source of truth,
+and the next transition republishes. `dns_published` in the status route is
+`Agent.Published()`: what the registry intends, not what DNS was confirmed to
+hold. `server.New` wires the publisher over `Deps.DNSProvider`.
+
 ## Touchpoints
 
 - Imports: the standard library and `github.com/dnsid-ai/dnsid-go` (the
@@ -251,7 +267,7 @@ value ready. `Record(fqdn)` reads one back, which is how the
   `lr` reference and stream IDs).
 - Imported by: `server`, `sqlite`, `dnsprovider/*`, `dnsserver`, `cmd/dnsid-server`, `storetest`.
 - Defines: `Store` and `Tx`, consumed here; `MemoryStore` and `sqlite.Store` implement them. `Registry` is what `server` calls.
-  `DNSProvider`, consumed here; `MemoryDNSProvider` implements it. `Observer`, consumed here; nothing implements it yet (step 4.4).
+  `DNSProvider`, consumed here; `MemoryDNSProvider` implements it. `Observer`, consumed here; `RecordPublisher` implements it.
 - Tests also use dnsid-go's `log` package and its parser and JWKS wrapper to
   check that the state and reason vocabularies, the thumbprint and the
   algorithm names match the SDK's, and that a record this registry signs

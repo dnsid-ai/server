@@ -96,7 +96,11 @@ func (a *agent) publishedRecord(resp *signatureResponse) (*dnsid.TXTRecord, erro
 // canonical content is parsed with dnsid-go and its tags checked against
 // what the registry said it would publish, the signed record is parsed
 // and its sg verified with the ek key over the canonical content dnsid-go
-// computes, and a signature by another key is refused.
+// computes, a signature by another key is refused, and after the
+// challenge is answered the registry still reports the record published
+// and still signs the same content, which is what republishing on a
+// transition means from this side of the API; the record in DNS itself
+// is the spec suite's to read.
 func identityRecord() *conformance.Scenario {
 	var (
 		a         *agent
@@ -208,6 +212,9 @@ func identityRecord() *conformance.Scenario {
 					if resp.Status == "" {
 						return fmt.Errorf("POST %s: no status in the answer", a.signaturePath())
 					}
+					if !detail.DNSPublished {
+						return fmt.Errorf("GET %s: dns_published is false for an agent in PROVISIONING, whose record the registry publishes before the challenge is answered", a.statusPath())
+					}
 					return nil
 				},
 			},
@@ -220,6 +227,42 @@ func identityRecord() *conformance.Scenario {
 					}
 					_, err = requestJSON(ctx, t, http.MethodPost, a.signaturePath(), map[string]string{"signature": base64.RawURLEncoding.EncodeToString(forged.Signature)}, nil)
 					return expectAPIError(err, "POST "+a.signaturePath()+" with a signature by the operational key", http.StatusBadRequest, "signature_invalid")
+				},
+			},
+			{
+				Name: "answer-challenge",
+				Run: func(ctx context.Context, t *conformance.Target) error {
+					if err := a.answerChallenge(ctx, t); err != nil {
+						return err
+					}
+					return a.expectReady(ctx, t)
+				},
+			},
+			{
+				Name: "republish-record",
+				Run: func(ctx context.Context, t *conformance.Target) error {
+					active, err := a.status(ctx, t)
+					if err != nil {
+						return err
+					}
+					if !active.DNSPublished {
+						return fmt.Errorf("GET %s: dns_published is false for an ACTIVE agent", a.statusPath())
+					}
+					resp, err := a.signedRecord(ctx, t, "")
+					if err != nil {
+						return err
+					}
+					rec, err := a.publishedRecord(resp)
+					if err != nil {
+						return err
+					}
+					if string(rec.CanonicalContent()) != canonical.CanonicalContent {
+						return fmt.Errorf("POST %s after activation: the record's canonical content changed to %q from %q", a.signaturePath(), rec.CanonicalContent(), canonical.CanonicalContent)
+					}
+					if err := verifyRecordSignature(rec, ekKey); err != nil {
+						return fmt.Errorf("POST %s after activation: %w", a.signaturePath(), err)
+					}
+					return nil
 				},
 			},
 			{

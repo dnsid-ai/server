@@ -168,7 +168,7 @@ func serveCommand() *cli.Command {
 			},
 			&cli.StringFlag{
 				Name:        "dns-listen",
-				Usage:       "address of the local nameserver that serves the memory provider's _dnsid records; off when empty",
+				Usage:       "address of the local nameserver that serves the memory provider's _dnsid records, which are forgotten on restart; off when empty",
 				Sources:     cli.EnvVars("DNSID_DNS_LISTEN"),
 				Destination: &cfg.dnsListen,
 			},
@@ -280,9 +280,6 @@ func openStore(cfg serveConfig) (registry.Store, func() error, error) {
 // that can be checked without the disk are checked before the data
 // directory is touched.
 func serve(ctx context.Context, cfg serveConfig) (err error) {
-	if cfg.dnsListen != "" && cfg.store != storeMemory {
-		return fmt.Errorf("--dns-listen serves the memory profile's records; it needs --store=%s", storeMemory)
-	}
 	if cfg.dnsListen != "" && cmp.Or(cfg.dnsProvider, dnsProviderMemory) != dnsProviderMemory {
 		return fmt.Errorf("--dns-listen serves the memory provider's records; it needs --dns-provider=%s", dnsProviderMemory)
 	}
@@ -343,13 +340,14 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 	d.Log = lg
 	d.LogPrefix = logPrefix
 
-	// Nothing hands the provider records yet; step 4.4 publishes on each
-	// transition. The CoreDNS provider still writes its zone file on open,
-	// so the nameserver has a zone to load from the first start.
+	// The registry publishes into the provider on every transition. The
+	// CoreDNS provider writes its zone file on open, so the nameserver has
+	// a zone to load from the first start.
 	provider, err := openDNSProvider(ctx, cfg, d.Zone)
 	if err != nil {
 		return err
 	}
+	d.DNSProvider = provider
 	closeNameserver := func() error { return nil }
 	if cfg.dnsListen != "" {
 		memory, ok := provider.(*registry.MemoryDNSProvider)

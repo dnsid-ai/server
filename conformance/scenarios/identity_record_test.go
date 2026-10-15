@@ -15,7 +15,7 @@ func TestIdentityRecordPasses(t *testing.T) {
 	if !got.Required() {
 		t.Fatal("identity-record is not tagged required")
 	}
-	want := []string{"register", "ek-url-reported", "canonical-record", "sign-record", "wrong-signature-refused", "unknown-agent"}
+	want := []string{"register", "ek-url-reported", "canonical-record", "sign-record", "wrong-signature-refused", "answer-challenge", "republish-record", "unknown-agent"}
 	if len(got.Steps) != len(want) {
 		t.Fatalf("steps = %+v, want %v", got.Steps, want)
 	}

@@ -277,7 +277,7 @@ func TestGetAgentStatus(t *testing.T) {
 			t.Fatalf("identity fields = %+v", detail)
 		case detail.Status != statusVerification || detail.ProtocolStatus.State != PROVISIONING:
 			t.Fatalf("status = %q / %q", detail.Status, detail.ProtocolStatus.State)
-		case detail.Managed != Dnsid || detail.Environment != defaultEnvironment || detail.DNSPublished:
+		case detail.Managed != Dnsid || detail.Environment != defaultEnvironment || !detail.DNSPublished:
 			t.Fatalf("managed = %q environment = %q dns_published = %v", detail.Managed, detail.Environment, detail.DNSPublished)
 		case detail.Challenge != challenge.Nonce || !detail.ChallengeExpiresAt.Equal(challenge.ExpiresAt):
 			t.Fatalf("challenge = %q at %v, want %q at %v", detail.Challenge, detail.ChallengeExpiresAt, challenge.Nonce, challenge.ExpiresAt)

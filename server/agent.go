@@ -141,6 +141,7 @@ func (s *server) GetAgentStatus(w http.ResponseWriter, r *http.Request, fqdn FQD
 		Status:        statusName(agent.State),
 		StatusURL:     statusURL(origin, agent.FQDN),
 		Managed:       Dnsid,
+		DNSPublished:  agent.Published(),
 		ProtocolStatus: AgentStatus{
 			State:            AgentState(agent.State),
 			LastTransitionAt: agent.LastTransitionAt,

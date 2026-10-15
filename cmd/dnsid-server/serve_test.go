@@ -356,11 +356,15 @@ func TestResolveBaseURL(t *testing.T) {
 }
 
 func TestServeDNSListen(t *testing.T) {
-	t.Run("needs the memory store", func(t *testing.T) {
-		cfg := serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: storeSQLite, dnsListen: "127.0.0.1:0", dataDir: t.TempDir()}
-		err := serve(context.Background(), cfg)
-		if err == nil || !strings.Contains(err.Error(), "--dns-listen") {
-			t.Fatalf("serve returned %v, want an error naming --dns-listen", err)
+	t.Run("runs with the sqlite store", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- serve(ctx, serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: storeSQLite, dnsListen: "127.0.0.1:0", dataDir: t.TempDir()})
+		}()
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("serve returned %v after cancel, want nil: the nameserver reads the provider, whatever the store", err)
 		}
 	})
 

@@ -107,8 +107,11 @@ type fakeRegistry struct {
 	recordUnknownIs  int    // status for an unknown agent on the record route instead of 404
 
 	// Record publication defects.
-	unpublished bool // the nameserver answers no record
-	twoRecords  bool // the nameserver answers two records
+	unpublished       bool // the nameserver answers no record
+	twoRecords        bool // the nameserver answers two records
+	neverPublished    bool // dns_published is always false
+	unpublishedActive bool // dns_published is false once ACTIVE
+	resignOtherKey    bool // the signature route signs with another key once ACTIVE
 
 	// Status document defects.
 	suStatus      int    // status to answer the su document with instead of 200
@@ -508,7 +511,7 @@ func (f *fakeRegistry) status(w http.ResponseWriter, r *http.Request) {
 		"status":             a.status,
 		"status_url":         "http://" + r.Host + "/api/v1/agent/" + a.domain + "/status",
 		"managed":            "dnsid",
-		"dns_published":      false,
+		"dns_published":      f.published(a),
 		"protocolStatus":     protocol,
 		"publication_config": f.publicationConfig(a),
 		"created_at":         a.created,
@@ -693,7 +696,7 @@ func (f *fakeRegistry) signature(w http.ResponseWriter, r *http.Request) {
 	tags := f.recordTags(a)
 	content := canonical(tags)
 	key := f.entityKey
-	if f.signOtherKey {
+	if f.signOtherKey || (f.resignOtherKey && a.state == "ACTIVE") {
 		_, key, _ = ed25519.GenerateKey(nil)
 	}
 	if req.Signature != "" && !f.acceptAnySig {
@@ -743,6 +746,21 @@ func (f *fakeRegistry) addAgent(t *testing.T, name, state, reason string) *fakeA
 	f.agents[a.domain] = a
 	f.mu.Unlock()
 	return a
+}
+
+// published is what the fake reports as dns_published: true while the
+// agent is live, unless a defect says otherwise. The caller holds f.mu.
+func (f *fakeRegistry) published(a *fakeAgent) bool {
+	switch {
+	case f.neverPublished:
+		return false
+	case a.state == "PROVISIONING":
+		return true
+	case a.state == "ACTIVE":
+		return !f.unpublishedActive
+	default:
+		return false
+	}
 }
 
 // records are the TXT values the nameserver answers for the agent, under

@@ -232,7 +232,7 @@ func (s *stubAgents) status(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	resp := map[string]any{
 		"id": domain, "domain": domain, "domain_display": domain, "environment": "production",
-		"status": status, "status_url": "http://" + r.Host + r.URL.Path, "managed": "dnsid", "dns_published": false,
+		"status": status, "status_url": "http://" + r.Host + r.URL.Path, "managed": "dnsid", "dns_published": status == "VERIFICATION" || status == "READY",
 		"protocolStatus":     map[string]any{"state": "ACTIVE", "lastTransitionAt": now},
 		"publication_config": publicationConfig(domain),
 		"created_at":         now, "updated_at": now,

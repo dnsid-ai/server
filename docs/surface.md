@@ -42,7 +42,7 @@ Each seam is an interface defined in the package that consumes it, with a workin
 | `Authenticator` | `server` | anonymous (flagged) | API keys |
 | `Signer` for the entity key and the log key | `registry`, `tlog` | Ed25519 keys as files in the data directory | |
 | Log storage | `tlog` | tessera posix driver under the data directory | |
-| `Observer` of lifecycle events | `registry` | no-op; the event store records every transition regardless | |
+| `Observer` of lifecycle events | `registry` | `RecordPublisher`, which publishes, republishes and withdraws the record through `DNSProvider` after each transition commits; the event store records every transition regardless | an extra observer through `server.Deps.Observer` |
 | Routes | `server` | the surfaces above | an option on `server.New` mounts extra handlers on the same mux |
 
 The workflow executor is a concrete type that orders the steps around a transition. It becomes an interface when a second executor exists, not before.

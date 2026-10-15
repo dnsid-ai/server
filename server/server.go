@@ -16,8 +16,10 @@
 package server
 
 import (
+	"context"
 	"crypto"
 	"crypto/rsa"
+	"log/slog"
 	"net/http"
 
 	"github.com/dnsid-ai/server/registry"
@@ -56,6 +58,21 @@ type Deps struct {
 	// their records and the host their ek document is served on, in the
 	// same form. Empty means the zone.
 	Entity string
+
+	// DNSProvider is where every agent's record is published: on
+	// registration, again on every transition that leaves the agent live,
+	// and withdrawn when the agent ends. Nil means a fresh
+	// registry.MemoryDNSProvider nobody serves, which suits a test; the
+	// local profile hands the one its nameserver reads.
+	DNSProvider registry.DNSProvider
+
+	// Observer is also told of every lifecycle event, after the record
+	// has been published or withdrawn. Nil means no one else is told.
+	Observer registry.Observer
+
+	// Logger receives what the handlers have to say outside a response,
+	// today a line per failed record publication. Nil means slog.Default.
+	Logger *slog.Logger
 
 	// EntityKey signs every agent's record; its public half is the one
 	// key in the entity key JWKS. An Ed25519 key. Nil means the registry
@@ -130,6 +147,9 @@ func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Entity == "" {
 		deps.Entity = deps.Zone
 	}
+	if deps.DNSProvider == nil {
+		deps.DNSProvider = &registry.MemoryDNSProvider{}
+	}
 	hosting := registry.Hosting{BaseURL: deps.BaseURL, LogPrefix: deps.LogPrefix}
 	if deps.Log != nil {
 		hosting.LogScope = deps.Log.Scope()
@@ -147,6 +167,11 @@ func New(deps Deps, opts ...Option) http.Handler {
 			EntityKey: deps.EntityKey,
 			Hosting:   hosting,
 		},
+	}
+	publisher := &registry.RecordPublisher{Registry: s.registry, DNS: deps.DNSProvider, Logger: deps.Logger}
+	s.registry.Observer = publisher
+	if deps.Observer != nil {
+		s.registry.Observer = observers{publisher, deps.Observer}
 	}
 	HandlerWithOptions(s, StdHTTPServerOptions{BaseRouter: s.mux, ErrorHandlerFunc: s.handleParamError})
 	s.mux.HandleFunc("GET "+oidcDiscoveryPath, s.handleOIDCDiscovery)
@@ -174,5 +199,14 @@ func New(deps Deps, opts ...Option) http.Handler {
 		agent:      s.agentMux,
 		entity:     s.entityMux,
 		api:        requireAuth(deps.Authenticator, requireRole(s.mux)),
+	}
+}
+
+// observers tells each Observer in turn.
+type observers []registry.Observer
+
+func (o observers) Observe(ctx context.Context, agent *registry.Agent, event *registry.Event) {
+	for _, obs := range o {
+		obs.Observe(ctx, agent, event)
 	}
 }

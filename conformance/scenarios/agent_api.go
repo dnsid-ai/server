@@ -128,6 +128,7 @@ type agentDetail struct {
 	Managed            string    `json:"managed"`
 	Challenge          string    `json:"challenge"`
 	ChallengeExpiresAt time.Time `json:"challenge_expires_at"`
+	DNSPublished       bool      `json:"dns_published"`
 	ProtocolStatus     struct {
 		State            string    `json:"state"`
 		LastTransitionAt time.Time `json:"lastTransitionAt"`
