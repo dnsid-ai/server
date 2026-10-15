@@ -21,6 +21,7 @@ set -euo pipefail
 IMAGE="${1:?usage: $0 IMAGE [REPORT_PREFIX]}"
 REPORT_PREFIX="${2:-bin/conformance-report}"
 PORT="${DNSID_CONFORMANCE_PORT:-8080}"
+DNS_PORT="${DNSID_CONFORMANCE_DNS_PORT:-1053}"
 STORES="${DNSID_CONFORMANCE_STORES:-memory sqlite}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -61,8 +62,12 @@ run_store() {
   fi
   # The base URL is what the runner sees, so the issuer and the checkpoint
   # origin agree with it whatever host port is mapped.
+  # The spec suite reads each agent's record through the server's own
+  # nameserver, published on a second port for UDP and TCP.
   docker run -d --rm --name "$NAME" -p "$PORT:8080" \
+    -p "$DNS_PORT:1053/udp" -p "$DNS_PORT:1053/tcp" \
     -e "DNSID_STORE=$store" -e "DNSID_BASE_URL=http://localhost:$PORT" \
+    -e "DNSID_DNS_LISTEN=:1053" \
     ${mount[@]+"${mount[@]}"} "$IMAGE" \
     dnsid-server serve --bootstrap-admin-key "$KEY" --zone "$ZONE" >/dev/null
 
@@ -72,7 +77,7 @@ run_store() {
     fi
     sleep 0.5
   done
-  if bin/dnsid-conformance --base-url "http://localhost:$PORT" --api-key "$KEY" --release --format markdown --output "$report"; then
+  if bin/dnsid-conformance --base-url "http://localhost:$PORT" --api-key "$KEY" --resolver "127.0.0.1:$DNS_PORT" --release --format markdown --output "$report"; then
     rc=0
   else
     rc=$?

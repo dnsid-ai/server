@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/miekg/dns"
 
 	"github.com/dnsid-ai/server/conformance"
 	"github.com/dnsid-ai/server/conformance/scenarios"
@@ -58,9 +61,70 @@ func stub(t *testing.T, healthy bool) string {
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/revoke", agents.revoke)
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/cancel", agents.cancel)
 	mux.HandleFunc("GET /.well-known/dnsid-ek.json", agents.entityKeyDocument)
+	mux.HandleFunc("GET /status/{fqdn}", agents.statusDocument)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	stubRegistries.Store(srv.URL, agents)
 	return srv.URL
+}
+
+// stubRegistries finds a stub's agents by its URL, for stubNameserver.
+var stubRegistries sync.Map
+
+// stubNameserver answers _dnsid TXT queries for the agents of the stub at
+// url, over UDP and TCP on a free port, as dnsid-server's nameserver
+// does; any other name is NXDOMAIN.
+func stubNameserver(t *testing.T, url string) string {
+	t.Helper()
+	v, ok := stubRegistries.Load(url)
+	if !ok {
+		t.Fatalf("no stub at %s", url)
+	}
+	agents := v.(*stubAgents)
+	handler := dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		m := new(dns.Msg)
+		m.SetReply(r)
+		m.Authoritative = true
+		q := r.Question[0]
+		domain, ok := strings.CutPrefix(strings.TrimSuffix(strings.ToLower(q.Name), "."), "_dnsid.")
+		agents.mu.Lock()
+		_, known := agents.state[domain]
+		agents.mu.Unlock()
+		switch {
+		case !ok || !known:
+			m.Rcode = dns.RcodeNameError
+		case q.Qtype == dns.TypeTXT:
+			v := agents.recordTXT(domain)
+			var parts []string
+			for len(v) > 255 {
+				parts, v = append(parts, v[:255]), v[255:]
+			}
+			m.Answer = append(m.Answer, &dns.TXT{Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 60}, Txt: append(parts, v)})
+		}
+		_ = w.WriteMsg(m)
+	})
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", pc.LocalAddr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	udp := &dns.Server{PacketConn: pc, Handler: handler}
+	tcp := &dns.Server{Listener: ln, Handler: handler}
+	started := make(chan struct{}, 2)
+	udp.NotifyStartedFunc = func() { started <- struct{}{} }
+	tcp.NotifyStartedFunc = func() { started <- struct{}{} }
+	go func() { _ = udp.ActivateAndServe() }()
+	go func() { _ = tcp.ActivateAndServe() }()
+	<-started
+	<-started
+	t.Cleanup(func() {
+		_ = udp.Shutdown()
+		_ = tcp.Shutdown()
+	})
+	return pc.LocalAddr().String()
 }
 
 // stubAgents is the agent half of stub: domain to workflow status, the
@@ -158,10 +222,41 @@ func (s *stubAgents) signature(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	sg := base64.RawURLEncoding.EncodeToString(ed25519.Sign(s.entityKey, []byte(content)))
-	value := "v=dnsid-draft-01;ek=" + ekURL + ";gi=" + stubZone + ";ku=" + kuURL(domain) + ";lr=" + logRef(domain) + ";sg=" + sg + ";su=https://" + stubZone + "/status/" + domain
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"fqdn": domain, "status": status, "records": []any{map[string]any{"name": "_dnsid." + domain, "type": "TXT", "value": value, "ttl": 60}}})
+	_ = json.NewEncoder(w).Encode(map[string]any{"fqdn": domain, "status": status, "records": []any{map[string]any{"name": "_dnsid." + domain, "type": "TXT", "value": s.recordTXT(domain), "ttl": 60}}})
+}
+
+// statusDocument serves the su document on the zone's name: the
+// specification state and the last transition.
+func (s *stubAgents) statusDocument(w http.ResponseWriter, r *http.Request) {
+	if !strings.EqualFold(strings.TrimSuffix(r.Host, "."), stubZone) {
+		http.NotFound(w, r)
+		return
+	}
+	domain, status, ok := s.lookup(w, r)
+	if !ok {
+		return
+	}
+	state := map[string]string{"VERIFICATION": "PROVISIONING", "READY": "ACTIVE"}[status]
+	if state == "" {
+		state = status
+	}
+	s.mu.Lock()
+	reason := s.reasons[domain]
+	s.mu.Unlock()
+	doc := map[string]any{"state": state, "lastTransitionAt": time.Now()}
+	if reason != "" {
+		doc["revocationReason"] = reason
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(doc)
+}
+
+// recordTXT is the agent's signed record as the stub publishes it.
+func (s *stubAgents) recordTXT(domain string) string {
+	sg := base64.RawURLEncoding.EncodeToString(ed25519.Sign(s.entityKey, []byte(canonicalRecord(domain))))
+	return "v=dnsid-draft-01;ek=" + ekURL + ";gi=" + stubZone + ";ku=" + kuURL(domain) + ";lr=" + logRef(domain) + ";sg=" + sg + ";su=https://" + stubZone + "/status/" + domain
 }
 
 // entityKeyDocument serves the entity key on the zone's name, kid the
@@ -430,6 +525,7 @@ func runArgs(t *testing.T, args ...string) (code int, stdout, stderr string) {
 
 func TestExitCodes(t *testing.T) {
 	healthy := stub(t, true)
+	stubDNS := stubNameserver(t, healthy)
 	broken := stub(t, false)
 	down := httptest.NewServer(http.NotFoundHandler())
 	downURL := down.URL
@@ -454,6 +550,8 @@ func TestExitCodes(t *testing.T) {
 		{"log url without scheme", []string{"--base-url", healthy, "--suite", "core", "--log-url", "localhost:8080/log"}, exitUsage},
 		{"log url with query", []string{"--base-url", healthy, "--suite", "core", "--log-url", "http://localhost:8080/log?x=1"}, exitUsage},
 		{"log url accepted", []string{"--base-url", healthy, "--suite", "core", "--log-url", "http://localhost:8080/log/"}, exitOK},
+		{"spec suite with the stub nameserver", []string{"--base-url", healthy, "--resolver", stubDNS, "--suite", "spec", "--skip", "log-checkpoint", "--skip", "log-tiles"}, exitOK},
+		{"spec suite without a resolver fails on the record", []string{"--base-url", healthy, "--suite", "spec", "--skip", "log-checkpoint", "--skip", "log-tiles"}, exitFail},
 		{"unknown suite", []string{"--base-url", healthy, "--suite", "nope"}, exitUsage},
 		{"unknown flag", []string{"--base-url", healthy, "--bogus"}, exitUsage},
 		{"stray argument", []string{"--base-url", healthy, "extra"}, exitUsage},
@@ -619,22 +717,21 @@ func TestList(t *testing.T) {
 
 func TestResolveLogURL(t *testing.T) {
 	cases := []struct {
-		raw, baseURL, want string
-		wantErr            bool
+		raw, want string
+		wantErr   bool
 	}{
-		{"", "http://localhost:8080", "http://localhost:8080/log", false},
-		{"", "http://localhost:8080/", "http://localhost:8080/log", false},
-		{"https://log.example/log", "http://localhost:8080", "https://log.example/log", false},
-		{"https://log.example/log/", "http://localhost:8080", "https://log.example/log", false},
-		{"https://log.example", "http://localhost:8080", "https://log.example", false},
-		{"log.example/log", "http://localhost:8080", "", true},
-		{"ftp://log.example/log", "http://localhost:8080", "", true},
-		{"https://log.example/log#x", "http://localhost:8080", "", true},
+		{"", "", false},
+		{"https://log.example/log", "https://log.example/log", false},
+		{"https://log.example/log/", "https://log.example/log", false},
+		{"https://log.example", "https://log.example", false},
+		{"log.example/log", "", true},
+		{"ftp://log.example/log", "", true},
+		{"https://log.example/log#x", "", true},
 	}
 	for _, tc := range cases {
-		got, err := resolveLogURL(tc.raw, tc.baseURL)
+		got, err := resolveLogURL(tc.raw)
 		if (err != nil) != tc.wantErr || got != tc.want {
-			t.Errorf("resolveLogURL(%q, %q) = %q, %v; want %q, err %v", tc.raw, tc.baseURL, got, err, tc.want, tc.wantErr)
+			t.Errorf("resolveLogURL(%q) = %q, %v; want %q, err %v", tc.raw, got, err, tc.want, tc.wantErr)
 		}
 	}
 }

@@ -14,6 +14,9 @@ import "github.com/dnsid-ai/server/conformance"
 // scenarios so the state their steps share through closures starts empty.
 func All() []*conformance.Scenario {
 	return []*conformance.Scenario{
+		recordPublished(),
+		kuOperationalKey(),
+		ekEntityKey(),
 		suStatus(),
 		logCheckpoint(),
 		logTiles(),

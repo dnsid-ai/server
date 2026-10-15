@@ -21,7 +21,7 @@ Every scenario belongs to exactly one suite. A target adopts suites in this orde
 | `tlog-write` | issuance prepare and signed event submission | `--base-url` |
 | `self-managed` | registration where the agent hosts its own keys | `--base-url`, the runner hosts the agent |
 
-Against this server the `core` suite creates an agent and passes its name to the `spec` suite, so one invocation can run both.
+Against this server the `core` suite's agent code creates an agent and passes its name to the `spec` suite: when `--agent-fqdn` is not given and `--base-url` is, the runner registers an agent through the reference API and answers its challenge before the suites run, so one invocation runs both. A registry without the reference API gets the `missing_agent_fqdn` precondition on the spec scenarios that need an agent. The record is read through `--resolver` (the system resolver when absent) once per run and shared by the spec scenarios; the log scenarios take the log prefix from its `lr`, and `--log-url` overrides it.
 
 The runner cannot resolve an agent's name and the registry may sit behind an ingress that terminates TLS for it, so a document the registry hosts on an agent's own name, such as the operational key JWKS, is fetched from `--base-url` with the `Host` header set to the agent's name: the request an ingress would forward. `Target.GetHosted` does this; the URL's scheme is checked but not followed.
 
@@ -52,7 +52,8 @@ Scenarios tagged `required` are the release set: the behaviour a release of this
 
 ```
 dnsid-conformance --base-url http://localhost:8080 --suite core --suite spec
-dnsid-conformance --agent-fqdn agent.example.test --resolver 127.0.0.1:1053 --suite spec
+dnsid-conformance --base-url http://localhost:8080 --api-key ... --resolver 127.0.0.1:1053   # core registers an agent, spec reads its record
+dnsid-conformance --base-url https://registry.example --agent-fqdn agent.example.test --resolver 127.0.0.1:1053 --suite spec
 dnsid-conformance --base-url ... --api-key ... --suite auth --skip api-keys
 dnsid-conformance --base-url ... --api-key ... --release
 dnsid-conformance --base-url ... --format markdown --output report.md

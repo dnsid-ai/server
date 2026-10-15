@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -96,7 +97,7 @@ func newApp() *cli.Command {
 			},
 			&cli.StringFlag{
 				Name:        "log-url",
-				Usage:       "prefix of the registry's tiled log, read by the spec suite's log scenarios (default: <base-url>/log)",
+				Usage:       "prefix of the registry's tiled log, overriding the one the agent's record names (default: the record's lr, or <base-url>/log without one)",
 				Sources:     cli.EnvVars("DNSID_CONFORMANCE_LOG_URL"),
 				Destination: &cfg.logURL,
 			},
@@ -160,17 +161,18 @@ func newApp() *cli.Command {
 			if cmd.NArg() > 0 {
 				return cli.Exit(fmt.Sprintf("unexpected argument %q", cmd.Args().First()), exitUsage)
 			}
-			return runConformance(ctx, cfg, cmd.Writer)
+			return runConformance(ctx, cfg, cmd)
 		},
 	}
 }
 
-func runConformance(ctx context.Context, cfg config, stdout io.Writer) error {
+func runConformance(ctx context.Context, cfg config, cmd *cli.Command) error {
+	stdout := cmd.Writer
 	if !cfg.list {
 		if err := checkBaseURL(cfg.baseURL); err != nil {
 			return cli.Exit(err, exitUsage)
 		}
-		logURL, err := resolveLogURL(cfg.logURL, cfg.baseURL)
+		logURL, err := resolveLogURL(cfg.logURL)
 		if err != nil {
 			return cli.Exit(err, exitUsage)
 		}
@@ -207,6 +209,18 @@ func runConformance(ctx context.Context, cfg config, stdout io.Writer) error {
 		return nil
 	}
 
+	if cfg.agentFQDN == "" && cfg.baseURL != "" && wantsSuite(opts.Suites, conformance.SuiteSpec) {
+		// The core suite's agent code hands the spec suite an agent: one
+		// registered and activated through the reference API. A registry
+		// without that API gets the missing_agent_fqdn precondition on
+		// the scenarios that need one.
+		fqdn, err := scenarios.ProvisionAgent(ctx, &opts.Target)
+		if err != nil {
+			fmt.Fprintf(cmd.ErrWriter, "dnsid-conformance: no agent for the spec suite: %v\n", err)
+		} else {
+			opts.Target.AgentFQDN = fqdn
+		}
+	}
 	report, err := conformance.Run(ctx, opts)
 	if errors.Is(err, context.Canceled) {
 		return cli.Exit("interrupted", exitInterrupted)
@@ -250,14 +264,14 @@ func checkBaseURL(raw string) error {
 	return nil
 }
 
-// resolveLogURL validates --log-url, or derives <base-url>/log when none
-// was given, which is where dnsid-server serves its log by default. The
-// result has no trailing slash, since resources are found by appending
-// "/checkpoint" and the like. Once the runner reads the agent's record
-// (step 4.6) the lr tag supplies this and the flag becomes an override.
-func resolveLogURL(raw, baseURL string) (string, error) {
+// resolveLogURL validates --log-url, an override of the log prefix the
+// agent's record names in lr; empty means the record decides, or
+// <base-url>/log when there is no record. The result has no trailing
+// slash, since resources are found by appending "/checkpoint" and the
+// like.
+func resolveLogURL(raw string) (string, error) {
 	if raw == "" {
-		return strings.TrimRight(baseURL, "/") + "/log", nil
+		return "", nil
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -327,4 +341,10 @@ func isTerminal(w io.Writer) bool {
 		return false
 	}
 	return info.Mode()&os.ModeCharDevice != 0
+}
+
+// wantsSuite reports whether the run includes the suite: named, or every
+// suite when none is named.
+func wantsSuite(suites []conformance.Suite, want conformance.Suite) bool {
+	return len(suites) == 0 || slices.Contains(suites, want)
 }

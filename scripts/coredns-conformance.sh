@@ -9,10 +9,9 @@
 # starts coredns/coredns with that directory mounted and a Corefile that
 # serves the zone from it, checks over DNS that the container answers the
 # zone's SOA and NS from the file the server wrote, then runs the runner
-# against the server and exits with its code. A TXT record is checked
-# through the container once the server publishes one: steps 4.2 and 4.4
-# build and publish the record on registration, and step 4.6 gives the
-# runner --agent-fqdn and --resolver; see the end of this file.
+# against the server with the container as its resolver, so the spec
+# suite reads the record the server published into the zone file through
+# CoreDNS, and exits with the runner's code.
 #
 # Needs docker and dig. Exits 3, saying so, when either is missing.
 #
@@ -151,17 +150,17 @@ if ! query "_dnsid.nobody.$ZONE" TXT | grep -q 'status: NXDOMAIN'; then
 fi
 echo "TXT _dnsid.nobody.$ZONE: NXDOMAIN (authoritative)"
 
-# No step publishes a record yet (4.2 and 4.4), so no TXT record can be
-# looked up through the container here. When they land, register an agent
-# through the API and add:
-#   query +short "_dnsid.<agent fqdn>" TXT   # expect the record
-# and give the runner --agent-fqdn <agent fqdn> --resolver 127.0.0.1:$DNS_PORT
-# (step 4.6) so the spec suite reads the record through CoreDNS.
+# The runner registers an agent through the API for the spec suite and
+# reads its record back through CoreDNS: the server publishes into the
+# zone file on registration and the file plugin reloads it. --resolver
+# points the runner at the container; the record is also shown here once
+# it is there, after the runner has registered the agent, which is why
+# the TXT check follows the run.
 
 rc=2
 for _ in $(seq 1 40); do
   set +e
-  bin/dnsid-conformance --base-url "http://127.0.0.1:$HTTP_PORT" --release --format markdown --output "$REPORT"
+  bin/dnsid-conformance --base-url "http://127.0.0.1:$HTTP_PORT" --resolver "127.0.0.1:$DNS_PORT" --release --format markdown --output "$REPORT"
   rc=$?
   set -e
   if [ "$rc" -ne 2 ]; then
@@ -172,6 +171,10 @@ done
 
 echo "--- conformance ---"
 cat "$REPORT"
+echo "--- records CoreDNS serves from the zone file ---"
+grep -o '^_dnsid\.[^ ]*' "$ZONES/$ZONE.zone" | while read -r owner; do
+  echo "TXT $owner: $(query +short "$owner" TXT | cut -c1-80)..."
+done
 if [ "$rc" -ne 0 ]; then
   echo "--- server log ---" >&2
   cat "$STATE/server.log" >&2

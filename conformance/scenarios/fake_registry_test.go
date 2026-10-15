@@ -112,6 +112,7 @@ type fakeRegistry struct {
 	neverPublished    bool // dns_published is always false
 	unpublishedActive bool // dns_published is false once ACTIVE
 	resignOtherKey    bool // the signature route signs with another key once ACTIVE
+	ekIsKu            bool // the ek document serves the agent's operational key, which also signs the record
 
 	// Status document defects.
 	suStatus      int    // status to answer the su document with instead of 200
@@ -181,6 +182,7 @@ type fakeEvent struct {
 type fakeAgent struct {
 	domain    string
 	key       ed25519.PublicKey
+	priv      ed25519.PrivateKey // only for an agent addAgent made
 	status    string
 	state     string
 	nonce     string
@@ -733,12 +735,12 @@ func (f *fakeRegistry) signature(w http.ResponseWriter, r *http.Request) {
 // one. state and reason set the lifecycle state it reports.
 func (f *fakeRegistry) addAgent(t *testing.T, name, state, reason string) *fakeAgent {
 	t.Helper()
-	pub, _, err := ed25519.GenerateKey(nil)
+	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	a := &fakeAgent{domain: name + "." + f.zone, key: pub, status: "VERIFICATION", state: state, created: now, lastTrans: now}
+	a := &fakeAgent{domain: name + "." + f.zone, key: pub, priv: priv, status: "VERIFICATION", state: state, created: now, lastTrans: now}
 	if state == "REVOKED" {
 		a.rejected, a.reason = true, reason
 	}
@@ -779,7 +781,14 @@ func (f *fakeRegistry) records(a *fakeAgent) []string {
 // signedRecordTXT is the TXT value the fake publishes for the agent.
 func (f *fakeRegistry) signedRecordTXT(a *fakeAgent) string {
 	tags := f.recordTags(a)
-	tags["sg"] = base64.RawURLEncoding.EncodeToString(ed25519.Sign(f.entityKey, []byte(canonical(tags))))
+	key := f.entityKey
+	switch {
+	case f.signOtherKey:
+		_, key, _ = ed25519.GenerateKey(nil)
+	case f.ekIsKu && a.priv != nil:
+		key = a.priv
+	}
+	tags["sg"] = base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, []byte(canonical(tags))))
 	return wire(tags)
 }
 
@@ -847,6 +856,13 @@ func (f *fakeRegistry) entityKeyDocument(w http.ResponseWriter, r *http.Request)
 	pub := f.entityKey.Public().(ed25519.PublicKey)
 	if f.ekOtherKey {
 		pub, _, _ = ed25519.GenerateKey(nil)
+	}
+	if f.ekIsKu {
+		f.mu.Lock()
+		for _, a := range f.agents {
+			pub = a.key
+		}
+		f.mu.Unlock()
 	}
 	key := map[string]any{"kty": "OKP", "crv": "Ed25519", "x": base64.RawURLEncoding.EncodeToString(pub), "use": "sig", "kid": ed25519Thumbprint(pub), "alg": "EdDSA"}
 	if f.ekOmitKid {

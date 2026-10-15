@@ -58,7 +58,7 @@ Scenarios: `identity-record` (core), `record-published`, `ku-operational-key`, `
 - [x] **4.3 DNS provider and local nameserver.** `DNSProvider` interface with three methods: publish, update and remove, a memory implementation, and a `dnsserver` package that answers queries from the memory provider's records on `--dns-listen` (local profile only, off by default). Done when a resolver pointed at the listener returns the TXT record.
 - [x] **4.4 Publish and republish.** The record is published when the agent enters PROVISIONING, republished on every transition, and withdrawn on RETIRED or REVOKED. Done when `republish-record` passes and the nameserver reflects each transition.
 - [x] **4.5 Status service.** The `su` document: current spec state, last transition timestamp, reason code when REVOKED. Done when `su-status` passes for a PROVISIONING agent and an ACTIVE one.
-- [ ] **4.6 Spec suite harness.** The runner takes `--agent-fqdn` and `--resolver`, reads the TXT record, and runs `record-published`, `ku-operational-key`, `ek-entity-key` and `su-status` from the URLs in it. Against this server the core suite creates the agent and hands the name over. Done when the spec suite passes with no knowledge of `/api/v1`.
+- [x] **4.6 Spec suite harness.** The runner takes `--agent-fqdn` and `--resolver`, reads the TXT record, and runs `record-published`, `ku-operational-key`, `ek-entity-key` and `su-status` from the URLs in it. Against this server the core suite creates the agent and hands the name over. Done when the spec suite passes with no knowledge of `/api/v1`.
 
 ### Slice 5: Lifecycle
 

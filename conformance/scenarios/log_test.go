@@ -369,8 +369,10 @@ func TestLogPreconditions(t *testing.T) {
 	})
 
 	t.Run("no log url", func(t *testing.T) {
+		// With no --log-url, no agent whose record names the log and no
+		// base URL to assume it under, there is nothing to read.
 		target := newStubLog(t, 0).start(t)
-		target.LogURL = ""
+		target.LogURL, target.BaseURL, target.AgentFQDN = "", "", ""
 		for _, id := range []string{"log-checkpoint", "log-tiles"} {
 			_, got := runSpec(t, target, id)
 			if got.Status != conformance.Precondition || got.PreconditionCode != scenarios.CodeMissingLogURL {

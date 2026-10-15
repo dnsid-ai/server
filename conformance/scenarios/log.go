@@ -13,6 +13,9 @@ import (
 	"strconv"
 	"strings"
 
+	dnsid "github.com/dnsid-ai/dnsid-go"
+	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
+
 	"github.com/dnsid-ai/server/conformance"
 )
 
@@ -35,7 +38,8 @@ const (
 )
 
 // CodeMissingLogURL is the precondition code for a log scenario run with
-// no log URL: the runner needs --log-url until it reads the agent's record.
+// no way to find the log: no --log-url, no agent whose record names it,
+// and no base URL to assume it under.
 const CodeMissingLogURL = "missing_log_url"
 
 // CodeLogPolicyUnavailable is the precondition code for a registry that
@@ -43,13 +47,34 @@ const CodeMissingLogURL = "missing_log_url"
 // without it the runner has no key to verify the checkpoint against.
 const CodeLogPolicyUnavailable = "log_policy_unavailable"
 
-// logURL returns the log prefix the scenarios read from, or the
-// precondition when the runner was given none.
-func logURL(t *conformance.Target) (string, error) {
-	if t.LogURL == "" {
-		return "", conformance.Preconditionf(CodeMissingLogURL, "the scenario needs --log-url")
+// logURL returns the log prefix the scenarios read from: --log-url when
+// given, otherwise the prefix the agent's record names in lr, which is
+// how a relying party finds the log, otherwise <base URL>/log, where
+// dnsid-server serves its log by default, otherwise the precondition.
+func logURL(ctx context.Context, t *conformance.Target) (string, error) {
+	switch {
+	case t.LogURL != "":
+		return strings.TrimRight(t.LogURL, "/"), nil
+	case t.AgentFQDN != "":
+		rec, err := publishedRecord(ctx, t)
+		if err != nil {
+			return "", err
+		}
+		return logPrefixFromRecord(rec)
+	case t.BaseURL != "":
+		return strings.TrimRight(t.BaseURL, "/") + "/log", nil
 	}
-	return strings.TrimRight(t.LogURL, "/"), nil
+	return "", conformance.Preconditionf(CodeMissingLogURL, "the scenario needs --log-url, or --agent-fqdn so the record names the log")
+}
+
+// logPrefixFromRecord is the log prefix the record's lr names, with no
+// trailing slash, where the log scenarios read checkpoint and tiles.
+func logPrefixFromRecord(rec *dnsid.TXTRecord) (string, error) {
+	ref, err := c2sptlog.ParseReference(rec.LogRef)
+	if err != nil {
+		return "", fmt.Errorf("lr %q is not a c2sp-tlog reference: %w", rec.LogRef, err)
+	}
+	return strings.TrimRight(ref.LogPrefix, "/"), nil
 }
 
 // originFromLogURL derives the checkpoint origin a verifier expects from

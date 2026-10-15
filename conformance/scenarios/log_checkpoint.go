@@ -35,7 +35,7 @@ func logCheckpoint() *conformance.Scenario {
 				Name: "fetch-policy",
 				Run: func(ctx context.Context, t *conformance.Target) error {
 					var err error
-					if prefix, err = logURL(t); err != nil {
+					if prefix, err = logURL(ctx, t); err != nil {
 						return err
 					}
 					resp, err := t.GetURL(ctx, prefix+logPolicyPath)
