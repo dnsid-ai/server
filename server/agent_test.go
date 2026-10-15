@@ -159,8 +159,9 @@ func TestCreateAgent(t *testing.T) {
 				t.Fatalf("status = %q, want %q", created.Status, statusVerification)
 			}
 			wantStatusURL := "http://example.com/api/v1/agent/" + created.Domain + "/status"
-			if created.StatusURL != wantStatusURL || created.PublicationConfig.StatusURL != wantStatusURL {
-				t.Fatalf("status_url = %q / %q, want %q", created.StatusURL, created.PublicationConfig.StatusURL, wantStatusURL)
+			wantSU := "https://" + testZone + "/status/" + created.Domain
+			if created.StatusURL != wantStatusURL || created.PublicationConfig.StatusURL != wantSU {
+				t.Fatalf("status_url = %q / %q, want %q and the su document %q", created.StatusURL, created.PublicationConfig.StatusURL, wantStatusURL, wantSU)
 			}
 			wantEntity := tt.deps.Entity
 			if wantEntity == "" {

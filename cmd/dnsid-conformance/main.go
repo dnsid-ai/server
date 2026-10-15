@@ -62,15 +62,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 
 type config struct {
-	baseURL string
-	logURL  string
-	apiKey  string
-	suites  []string
-	skip    []string
-	release bool
-	list    bool
-	output  string
-	format  string
+	baseURL   string
+	logURL    string
+	apiKey    string
+	agentFQDN string
+	resolver  string
+	suites    []string
+	skip      []string
+	release   bool
+	list      bool
+	output    string
+	format    string
 }
 
 func newApp() *cli.Command {
@@ -97,6 +99,18 @@ func newApp() *cli.Command {
 				Usage:       "prefix of the registry's tiled log, read by the spec suite's log scenarios (default: <base-url>/log)",
 				Sources:     cli.EnvVars("DNSID_CONFORMANCE_LOG_URL"),
 				Destination: &cfg.logURL,
+			},
+			&cli.StringFlag{
+				Name:        "agent-fqdn",
+				Usage:       "name of an agent the registry has published, read by the spec suite (default: one the core suite registers, when --base-url is given)",
+				Sources:     cli.EnvVars("DNSID_CONFORMANCE_AGENT_FQDN"),
+				Destination: &cfg.agentFQDN,
+			},
+			&cli.StringFlag{
+				Name:        "resolver",
+				Usage:       "host:port of the nameserver the spec suite reads the _dnsid record through, such as dnsid-server's --dns-listen (default: the system resolver)",
+				Sources:     cli.EnvVars("DNSID_CONFORMANCE_RESOLVER"),
+				Destination: &cfg.resolver,
 			},
 			&cli.StringFlag{
 				Name:        "api-key",
@@ -163,7 +177,7 @@ func runConformance(ctx context.Context, cfg config, stdout io.Writer) error {
 		cfg.logURL = logURL
 	}
 	opts := conformance.Options{
-		Target:    conformance.Target{BaseURL: cfg.baseURL, LogURL: cfg.logURL, APIKey: cfg.apiKey},
+		Target:    conformance.Target{BaseURL: cfg.baseURL, LogURL: cfg.logURL, APIKey: cfg.apiKey, AgentFQDN: cfg.agentFQDN, Resolver: cfg.resolver},
 		Skip:      cfg.skip,
 		Scenarios: scenarios.All(),
 	}

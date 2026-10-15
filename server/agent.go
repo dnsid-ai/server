@@ -110,7 +110,7 @@ func (s *server) CreateAgent(w http.ResponseWriter, r *http.Request, _ CreateAge
 		Name:              s.agentName(agent.FQDN),
 		Status:            statusName(agent.State),
 		StatusURL:         statusURL(origin, agent.FQDN),
-		PublicationConfig: s.publicationConfig(origin, agent),
+		PublicationConfig: s.publicationConfig(agent),
 		OIDCIssuerURL:     origin,
 	})
 }
@@ -147,7 +147,7 @@ func (s *server) GetAgentStatus(w http.ResponseWriter, r *http.Request, fqdn FQD
 			RevocationReason: string(agent.RevocationReason),
 		},
 		RevocationReason:  string(agent.RevocationReason),
-		PublicationConfig: s.publicationConfig(origin, agent),
+		PublicationConfig: s.publicationConfig(agent),
 		CreatedAt:         agent.CreatedAt,
 		UpdatedAt:         agent.UpdatedAt,
 	}
@@ -258,11 +258,12 @@ func statusURL(origin, fqdn string) string {
 // publicationConfig says who hosts what for the agent, the URLs its
 // record carries: the operational key on the agent's own name, the entity
 // key on the entity's host, the log reference naming the agent's stream in
-// this server's log, and the status URL on this server's origin. The
+// this server's log, and the status document (su) on the base URL. The
 // registry derives them from its hosting configuration; a log reference
 // the configuration cannot make valid is reported empty rather than
-// wrong.
-func (s *server) publicationConfig(origin string, agent *registry.Agent) PublicationConfig {
+// wrong. The top-level status_url of the create and status responses is
+// the reference API's detail route instead, which is what the SDK polls.
+func (s *server) publicationConfig(agent *registry.Agent) PublicationConfig {
 	logRef, _ := s.registry.LogRef(agent)
 	return PublicationConfig{
 		PublishProfile: publishProfile,
@@ -270,6 +271,6 @@ func (s *server) publicationConfig(origin string, agent *registry.Agent) Publica
 		KuURL:          s.registry.OperationalKeyURL(agent.FQDN),
 		EkURL:          s.registry.EntityKeyURL(),
 		LogRef:         logRef,
-		StatusURL:      statusURL(origin, agent.FQDN),
+		StatusURL:      s.registry.StatusURL(agent.FQDN),
 	}
 }

@@ -30,18 +30,105 @@ type Target struct {
 	// carries no Authorization header of its own. The auth suite needs an
 	// admin key here; empty means requests go out with no credentials.
 	APIKey string
+	// AgentFQDN is the name of an agent the registry has published, the
+	// one the spec suite reads the record of. From --agent-fqdn, or
+	// handed over by the runner after the core suite's agent code
+	// registered one; empty means the spec scenarios that need it report
+	// a precondition.
+	AgentFQDN string
+	// Resolver is the host:port of the nameserver AgentRecord resolves
+	// through, such as the local nameserver of dnsid-server --dns-listen.
+	// Empty means the system resolver.
+	Resolver string
 	// HTTPClient makes every request. Nil means a client with a short
 	// timeout.
 	HTTPClient *http.Client
+
+	// record is the TXT record AgentRecord resolved, kept for the run.
+	// Scenarios run one after another, so it needs no lock.
+	record string
 }
 
 // WithAPIKey returns a copy of the target whose requests carry key, or no
 // credentials when key is empty. A scenario uses it to act as a key it
-// created, or as nobody.
+// created, or as nobody. The copy shares nothing with the original, so a
+// record the original resolved is resolved again.
 func (t *Target) WithAPIKey(key string) *Target {
-	c := *t
-	c.APIKey = key
-	return &c
+	return &Target{
+		BaseURL:    t.BaseURL,
+		LogURL:     t.LogURL,
+		APIKey:     key,
+		AgentFQDN:  t.AgentFQDN,
+		Resolver:   t.Resolver,
+		HTTPClient: t.HTTPClient,
+	}
+}
+
+// CodeMissingAgentFQDN is the precondition code for a scenario that needs
+// a published agent's name when the runner has none: --agent-fqdn was not
+// given and no core scenario handed one over.
+const CodeMissingAgentFQDN = "missing_agent_fqdn"
+
+// LookupTXT resolves the TXT records at name through Resolver, or the
+// system resolver when it is empty, and returns one string per record,
+// its character-strings joined with nothing between them, which is how a
+// DNSid record longer than 255 bytes is carried. A resolver that cannot
+// be reached is the target_unreachable precondition; a name that does not
+// exist is an ordinary error, since the registry published nothing there.
+func (t *Target) LookupTXT(ctx context.Context, name string) ([]string, error) {
+	resolver := net.DefaultResolver
+	if t.Resolver != "" {
+		resolver = &net.Resolver{
+			PreferGo: true,
+			Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				// The Go resolver asks over UDP first and retries over
+				// TCP when the answer was truncated; both go to Resolver.
+				d := net.Dialer{Timeout: defaultTimeout}
+				return d.DialContext(ctx, network, t.Resolver)
+			},
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+	// The trailing dot keeps the stub resolver from trying search
+	// domains.
+	values, err := resolver.LookupTXT(ctx, strings.TrimSuffix(name, ".")+".")
+	if err != nil {
+		var dnsErr *net.DNSError
+		if errors.As(err, &dnsErr) && !dnsErr.IsNotFound {
+			return nil, Preconditionf(CodeTargetUnreachable, "resolving %s: %v", name, err)
+		}
+		return nil, fmt.Errorf("resolving %s: %w", name, err)
+	}
+	return values, nil
+}
+
+// AgentRecord resolves the _dnsid TXT record of AgentFQDN and returns it
+// as one string, requiring exactly one record at the name as the draft
+// does. The first successful lookup is kept for the rest of the run, so
+// the spec scenarios read one record between them. With no AgentFQDN it
+// is the missing_agent_fqdn precondition.
+func (t *Target) AgentRecord(ctx context.Context) (string, error) {
+	if t.AgentFQDN == "" {
+		return "", Preconditionf(CodeMissingAgentFQDN, "the scenario needs --agent-fqdn, or a core scenario that registers an agent and hands its name over")
+	}
+	if t.record != "" {
+		return t.record, nil
+	}
+	name := "_dnsid." + strings.TrimSuffix(strings.ToLower(t.AgentFQDN), ".")
+	values, err := t.LookupTXT(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	switch len(values) {
+	case 0:
+		return "", fmt.Errorf("no TXT record at %s", name)
+	case 1:
+	default:
+		return "", fmt.Errorf("%d TXT records at %s, want exactly one", len(values), name)
+	}
+	t.record = values[0]
+	return t.record, nil
 }
 
 // defaultTimeout bounds one request. A registry that takes longer than this

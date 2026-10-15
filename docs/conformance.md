@@ -13,7 +13,7 @@ Every scenario belongs to exactly one suite. A target adopts suites in this orde
 
 | Suite | Covers | Needs |
 |---|---|---|
-| `spec` | TXT record, operational key, entity key, status service, log checkpoint and tiles | `--agent-fqdn`, `--resolver`; until the runner reads the record (step 4.6), the log scenarios take `--log-url`, default `<base-url>/log` |
+| `spec` | TXT record, operational key, entity key, status service, log checkpoint and tiles | `--agent-fqdn`, `--resolver`; `--base-url` when the documents on the agent's and the entity's names must be fetched through the registry's own address; `--log-url` overrides the log prefix the record names |
 | `core` | health, register, challenge, status, operational key on the agent's name, record, events, revoke, list | `--base-url` |
 | `auth` | API keys, admin and member roles, reject | `--base-url`, an admin key |
 | `lifecycle` | retire, key rotation | `--base-url` |

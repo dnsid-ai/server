@@ -106,6 +106,20 @@ type fakeRegistry struct {
 	acceptAnySig     bool   // accept a signature by any key
 	recordUnknownIs  int    // status for an unknown agent on the record route instead of 404
 
+	// Record publication defects.
+	unpublished bool // the nameserver answers no record
+	twoRecords  bool // the nameserver answers two records
+
+	// Status document defects.
+	suStatus      int    // status to answer the su document with instead of 200
+	suBody        string // body to serve instead of the document
+	suState       string // state to report instead of the agent's
+	suOmitTime    bool   // leave lastTransitionAt out
+	suFuture      bool   // lastTransitionAt in the future
+	suOmitReason  bool   // leave revocationReason out of a REVOKED document
+	suContentType string // Content-Type to serve instead of application/json
+	suWrongHost   bool   // serve the document only on another host
+
 	// Reject defects.
 	rejectStatus         int    // status to answer reject with instead of 200
 	rejectAs             string // status to report in the reject answer instead of REVOKED
@@ -198,6 +212,7 @@ func newFakeRegistry(t *testing.T, f *fakeRegistry) conformance.Target {
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/signature", f.member(f.signature))
 	mux.HandleFunc("GET /.well-known/jwks.json", f.jwks)
 	mux.HandleFunc("GET /.well-known/dnsid-ek.json", f.entityKeyDocument)
+	mux.HandleFunc("GET /status/{fqdn}", f.statusDocument)
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/reject", f.admin(f.reject))
 	mux.HandleFunc("POST /api/v1/api-keys", f.admin(f.createKey))
 	mux.HandleFunc("GET /api/v1/api-keys", f.admin(f.listKeys))
@@ -708,6 +723,92 @@ func (f *fakeRegistry) signature(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"fqdn": a.domain, "status": a.status, "records": records})
+}
+
+// addAgent registers an agent directly, PROVISIONING with a key of its
+// own, for a spec scenario that is handed a name rather than registering
+// one. state and reason set the lifecycle state it reports.
+func (f *fakeRegistry) addAgent(t *testing.T, name, state, reason string) *fakeAgent {
+	t.Helper()
+	pub, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	a := &fakeAgent{domain: name + "." + f.zone, key: pub, status: "VERIFICATION", state: state, created: now, lastTrans: now}
+	if state == "REVOKED" {
+		a.rejected, a.reason = true, reason
+	}
+	f.mu.Lock()
+	f.agents[a.domain] = a
+	f.mu.Unlock()
+	return a
+}
+
+// records are the TXT values the nameserver answers for the agent, under
+// f.mu.
+func (f *fakeRegistry) records(a *fakeAgent) []string {
+	if a == nil || f.unpublished {
+		return nil
+	}
+	txt := f.signedRecordTXT(a)
+	if f.twoRecords {
+		return []string{txt, txt}
+	}
+	return []string{txt}
+}
+
+// signedRecordTXT is the TXT value the fake publishes for the agent.
+func (f *fakeRegistry) signedRecordTXT(a *fakeAgent) string {
+	tags := f.recordTags(a)
+	tags["sg"] = base64.RawURLEncoding.EncodeToString(ed25519.Sign(f.entityKey, []byte(canonical(tags))))
+	return wire(tags)
+}
+
+// statusDocument serves the su document on the zone, where the fake's
+// records say it is, by Host.
+func (f *fakeRegistry) statusDocument(w http.ResponseWriter, r *http.Request) {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if !strings.EqualFold(host, f.zone) == !f.suWrongHost {
+		http.NotFound(w, r)
+		return
+	}
+	a := f.lookup(w, r)
+	if a == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	doc := map[string]any{"state": a.state, "lastTransitionAt": a.lastTrans}
+	if f.suState != "" {
+		doc["state"] = f.suState
+	}
+	if f.suOmitTime {
+		delete(doc, "lastTransitionAt")
+	}
+	if f.suFuture {
+		doc["lastTransitionAt"] = time.Now().Add(time.Hour)
+	}
+	if a.state == "REVOKED" && !f.suOmitReason {
+		doc["revocationReason"] = a.reason
+	}
+	ct := "application/json"
+	if f.suContentType != "" {
+		ct = f.suContentType
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "no-store")
+	if f.suStatus != 0 {
+		w.WriteHeader(f.suStatus)
+	}
+	if f.suBody != "" {
+		_, _ = w.Write([]byte(f.suBody))
+		return
+	}
+	_ = json.NewEncoder(w).Encode(doc)
 }
 
 // entityKeyDocument serves the ek document on the zone, the fake's

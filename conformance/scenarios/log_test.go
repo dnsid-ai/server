@@ -158,7 +158,7 @@ func runSpec(t *testing.T, target conformance.Target, id string) (*conformance.R
 	r, err := conformance.Run(t.Context(), conformance.Options{
 		Target:    target,
 		Suites:    []conformance.Suite{conformance.SuiteSpec},
-		Scenarios: scenarios.All(),
+		Scenarios: only(scenarios.All(), "log-checkpoint", "log-tiles"),
 	})
 	if err != nil {
 		t.Fatal(err)
