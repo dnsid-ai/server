@@ -29,9 +29,10 @@ const defaultListen = ":8080"
 const defaultDataDir = "/data"
 
 type serveConfig struct {
-	listen  string
-	store   string
-	dataDir string
+	listen                 string
+	store                  string
+	dataDir                string
+	allowInsecureAnonymous bool
 }
 
 func serveCommand() *cli.Command {
@@ -61,11 +62,28 @@ func serveCommand() *cli.Command {
 				Sources:     cli.EnvVars("DNSID_DATA"),
 				Destination: &cfg.dataDir,
 			},
+			&cli.BoolFlag{
+				Name:        "allow-insecure-anonymous",
+				Usage:       "treat every API request as an admin; local profile only",
+				Sources:     cli.EnvVars("DNSID_ALLOW_INSECURE_ANONYMOUS"),
+				Destination: &cfg.allowInsecureAnonymous,
+			},
 		},
 		Action: func(ctx context.Context, _ *cli.Command) error {
 			return serve(ctx, cfg)
 		},
 	}
+}
+
+// deps picks the concrete dependencies the flags select. It is the one
+// place that knows every package; serve hands its result to server.New.
+func deps(cfg serveConfig) server.Deps {
+	var d server.Deps
+	if cfg.allowInsecureAnonymous {
+		log.Printf("warning: --allow-insecure-anonymous is set, every API request is treated as an admin")
+		d.Authenticator = server.Anonymous{}
+	}
+	return d
 }
 
 func serve(ctx context.Context, cfg serveConfig) error {
@@ -80,7 +98,7 @@ func serve(ctx context.Context, cfg serveConfig) error {
 	log.Printf("dnsid-server %s listening on %s (store=%s)", buildinfo.Version, cfg.listen, cfg.store)
 	httpSrv := &http.Server{
 		Addr:              cfg.listen,
-		Handler:           server.New(server.Deps{}),
+		Handler:           server.New(deps(cfg)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

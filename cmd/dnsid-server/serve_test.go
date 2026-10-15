@@ -2,8 +2,35 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"github.com/dnsid-ai/server/server"
 )
+
+// TestDepsAuthenticator checks the flag that decides who may call the API:
+// without it nobody can, with it everybody can.
+func TestDepsAuthenticator(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  serveConfig
+		want int
+	}{
+		{"default refuses the API", serveConfig{store: storeMemory}, http.StatusUnauthorized},
+		{"anonymous lets the request through", serveConfig{store: storeMemory, allowInsecureAnonymous: true}, http.StatusNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := server.New(deps(tt.cfg))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/nothing-here", nil))
+			if rec.Code != tt.want {
+				t.Fatalf("status = %d, want %d", rec.Code, tt.want)
+			}
+		})
+	}
+}
 
 func TestServeRejectsUnknownStore(t *testing.T) {
 	for _, store := range []string{"postgres", "sqlite"} {
