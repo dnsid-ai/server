@@ -70,6 +70,15 @@ type fakeRegistry struct {
 	revokeStatus    int    // status to answer a revoke with instead of 204
 	keepRevoked     bool   // a revoked key keeps authenticating
 	revokeTwice     bool   // revoking a revoked key answers 204 again
+
+	// Reject defects.
+	rejectStatus         int    // status to answer reject with instead of 200
+	rejectAs             string // status to report in the reject answer instead of REVOKED
+	rejectNoop           bool   // reject answers but changes nothing
+	rejectReason         string // revocationReason to report instead of policyViolation
+	rejectKeepsChallenge bool   // a rejected agent keeps showing its challenge
+	rejectAny            bool   // reject is accepted whatever the state
+	rejectActive         bool   // reject is accepted for an ACTIVE agent
 }
 
 // fakeKey is one API key the fake knows.
@@ -87,6 +96,8 @@ type fakeAgent struct {
 	expires   time.Time
 	created   time.Time
 	answered  bool
+	rejected  bool
+	reason    string
 	lastTrans time.Time
 }
 
@@ -106,6 +117,7 @@ func newFakeRegistry(t *testing.T, f *fakeRegistry) conformance.Target {
 	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", f.member(f.status))
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/challenge", f.member(f.challenge))
 	mux.HandleFunc("GET /.well-known/jwks.json", f.jwks)
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/reject", f.admin(f.reject))
 	mux.HandleFunc("POST /api/v1/api-keys", f.admin(f.createKey))
 	mux.HandleFunc("GET /api/v1/api-keys", f.admin(f.listKeys))
 	mux.HandleFunc("DELETE /api/v1/api-keys/{id}", f.admin(f.revokeKey))
@@ -160,6 +172,37 @@ func (f *fakeRegistry) admin(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+func (f *fakeRegistry) reject(w http.ResponseWriter, r *http.Request) {
+	a := f.lookup(w, r)
+	if a == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	allowed := a.state == "PROVISIONING" || f.rejectAny || (f.rejectActive && a.state == "ACTIVE")
+	if !allowed {
+		f.fail(w, http.StatusConflict, "agent_not_provisioning", "not provisioning")
+		return
+	}
+	if !f.rejectNoop {
+		a.state, a.status, a.rejected, a.reason, a.lastTrans = "REVOKED", "REVOKED", true, "policyViolation", time.Now()
+		if f.rejectReason != "" {
+			a.reason = f.rejectReason
+		}
+	}
+	status := http.StatusOK
+	if f.rejectStatus != 0 {
+		status = f.rejectStatus
+	}
+	reported := "REVOKED"
+	if f.rejectAs != "" {
+		reported = f.rejectAs
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"id": a.domain, "status": reported})
 }
 
 func (f *fakeRegistry) createKey(w http.ResponseWriter, r *http.Request) {
@@ -354,6 +397,10 @@ func (f *fakeRegistry) status(w http.ResponseWriter, r *http.Request) {
 	if f.challengeState != "" && a.answered {
 		state = f.challengeState
 	}
+	protocol := map[string]any{"state": state, "lastTransitionAt": a.lastTrans}
+	if a.rejected {
+		protocol["revocationReason"] = a.reason
+	}
 	resp := map[string]any{
 		"id":             a.domain,
 		"domain":         a.domain,
@@ -363,7 +410,7 @@ func (f *fakeRegistry) status(w http.ResponseWriter, r *http.Request) {
 		"status_url":     "http://" + r.Host + "/api/v1/agent/" + a.domain + "/status",
 		"managed":        "dnsid",
 		"dns_published":  false,
-		"protocolStatus": map[string]any{"state": state, "lastTransitionAt": a.lastTrans},
+		"protocolStatus": protocol,
 		"publication_config": map[string]any{
 			"publish_profile": "dnsid-draft-01", "governance_id": f.zone,
 			"ku_url": f.kuURL(a), "ek_url": "", "log_ref": "", "status_url": "",
@@ -371,7 +418,7 @@ func (f *fakeRegistry) status(w http.ResponseWriter, r *http.Request) {
 		"created_at": a.created,
 		"updated_at": a.lastTrans,
 	}
-	if a.state == "PROVISIONING" && !f.omitChallenge {
+	if (a.state == "PROVISIONING" || (a.rejected && f.rejectKeepsChallenge)) && !f.omitChallenge {
 		resp["challenge"] = a.nonce
 		resp["challenge_expires_at"] = a.expires
 	}

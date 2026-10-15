@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -506,4 +507,86 @@ func TestSubmitChallenge(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRejectAgent(t *testing.T) {
+	priv, key := testAgentKey(t)
+	h, store := newTestServer(t, Deps{})
+	created := register(t, h, "alice", key)
+	path := "/api/v1/agent/" + created.Domain + "/reject"
+
+	t.Run("provisioning agent", func(t *testing.T) {
+		rec := do(t, h, http.MethodPost, path, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("reject = %d: %s", rec.Code, rec.Body.String())
+		}
+		var resp LifecycleResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.ID != created.Domain || resp.Status != "REVOKED" || !strings.Contains(resp.StatusNote, "policyViolation") {
+			t.Fatalf("lifecycle = %+v", resp)
+		}
+		agent, err := store.Agent(t.Context(), created.Domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if agent.State != registry.StateRevoked || agent.RevocationReason != registry.ReasonPolicyViolation {
+			t.Fatalf("stored agent = %+v", agent)
+		}
+		if _, err := store.Challenge(t.Context(), created.Domain); !errors.Is(err, registry.ErrNotFound) {
+			t.Fatalf("challenge after reject = %v, want withdrawn", err)
+		}
+		rec = do(t, h, http.MethodGet, "/api/v1/agent/"+created.Domain+"/status", nil)
+		var detail AgentDetail
+		if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+			t.Fatal(err)
+		}
+		if detail.Status != "REVOKED" || detail.ProtocolStatus.State != REVOKED || detail.ProtocolStatus.RevocationReason != "policyViolation" || detail.Challenge != "" {
+			t.Fatalf("status after reject = %+v", detail)
+		}
+	})
+
+	t.Run("rejected again", func(t *testing.T) {
+		rec := do(t, h, http.MethodPost, path, nil)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("second reject = %d, want 409: %s", rec.Code, rec.Body.String())
+		}
+		if got := decodeError(t, rec); got.Error != codeAgentNotProvisioning {
+			t.Fatalf("error = %q, want %q", got.Error, codeAgentNotProvisioning)
+		}
+	})
+
+	t.Run("active agent", func(t *testing.T) {
+		active := register(t, h, "bob", key)
+		if rec := do(t, h, http.MethodPost, "/api/v1/agent/"+active.Domain+"/challenge", answer(t, store, active.Domain, priv)); rec.Code != http.StatusAccepted {
+			t.Fatalf("challenge = %d: %s", rec.Code, rec.Body.String())
+		}
+		rec := do(t, h, http.MethodPost, "/api/v1/agent/"+active.Domain+"/reject", nil)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("reject of an active agent = %d, want 409: %s", rec.Code, rec.Body.String())
+		}
+		agent, _ := store.Agent(t.Context(), active.Domain)
+		if agent.State != registry.StateActive {
+			t.Fatalf("a refused reject changed the state to %s", agent.State)
+		}
+	})
+
+	t.Run("unknown agent", func(t *testing.T) {
+		rec := do(t, h, http.MethodPost, "/api/v1/agent/nobody."+testZone+"/reject", nil)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("reject of an unknown agent = %d, want 404: %s", rec.Code, rec.Body.String())
+		}
+		if got := decodeError(t, rec); got.Error != codeAgentNotFound {
+			t.Fatalf("error = %q, want %q", got.Error, codeAgentNotFound)
+		}
+	})
+
+	t.Run("member is forbidden", func(t *testing.T) {
+		mh := New(Deps{Store: store, Authenticator: fixedRole(RoleMember), Zone: testZone})
+		rec := do(t, mh, http.MethodPost, path, nil)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("reject as a member = %d, want 403: %s", rec.Code, rec.Body.String())
+		}
+	})
 }

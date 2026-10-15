@@ -358,3 +358,87 @@ func TestAnswerChallengeP256(t *testing.T) {
 		t.Fatalf("state = %s, want ACTIVE", agent.State)
 	}
 }
+
+func TestReject(t *testing.T) {
+	_, key := ed25519JWK(t)
+	tests := []struct {
+		name    string
+		prepare func(t *testing.T, r *Registry) string // returns the name to reject
+		wantErr error
+	}{
+		{"provisioning agent", func(t *testing.T, r *Registry) string {
+			agent, _, err := r.Register(t.Context(), Registration{Name: "alice", OperationalKey: key})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return agent.FQDN
+		}, nil},
+		{"name is normalised", func(t *testing.T, r *Registry) string {
+			if _, _, err := r.Register(t.Context(), Registration{Name: "alice", OperationalKey: key}); err != nil {
+				t.Fatal(err)
+			}
+			return "Alice.Agents.Example.Test."
+		}, nil},
+		{"unknown agent", func(*testing.T, *Registry) string { return "nobody.agents.example.test" }, ErrNotFound},
+		{"not a name", func(*testing.T, *Registry) string { return "not a name" }, ErrNotFound},
+		{"active agent", func(t *testing.T, r *Registry) string {
+			priv, key := ed25519JWK(t)
+			agent, challenge, err := r.Register(t.Context(), Registration{Name: "bob", OperationalKey: key})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.AnswerChallenge(t.Context(), agent.FQDN, challenge.Nonce, ed25519.Sign(priv, []byte(challenge.Nonce))); err != nil {
+				t.Fatal(err)
+			}
+			return agent.FQDN
+		}, ErrTransition},
+		{"rejected agent", func(t *testing.T, r *Registry) string {
+			agent, _, err := r.Register(t.Context(), Registration{Name: "carol", OperationalKey: key})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Reject(t.Context(), agent.FQDN); err != nil {
+				t.Fatal(err)
+			}
+			return agent.FQDN
+		}, ErrTransition},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newRegistry(t)
+			fqdn := tt.prepare(t, r)
+			before, _ := r.store().Agent(t.Context(), fqdn)
+			later := testNow.Add(time.Minute)
+			r.Now = func() time.Time { return later }
+			agent, err := r.Reject(t.Context(), fqdn)
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("Reject error = %v, want %v", err, tt.wantErr)
+				}
+				if before != nil {
+					after, _ := r.store().Agent(t.Context(), fqdn)
+					if after.State != before.State || after.RevocationReason != before.RevocationReason {
+						t.Fatalf("a refused reject changed the agent: %+v", after)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Reject: %v", err)
+			}
+			if agent.State != StateRevoked || agent.RevocationReason != ReasonPolicyViolation || !agent.LastTransitionAt.Equal(later) {
+				t.Fatalf("rejected agent = %+v", agent)
+			}
+			stored, err := r.store().Agent(t.Context(), agent.FQDN)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.State != StateRevoked || stored.RevocationReason != ReasonPolicyViolation {
+				t.Fatalf("stored agent = %+v, want REVOKED policyViolation", stored)
+			}
+			if _, err := r.store().Challenge(t.Context(), agent.FQDN); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("challenge after reject = %v, want it withdrawn", err)
+			}
+		})
+	}
+}

@@ -197,6 +197,31 @@ func (s *server) SubmitChallenge(w http.ResponseWriter, r *http.Request, fqdn FQ
 	}
 }
 
+// RejectAgent implements ServerInterface: POST /api/v1/agent/{fqdn}/reject,
+// an admin turning away a registration that has not answered its
+// challenge. The registry moves the agent to REVOKED with the reason
+// policyViolation and withdraws the challenge; the answer is the SDK's
+// lifecycle shape with the status REVOKED, since the specification has no
+// rejected state. 409 outside PROVISIONING, 404 for an unknown agent; the
+// admin role is enforced by the route table before this runs.
+func (s *server) RejectAgent(w http.ResponseWriter, r *http.Request, fqdn FQDN) {
+	agent, err := s.registry.Reject(r.Context(), fqdn)
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusOK, LifecycleResponse{
+			ID:         agent.FQDN,
+			Status:     statusName(agent.State),
+			StatusNote: "registration rejected; revoked with reason " + string(agent.RevocationReason),
+		})
+	case errors.Is(err, registry.ErrNotFound):
+		writeError(w, http.StatusNotFound, codeAgentNotFound, "no agent named "+fqdn)
+	case errors.Is(err, registry.ErrTransition):
+		writeError(w, http.StatusConflict, codeAgentNotProvisioning, err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, codeInternal, "rejecting the agent failed")
+	}
+}
+
 // decodeBase64URL decodes unpadded base64url, and padded base64url for a
 // client that pads.
 func decodeBase64URL(s string) ([]byte, error) {

@@ -21,6 +21,7 @@ func All() []*conformance.Scenario {
 		agentChallenge(),
 		agentJWKS(),
 		apiKeys(),
+		agentReject(),
 		oidcDiscovery(),
 	}
 }

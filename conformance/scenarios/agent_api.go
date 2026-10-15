@@ -130,6 +130,7 @@ type agentDetail struct {
 	ProtocolStatus     struct {
 		State            string    `json:"state"`
 		LastTransitionAt time.Time `json:"lastTransitionAt"`
+		RevocationReason string    `json:"revocationReason"`
 	} `json:"protocolStatus"`
 	PublicationConfig struct {
 		KuURL string `json:"ku_url"`

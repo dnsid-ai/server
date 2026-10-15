@@ -43,11 +43,6 @@ func (s *server) RetireAgent(w http.ResponseWriter, r *http.Request, _ FQDN) {
 	notImplemented(w, r)
 }
 
-// RejectAgent implements ServerInterface. Step 6.3.
-func (s *server) RejectAgent(w http.ResponseWriter, r *http.Request, _ FQDN) {
-	notImplemented(w, r)
-}
-
 // PrepareIssuance implements ServerInterface. Step 7.3.
 func (s *server) PrepareIssuance(w http.ResponseWriter, r *http.Request, _ FQDN, _ PrepareIssuanceParams) {
 	notImplemented(w, r)

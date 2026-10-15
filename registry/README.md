@@ -80,6 +80,13 @@ rolls the transaction back, so the agent stays PROVISIONING and may answer
 again until the challenge expires. There is no reissue yet; an expired
 challenge leaves the agent in PROVISIONING for good.
 
+`Reject(ctx, fqdn)` turns away a registration whose challenge has not been
+answered: in one `InTransaction` the agent moves from PROVISIONING to
+REVOKED with `ReasonPolicyViolation` and its challenge is deleted. The
+specification has no rejected state, so a rejected agent is a revoked one.
+An agent in any other state is `ErrTransition`; an unknown or malformed name
+is `ErrNotFound`.
+
 `NormalizeFQDN` is the one name syntax the registry accepts: lower case, no
 trailing dot, letters, digits and hyphens per label, DNS length limits.
 `cmd/dnsid-server` runs `--zone` and `--entity` through it too.

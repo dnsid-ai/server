@@ -210,6 +210,42 @@ func (r *Registry) Lookup(ctx context.Context, fqdn string) (*Agent, *Challenge,
 	return agent, challenge, nil
 }
 
+// Reject turns away a registration whose challenge has not been answered:
+// the agent moves from PROVISIONING to REVOKED with ReasonPolicyViolation
+// and its challenge is withdrawn, in one transaction. The specification
+// has no rejected state, so a rejected agent is a revoked one.
+//
+// An unknown name matches ErrNotFound. An agent not in PROVISIONING
+// matches ErrTransition, with the states in the *TransitionError.
+func (r *Registry) Reject(ctx context.Context, fqdn string) (*Agent, error) {
+	fqdn, err := NormalizeFQDN(fqdn)
+	if err != nil {
+		return nil, fmt.Errorf("registry: agent %q: %w", fqdn, ErrNotFound)
+	}
+	now := r.now()
+	var agent *Agent
+	err = r.store().InTransaction(ctx, func(tx Tx) error {
+		agent, err = tx.Agent(ctx, fqdn)
+		if err != nil {
+			return err
+		}
+		if agent.State != StateProvisioning {
+			return &TransitionError{FQDN: fqdn, From: agent.State, To: StateRevoked}
+		}
+		if err := agent.Revoke(ReasonPolicyViolation, now); err != nil {
+			return err
+		}
+		if err := tx.DeleteChallenge(ctx, fqdn); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		return tx.UpdateAgent(ctx, agent)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return agent, nil
+}
+
 // AnswerChallenge checks the agent's answer and, when it is right, moves
 // the agent PROVISIONING, VERIFYING, ACTIVE and consumes the challenge, in
 // one transaction. A wrong answer leaves the agent as it was, so it can
