@@ -13,7 +13,7 @@ The open-source server half of the DNSid protocol. Module path `github.com/dnsid
 
 ## Conventions
 
-`NOTICE.txt` is generated; run `make notices` after changing dependencies, since CI fails when it is stale.
+`NOTICE.txt`, `go.sum` and the oapi-codegen output are generated; run `make tidy generate notices` after changing dependencies or `api/openapi.yaml`, since the repo-hygiene workflow fails when any is stale.
 
 - Every published URL, issuer and log origin derives from the operator's configuration. Nothing is hard-coded to one operator.
 - Extension points are small interfaces defined where they are consumed, each with a working default, so the server runs with nothing else configured.

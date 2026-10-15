@@ -19,9 +19,12 @@ lint:
 fmt:
 	go fmt ./...
 
+tidy:
+	go mod tidy
+
 # Regenerate the reference contract's types, handler interface, route
 # registration and client from api/openapi.yaml (ADR 0002). The output is
-# committed; CI fails when it is stale.
+# committed; the repo-hygiene workflow fails when it is stale.
 generate:
 	go generate ./...
 
@@ -31,4 +34,4 @@ image:
 notices:
 	./scripts/generate-third-party-notices.sh
 
-.PHONY: all build install test lint fmt generate image notices
+.PHONY: all build install test lint fmt tidy generate image notices
