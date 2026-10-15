@@ -109,6 +109,21 @@ func (s *Store) ListAgents(ctx context.Context) ([]*registry.Agent, error) {
 	return s.view().ListAgents(ctx)
 }
 
+// PutChallenge implements registry.Store.
+func (s *Store) PutChallenge(ctx context.Context, c *registry.Challenge) error {
+	return s.view().PutChallenge(ctx, c)
+}
+
+// Challenge implements registry.Store.
+func (s *Store) Challenge(ctx context.Context, fqdn string) (*registry.Challenge, error) {
+	return s.view().Challenge(ctx, fqdn)
+}
+
+// DeleteChallenge implements registry.Store.
+func (s *Store) DeleteChallenge(ctx context.Context, fqdn string) error {
+	return s.view().DeleteChallenge(ctx, fqdn)
+}
+
 // InTransaction implements registry.Store. fn runs inside one BEGIN
 // IMMEDIATE transaction, committed when fn returns nil and rolled back
 // otherwise. Because the store has one connection, fn must not call the
@@ -230,6 +245,64 @@ func (tx *tx) ListAgents(ctx context.Context) ([]*registry.Agent, error) {
 		return nil, fmt.Errorf("sqlite: list agents: %w", err)
 	}
 	return list, nil
+}
+
+const challengeColumns = "fqdn, nonce, issued_at, expires_at"
+
+func (tx *tx) PutChallenge(ctx context.Context, c *registry.Challenge) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := tx.q.ExecContext(ctx,
+		`INSERT INTO challenges (`+challengeColumns+`) VALUES (?, ?, ?, ?)
+		 ON CONFLICT (fqdn) DO UPDATE SET nonce = excluded.nonce,
+		 issued_at = excluded.issued_at, expires_at = excluded.expires_at`,
+		c.FQDN, c.Nonce, formatTime(c.IssuedAt), formatTime(c.ExpiresAt))
+	if err != nil {
+		return fmt.Errorf("sqlite: put challenge for %s: %w", c.FQDN, err)
+	}
+	return nil
+}
+
+func (tx *tx) Challenge(ctx context.Context, fqdn string) (*registry.Challenge, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var (
+		c               registry.Challenge
+		issued, expires string
+	)
+	row := tx.q.QueryRowContext(ctx, `SELECT `+challengeColumns+` FROM challenges WHERE fqdn = ?`, fqdn)
+	err := row.Scan(&c.FQDN, &c.Nonce, &issued, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("sqlite: challenge for %s: %w", fqdn, registry.ErrNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: challenge for %s: %w", fqdn, err)
+	}
+	if c.IssuedAt, err = parseTime(issued); err != nil {
+		return nil, fmt.Errorf("sqlite: challenge for %s: issued_at: %w", fqdn, err)
+	}
+	if c.ExpiresAt, err = parseTime(expires); err != nil {
+		return nil, fmt.Errorf("sqlite: challenge for %s: expires_at: %w", fqdn, err)
+	}
+	return &c, nil
+}
+
+func (tx *tx) DeleteChallenge(ctx context.Context, fqdn string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	res, err := tx.q.ExecContext(ctx, `DELETE FROM challenges WHERE fqdn = ?`, fqdn)
+	if err != nil {
+		return fmt.Errorf("sqlite: delete challenge for %s: %w", fqdn, err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("sqlite: delete challenge for %s: %w", fqdn, err)
+	} else if n == 0 {
+		return fmt.Errorf("sqlite: challenge for %s: %w", fqdn, registry.ErrNotFound)
+	}
+	return nil
 }
 
 // scanner is the Scan shared by *sql.Row and *sql.Rows.

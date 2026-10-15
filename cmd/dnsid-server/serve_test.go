@@ -12,24 +12,42 @@ import (
 	"github.com/dnsid-ai/server/server"
 )
 
-// TestDepsAuthenticator checks the flag that decides who may call the API:
-// without it nobody can, with it everybody can.
-func TestDepsAuthenticator(t *testing.T) {
+// TestDeps checks the wiring the flags select: the zone is required and
+// normalised, the entity defaults to it, and the anonymous flag decides
+// who may call the API.
+func TestDeps(t *testing.T) {
 	tests := []struct {
-		name string
-		cfg  serveConfig
-		want int
+		name       string
+		cfg        serveConfig
+		wantErr    bool
+		wantZone   string
+		wantEntity string
+		wantAPI    int
 	}{
-		{"default refuses the API", serveConfig{store: storeMemory}, http.StatusUnauthorized},
-		{"anonymous lets the request through", serveConfig{store: storeMemory, allowInsecureAnonymous: true}, http.StatusNotFound},
+		{"zone required", serveConfig{store: storeMemory}, true, "", "", 0},
+		{"zone invalid", serveConfig{store: storeMemory, zone: "not a zone"}, true, "", "", 0},
+		{"entity invalid", serveConfig{store: storeMemory, zone: "agents.example.test", entity: "-x"}, true, "", "", 0},
+		{"default refuses the API", serveConfig{store: storeMemory, zone: "Agents.Example.Test."}, false, "agents.example.test", "agents.example.test", http.StatusUnauthorized},
+		{"entity set", serveConfig{store: storeMemory, zone: "agents.example.test", entity: "example.test"}, false, "agents.example.test", "example.test", http.StatusUnauthorized},
+		{"anonymous lets the request through", serveConfig{store: storeMemory, zone: "agents.example.test", allowInsecureAnonymous: true}, false, "agents.example.test", "agents.example.test", http.StatusNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := server.New(deps(tt.cfg))
+			d, err := deps(tt.cfg)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("deps error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if d.Zone != tt.wantZone || d.Entity != tt.wantEntity || d.Store == nil {
+				t.Fatalf("deps = zone %q entity %q store %v", d.Zone, d.Entity, d.Store)
+			}
+			h := server.New(d)
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/nothing-here", nil))
-			if rec.Code != tt.want {
-				t.Fatalf("status = %d, want %d", rec.Code, tt.want)
+			if rec.Code != tt.wantAPI {
+				t.Fatalf("status = %d, want %d", rec.Code, tt.wantAPI)
 			}
 		})
 	}
@@ -37,7 +55,7 @@ func TestDepsAuthenticator(t *testing.T) {
 
 func TestServeRejectsUnknownStore(t *testing.T) {
 	for _, store := range []string{"postgres", "sqlite"} {
-		err := serve(context.Background(), serveConfig{listen: "127.0.0.1:0", store: store})
+		err := serve(context.Background(), serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: store})
 		if err == nil {
 			t.Fatalf("store=%s: serve returned nil, want an error", store)
 		}
@@ -48,7 +66,7 @@ func TestServeStopsOnContextCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, serveConfig{listen: "127.0.0.1:0", store: storeMemory, dataDir: t.TempDir()})
+		done <- serve(ctx, serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: storeMemory, dataDir: t.TempDir()})
 	}()
 	cancel()
 	if err := <-done; err != nil {
@@ -63,7 +81,7 @@ func TestServeCreatesIssuerKey(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, serveConfig{listen: "127.0.0.1:0", store: storeMemory, dataDir: dir})
+		done <- serve(ctx, serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: storeMemory, dataDir: dir})
 	}()
 	cancel()
 	if err := <-done; err != nil {
@@ -81,7 +99,7 @@ func TestServeOpensLog(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, serveConfig{listen: "127.0.0.1:0", store: storeMemory, dataDir: dir})
+		done <- serve(ctx, serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: storeMemory, dataDir: dir})
 	}()
 	cancel()
 	if err := <-done; err != nil {
@@ -177,7 +195,7 @@ func TestResolveBaseURL(t *testing.T) {
 
 func TestServeDNSListen(t *testing.T) {
 	t.Run("needs the memory store", func(t *testing.T) {
-		cfg := serveConfig{listen: "127.0.0.1:0", store: storeSQLite, dnsListen: "127.0.0.1:0", dataDir: t.TempDir()}
+		cfg := serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: storeSQLite, dnsListen: "127.0.0.1:0", dataDir: t.TempDir()}
 		err := serve(context.Background(), cfg)
 		if err == nil || !strings.Contains(err.Error(), "--dns-listen") {
 			t.Fatalf("serve returned %v, want an error naming --dns-listen", err)
@@ -185,7 +203,7 @@ func TestServeDNSListen(t *testing.T) {
 	})
 
 	t.Run("bad address fails at start", func(t *testing.T) {
-		cfg := serveConfig{listen: "127.0.0.1:0", store: storeMemory, dnsListen: "127.0.0.1:notaport", dataDir: t.TempDir()}
+		cfg := serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: storeMemory, dnsListen: "127.0.0.1:notaport", dataDir: t.TempDir()}
 		if err := serve(context.Background(), cfg); err == nil {
 			t.Fatal("serve returned nil for an unusable --dns-listen")
 		}
@@ -195,7 +213,7 @@ func TestServeDNSListen(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		go func() {
-			done <- serve(ctx, serveConfig{listen: "127.0.0.1:0", store: storeMemory, dnsListen: "127.0.0.1:0", dataDir: t.TempDir()})
+			done <- serve(ctx, serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: storeMemory, dnsListen: "127.0.0.1:0", dataDir: t.TempDir()})
 		}()
 		cancel()
 		if err := <-done; err != nil {

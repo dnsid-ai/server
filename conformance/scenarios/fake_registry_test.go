@@ -1,0 +1,295 @@
+package scenarios_test
+
+import (
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dnsid-ai/server/conformance"
+	"github.com/dnsid-ai/server/conformance/scenarios"
+)
+
+// fakeRegistry is a registry that answers the three agent routes the way
+// this server does, with knobs to make it answer wrongly. It is the
+// scenarios' test double; the real server never appears in these tests.
+type fakeRegistry struct {
+	zone string
+	mu   sync.Mutex
+	// agents by domain.
+	agents map[string]*fakeAgent
+
+	// Defects, each off by default.
+	createStatus   int    // status to answer create with instead of 201
+	omitID         bool   // leave id out of the create response
+	createState    string // status to report on create instead of VERIFICATION
+	ignoreName     bool   // assign a name unrelated to the requested one
+	omitChallenge  bool   // status never shows a challenge
+	expiredAt      bool   // challenge_expires_at in the past
+	wrongState     string // protocolStatus.state to report while provisioning
+	acceptAny      bool   // accept any signature
+	acceptReplay   bool   // accept a second answer
+	acceptNoNonce  bool   // accept an answer without a nonce
+	stayProvision  bool   // never move to READY
+	unknownIs      int    // status for an unknown agent instead of 404
+	challengeState string // protocolStatus.state to report after the answer
+}
+
+type fakeAgent struct {
+	domain    string
+	key       ed25519.PublicKey
+	status    string
+	state     string
+	nonce     string
+	expires   time.Time
+	created   time.Time
+	answered  bool
+	lastTrans time.Time
+}
+
+func newFakeRegistry(t *testing.T, f *fakeRegistry) conformance.Target {
+	t.Helper()
+	if f == nil {
+		f = &fakeRegistry{}
+	}
+	if f.zone == "" {
+		f.zone = "agents.example.test"
+	}
+	f.agents = map[string]*fakeAgent{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/agent", f.create)
+	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", f.status)
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/challenge", f.challenge)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return conformance.Target{BaseURL: srv.URL, HTTPClient: srv.Client()}
+}
+
+func (f *fakeRegistry) fail(w http.ResponseWriter, status int, code, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": code, "message": msg})
+}
+
+func (f *fakeRegistry) create(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name      string `json:"name"`
+		Managed   bool   `json:"managed"`
+		PublicKey struct {
+			Kty string `json:"kty"`
+			Crv string `json:"crv"`
+			X   string `json:"x"`
+		} `json:"public_key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		f.fail(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if !req.Managed {
+		f.fail(w, http.StatusForbidden, "self_managed_disabled", "managed agents only")
+		return
+	}
+	x, err := base64.RawURLEncoding.DecodeString(req.PublicKey.X)
+	if err != nil || req.PublicKey.Kty != "OKP" || req.PublicKey.Crv != "Ed25519" || len(x) != ed25519.PublicKeySize {
+		f.fail(w, http.StatusBadRequest, "invalid_public_key", "want an Ed25519 JWK")
+		return
+	}
+	name := req.Name
+	if f.ignoreName {
+		name = "someone-else"
+	}
+	now := time.Now()
+	a := &fakeAgent{
+		domain:    name + "." + f.zone,
+		key:       ed25519.PublicKey(x),
+		status:    "VERIFICATION",
+		state:     "PROVISIONING",
+		nonce:     base64.RawURLEncoding.EncodeToString([]byte(name + "-nonce-" + now.Format(time.RFC3339Nano))),
+		expires:   now.Add(15 * time.Minute),
+		created:   now,
+		lastTrans: now,
+	}
+	if f.expiredAt {
+		a.expires = now.Add(-time.Minute)
+	}
+	if f.createState != "" {
+		a.status = f.createState
+	}
+	f.mu.Lock()
+	if _, exists := f.agents[a.domain]; exists {
+		f.mu.Unlock()
+		f.fail(w, http.StatusConflict, "agent_exists", "taken")
+		return
+	}
+	f.agents[a.domain] = a
+	f.mu.Unlock()
+
+	resp := map[string]any{
+		"id":             a.domain,
+		"domain":         a.domain,
+		"domain_display": a.domain,
+		"name":           name,
+		"status":         a.status,
+		"status_url":     "http://" + r.Host + "/api/v1/agent/" + a.domain + "/status",
+		"publication_config": map[string]any{
+			"publish_profile": "dnsid-draft-01", "governance_id": f.zone,
+			"ku_url": "", "ek_url": "", "log_ref": "", "status_url": "",
+		},
+	}
+	if f.omitID {
+		delete(resp, "id")
+	}
+	status := http.StatusCreated
+	if f.createStatus != 0 {
+		status = f.createStatus
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (f *fakeRegistry) lookup(w http.ResponseWriter, r *http.Request) *fakeAgent {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a := f.agents[strings.ToLower(r.PathValue("fqdn"))]
+	if a == nil {
+		status := http.StatusNotFound
+		if f.unknownIs != 0 {
+			status = f.unknownIs
+		}
+		f.fail(w, status, "agent_not_found", "no such agent")
+		return nil
+	}
+	return a
+}
+
+func (f *fakeRegistry) status(w http.ResponseWriter, r *http.Request) {
+	a := f.lookup(w, r)
+	if a == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	state := a.state
+	if f.wrongState != "" && a.state == "PROVISIONING" {
+		state = f.wrongState
+	}
+	if f.challengeState != "" && a.answered {
+		state = f.challengeState
+	}
+	resp := map[string]any{
+		"id":             a.domain,
+		"domain":         a.domain,
+		"domain_display": a.domain,
+		"environment":    "production",
+		"status":         a.status,
+		"status_url":     "http://" + r.Host + "/api/v1/agent/" + a.domain + "/status",
+		"managed":        "dnsid",
+		"dns_published":  false,
+		"protocolStatus": map[string]any{"state": state, "lastTransitionAt": a.lastTrans},
+		"publication_config": map[string]any{
+			"publish_profile": "dnsid-draft-01", "governance_id": f.zone,
+			"ku_url": "", "ek_url": "", "log_ref": "", "status_url": "",
+		},
+		"created_at": a.created,
+		"updated_at": a.lastTrans,
+	}
+	if a.state == "PROVISIONING" && !f.omitChallenge {
+		resp["challenge"] = a.nonce
+		resp["challenge_expires_at"] = a.expires
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (f *fakeRegistry) challenge(w http.ResponseWriter, r *http.Request) {
+	a := f.lookup(w, r)
+	if a == nil {
+		return
+	}
+	var req struct {
+		Nonce     string `json:"nonce"`
+		Signature string `json:"signature"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		f.fail(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if a.state != "PROVISIONING" && !f.acceptReplay {
+		f.fail(w, http.StatusConflict, "agent_not_provisioning", "not provisioning")
+		return
+	}
+	if req.Nonce == "" && !f.acceptNoNonce {
+		f.fail(w, http.StatusBadRequest, "invalid_request", "nonce is required")
+		return
+	}
+	if req.Nonce != a.nonce && !f.acceptNoNonce {
+		f.fail(w, http.StatusBadRequest, "challenge_mismatch", "wrong nonce")
+		return
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(req.Signature)
+	if !f.acceptAny && (err != nil || !ed25519.Verify(a.key, []byte(a.nonce), sig)) {
+		f.fail(w, http.StatusBadRequest, "signature_invalid", "bad signature")
+		return
+	}
+	a.answered = true
+	if !f.stayProvision {
+		a.state, a.status, a.lastTrans = "ACTIVE", "READY", time.Now()
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+// runScenario runs the core suite against target and returns the result of
+// the scenario with the ID.
+func runScenario(t *testing.T, target conformance.Target, id string) conformance.Result {
+	t.Helper()
+	r, err := conformance.Run(t.Context(), conformance.Options{
+		Target:    target,
+		Suites:    []conformance.Suite{conformance.SuiteCore},
+		Scenarios: scenarios.All(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sc := range r.Suites[0].Scenarios {
+		if sc.ID == id {
+			return sc
+		}
+	}
+	t.Fatalf("%s not in report", id)
+	return conformance.Result{}
+}
+
+// failedStep returns the name of the step that ended the scenario.
+func failedStep(res conformance.Result) string {
+	for _, st := range res.Steps {
+		if st.Status != conformance.Pass {
+			return st.Name
+		}
+	}
+	return ""
+}
+
+// stubTarget serves mux as a target.
+func stubTarget(t *testing.T, mux http.Handler) conformance.Target {
+	t.Helper()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return conformance.Target{BaseURL: srv.URL, HTTPClient: srv.Client()}
+}
+
+// closedTarget is a target nothing listens on.
+func closedTarget(t *testing.T) conformance.Target {
+	t.Helper()
+	srv := httptest.NewServer(http.NotFoundHandler())
+	url := srv.URL
+	srv.Close()
+	return conformance.Target{BaseURL: url}
+}

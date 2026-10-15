@@ -43,15 +43,44 @@ HTTP layer's job.
 slice 3), `RevocationReason`, and `CreatedAt`, `UpdatedAt`,
 `LastTransitionAt`.
 
+## Registry
+
+`Registry{Store, Zone, ChallengeTTL, Now}` is the registry role over a
+`Store`. `Register(ctx, Registration{Name, Domain, OperationalKey})` creates a
+managed agent below `Zone`: the name is `Domain` when given, which must be
+below the zone, otherwise `Name.Zone`, otherwise `agent-<10 hex>.Zone`. The
+key must be a public Ed25519 or P-256 JWK (`key.go` parses it with the
+standard library and refuses a `d` member). The agent is stored PENDING, a
+`Challenge` is put, and the agent moves to PROVISIONING, all in one
+`InTransaction`; both are returned. Refusals: `ErrNoZone`, `ErrInvalidName`,
+`ErrInvalidKey`, `ErrAlreadyExists`. `Now` and `ChallengeTTL` (default
+`DefaultChallengeTTL`, 15 minutes) have working zero values; nothing in the
+package calls `time.Now` except through `Now`.
+
+`NormalizeFQDN` is the one name syntax the registry accepts: lower case, no
+trailing dot, letters, digits and hyphens per label, DNS length limits.
+`cmd/dnsid-server` runs `--zone` and `--entity` through it too.
+
+## Challenge
+
+`Challenge{FQDN, Nonce, IssuedAt, ExpiresAt}` is the nonce an agent signs
+with its operational key to prove it holds it. `Nonce` is 32 random bytes as
+unpadded base64url; the signature covers exactly those bytes. An agent has at
+most one outstanding challenge. `Expired(now)` is true at and after
+`ExpiresAt`.
+
 ## Store
 
-`Store` keeps agents. `Tx` is its data surface: `CreateAgent`, `Agent` (get
-by FQDN), `UpdateAgent` and `ListAgents` (ordered by FQDN), with `ErrNotFound`
-and `ErrAlreadyExists` as the sentinels. Every method hands out and takes in
+`Store` keeps agents and their challenges. `Tx` is its data surface:
+`CreateAgent`, `Agent` (get by FQDN), `UpdateAgent` and `ListAgents` (ordered
+by FQDN), plus `PutChallenge` (upsert by FQDN; the agent need not exist),
+`Challenge` (get by FQDN) and `DeleteChallenge`, with `ErrNotFound` and
+`ErrAlreadyExists` as the sentinels. `DeleteChallenge` of a challenge that is
+not there is `ErrNotFound`, so consuming one twice fails. Every method hands out and takes in
 copies, so nothing a caller holds aliases the store. `Store` embeds `Tx` and
 adds `InTransaction(ctx, func(tx Tx) error)`.
 
-`InTransaction` passes the callback a transaction-scoped view: the same four
+`InTransaction` passes the callback a transaction-scoped view: the same
 methods, but writes through it are visible to its own reads at once and to
 everyone else only once the callback returns nil. An error from the callback
 discards the writes and is returned as is. The `Tx` is valid only inside the
@@ -61,8 +90,9 @@ inside one database transaction; the memory store holds a mutex for the whole
 callback and restores a snapshot when it fails.
 
 `MemoryStore` is that memory store, the local profile's store rather than a
-test double. Its zero value is ready to use. Agents live in a map by FQDN,
-stored by value with the key bytes cloned on the way in and out.
+test double. Its zero value is ready to use. Agents and challenges live in
+maps by FQDN, stored by value with the key bytes cloned on the way in and
+out.
 
 The contract is in [storetest](../storetest/README.md); every store passes it.
 
@@ -86,7 +116,7 @@ value ready. `Record(fqdn)` reads one back, which is how the
 
 - Imports: standard library only.
 - Imported by: `server`, `sqlite`, `dnsprovider/*`, `dnsserver`, `cmd/dnsid-server`, `storetest`.
-- Defines: `Store` and `Tx`, consumed here; `MemoryStore` implements them.
+- Defines: `Store` and `Tx`, consumed here; `MemoryStore` and `sqlite.Store` implement them. `Registry` is what `server` calls.
   `DNSProvider`, consumed here; `MemoryDNSProvider` implements it.
 - Tests also import `github.com/dnsid-ai/dnsid-go/log` to check that the
   state and reason vocabularies match the SDK's. The package itself does not.

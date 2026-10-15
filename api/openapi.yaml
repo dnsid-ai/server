@@ -69,9 +69,19 @@ paths:
       description: |
         Creates an agent under the managed zone and issues its challenge. The
         agent is stored PENDING and published in PROVISIONING in one
-        transaction (ADR 0001). A request with `managed: false` is refused
-        with `self_managed_disabled` unless the operator enabled self-managed
-        agents.
+        transaction (ADR 0001). The name is `domain` when given, which must
+        be below the managed zone, otherwise `name` below the zone, otherwise
+        one the server assigns. `root_domain`, when given, must be the managed
+        zone and `governance_domain` the configured entity. A request with
+        `managed: false` is refused with `self_managed_disabled` (403) unless
+        the operator enabled self-managed agents.
+
+        Codes: `invalid_request` (400: no body, no `public_key`, or a
+        `governance_domain` that is not the entity), `invalid_name` (400: a
+        name outside the zone or not a DNS name), `invalid_public_key` (400:
+        not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
+        `agent_exists` (409), `zone_not_configured` (503: the server has no
+        managed zone).
       parameters:
         - $ref: "#/components/parameters/IdempotencyKeyOptional"
       requestBody:
@@ -91,10 +101,14 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
         "501":
           $ref: "#/components/responses/NotImplemented"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
     get:
       operationId: listAgents
       tags: [core]
@@ -616,6 +630,12 @@ components:
             $ref: "#/components/schemas/ErrorResponse"
     NotImplemented:
       description: The operation is in the contract but no slice has implemented it yet.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ServiceUnavailable:
+      description: The server is not configured to perform the operation.
       content:
         application/json:
           schema:

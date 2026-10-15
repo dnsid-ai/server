@@ -523,6 +523,16 @@ type NotFound = ErrorResponse
 // `self_managed_disabled`, are named in its description.
 type NotImplemented = ErrorResponse
 
+// ServiceUnavailable The one error shape of the reference contract. `error` is a stable
+// code a client branches on; `message` is for a person. dnsid-go
+// surfaces both as `RegistryAPIError`. Codes every operation may
+// answer: `invalid_request` (a malformed parameter or body),
+// `unauthenticated` (no principal under `/api/v1`), `not_implemented`
+// (the operation is in the contract but not served yet) and
+// `internal_error`. An operation's own codes, such as
+// `self_managed_disabled`, are named in its description.
+type ServiceUnavailable = ErrorResponse
+
 // Unauthorized The one error shape of the reference contract. `error` is a stable
 // code a client branches on; `message` is for a person. dnsid-go
 // surfaces both as `RegistryAPIError`. Codes every operation may

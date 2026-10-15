@@ -1,7 +1,10 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 )
 
@@ -14,7 +17,18 @@ const (
 	codeInvalidRequest  = "invalid_request"
 	codeNotImplemented  = "not_implemented"
 	codeUnauthenticated = "unauthenticated"
+
+	// Registration (createAgent).
+	codeSelfManagedDisabled = "self_managed_disabled"
+	codeInvalidName         = "invalid_name"
+	codeInvalidPublicKey    = "invalid_public_key"
+	codeAgentExists         = "agent_exists"
+	codeZoneNotConfigured   = "zone_not_configured"
 )
+
+// maxBodyBytes bounds a request body. No document the reference contract
+// accepts is anywhere near it.
+const maxBodyBytes = 1 << 20
 
 // writeError writes the one JSON error shape of the reference contract,
 // ErrorResponse from the document: a stable code under "error" and a
@@ -46,4 +60,27 @@ func paramError(err error) bool {
 	var tooMany *TooManyValuesForParamError
 	var unmarshal *UnmarshalingParamError
 	return errors.As(err, &required) || errors.As(err, &invalid) || errors.As(err, &tooMany) || errors.As(err, &unmarshal)
+}
+
+// readJSON decodes the request body into v. A missing, oversized or
+// malformed body is the caller's error; the handler answers 400 with
+// codeInvalidRequest and the returned message.
+func readJSON(r *http.Request, v any) error {
+	if r.Body == nil {
+		return errors.New("a JSON body is required")
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
+	if err != nil {
+		return fmt.Errorf("reading the body: %w", err)
+	}
+	if len(body) > maxBodyBytes {
+		return fmt.Errorf("the body is larger than %d bytes", maxBodyBytes)
+	}
+	if len(body) == 0 {
+		return errors.New("a JSON body is required")
+	}
+	if err := json.Unmarshal(body, v); err != nil {
+		return fmt.Errorf("the body is not the expected JSON: %w", err)
+	}
+	return nil
 }

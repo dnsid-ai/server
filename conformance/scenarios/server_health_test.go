@@ -36,7 +36,7 @@ func runCore(t *testing.T, target conformance.Target) (*conformance.Report, conf
 	r, err := conformance.Run(t.Context(), conformance.Options{
 		Target:    target,
 		Suites:    []conformance.Suite{conformance.SuiteCore},
-		Scenarios: scenarios.All(),
+		Scenarios: only(scenarios.All(), "server-health"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +48,20 @@ func runCore(t *testing.T, target conformance.Target) (*conformance.Report, conf
 	}
 	t.Fatal("server-health not in report")
 	return nil, conformance.Result{}
+}
+
+// only keeps the scenarios with the given IDs, so a test of one scenario
+// is not disturbed by the others in its suite.
+func only(all []*conformance.Scenario, ids ...string) []*conformance.Scenario {
+	var kept []*conformance.Scenario
+	for _, sc := range all {
+		for _, id := range ids {
+			if sc.ID == id {
+				kept = append(kept, sc)
+			}
+		}
+	}
+	return kept
 }
 
 func TestServerHealthPasses(t *testing.T) {

@@ -58,6 +58,8 @@ type serveConfig struct {
 	logScope               string
 	allowInsecureAnonymous bool
 	dnsListen              string
+	zone                   string
+	entity                 string
 }
 
 func serveCommand() *cli.Command {
@@ -106,6 +108,18 @@ func serveCommand() *cli.Command {
 				Sources:     cli.EnvVars("DNSID_LOG_SCOPE"),
 				Destination: &cfg.logScope,
 			},
+			&cli.StringFlag{
+				Name:        "zone",
+				Usage:       "the managed zone agents are registered under, such as agents.example.com; required",
+				Sources:     cli.EnvVars("DNSID_ZONE"),
+				Destination: &cfg.zone,
+			},
+			&cli.StringFlag{
+				Name:        "entity",
+				Usage:       "the accountable entity behind every agent, the gi tag of their records (default: the zone)",
+				Sources:     cli.EnvVars("DNSID_ENTITY"),
+				Destination: &cfg.entity,
+			},
 			&cli.BoolFlag{
 				Name:        "allow-insecure-anonymous",
 				Usage:       "treat every API request as an admin; local profile only",
@@ -127,14 +141,28 @@ func serveCommand() *cli.Command {
 
 // deps picks the concrete dependencies the flags select. It is the one
 // place that knows every package; serve adds the base URL and the issuer
-// key it resolved and hands the result to server.New.
-func deps(cfg serveConfig) server.Deps {
-	var d server.Deps
+// key it resolved and hands the result to server.New. The zone and the
+// entity are validated here so a misspelt flag fails at start.
+func deps(cfg serveConfig) (server.Deps, error) {
+	d := server.Deps{Store: &registry.MemoryStore{}}
+	if cfg.zone == "" {
+		return d, errors.New("--zone is required: the managed zone agents are registered under")
+	}
+	zone, err := registry.NormalizeFQDN(cfg.zone)
+	if err != nil {
+		return d, fmt.Errorf("invalid --zone %q: %w", cfg.zone, err)
+	}
+	d.Zone, d.Entity = zone, zone
+	if cfg.entity != "" {
+		if d.Entity, err = registry.NormalizeFQDN(cfg.entity); err != nil {
+			return d, fmt.Errorf("invalid --entity %q: %w", cfg.entity, err)
+		}
+	}
 	if cfg.allowInsecureAnonymous {
 		log.Printf("warning: --allow-insecure-anonymous is set, every API request is treated as an admin")
 		d.Authenticator = server.Anonymous{}
 	}
-	return d
+	return d, nil
 }
 
 // serve runs the HTTP server, and the local nameserver when asked for
@@ -152,6 +180,10 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 		return fmt.Errorf("unknown --store %q (want %s or %s)", cfg.store, storeMemory, storeSQLite)
 	}
 
+	d, err := deps(cfg)
+	if err != nil {
+		return err
+	}
 	baseURL, err := resolveBaseURL(cfg.baseURL, cfg.listen)
 	if err != nil {
 		return err
@@ -174,7 +206,6 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 	}
 	defer func() { err = errors.Join(err, lg.Close()) }()
 
-	d := deps(cfg)
 	d.BaseURL = baseURL
 	d.IssuerKey = issuerKey
 	d.Log = lg
@@ -193,7 +224,7 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 		log.Printf("dnsid-server nameserver listening on %s", ns.Addr())
 	}
 
-	log.Printf("dnsid-server %s listening on %s (store=%s base-url=%s log-prefix=%s log-scope=%s)", buildinfo.Version, cfg.listen, cfg.store, baseURL, logPrefix, logScope)
+	log.Printf("dnsid-server %s listening on %s (store=%s base-url=%s zone=%s entity=%s log-prefix=%s log-scope=%s)", buildinfo.Version, cfg.listen, cfg.store, baseURL, d.Zone, d.Entity, logPrefix, logScope)
 	httpSrv := &http.Server{
 		Addr:              cfg.listen,
 		Handler:           server.New(d),

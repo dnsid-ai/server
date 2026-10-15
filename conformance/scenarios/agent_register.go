@@ -1,0 +1,32 @@
+package scenarios
+
+import (
+	"context"
+
+	"github.com/dnsid-ai/server/conformance"
+)
+
+// agentRegister registers a managed agent the way dnsid-go does and reads
+// it back: the registry assigns a name under its zone, answers 201 with
+// the id, domain and the VERIFICATION status, and the status route shows
+// the agent in PROVISIONING with a challenge to answer.
+func agentRegister() *conformance.Scenario {
+	var a *agent
+	return &conformance.Scenario{
+		ID:    "agent-register",
+		Suite: conformance.SuiteCore,
+		Tags:  []string{conformance.TagRequired},
+		Steps: []conformance.Step{
+			{
+				Name: "register",
+				Run: func(ctx context.Context, t *conformance.Target) error {
+					var err error
+					if a, err = newAgent(); err != nil {
+						return err
+					}
+					return a.register(ctx, t)
+				},
+			},
+		},
+	}
+}

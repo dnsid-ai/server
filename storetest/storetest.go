@@ -37,6 +37,13 @@ func Run(t *testing.T, open func(t *testing.T) registry.Store) {
 		{"transaction reads its own writes", testTxReadsOwnWrites},
 		{"transaction keeps the sentinels", testTxSentinels},
 		{"transactions are serialised", testTxSerialised},
+		{"put then get challenge", testPutThenGetChallenge},
+		{"get unknown challenge is ErrNotFound", testGetUnknownChallenge},
+		{"put replaces the challenge", testPutReplacesChallenge},
+		{"delete challenge", testDeleteChallenge},
+		{"delete unknown challenge is ErrNotFound", testDeleteUnknownChallenge},
+		{"challenges are copied in and out", testChallengeCopies},
+		{"transaction rolls back challenges", testTxRollbackChallenges},
 		{"cancelled context is refused", testCancelled},
 	}
 	for _, tt := range tests {
@@ -371,6 +378,9 @@ func testCancelled(t *testing.T, s registry.Store) {
 		{"Agent", func() error { _, err := s.Agent(ctx, a.FQDN); return err }},
 		{"UpdateAgent", func() error { return s.UpdateAgent(ctx, a) }},
 		{"ListAgents", func() error { _, err := s.ListAgents(ctx); return err }},
+		{"PutChallenge", func() error { return s.PutChallenge(ctx, newChallenge(a.FQDN)) }},
+		{"Challenge", func() error { _, err := s.Challenge(ctx, a.FQDN); return err }},
+		{"DeleteChallenge", func() error { return s.DeleteChallenge(ctx, a.FQDN) }},
 		{"InTransaction", func() error {
 			return s.InTransaction(ctx, func(registry.Tx) error {
 				t.Error("InTransaction ran the callback with a cancelled context")
@@ -385,6 +395,170 @@ func testCancelled(t *testing.T, s registry.Store) {
 	}
 	if _, err := s.Agent(t.Context(), "b.example.test"); !errors.Is(err, registry.ErrNotFound) {
 		t.Fatalf("CreateAgent with a cancelled context stored the agent")
+	}
+	if _, err := s.Challenge(t.Context(), a.FQDN); !errors.Is(err, registry.ErrNotFound) {
+		t.Fatalf("PutChallenge with a cancelled context stored the challenge")
+	}
+}
+
+func testPutThenGetChallenge(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	mustCreate(t, s, newAgent("a.example.test"))
+	want := newChallenge("a.example.test")
+	want.IssuedAt = time.Date(2026, 10, 15, 9, 0, 0, 123456789, time.FixedZone("plus2", 2*60*60))
+	want.ExpiresAt = want.IssuedAt.Add(15*time.Minute + time.Nanosecond)
+	if err := s.PutChallenge(ctx, want); err != nil {
+		t.Fatalf("PutChallenge: %v", err)
+	}
+	got, err := s.Challenge(ctx, want.FQDN)
+	if err != nil {
+		t.Fatalf("Challenge: %v", err)
+	}
+	assertSameChallenge(t, got, want)
+}
+
+func testGetUnknownChallenge(t *testing.T, s registry.Store) {
+	mustCreate(t, s, newAgent("a.example.test"))
+	_, err := s.Challenge(t.Context(), "a.example.test")
+	if !errors.Is(err, registry.ErrNotFound) {
+		t.Fatalf("Challenge(agent without one) = %v, want ErrNotFound", err)
+	}
+}
+
+func testPutReplacesChallenge(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	mustCreate(t, s, newAgent("a.example.test"))
+	first := newChallenge("a.example.test")
+	mustPutChallenge(t, s, first)
+	second := newChallenge("a.example.test")
+	second.Nonce = "second-nonce"
+	second.ExpiresAt = first.ExpiresAt.Add(time.Hour)
+	mustPutChallenge(t, s, second)
+	got, err := s.Challenge(ctx, "a.example.test")
+	if err != nil {
+		t.Fatalf("Challenge: %v", err)
+	}
+	assertSameChallenge(t, got, second)
+}
+
+func testDeleteChallenge(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	mustCreate(t, s, newAgent("a.example.test"))
+	mustCreate(t, s, newAgent("b.example.test"))
+	mustPutChallenge(t, s, newChallenge("a.example.test"))
+	other := newChallenge("b.example.test")
+	mustPutChallenge(t, s, other)
+	if err := s.DeleteChallenge(ctx, "a.example.test"); err != nil {
+		t.Fatalf("DeleteChallenge: %v", err)
+	}
+	if _, err := s.Challenge(ctx, "a.example.test"); !errors.Is(err, registry.ErrNotFound) {
+		t.Fatalf("Challenge after delete = %v, want ErrNotFound", err)
+	}
+	if err := s.DeleteChallenge(ctx, "a.example.test"); !errors.Is(err, registry.ErrNotFound) {
+		t.Fatalf("second DeleteChallenge = %v, want ErrNotFound", err)
+	}
+	got, err := s.Challenge(ctx, "b.example.test")
+	if err != nil {
+		t.Fatalf("Challenge(b) after deleting a: %v", err)
+	}
+	assertSameChallenge(t, got, other)
+	if _, err := s.Agent(ctx, "a.example.test"); err != nil {
+		t.Fatalf("Agent after DeleteChallenge: %v, the agent must stay", err)
+	}
+}
+
+func testDeleteUnknownChallenge(t *testing.T, s registry.Store) {
+	err := s.DeleteChallenge(t.Context(), "nobody.example.test")
+	if !errors.Is(err, registry.ErrNotFound) {
+		t.Fatalf("DeleteChallenge(unknown) = %v, want ErrNotFound", err)
+	}
+}
+
+func testChallengeCopies(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	c := newChallenge("a.example.test")
+	mustPutChallenge(t, s, c)
+	original := *c
+
+	c.Nonce = "changed"
+	got, err := s.Challenge(ctx, original.FQDN)
+	if err != nil {
+		t.Fatalf("Challenge: %v", err)
+	}
+	assertSameChallenge(t, got, &original)
+
+	got.Nonce = "changed again"
+	again, err := s.Challenge(ctx, original.FQDN)
+	if err != nil {
+		t.Fatalf("Challenge: %v", err)
+	}
+	assertSameChallenge(t, again, &original)
+}
+
+func testTxRollbackChallenges(t *testing.T, s registry.Store) {
+	ctx := t.Context()
+	kept := newChallenge("a.example.test")
+	mustPutChallenge(t, s, kept)
+
+	errBoom := errors.New("boom")
+	err := s.InTransaction(ctx, func(tx registry.Tx) error {
+		if err := tx.DeleteChallenge(ctx, kept.FQDN); err != nil {
+			return err
+		}
+		if _, err := tx.Challenge(ctx, kept.FQDN); !errors.Is(err, registry.ErrNotFound) {
+			return fmt.Errorf("challenge after DeleteChallenge inside the transaction = %w, want ErrNotFound", err)
+		}
+		if err := tx.PutChallenge(ctx, newChallenge("b.example.test")); err != nil {
+			return err
+		}
+		return errBoom
+	})
+	if !errors.Is(err, errBoom) {
+		t.Fatalf("InTransaction = %v, want the callback's error", err)
+	}
+	got, err := s.Challenge(ctx, kept.FQDN)
+	if err != nil {
+		t.Fatalf("Challenge after rollback: %v, want it kept", err)
+	}
+	assertSameChallenge(t, got, kept)
+	if _, err := s.Challenge(ctx, "b.example.test"); !errors.Is(err, registry.ErrNotFound) {
+		t.Fatalf("Challenge(b) after rollback = %v, want ErrNotFound", err)
+	}
+}
+
+func newChallenge(fqdn string) *registry.Challenge {
+	issued := time.Date(2026, 10, 15, 9, 0, 0, 500, time.UTC)
+	return &registry.Challenge{
+		FQDN:      fqdn,
+		Nonce:     "nonce-for-" + fqdn,
+		IssuedAt:  issued,
+		ExpiresAt: issued.Add(15 * time.Minute),
+	}
+}
+
+func mustPutChallenge(t *testing.T, s registry.Store, c *registry.Challenge) {
+	t.Helper()
+	if err := s.PutChallenge(t.Context(), c); err != nil {
+		t.Fatalf("PutChallenge(%s): %v", c.FQDN, err)
+	}
+}
+
+func assertSameChallenge(t *testing.T, got, want *registry.Challenge) {
+	t.Helper()
+	if got == nil {
+		t.Fatal("got a nil challenge")
+	}
+	if got.FQDN != want.FQDN {
+		t.Errorf("FQDN = %q, want %q", got.FQDN, want.FQDN)
+	}
+	if got.Nonce != want.Nonce {
+		t.Errorf("Nonce = %q, want %q", got.Nonce, want.Nonce)
+	}
+	if !got.IssuedAt.Equal(want.IssuedAt) {
+		t.Errorf("IssuedAt = %v, want %v", got.IssuedAt, want.IssuedAt)
+	}
+	if !got.ExpiresAt.Equal(want.ExpiresAt) {
+		t.Errorf("ExpiresAt = %v, want %v", got.ExpiresAt, want.ExpiresAt)
 	}
 }
 

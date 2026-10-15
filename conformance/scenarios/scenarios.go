@@ -17,6 +17,7 @@ func All() []*conformance.Scenario {
 		logCheckpoint(),
 		logTiles(),
 		serverHealth(),
+		agentRegister(),
 		oidcDiscovery(),
 	}
 }

@@ -15,6 +15,8 @@ package server
 import (
 	"crypto/rsa"
 	"net/http"
+
+	"github.com/dnsid-ai/server/registry"
 )
 
 // Deps are the concrete values the handlers call. Each later slice adds a
@@ -34,6 +36,21 @@ type Deps struct {
 	// embedded server with no fixed address; a deployed server sets it so
 	// the issuer is the same whatever hostname a request arrives on.
 	BaseURL string
+
+	// Store keeps the agents and their challenges. Nil means a fresh
+	// registry.MemoryStore, the local profile's store, which forgets
+	// everything when the process exits.
+	Store registry.Store
+
+	// Zone is the one managed zone: every agent registered here gets a
+	// name below it, in the form registry.NormalizeFQDN returns. Empty
+	// means registration answers 503 zone_not_configured; every other
+	// route still serves.
+	Zone string
+
+	// Entity is the accountable entity behind every agent, the gi tag of
+	// their records, in the same form. Empty means the zone.
+	Entity string
 
 	// IssuerKey signs the tokens the OIDC issuer mints with RS256; its
 	// public half is the one key in the issuer JWKS. Nil means New
@@ -72,9 +89,10 @@ func WithHandler(pattern string, handler http.Handler) Option {
 // registered on. The handlers are its methods; the generated
 // ServerInterface is what it implements.
 type server struct {
-	deps   Deps
-	mux    *http.ServeMux
-	issuer issuer
+	deps     Deps
+	mux      *http.ServeMux
+	issuer   issuer
+	registry *registry.Registry
 }
 
 // New returns the server's handler: a standard-library ServeMux with every
@@ -87,7 +105,18 @@ func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
 	}
-	s := &server{deps: deps, mux: http.NewServeMux(), issuer: newIssuer(deps)}
+	if deps.Store == nil {
+		deps.Store = &registry.MemoryStore{}
+	}
+	if deps.Entity == "" {
+		deps.Entity = deps.Zone
+	}
+	s := &server{
+		deps:     deps,
+		mux:      http.NewServeMux(),
+		issuer:   newIssuer(deps),
+		registry: &registry.Registry{Store: deps.Store, Zone: deps.Zone},
+	}
 	HandlerWithOptions(s, StdHTTPServerOptions{BaseRouter: s.mux, ErrorHandlerFunc: s.handleParamError})
 	s.mux.HandleFunc("GET "+oidcDiscoveryPath, s.handleOIDCDiscovery)
 	s.mux.HandleFunc("GET "+oidcJWKSPath, s.handleOIDCJWKS)

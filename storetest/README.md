@@ -18,6 +18,9 @@ given, so a SQLite store can open a temporary database per case.
 
 - `CreateAgent`, `Agent`, `UpdateAgent` and `ListAgents` round-trip every
   field, with `ListAgents` ordered by FQDN.
+- `PutChallenge`, `Challenge` and `DeleteChallenge` round-trip a challenge,
+  replace on a second put, refuse an unknown agent and a second delete with
+  `ErrNotFound`, copy in and out, and roll back with the transaction.
 - `ErrNotFound` and `ErrAlreadyExists` come back where the interface says, and
   `errors.Is` matches them inside a transaction too.
 - Agents are copied in and out: changing one passed in or returned changes

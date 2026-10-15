@@ -1,0 +1,143 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/dnsid-ai/server/registry"
+)
+
+// publishProfile is the publication profile of every record this server
+// builds: dnsid-go's DefaultPublishProfile, which the SDK requires of a
+// registration response. A test checks the two agree.
+const publishProfile = "dnsid-draft-01"
+
+// Workflow statuses as the SDK names them. The reference API's status
+// field keeps these so existing clients keep working; the specification
+// state travels beside it in protocolStatus (implementation plan, "Status
+// names").
+const (
+	statusReady        = "READY"
+	statusVerification = "VERIFICATION"
+)
+
+// statusName maps a specification state onto the SDK's workflow status.
+// ACTIVE is READY and PROVISIONING is VERIFICATION; the other states are
+// their own names, which the SDK's wait loop accepts as terminal.
+func statusName(state registry.State) string {
+	switch state {
+	case registry.StateActive:
+		return statusReady
+	case registry.StateProvisioning:
+		return statusVerification
+	default:
+		return string(state)
+	}
+}
+
+// CreateAgent implements ServerInterface: POST /api/v1/agent. It decodes
+// dnsid-go's request, refuses anything but a managed agent, and hands the
+// rest to the registry, which assigns the name, stores the agent and
+// issues its challenge in one transaction. The challenge itself is read
+// from the status route, as the SDK expects.
+func (s *server) CreateAgent(w http.ResponseWriter, r *http.Request, _ CreateAgentParams) {
+	var req CreateAgentJSONRequestBody
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, err.Error())
+		return
+	}
+	if !req.Managed {
+		writeError(w, http.StatusForbidden, codeSelfManagedDisabled, "this server registers managed agents only; send managed: true")
+		return
+	}
+	if len(req.PublicKey) == 0 {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, "public_key is required")
+		return
+	}
+	if req.RootDomain != "" && !sameName(req.RootDomain, s.deps.Zone) {
+		writeError(w, http.StatusBadRequest, codeInvalidName, "root_domain "+req.RootDomain+" is not the managed zone "+s.deps.Zone)
+		return
+	}
+	if req.GovernanceDomain != "" && !sameName(req.GovernanceDomain, s.deps.Entity) {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, "governance_domain "+req.GovernanceDomain+" is not the entity "+s.deps.Entity)
+		return
+	}
+	key, err := json.Marshal(req.PublicKey)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, codeInvalidPublicKey, "public_key is not a JWK object")
+		return
+	}
+
+	agent, _, err := s.registry.Register(r.Context(), registry.Registration{
+		Name:           req.Name,
+		Domain:         req.Domain,
+		OperationalKey: key,
+	})
+	switch {
+	case err == nil:
+	case errors.Is(err, registry.ErrNoZone):
+		writeError(w, http.StatusServiceUnavailable, codeZoneNotConfigured, "this server has no managed zone to register agents under")
+		return
+	case errors.Is(err, registry.ErrInvalidName):
+		writeError(w, http.StatusBadRequest, codeInvalidName, err.Error())
+		return
+	case errors.Is(err, registry.ErrInvalidKey):
+		writeError(w, http.StatusBadRequest, codeInvalidPublicKey, err.Error())
+		return
+	case errors.Is(err, registry.ErrAlreadyExists):
+		writeError(w, http.StatusConflict, codeAgentExists, err.Error())
+		return
+	default:
+		writeError(w, http.StatusInternalServerError, codeInternal, "registering the agent failed")
+		return
+	}
+
+	origin := s.issuer.issuerURL(r)
+	writeJSON(w, http.StatusCreated, AgentCreated{
+		ID:                agent.FQDN,
+		Domain:            agent.FQDN,
+		DomainDisplay:     agent.FQDN,
+		Name:              s.agentName(agent.FQDN),
+		Status:            statusName(agent.State),
+		StatusURL:         statusURL(origin, agent.FQDN),
+		PublicationConfig: s.publicationConfig(origin, agent.FQDN),
+		OIDCIssuerURL:     origin,
+	})
+}
+
+// sameName reports whether two names are the same after normalisation.
+func sameName(a, b string) bool {
+	na, err := registry.NormalizeFQDN(a)
+	if err != nil {
+		return false
+	}
+	nb, err := registry.NormalizeFQDN(b)
+	if err != nil {
+		return false
+	}
+	return na == nb
+}
+
+// agentName is the part of the agent's FQDN below the zone.
+func (s *server) agentName(fqdn string) string {
+	return strings.TrimSuffix(fqdn, "."+s.deps.Zone)
+}
+
+// statusURL is where the agent's detail is read from.
+func statusURL(origin, fqdn string) string {
+	return origin + "/api/v1/agent/" + url.PathEscape(fqdn) + "/status"
+}
+
+// publicationConfig says who hosts what for the agent. The operational
+// key, entity key and log URLs are empty until slices 3, 4 and 7 serve
+// those documents; the entity and the status URL are known now.
+func (s *server) publicationConfig(origin, fqdn string) PublicationConfig {
+	return PublicationConfig{
+		PublishProfile: publishProfile,
+		GovernanceID:   s.deps.Entity,
+		StatusURL:      statusURL(origin, fqdn),
+	}
+}

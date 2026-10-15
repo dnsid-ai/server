@@ -52,6 +52,8 @@ dnsid-conformance --base-url http://localhost:8080 --format markdown -o report.m
 
 `--format` is `pretty` (the default, coloured when stdout is a terminal and `NO_COLOR` is unset), `json` or `markdown`. `--list` prints the scenarios of the chosen suites with their steps in the same formats and never contacts the target. Run `dnsid-conformance -h` for every flag.
 
+The `core` suite registers agents, so against this server the target needs a managed zone and, until API keys exist, anonymous access: `dnsid-server serve --allow-insecure-anonymous --zone agents.example.test`. The runner plays the agent with a key it generates through dnsid-go and picks a fresh name per run, so it can be run repeatedly against one server. `scripts/conformance-image.sh` starts the container with those flags.
+
 ## Adding a scenario
 
 Scenarios live in `conformance/scenarios`, one per file named after the scenario. A scenario is a constructor that returns a fresh `*conformance.Scenario`; steps share state through variables the constructor closes over, so each run starts clean.

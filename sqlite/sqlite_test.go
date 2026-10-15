@@ -70,8 +70,8 @@ func TestReopen(t *testing.T) {
 	if got.State != a.State || !bytes.Equal(got.OperationalKey, a.OperationalKey) || !got.LastTransitionAt.Equal(a.LastTransitionAt) {
 		t.Errorf("Agent after reopen = %+v, want %+v", got, a)
 	}
-	if v := s.SchemaVersion(); v != 1 {
-		t.Errorf("SchemaVersion = %d, want 1", v)
+	if v := s.SchemaVersion(); v != 2 {
+		t.Errorf("SchemaVersion = %d, want 2", v)
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("database file: %v", err)

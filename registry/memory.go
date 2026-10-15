@@ -15,8 +15,9 @@ import (
 // safe for concurrent use. It is not a test double; storetest proves it
 // behaves like the SQLite store.
 type MemoryStore struct {
-	mu     sync.Mutex
-	agents map[string]Agent
+	mu         sync.Mutex
+	agents     map[string]Agent
+	challenges map[string]Challenge
 }
 
 var _ Store = (*MemoryStore)(nil)
@@ -61,20 +62,50 @@ func (s *MemoryStore) ListAgents(ctx context.Context) ([]*Agent, error) {
 	return s.view().ListAgents(ctx)
 }
 
+// PutChallenge implements Store.
+func (s *MemoryStore) PutChallenge(ctx context.Context, c *Challenge) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.view().PutChallenge(ctx, c)
+}
+
+// Challenge implements Store.
+func (s *MemoryStore) Challenge(ctx context.Context, fqdn string) (*Challenge, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.view().Challenge(ctx, fqdn)
+}
+
+// DeleteChallenge implements Store.
+func (s *MemoryStore) DeleteChallenge(ctx context.Context, fqdn string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.view().DeleteChallenge(ctx, fqdn)
+}
+
 // InTransaction implements Store. The mutex is held for the whole of fn,
 // which serialises transactions and keeps every other call out. If fn
-// fails, or panics, the agents are put back as they were.
+// fails, or panics, the agents and challenges are put back as they were.
 func (s *MemoryStore) InTransaction(ctx context.Context, fn func(tx Tx) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	snapshot := maps.Clone(s.agents)
+	agents, challenges := maps.Clone(s.agents), maps.Clone(s.challenges)
 	committed := false
 	defer func() {
 		if !committed {
-			s.agents = snapshot
+			s.agents, s.challenges = agents, challenges
 		}
 	}()
 	if err := fn(s.view()); err != nil {
@@ -84,21 +115,25 @@ func (s *MemoryStore) InTransaction(ctx context.Context, fn func(tx Tx) error) e
 	return nil
 }
 
-// view returns the Tx over the agents. The caller holds the mutex.
+// view returns the Tx over the maps. The caller holds the mutex.
 func (s *MemoryStore) view() *memoryTx {
 	if s.agents == nil {
 		s.agents = make(map[string]Agent)
 	}
-	return &memoryTx{agents: s.agents}
+	if s.challenges == nil {
+		s.challenges = make(map[string]Challenge)
+	}
+	return &memoryTx{agents: s.agents, challenges: s.challenges}
 }
 
 // memoryTx is the transaction-scoped view of a MemoryStore. It works on
-// the store's map directly, under the mutex the store holds for it; the
-// store rolls the map back if the transaction fails. Agents are stored by
-// value and copied on the way in and out, with the key bytes cloned, so no
-// caller shares memory with the store.
+// the store's maps directly, under the mutex the store holds for it; the
+// store rolls the maps back if the transaction fails. Agents and
+// challenges are stored by value and copied on the way in and out, with
+// the key bytes cloned, so no caller shares memory with the store.
 type memoryTx struct {
-	agents map[string]Agent
+	agents     map[string]Agent
+	challenges map[string]Challenge
 }
 
 func (tx *memoryTx) CreateAgent(ctx context.Context, a *Agent) error {
@@ -146,6 +181,36 @@ func (tx *memoryTx) ListAgents(ctx context.Context) ([]*Agent, error) {
 	}
 	slices.SortFunc(list, func(a, b *Agent) int { return strings.Compare(a.FQDN, b.FQDN) })
 	return list, nil
+}
+
+func (tx *memoryTx) PutChallenge(ctx context.Context, c *Challenge) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	tx.challenges[c.FQDN] = *c
+	return nil
+}
+
+func (tx *memoryTx) Challenge(ctx context.Context, fqdn string) (*Challenge, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	c, ok := tx.challenges[fqdn]
+	if !ok {
+		return nil, fmt.Errorf("registry: challenge for %s: %w", fqdn, ErrNotFound)
+	}
+	return &c, nil
+}
+
+func (tx *memoryTx) DeleteChallenge(ctx context.Context, fqdn string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, ok := tx.challenges[fqdn]; !ok {
+		return fmt.Errorf("registry: challenge for %s: %w", fqdn, ErrNotFound)
+	}
+	delete(tx.challenges, fqdn)
+	return nil
 }
 
 // cloneAgent copies a so that the copy shares no memory with it.

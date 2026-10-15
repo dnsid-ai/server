@@ -1,0 +1,171 @@
+package scenarios
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	dnsid "github.com/dnsid-ai/dnsid-go"
+
+	"github.com/dnsid-ai/server/conformance"
+)
+
+// CodeSelfManagedDisabled is the registry's stable code for a registration
+// it refuses because self-managed agents are off. A scenario that needs
+// them reports PRECONDITION with this code rather than FAIL, as
+// conformance.md says of a target that does not offer a surface.
+const CodeSelfManagedDisabled = "self_managed_disabled"
+
+// Workflow status names the reference API uses, as dnsid-go names them.
+const (
+	statusReady        = "READY"
+	statusVerification = "VERIFICATION"
+)
+
+// apiError is the one error shape of the reference API: a stable code
+// under "error" and a message.
+type apiError struct {
+	Status  int
+	Code    string `json:"error"`
+	Message string `json:"message"`
+}
+
+func (e *apiError) Error() string {
+	if e.Code == "" {
+		return fmt.Sprintf("HTTP %d with no error code", e.Status)
+	}
+	return fmt.Sprintf("HTTP %d %s: %s", e.Status, e.Code, e.Message)
+}
+
+// requestJSON sends one API request under the base URL with an optional
+// JSON body. A 2xx answer is decoded into out, when out is non-nil, and
+// the status is returned. Any other answer is returned as an *apiError
+// carrying the status and whatever code and message the body had, except
+// self_managed_disabled, which becomes a PreconditionError.
+func requestJSON(ctx context.Context, t *conformance.Target, method, path string, body, out any) (int, error) {
+	if t.BaseURL == "" {
+		return 0, conformance.Preconditionf(conformance.CodeMissingBaseURL, "the scenario needs --base-url")
+	}
+	var reader io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return 0, fmt.Errorf("encoding %s %s body: %w", method, path, err)
+		}
+		reader = bytes.NewReader(data)
+	}
+	u := strings.TrimRight(t.BaseURL, "/") + "/" + strings.TrimLeft(path, "/")
+	req, err := http.NewRequestWithContext(ctx, method, u, reader)
+	if err != nil {
+		return 0, fmt.Errorf("building %s %s: %w", method, path, err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := t.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return resp.StatusCode, fmt.Errorf("reading %s %s body: %w", method, path, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		apiErr := &apiError{Status: resp.StatusCode}
+		_ = json.Unmarshal(raw, apiErr)
+		if apiErr.Code == CodeSelfManagedDisabled {
+			return resp.StatusCode, conformance.Preconditionf(CodeSelfManagedDisabled, "%s %s: %s", method, path, apiErr.Message)
+		}
+		return resp.StatusCode, apiErr
+	}
+	if out != nil {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return resp.StatusCode, fmt.Errorf("%s %s body is not the expected JSON: %w", method, path, err)
+		}
+	}
+	return resp.StatusCode, nil
+}
+
+// agent is the runner playing one agent: the name it asked for, what the
+// registry called it, and the operational key it holds through dnsid-go.
+type agent struct {
+	name   string
+	id     string
+	domain string
+	keys   *dnsid.LocalKeyProvider
+}
+
+// newAgent generates an operational key and a name no earlier run used, so
+// the scenario passes against a registry that remembers.
+func newAgent() (*agent, error) {
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return nil, fmt.Errorf("choosing an agent name: %w", err)
+	}
+	return &agent{name: "conformance-" + hex.EncodeToString(b[:]), keys: dnsid.GenerateEd25519KeyProvider()}, nil
+}
+
+// publicJWK is the agent's operational public key as the request carries
+// it.
+func (a *agent) publicJWK() (json.RawMessage, error) {
+	key := a.keys.JWK()
+	if key == nil {
+		return nil, fmt.Errorf("the key provider has no active key")
+	}
+	raw, err := json.Marshal(key)
+	if err != nil {
+		return nil, fmt.Errorf("encoding the public JWK: %w", err)
+	}
+	return raw, nil
+}
+
+// register creates the agent at the registry and records the name it was
+// given. It is the first step of every scenario that needs an agent.
+func (a *agent) register(ctx context.Context, t *conformance.Target) error {
+	key, err := a.publicJWK()
+	if err != nil {
+		return err
+	}
+	var created struct {
+		ID            string `json:"id"`
+		Domain        string `json:"domain"`
+		DomainDisplay string `json:"domain_display"`
+		Name          string `json:"name"`
+		Status        string `json:"status"`
+		StatusURL     string `json:"status_url"`
+	}
+	status, err := requestJSON(ctx, t, http.MethodPost, "/api/v1/agent", map[string]any{
+		"name":        a.name,
+		"managed":     true,
+		"public_key":  key,
+		"environment": "production",
+	}, &created)
+	if err != nil {
+		return fmt.Errorf("POST /api/v1/agent: %w", err)
+	}
+	if status != http.StatusCreated {
+		return fmt.Errorf("POST /api/v1/agent returned %d, want 201", status)
+	}
+	switch {
+	case created.ID == "":
+		return fmt.Errorf("POST /api/v1/agent returned no id")
+	case created.Domain == "":
+		return fmt.Errorf("POST /api/v1/agent returned no domain")
+	case !strings.HasPrefix(created.Domain, a.name+"."):
+		return fmt.Errorf("POST /api/v1/agent assigned %q, want the requested name %q under the registry's zone", created.Domain, a.name)
+	case created.Status != statusVerification:
+		return fmt.Errorf("POST /api/v1/agent returned status %q, want %q: a new agent has a challenge to answer", created.Status, statusVerification)
+	case created.StatusURL == "":
+		return fmt.Errorf("POST /api/v1/agent returned no status_url")
+	}
+	a.id, a.domain = created.ID, created.Domain
+	return nil
+}

@@ -3,10 +3,12 @@
 #
 # Usage: scripts/conformance-image.sh IMAGE [REPORT.md]
 #
-# Starts the image, waits for it to come up (the runner exits 2 while the
-# target is unreachable), runs every suite with --release, prints the
-# Markdown report and exits with the runner's code. CI calls this instead
-# of a curl smoke test and posts the report on the pull request.
+# Starts the image with anonymous access and a managed zone (override the
+# zone with DNSID_CONFORMANCE_ZONE), waits for it to come up (the runner
+# exits 2 while the target is unreachable), runs every suite with
+# --release, prints the Markdown report and exits with the runner's code.
+# CI calls this instead of a curl smoke test and posts the report on the
+# pull request.
 
 set -euo pipefail
 
@@ -20,7 +22,11 @@ cd "$REPO_ROOT"
 
 go build -o bin/dnsid-conformance ./cmd/dnsid-conformance
 
-docker run -d --rm --name "$NAME" -p "$PORT:8080" "$IMAGE" >/dev/null
+# The suites register agents, so the server needs a managed zone and, with
+# no API keys yet, anonymous access. Both are the local profile's settings.
+ZONE="${DNSID_CONFORMANCE_ZONE:-agents.example.test}"
+docker run -d --rm --name "$NAME" -p "$PORT:8080" "$IMAGE" \
+  dnsid-server serve --allow-insecure-anonymous --zone "$ZONE" >/dev/null
 trap 'docker stop "$NAME" >/dev/null 2>&1 || true' EXIT
 
 rc=2

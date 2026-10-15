@@ -79,6 +79,21 @@ Timestamps are RFC 3339 text in UTC with nanoseconds, so they round-trip at
 full precision and read naturally in the file. A nil operational key is
 stored as an empty blob, which reads back as an empty key.
 
+`migrations/0002_challenges.sql`, at most one row per agent, deleted when
+the challenge is answered:
+
+```sql
+CREATE TABLE challenges (
+    fqdn       TEXT PRIMARY KEY NOT NULL,
+    nonce      TEXT NOT NULL,
+    issued_at  TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+```
+
+`PutChallenge` is an upsert on `fqdn`; `DeleteChallenge` maps zero rows to
+`ErrNotFound`, so consuming a challenge twice fails.
+
 `schema_version (version INTEGER PRIMARY KEY, applied_at TEXT)` is created
 by `Open` itself, before any migration, and holds one row per applied
 migration.

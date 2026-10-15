@@ -15,8 +15,8 @@ var ErrAlreadyExists = errors.New("already exists")
 
 // Tx is the view of a Store that is available inside one transaction, and
 // the data methods a Store offers outside one. Every method returns copies:
-// changing a returned Agent, or the one passed in, changes nothing stored
-// until UpdateAgent is called with it. A cancelled context is refused
+// changing a returned Agent or Challenge, or the one passed in, changes
+// nothing stored until it is written back. A cancelled context is refused
 // before anything is read or written.
 type Tx interface {
 	// CreateAgent stores a new agent. It returns ErrAlreadyExists when
@@ -29,9 +29,18 @@ type Tx interface {
 	UpdateAgent(ctx context.Context, a *Agent) error
 	// ListAgents returns every agent ordered by FQDN.
 	ListAgents(ctx context.Context) ([]*Agent, error)
+
+	// PutChallenge stores the agent's outstanding challenge, replacing any
+	// it already had. The store does not require the agent to exist.
+	PutChallenge(ctx context.Context, c *Challenge) error
+	// Challenge returns the agent's outstanding challenge, or ErrNotFound.
+	Challenge(ctx context.Context, fqdn string) (*Challenge, error)
+	// DeleteChallenge removes the agent's outstanding challenge. It returns
+	// ErrNotFound when there is none, so consuming a challenge twice fails.
+	DeleteChallenge(ctx context.Context, fqdn string) error
 }
 
-// Store keeps agents. Calls outside InTransaction are each atomic on their
+// Store keeps agents and their challenges. Calls outside InTransaction are each atomic on their
 // own; InTransaction makes a sequence of them atomic.
 //
 // A SQLite store runs fn inside one database transaction and commits when

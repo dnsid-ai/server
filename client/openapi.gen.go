@@ -526,6 +526,16 @@ type NotFound = ErrorResponse
 // `self_managed_disabled`, are named in its description.
 type NotImplemented = ErrorResponse
 
+// ServiceUnavailable The one error shape of the reference contract. `error` is a stable
+// code a client branches on; `message` is for a person. dnsid-go
+// surfaces both as `RegistryAPIError`. Codes every operation may
+// answer: `invalid_request` (a malformed parameter or body),
+// `unauthenticated` (no principal under `/api/v1`), `not_implemented`
+// (the operation is in the contract but not served yet) and
+// `internal_error`. An operation's own codes, such as
+// `self_managed_disabled`, are named in its description.
+type ServiceUnavailable = ErrorResponse
+
 // Unauthorized The one error shape of the reference contract. `error` is a stable
 // code a client branches on; `message` is for a person. dnsid-go
 // surfaces both as `RegistryAPIError`. Codes every operation may
@@ -692,9 +702,19 @@ type ClientInterface interface {
 	//
 	// Creates an agent under the managed zone and issues its challenge. The
 	// agent is stored PENDING and published in PROVISIONING in one
-	// transaction (ADR 0001). A request with `managed: false` is refused
-	// with `self_managed_disabled` unless the operator enabled self-managed
-	// agents.
+	// transaction (ADR 0001). The name is `domain` when given, which must
+	// be below the managed zone, otherwise `name` below the zone, otherwise
+	// one the server assigns. `root_domain`, when given, must be the managed
+	// zone and `governance_domain` the configured entity. A request with
+	// `managed: false` is refused with `self_managed_disabled` (403) unless
+	// the operator enabled self-managed agents.
+	//
+	// Codes: `invalid_request` (400: no body, no `public_key`, or a
+	// `governance_domain` that is not the entity), `invalid_name` (400: a
+	// name outside the zone or not a DNS name), `invalid_public_key` (400:
+	// not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
+	// `agent_exists` (409), `zone_not_configured` (503: the server has no
+	// managed zone).
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -705,9 +725,19 @@ type ClientInterface interface {
 	//
 	// Creates an agent under the managed zone and issues its challenge. The
 	// agent is stored PENDING and published in PROVISIONING in one
-	// transaction (ADR 0001). A request with `managed: false` is refused
-	// with `self_managed_disabled` unless the operator enabled self-managed
-	// agents.
+	// transaction (ADR 0001). The name is `domain` when given, which must
+	// be below the managed zone, otherwise `name` below the zone, otherwise
+	// one the server assigns. `root_domain`, when given, must be the managed
+	// zone and `governance_domain` the configured entity. A request with
+	// `managed: false` is refused with `self_managed_disabled` (403) unless
+	// the operator enabled self-managed agents.
+	//
+	// Codes: `invalid_request` (400: no body, no `public_key`, or a
+	// `governance_domain` that is not the entity), `invalid_name` (400: a
+	// name outside the zone or not a DNS name), `invalid_public_key` (400:
+	// not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
+	// `agent_exists` (409), `zone_not_configured` (503: the server has no
+	// managed zone).
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -938,9 +968,19 @@ func (c *Client) ListAgents(ctx context.Context, params *ListAgentsParams, reqEd
 //
 // Creates an agent under the managed zone and issues its challenge. The
 // agent is stored PENDING and published in PROVISIONING in one
-// transaction (ADR 0001). A request with `managed: false` is refused
-// with `self_managed_disabled` unless the operator enabled self-managed
-// agents.
+// transaction (ADR 0001). The name is `domain` when given, which must
+// be below the managed zone, otherwise `name` below the zone, otherwise
+// one the server assigns. `root_domain`, when given, must be the managed
+// zone and `governance_domain` the configured entity. A request with
+// `managed: false` is refused with `self_managed_disabled` (403) unless
+// the operator enabled self-managed agents.
+//
+// Codes: `invalid_request` (400: no body, no `public_key`, or a
+// `governance_domain` that is not the entity), `invalid_name` (400: a
+// name outside the zone or not a DNS name), `invalid_public_key` (400:
+// not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
+// `agent_exists` (409), `zone_not_configured` (503: the server has no
+// managed zone).
 //
 // Takes any type of body and a specified content type.
 //
@@ -961,9 +1001,19 @@ func (c *Client) CreateAgentWithBody(ctx context.Context, params *CreateAgentPar
 //
 // Creates an agent under the managed zone and issues its challenge. The
 // agent is stored PENDING and published in PROVISIONING in one
-// transaction (ADR 0001). A request with `managed: false` is refused
-// with `self_managed_disabled` unless the operator enabled self-managed
-// agents.
+// transaction (ADR 0001). The name is `domain` when given, which must
+// be below the managed zone, otherwise `name` below the zone, otherwise
+// one the server assigns. `root_domain`, when given, must be the managed
+// zone and `governance_domain` the configured entity. A request with
+// `managed: false` is refused with `self_managed_disabled` (403) unless
+// the operator enabled self-managed agents.
+//
+// Codes: `invalid_request` (400: no body, no `public_key`, or a
+// `governance_domain` that is not the entity), `invalid_name` (400: a
+// name outside the zone or not a DNS name), `invalid_public_key` (400:
+// not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
+// `agent_exists` (409), `zone_not_configured` (503: the server has no
+// managed zone).
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2243,9 +2293,19 @@ type ClientWithResponsesInterface interface {
 	//
 	// Creates an agent under the managed zone and issues its challenge. The
 	// agent is stored PENDING and published in PROVISIONING in one
-	// transaction (ADR 0001). A request with `managed: false` is refused
-	// with `self_managed_disabled` unless the operator enabled self-managed
-	// agents.
+	// transaction (ADR 0001). The name is `domain` when given, which must
+	// be below the managed zone, otherwise `name` below the zone, otherwise
+	// one the server assigns. `root_domain`, when given, must be the managed
+	// zone and `governance_domain` the configured entity. A request with
+	// `managed: false` is refused with `self_managed_disabled` (403) unless
+	// the operator enabled self-managed agents.
+	//
+	// Codes: `invalid_request` (400: no body, no `public_key`, or a
+	// `governance_domain` that is not the entity), `invalid_name` (400: a
+	// name outside the zone or not a DNS name), `invalid_public_key` (400:
+	// not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
+	// `agent_exists` (409), `zone_not_configured` (503: the server has no
+	// managed zone).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2256,9 +2316,19 @@ type ClientWithResponsesInterface interface {
 	//
 	// Creates an agent under the managed zone and issues its challenge. The
 	// agent is stored PENDING and published in PROVISIONING in one
-	// transaction (ADR 0001). A request with `managed: false` is refused
-	// with `self_managed_disabled` unless the operator enabled self-managed
-	// agents.
+	// transaction (ADR 0001). The name is `domain` when given, which must
+	// be below the managed zone, otherwise `name` below the zone, otherwise
+	// one the server assigns. `root_domain`, when given, must be the managed
+	// zone and `governance_domain` the configured entity. A request with
+	// `managed: false` is refused with `self_managed_disabled` (403) unless
+	// the operator enabled self-managed agents.
+	//
+	// Codes: `invalid_request` (400: no body, no `public_key`, or a
+	// `governance_domain` that is not the entity), `invalid_name` (400: a
+	// name outside the zone or not a DNS name), `invalid_public_key` (400:
+	// not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
+	// `agent_exists` (409), `zone_not_configured` (503: the server has no
+	// managed zone).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2555,10 +2625,14 @@ type CreateAgentResponse struct {
 	JSON400 *BadRequest
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Conflict
 	// JSON501 the response for an HTTP 501 `application/json` response
 	JSON501 *NotImplemented
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ServiceUnavailable
 }
 
 // GetJSON201 returns the response for an HTTP 201 `application/json` response
@@ -2576,6 +2650,11 @@ func (r CreateAgentResponse) GetJSON401() *Unauthorized {
 	return r.JSON401
 }
 
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateAgentResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r CreateAgentResponse) GetJSON409() *Conflict {
 	return r.JSON409
@@ -2584,6 +2663,11 @@ func (r CreateAgentResponse) GetJSON409() *Conflict {
 // GetJSON501 returns the response for an HTTP 501 `application/json` response
 func (r CreateAgentResponse) GetJSON501() *NotImplemented {
 	return r.JSON501
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r CreateAgentResponse) GetJSON503() *ServiceUnavailable {
+	return r.JSON503
 }
 
 // GetBody returns the raw response body bytes
@@ -3653,9 +3737,19 @@ func (c *ClientWithResponses) ListAgentsWithResponse(ctx context.Context, params
 //
 // Creates an agent under the managed zone and issues its challenge. The
 // agent is stored PENDING and published in PROVISIONING in one
-// transaction (ADR 0001). A request with `managed: false` is refused
-// with `self_managed_disabled` unless the operator enabled self-managed
-// agents.
+// transaction (ADR 0001). The name is `domain` when given, which must
+// be below the managed zone, otherwise `name` below the zone, otherwise
+// one the server assigns. `root_domain`, when given, must be the managed
+// zone and `governance_domain` the configured entity. A request with
+// `managed: false` is refused with `self_managed_disabled` (403) unless
+// the operator enabled self-managed agents.
+//
+// Codes: `invalid_request` (400: no body, no `public_key`, or a
+// `governance_domain` that is not the entity), `invalid_name` (400: a
+// name outside the zone or not a DNS name), `invalid_public_key` (400:
+// not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
+// `agent_exists` (409), `zone_not_configured` (503: the server has no
+// managed zone).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -3672,9 +3766,19 @@ func (c *ClientWithResponses) CreateAgentWithBodyWithResponse(ctx context.Contex
 //
 // Creates an agent under the managed zone and issues its challenge. The
 // agent is stored PENDING and published in PROVISIONING in one
-// transaction (ADR 0001). A request with `managed: false` is refused
-// with `self_managed_disabled` unless the operator enabled self-managed
-// agents.
+// transaction (ADR 0001). The name is `domain` when given, which must
+// be below the managed zone, otherwise `name` below the zone, otherwise
+// one the server assigns. `root_domain`, when given, must be the managed
+// zone and `governance_domain` the configured entity. A request with
+// `managed: false` is refused with `self_managed_disabled` (403) unless
+// the operator enabled self-managed agents.
+//
+// Codes: `invalid_request` (400: no body, no `public_key`, or a
+// `governance_domain` that is not the entity), `invalid_name` (400: a
+// name outside the zone or not a DNS name), `invalid_public_key` (400:
+// not a public Ed25519 or P-256 JWK), `self_managed_disabled` (403),
+// `agent_exists` (409), `zone_not_configured` (503: the server has no
+// managed zone).
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -4125,6 +4229,13 @@ func ParseCreateAgentResponse(rsp *http.Response) (*CreateAgentResponse, error) 
 		}
 		response.JSON401 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
 		var dest Conflict
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -4138,6 +4249,13 @@ func ParseCreateAgentResponse(rsp *http.Response) (*CreateAgentResponse, error) 
 			return nil, err
 		}
 		response.JSON501 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

@@ -13,11 +13,6 @@ func (s *server) ListAgents(w http.ResponseWriter, r *http.Request, _ ListAgents
 	notImplemented(w, r)
 }
 
-// CreateAgent implements ServerInterface. Step 2.2.
-func (s *server) CreateAgent(w http.ResponseWriter, r *http.Request, _ CreateAgentParams) {
-	notImplemented(w, r)
-}
-
 // GetAgentStatus implements ServerInterface. Step 2.3.
 func (s *server) GetAgentStatus(w http.ResponseWriter, r *http.Request, _ FQDN) {
 	notImplemented(w, r)

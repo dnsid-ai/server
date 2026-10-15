@@ -9,10 +9,20 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/dnsid-ai/server/conformance"
+	"github.com/dnsid-ai/server/conformance/scenarios"
 )
 
+// stub is a registry that answers the core suite the way dnsid-server
+// does, without the server's code: health and version, and the three
+// agent routes over an in-memory map. Signatures are not checked; the
+// scenarios' own tests cover that against a fuller fake.
 func stub(t *testing.T, healthy bool) string {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -25,9 +35,111 @@ func stub(t *testing.T, healthy bool) string {
 	mux.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"version":"test"}`))
 	})
+	agents := &stubAgents{state: map[string]string{}}
+	mux.HandleFunc("POST /api/v1/agent", agents.create)
+	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", agents.status)
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/challenge", agents.challenge)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv.URL
+}
+
+// stubAgents is the agent half of stub: domain to workflow status.
+type stubAgents struct {
+	mu    sync.Mutex
+	state map[string]string
+}
+
+const stubZone = "agents.example.test"
+
+func (s *stubAgents) create(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	domain := req.Name + "." + stubZone
+	s.mu.Lock()
+	s.state[domain] = "VERIFICATION"
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"id": domain, "domain": domain, "domain_display": domain, "name": req.Name,
+		"status": "VERIFICATION", "status_url": "http://" + r.Host + "/api/v1/agent/" + domain + "/status",
+		"publication_config": map[string]any{"publish_profile": "dnsid-draft-01", "governance_id": stubZone, "ku_url": "", "ek_url": "", "log_ref": "", "status_url": ""},
+	})
+}
+
+func (s *stubAgents) lookup(w http.ResponseWriter, r *http.Request) (string, string, bool) {
+	domain := r.PathValue("fqdn")
+	s.mu.Lock()
+	status, ok := s.state[domain]
+	s.mu.Unlock()
+	if !ok {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"agent_not_found","message":"no such agent"}`))
+	}
+	return domain, status, ok
+}
+
+func (s *stubAgents) status(w http.ResponseWriter, r *http.Request) {
+	domain, status, ok := s.lookup(w, r)
+	if !ok {
+		return
+	}
+	now := time.Now()
+	resp := map[string]any{
+		"id": domain, "domain": domain, "domain_display": domain, "environment": "production",
+		"status": status, "status_url": "http://" + r.Host + r.URL.Path, "managed": "dnsid", "dns_published": false,
+		"protocolStatus":     map[string]any{"state": "ACTIVE", "lastTransitionAt": now},
+		"publication_config": map[string]any{"publish_profile": "dnsid-draft-01", "governance_id": stubZone, "ku_url": "", "ek_url": "", "log_ref": "", "status_url": ""},
+		"created_at":         now, "updated_at": now,
+	}
+	if status == "VERIFICATION" {
+		resp["protocolStatus"] = map[string]any{"state": "PROVISIONING", "lastTransitionAt": now}
+		resp["challenge"] = "nonce-" + domain
+		resp["challenge_expires_at"] = now.Add(10 * time.Minute)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (s *stubAgents) challenge(w http.ResponseWriter, r *http.Request) {
+	domain, status, ok := s.lookup(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Nonce string `json:"nonce"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case status != "VERIFICATION":
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":"agent_not_provisioning","message":"already answered"}`))
+	case req.Nonce != "nonce-"+domain:
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"challenge_mismatch","message":"wrong or missing nonce"}`))
+	default:
+		s.mu.Lock()
+		s.state[domain] = "READY"
+		s.mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+	}
+}
+
+// coreCount is how many scenarios the core suite has, so the assertions
+// below need no edit when a step adds one.
+func coreCount() int {
+	n := 0
+	for _, sc := range scenarios.All() {
+		if sc.Suite == conformance.SuiteCore {
+			n++
+		}
+	}
+	return n
 }
 
 func runArgs(t *testing.T, args ...string) (code int, stdout, stderr string) {
@@ -90,7 +202,7 @@ func TestUsageErrorIsPrintedOnce(t *testing.T) {
 
 func TestDuplicateSuiteRunsOnce(t *testing.T) {
 	code, stdout, _ := runArgs(t, "--base-url", stub(t, true), "--suite", "core", "--suite", "core")
-	if code != exitOK || strings.Count(stdout, "server-health") != 1 || !strings.Contains(stdout, "1 passed,") {
+	if code != exitOK || strings.Count(stdout, "server-health") != 1 || !strings.Contains(stdout, fmt.Sprintf("%d passed,", coreCount())) {
 		t.Fatalf("exit %d stdout:\n%s", code, stdout)
 	}
 }
@@ -113,7 +225,7 @@ func TestFormatsAndOutput(t *testing.T) {
 		if code != exitOK || !strings.HasPrefix(stdout, "dnsid-conformance target ") || strings.Contains(stdout, "\x1b[") {
 			t.Fatalf("exit %d stdout %q", code, stdout)
 		}
-		if !strings.Contains(stdout, "server-health  PASS") || !strings.Contains(stdout, "1 passed, 0 failed, 0 precondition, 0 skipped") {
+		if !regexp.MustCompile(`server-health +PASS`).MatchString(stdout) || !strings.Contains(stdout, fmt.Sprintf("%d passed, 0 failed, 0 precondition, 0 skipped", coreCount())) {
 			t.Fatalf("pretty output:\n%s", stdout)
 		}
 	})
@@ -196,7 +308,7 @@ func TestList(t *testing.T) {
 		if err := json.Unmarshal([]byte(stdout), &list); err != nil {
 			t.Fatalf("%v\n%s", err, stdout)
 		}
-		if len(list) != 1 || list[0].ID != "server-health" || list[0].Suite != "core" || len(list[0].Steps) != 2 {
+		if len(list) != coreCount() || list[0].ID != "server-health" || list[0].Suite != "core" || len(list[0].Steps) != 2 {
 			t.Fatalf("list = %+v", list)
 		}
 	})
