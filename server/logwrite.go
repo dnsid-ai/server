@@ -164,10 +164,10 @@ func (s *server) PrepareKeyRotation(w http.ResponseWriter, r *http.Request, fqdn
 // against the agent's key and the prepared content it is appended, its
 // position recorded on the agent (a rotation also makes the new key
 // current and republishes the record), and the result is accepted with
-// the index, the entry hash and the final event reference. The same bytes submitted again are accepted
-// again with the same index, so a client whose first answer was lost can
-// retry; different bytes for a stream that already has its entry are a
-// conflict.
+// the index, the entry hash and the final event reference. The same
+// bytes submitted again are accepted again with the same index, so a
+// client whose first answer was lost can retry; different bytes for a
+// stream that already has its entry are a conflict.
 func (s *server) SubmitLogEvent(w http.ResponseWriter, r *http.Request, fqdn FQDN, _ SubmitLogEventParams) {
 	if !s.requireLog(w) {
 		return

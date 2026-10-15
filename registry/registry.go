@@ -124,8 +124,9 @@ func (r *Registry) challengeTTL() time.Duration {
 // or Name and Domain that disagree, match ErrInvalidName. For a
 // self-managed agent the name is Domain, required, which must not be the
 // zone or below it, since the registry does not host it; a Domain that is
-// matches ErrInvalidName. A key that is not a public Ed25519 or P-256 JWK
-// matches ErrInvalidKey; a name already taken matches ErrAlreadyExists.
+// either matches ErrInvalidName. A key that is not a public Ed25519 or
+// P-256 JWK matches ErrInvalidKey; a name already taken matches
+// ErrAlreadyExists.
 func (r *Registry) Register(ctx context.Context, reg Registration) (*Agent, *Challenge, error) {
 	if r.Zone == "" {
 		return nil, nil, fmt.Errorf("registry: %w", ErrNoZone)

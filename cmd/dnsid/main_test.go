@@ -22,7 +22,7 @@ import (
 
 // The tests here exec the built dnsid binary against a dnsid-server built
 // from the same tree, so they prove the command line, the environment
-// variables, the output and the exit codes, not just the Go functions.
+// variables, the output and the exit codes.
 // Both binaries are built once per test process into a temporary
 // directory; -short skips everything that needs them.
 

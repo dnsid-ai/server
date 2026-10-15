@@ -381,7 +381,7 @@ func verifyingClient(ctx context.Context, t *conformance.Target, ref c2sptlog.Re
 
 // verifiedHistory rebuilds the agent's stream the way dnsid-go's verifier
 // does and returns the lifecycle events in order. An entry the SDK cannot
-// verify is simply absent from the result.
+// verify is absent from the result.
 func verifiedHistory(ctx context.Context, t *conformance.Target, ref c2sptlog.Reference, domain string) ([]dnsidlog.LogEvent, error) {
 	client, err := verifyingClient(ctx, t, ref)
 	if err != nil {
