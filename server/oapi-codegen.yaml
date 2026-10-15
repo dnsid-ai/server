@@ -1,0 +1,12 @@
+# oapi-codegen configuration for the server side of api/openapi.yaml.
+# Regenerate with `make generate`; CI fails when the output is stale.
+package: server
+output: openapi.gen.go
+generate:
+  std-http-server: true
+  models: true
+output-options:
+  name-normalizer: ToCamelCaseWithInitialisms
+  additional-initialisms: [FQDN, JWK, OIDC]
+  prefer-skip-optional-pointer: true
+  prefer-skip-optional-pointer-with-omitzero: true

@@ -25,4 +25,9 @@ image:
 notices:
 	./scripts/generate-third-party-notices.sh
 
-.PHONY: all build install test lint fmt image notices
+# Regenerate the reference contract's server and client code from
+# api/openapi.yaml with the oapi-codegen pinned in go.mod (ADR 0002).
+generate:
+	go generate ./server ./client
+
+.PHONY: all build install test lint fmt image notices generate

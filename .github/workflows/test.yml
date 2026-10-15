@@ -30,6 +30,9 @@ jobs:
       - name: Check module files are tidy
         run: go mod tidy -diff
 
+      - name: Check generated code is current
+        run: make generate && git diff --exit-code -- '*.gen.go'
+
   notices:
     runs-on: ubuntu-latest
     steps:

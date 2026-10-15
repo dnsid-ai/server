@@ -1,0 +1,1106 @@
+openapi: 3.0.3
+info:
+  title: Open DNSid Server reference contract
+  version: 0.1.0
+  description: |
+    The HTTP API this server defines beyond the DNSid specification: agent
+    registration and lifecycle under `/api/v1`, the OIDC token endpoint, and
+    the health and version probes. The specification-mandated surface (the
+    operational key, entity key and status documents and the tiled log) and
+    the OIDC discovery document and issuer JWKS are hand-written in the
+    `server` package and are not described here.
+
+    This document is the source of truth for the reference contract. The
+    `server` and `client` packages are generated from it; see `api/README.md`.
+    The wire shapes are the ones the dnsid-go registry client already sends
+    and expects. Nothing here is a field dnsid-go does not use.
+
+    Every error response is an `ErrorResponse`, except that the OIDC token
+    endpoint refuses a grant in the shape RFC 6749 fixes.
+
+tags:
+  - name: health
+    description: Liveness and build information.
+  - name: core
+    description: Registration, challenge, status, record, events, revoke, cancel and list.
+  - name: lifecycle
+    description: Retirement and key rotation.
+  - name: auth
+    description: Operations that need the admin role.
+  - name: tlog-write
+    description: Preparing and submitting agent-signed transparency-log entries.
+  - name: oidc
+    description: The OIDC token endpoint.
+
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      tags: [health]
+      summary: Liveness probe.
+      security: []
+      responses:
+        "200":
+          description: The server is up.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /version:
+    get:
+      operationId: getVersion
+      tags: [health]
+      summary: Build version and commit.
+      security: []
+      responses:
+        "200":
+          description: The build the server was compiled from.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionResponse"
+
+  /api/v1/agent:
+    post:
+      operationId: createAgent
+      tags: [core]
+      summary: Register an agent.
+      description: |
+        Creates an agent under the managed zone and issues its challenge. The
+        agent is stored PENDING and published in PROVISIONING in one
+        transaction (ADR 0001). A request with `managed: false` is refused
+        with `self_managed_disabled` unless the operator enabled self-managed
+        agents.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyOptional"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAgentRequest"
+      responses:
+        "201":
+          description: The agent was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentCreated"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    get:
+      operationId: listAgents
+      tags: [core]
+      summary: List agents.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of agents.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/agent/{fqdn}/status:
+    get:
+      operationId: getAgentStatus
+      tags: [core]
+      summary: The registry's view of one agent.
+      description: |
+        `status` keeps the SDK's workflow names (READY for an ACTIVE agent,
+        VERIFICATION for one in PROVISIONING); `protocolStatus` carries the
+        specification state. `challenge` and `challenge_expires_at` are
+        present only while the agent is in PROVISIONING.
+      parameters:
+        - $ref: "#/components/parameters/FQDN"
+      responses:
+        "200":
+          description: The agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/agent/{fqdn}/challenge:
+    post:
+      operationId: submitChallenge
+      tags: [core]
+      summary: Answer the registration challenge.
+      description: |
+        The nonce signed with the agent's operational key. Accepting it
+        consumes the nonce and moves the agent PROVISIONING→VERIFYING→ACTIVE.
+        A replay, a wrong signature or an expired nonce is refused.
+      parameters:
+        - $ref: "#/components/parameters/FQDN"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChallengeRequest"
+      responses:
+        "202":
+          description: The challenge was accepted. No body.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/agent/{fqdn}/record:
+    post:
+      operationId: getIdentityRecord
+      tags: [core]
+      summary: The canonical `_dnsid` record content.
+      description: |
+        Builds the unsigned canonical TXT content for the agent, targeted at
+        the entity signing key named by `signingKid`.
+      parameters:
+        - $ref: "#/components/parameters/FQDN"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IdentityRecordRequest"
+      responses:
+        "200":
+          description: The canonical content.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityRecordResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/agent/{fqdn}/signature:
+    post:
+      operationId: submitSignature
+      tags: [core]
+      summary: Submit the entity signature over the canonical record.
+      parameters:
+        - $ref: "#/components/parameters/FQDN"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignatureRequest"
+      responses:
+        "200":
+          description: The records the registry will publish.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignatureResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/agent/{fqdn}/events:
+    get:
+      operationId: listAgentEvents
+      tags: [core]
+      summary: The agent's audit events, newest first.
+      parameters:
+        - $ref: "#/components/parameters/FQDN"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/agent/{fqdn}/revoke:
+    post:
+      operationId: revokeAgent
+      tags: [core]
+      summary: Revoke the agent.
+      description: Terminal. Allowed from any non-terminal state.
+      parameters:
+        - $ref: "#/components/parameters/FQDN"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RevokeAgentRequest"
+      responses:
+        "200":
+          description: The agent is REVOKED.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LifecycleResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/agent/{fqdn}/cancel:
+    post:
+      operationId: cancelAgent
+      tags: [core]
+      summary: Cancel a registration that has not completed.
+      description: Allowed for a PENDING or PROVISIONING agent.
+      parameters:
+        - $ref: "#/components/parameters/FQDN"
+      responses:
+        "200":
+          description: The registration was cancelled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LifecycleResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/agent/{fqdn}/retire:
+    post:
+      operationId: retireAgent
+      tags: [lifecycle]
+      summary: Retire the agent without revoking its key.
+      description: Idempotent. A retired agent cannot be revoked.
+      parameters:
+        - $ref: "#/components/parameters/FQDN"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RetireAgentRequest"
+      responses:
+        "200":
+          description: The agent is RETIRED.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LifecycleResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/agent/{fqdn}/reject:
+    post:
+      operationId: rejectAgent
+      tags: [auth]
+      summary: Reject a registration in PROVISIONING.
+      description: Needs the admin role.
+      parameters:
+        - $ref: "#/components/parameters/FQDN"
+      responses:
+        "200":
+          description: The registration was rejected.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LifecycleResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/agent/{fqdn}/tlog/issuance/prepare:
+    post:
+      operationId: prepareIssuance
+      tags: [tlog-write]
+      summary: Prepare an ISSUANCE log entry for the agent to sign.
+      description: |
+        The body is the unsigned entry, byte-exact. The client parses and
+        validates it against the `DNSID-Log-Reference` header before signing
+        and returning it through `submitLogEvent`.
+      parameters:
+        - $ref: "#/components/parameters/FQDN"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: The prepared entry.
+          headers:
+            DNSID-Log-Reference:
+              $ref: "#/components/headers/DNSIDLogReference"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LogEntry"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/agent/{fqdn}/tlog/key-rotation/prepare:
+    post:
+      operationId: prepareKeyRotation
+      tags: [lifecycle]
+      summary: Prepare a KEY_ROTATION log entry for the agent to sign.
+      parameters:
+        - $ref: "#/components/parameters/FQDN"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KeyRotationPreparationRequest"
+      responses:
+        "200":
+          description: The prepared entry.
+          headers:
+            DNSID-Log-Reference:
+              $ref: "#/components/headers/DNSIDLogReference"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LogEntry"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/agent/{fqdn}/tlog/events:
+    post:
+      operationId: submitLogEvent
+      tags: [tlog-write]
+      summary: Submit a signed log entry for inclusion.
+      description: |
+        The body is the signed entry exactly as prepared, 1 to 65535 bytes.
+        The server appends those bytes as sent; `entry_hash` in the result is
+        their SHA-256 and the client checks it. The same bytes with the same
+        idempotency key may be resubmitted while the state is not terminal.
+      parameters:
+        - $ref: "#/components/parameters/FQDN"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LogEntry"
+      responses:
+        "200":
+          description: The submission state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubmissionResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /oidc/token:
+    post:
+      operationId: exchangeToken
+      tags: [oidc]
+      summary: Exchange an agent-signed assertion for an issuer token.
+      description: |
+        The OAuth 2.0 JWT-bearer grant (RFC 7523). The assertion is signed by
+        the agent's operational key and its sole audience is the issuer. The
+        issuer's discovery document, served at the issuer URL the operator
+        configured, names this path as `token_endpoint`. A refused grant is
+        answered in the shape RFC 6749 fixes rather than `ErrorResponse`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/TokenRequest"
+      responses:
+        "200":
+          description: The issued token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenResponse"
+        "400":
+          description: The grant was refused.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthError"
+        "401":
+          description: The assertion did not verify.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthError"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        An API key as a bearer token. Which routes need which role is decided
+        by the server; keys belong to the one tenant.
+
+  parameters:
+    FQDN:
+      name: fqdn
+      in: path
+      required: true
+      description: The agent's fully qualified domain name.
+      schema:
+        type: string
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Page size. The server applies a default and a maximum.
+      schema:
+        type: integer
+        minimum: 1
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: The `next_cursor` of the previous page.
+      schema:
+        type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        1 to 200 bytes without surrounding whitespace. A retry reuses the
+        same key with the same body.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+    IdempotencyKeyOptional:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        1 to 200 bytes without surrounding whitespace. A retry reuses the
+        same key with the same body.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+
+  headers:
+    DNSIDLogReference:
+      description: The `lr` value the prepared entry belongs to.
+      required: true
+      schema:
+        type: string
+
+  responses:
+    BadRequest:
+      description: The request was malformed.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unauthorized:
+      description: No principal.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: The principal lacks the role.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: No such agent.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Conflict:
+      description: The agent's state does not allow the operation.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotImplemented:
+      description: The operation is in the contract but no slice has implemented it yet.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    ErrorResponse:
+      type: object
+      description: |
+        The one error shape of the reference contract. `error` is a stable
+        code a client branches on; `message` is for a person. dnsid-go
+        surfaces both as `RegistryAPIError`. Codes every operation may
+        answer: `invalid_request` (a malformed parameter or body),
+        `unauthenticated` (no principal under `/api/v1`), `not_implemented`
+        (the operation is in the contract but not served yet) and
+        `internal_error`. An operation's own codes, such as
+        `self_managed_disabled`, are named in its description.
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          description: The stable code.
+        message:
+          type: string
+
+    HealthResponse:
+      type: object
+      required: [status, checks]
+      properties:
+        status:
+          type: string
+          description: "`ok` when the server can serve."
+        checks:
+          type: object
+          description: Per-dependency results, empty until a readiness seam exists.
+          additionalProperties:
+            type: string
+
+    VersionResponse:
+      type: object
+      required: [version, commit]
+      properties:
+        version:
+          type: string
+        commit:
+          type: string
+
+    JWK:
+      type: object
+      description: A public key as a JSON Web Key. Private members are refused.
+      additionalProperties: true
+
+    CreateAgentRequest:
+      type: object
+      description: |
+        What dnsid-go's `CreateAgentRequest` sends. This server assigns the
+        name under its managed zone, or accepts a caller name under it;
+        `managed` must be true unless self-managed agents are enabled.
+      properties:
+        domain:
+          type: string
+          description: The requested FQDN, for a self-managed agent.
+        governance_domain:
+          type: string
+          description: The accountable entity (`gi`).
+        root_domain:
+          type: string
+          description: The zone the name must be under.
+        tier:
+          type: string
+        name:
+          type: string
+          description: The label under the managed zone.
+        public_key:
+          $ref: "#/components/schemas/JWK"
+        metadata:
+          type: object
+          additionalProperties: true
+        environment:
+          type: string
+        managed:
+          type: boolean
+        zone_id:
+          type: string
+        capabilities_url:
+          type: string
+
+    PublicationConfig:
+      type: object
+      description: Where the agent's record points and who hosts what.
+      required: [publish_profile, governance_id, ku_url, ek_url, log_ref, status_url]
+      properties:
+        publish_profile:
+          type: string
+        governance_id:
+          type: string
+          description: The `gi` tag.
+        ku_url:
+          type: string
+          description: The operational-key JWKS URL (`ku`).
+        ek_url:
+          type: string
+          description: The entity-key JWKS URL (`ek`).
+        log_ref:
+          type: string
+          description: The `lr` tag.
+        status_url:
+          type: string
+          description: The status service URL (`su`).
+        capabilities_url:
+          type: string
+        max_key_age:
+          type: string
+
+    AgentCreated:
+      type: object
+      required: [id, domain, domain_display, status, status_url, publication_config]
+      properties:
+        id:
+          type: string
+        domain:
+          type: string
+        domain_display:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+          description: The SDK workflow status.
+        status_url:
+          type: string
+        publication_config:
+          $ref: "#/components/schemas/PublicationConfig"
+        oidc_issuer_url:
+          type: string
+
+    AgentState:
+      type: string
+      description: A specification lifecycle state.
+      enum: [PENDING, PROVISIONING, VERIFYING, ACTIVE, RETIRED, REVOKED]
+
+    AgentStatus:
+      type: object
+      description: The specification's status document, as the status service serves it.
+      required: [state, lastTransitionAt]
+      properties:
+        state:
+          $ref: "#/components/schemas/AgentState"
+        lastTransitionAt:
+          type: string
+          format: date-time
+        revocationReason:
+          type: string
+          description: Present only when REVOKED.
+
+    AgentError:
+      type: object
+      required: [code, title, detail, remediation]
+      properties:
+        code:
+          type: string
+        title:
+          type: string
+        detail:
+          type: string
+        remediation:
+          type: string
+
+    AgentDetail:
+      type: object
+      required: [id, domain, domain_display, environment, status, status_url, managed, dns_published, publication_config, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        domain:
+          type: string
+        domain_display:
+          type: string
+        name:
+          type: string
+        environment:
+          type: string
+        status:
+          type: string
+          description: The SDK workflow status (READY, VERIFICATION, CANCELLED, REJECTED, ERROR, FAILED or a lifecycle state).
+        status_url:
+          type: string
+        managed:
+          type: string
+          description: "`dnsid` when the registry hosts the agent's documents, `self` when the agent does."
+          enum: [dnsid, self]
+        protocolStatus:
+          $ref: "#/components/schemas/AgentStatus"
+        serverStatus:
+          type: string
+        dns_published:
+          type: boolean
+        dns_published_at:
+          type: string
+          format: date-time
+        challenge:
+          type: string
+          description: The nonce to sign. Present only in PROVISIONING.
+        challenge_expires_at:
+          type: string
+          format: date-time
+        chain_record_status:
+          type: string
+        transaction_id:
+          type: string
+        revocation_reason:
+          type: string
+        revoked_at:
+          type: string
+          format: date-time
+        identity_record_expires_at:
+          type: string
+          format: date-time
+        identity_record_expiring:
+          type: boolean
+          x-go-type-skip-optional-pointer: false
+        error:
+          $ref: "#/components/schemas/AgentError"
+        publication_config:
+          $ref: "#/components/schemas/PublicationConfig"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AgentListItem:
+      type: object
+      required: [id, domain, domain_display, environment, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        domain:
+          type: string
+        domain_display:
+          type: string
+        environment:
+          type: string
+        status:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AgentListResponse:
+      type: object
+      required: [agents]
+      properties:
+        agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentListItem"
+        next_cursor:
+          type: string
+          description: Absent on the last page.
+
+    ChallengeRequest:
+      type: object
+      required: [nonce, signature]
+      properties:
+        nonce:
+          type: string
+        signature:
+          type: string
+          description: The nonce signed with the operational key.
+
+    IdentityRecordRequest:
+      type: object
+      required: [signingKid]
+      properties:
+        signingKid:
+          type: string
+          description: The entity key the record will be signed with.
+
+    IdentityRecordResponse:
+      type: object
+      required: [fqdn, canonicalContent, signingKid, expiresAt, tags]
+      properties:
+        fqdn:
+          type: string
+        canonicalContent:
+          type: string
+          description: The unsigned canonical TXT content.
+        signingKid:
+          type: string
+        expiresAt:
+          type: string
+        tags:
+          type: object
+          additionalProperties:
+            type: string
+
+    SignatureRequest:
+      type: object
+      required: [signature]
+      properties:
+        signature:
+          type: string
+          description: The entity signature over the canonical content (`sg`).
+
+    DNSRecord:
+      type: object
+      required: [name, type, value, ttl]
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+        value:
+          type: string
+        ttl:
+          type: integer
+
+    SignatureResponse:
+      type: object
+      required: [fqdn, status, records]
+      properties:
+        fqdn:
+          type: string
+        status:
+          type: string
+        message:
+          type: string
+        records:
+          type: array
+          items:
+            $ref: "#/components/schemas/DNSRecord"
+        zoneFile:
+          type: string
+
+    AgentEvent:
+      type: object
+      required: [id, agent_id, event_type, created_at]
+      properties:
+        id:
+          type: string
+        agent_id:
+          type: string
+        event_type:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        actor_id:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+
+    EventListResponse:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentEvent"
+        next_cursor:
+          type: string
+          description: Absent on the last page.
+
+    RevokeAgentRequest:
+      type: object
+      required: [agent_id, reason]
+      properties:
+        agent_id:
+          type: string
+        reason:
+          type: string
+          description: The owner's reason. The server maps it onto the draft's REVOCATION codes.
+          enum: [owner_request, key_compromise]
+
+    RetireAgentRequest:
+      type: object
+      required: [agent_id]
+      properties:
+        agent_id:
+          type: string
+
+    LifecycleResponse:
+      type: object
+      required: [id, status]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+        status_note:
+          type: string
+
+    KeyRotationPreparationRequest:
+      type: object
+      required: [previous_key_id, public_key]
+      properties:
+        previous_key_id:
+          type: string
+        public_key:
+          $ref: "#/components/schemas/JWK"
+
+    LogEntry:
+      type: object
+      description: |
+        A transparency-log entry as the C2SP DNSid profile defines it. The
+        bytes are what matter: a client signs and resubmits them exactly, and
+        the server hashes them as received. Parse with dnsid-go's log package.
+      additionalProperties: true
+
+    SubmissionState:
+      type: string
+      description: |
+        `accepted` and `rejected` are terminal. `indeterminate` means the
+        outcome is unknown and the same bytes should be resubmitted with the
+        same idempotency key.
+      enum: [pending, prepared, submitting, accepted, rejected, indeterminate]
+
+    SubmissionResult:
+      type: object
+      required: [state, entry_hash]
+      properties:
+        state:
+          $ref: "#/components/schemas/SubmissionState"
+        entry_hash:
+          type: string
+          description: Hex SHA-256 of the submitted bytes.
+        index:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The entry's index in the log once accepted.
+          x-go-type-skip-optional-pointer: false
+        key_id:
+          type: string
+        lr:
+          type: string
+        error_code:
+          type: string
+
+    TokenRequest:
+      type: object
+      required: [grant_type, assertion, audience]
+      properties:
+        grant_type:
+          type: string
+          enum: ["urn:ietf:params:oauth:grant-type:jwt-bearer"]
+        assertion:
+          type: string
+          description: A JWT signed by the agent's operational key whose sole audience is the issuer.
+        audience:
+          type: string
+          description: The audience of the token being requested.
+        scope:
+          type: string
+
+    TokenResponse:
+      type: object
+      required: [access_token, token_type]
+      properties:
+        access_token:
+          type: string
+        id_token:
+          type: string
+        token_type:
+          type: string
+          description: Always `Bearer`.
+        expires_in:
+          type: integer
+          format: int64
+        scope:
+          type: string
+
+    OAuthError:
+      type: object
+      description: The error shape RFC 6749 section 5.2 fixes for the token endpoint.
+      required: [error]
+      properties:
+        error:
+          type: string
+        error_description:
+          type: string
