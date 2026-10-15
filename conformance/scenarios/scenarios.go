@@ -20,6 +20,7 @@ func All() []*conformance.Scenario {
 		agentRegister(),
 		agentChallenge(),
 		agentJWKS(),
+		identityRecord(),
 		apiKeys(),
 		agentReject(),
 		agentEvents(),

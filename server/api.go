@@ -46,6 +46,9 @@ const (
 	codeAgentRevoked   = "agent_revoked"
 	codeAgentRetired   = "agent_retired"
 	codeAgentNotActive = "agent_not_active"
+
+	// Record (getIdentityRecord); submitSignature reuses signature_invalid.
+	codeSigningKeyUnknown = "signing_key_unknown"
 )
 
 // maxBodyBytes bounds a request body. No document the reference contract

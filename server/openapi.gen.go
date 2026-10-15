@@ -351,11 +351,13 @@ type IdentityRecordRequest struct {
 // IdentityRecordResponse defines model for IdentityRecordResponse.
 type IdentityRecordResponse struct {
 	// CanonicalContent The unsigned canonical TXT content.
-	CanonicalContent string            `json:"canonicalContent"`
-	ExpiresAt        string            `json:"expiresAt"`
-	FQDN             string            `json:"fqdn"`
-	SigningKid       string            `json:"signingKid"`
-	Tags             map[string]string `json:"tags"`
+	CanonicalContent string `json:"canonicalContent"`
+
+	// ExpiresAt When the record expires. Absent here, since this server's records do not expire.
+	ExpiresAt  string            `json:"expiresAt,omitempty,omitzero"`
+	FQDN       string            `json:"fqdn"`
+	SigningKid string            `json:"signingKid"`
+	Tags       map[string]string `json:"tags"`
 }
 
 // JWK A public key as a JSON Web Key. Private members are refused.
@@ -427,8 +429,8 @@ type RevokeAgentRequestReason string
 
 // SignatureRequest defines model for SignatureRequest.
 type SignatureRequest struct {
-	// Signature The entity signature over the canonical content (`sg`).
-	Signature string `json:"signature"`
+	// Signature The entity signature over the canonical content (`sg`). Empty asks the registry to sign with its entity key.
+	Signature string `json:"signature,omitempty,omitzero"`
 }
 
 // SignatureResponse defines model for SignatureResponse.

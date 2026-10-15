@@ -133,6 +133,27 @@ func (t *Target) GetHosted(ctx context.Context, host, path string) (*Response, e
 	return t.get(req)
 }
 
+// GetPublished fetches a URL a registry published, such as the ek, ku or
+// su URL of a record, the way the runner can reach it: when BaseURL is
+// set the request is dialled there with the URL's host as Host, as
+// GetHosted does, since the runner may not be able to resolve the name or
+// speak TLS to it; with no BaseURL the URL is fetched as it is, which a
+// deployed registry with real DNS and TLS allows. The scheme must be
+// http or https.
+func (t *Target) GetPublished(ctx context.Context, rawURL string) (*Response, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("%q is not a URL: %w", rawURL, err)
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("%q is not an absolute http or https URL", rawURL)
+	}
+	if t.BaseURL == "" {
+		return t.GetURL(ctx, rawURL)
+	}
+	return t.GetHosted(ctx, u.Host, u.RequestURI())
+}
+
 // get sends a GET and reads the whole body.
 func (t *Target) get(req *http.Request) (*Response, error) {
 	resp, err := t.Do(req)

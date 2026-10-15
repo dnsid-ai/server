@@ -215,7 +215,14 @@ paths:
       summary: The canonical `_dnsid` record content.
       description: |
         Builds the unsigned canonical TXT content for the agent, targeted at
-        the entity signing key named by `signingKid`.
+        the entity signing key named by `signingKid`. This server holds one
+        entity key, the one its `ek` document serves; `signingKid` must be
+        its `kid` or empty. The content is dnsid-go's canonical form: every
+        tag but `sg`, sorted, joined with semicolons.
+
+        Codes: `invalid_request` (400: no body), `signing_key_unknown`
+        (400: `signingKid` names a key this registry does not sign with),
+        `agent_not_found` (404).
       parameters:
         - $ref: "#/components/parameters/FQDN"
       requestBody:
@@ -245,6 +252,18 @@ paths:
       operationId: submitSignature
       tags: [core]
       summary: Submit the entity signature over the canonical record.
+      description: |
+        Answers with the signed `_dnsid` record the registry publishes for
+        the agent. This server holds the entity key, so an empty or absent
+        `signature` asks it to sign; a `signature` that is given must be
+        the entity key's own, as unpadded base64url over the canonical
+        content, which lets a caller that holds the same key drive the
+        SDK's client-controlled flow. `status` is the agent's workflow
+        status, as the status route reports it.
+
+        Codes: `invalid_request` (400: no body), `signature_invalid` (400:
+        the signature does not verify under the entity key),
+        `agent_not_found` (404).
       parameters:
         - $ref: "#/components/parameters/FQDN"
       requestBody:
@@ -1075,7 +1094,7 @@ components:
 
     IdentityRecordResponse:
       type: object
-      required: [fqdn, canonicalContent, signingKid, expiresAt, tags]
+      required: [fqdn, canonicalContent, signingKid, tags]
       properties:
         fqdn:
           type: string
@@ -1086,6 +1105,7 @@ components:
           type: string
         expiresAt:
           type: string
+          description: When the record expires. Absent here, since this server's records do not expire.
         tags:
           type: object
           additionalProperties:
@@ -1093,11 +1113,10 @@ components:
 
     SignatureRequest:
       type: object
-      required: [signature]
       properties:
         signature:
           type: string
-          description: The entity signature over the canonical content (`sg`).
+          description: The entity signature over the canonical content (`sg`). Empty asks the registry to sign with its entity key.
 
     DNSRecord:
       type: object

@@ -354,11 +354,13 @@ type IdentityRecordRequest struct {
 // IdentityRecordResponse defines model for IdentityRecordResponse.
 type IdentityRecordResponse struct {
 	// CanonicalContent The unsigned canonical TXT content.
-	CanonicalContent string            `json:"canonicalContent"`
-	ExpiresAt        string            `json:"expiresAt"`
-	FQDN             string            `json:"fqdn"`
-	SigningKid       string            `json:"signingKid"`
-	Tags             map[string]string `json:"tags"`
+	CanonicalContent string `json:"canonicalContent"`
+
+	// ExpiresAt When the record expires. Absent here, since this server's records do not expire.
+	ExpiresAt  string            `json:"expiresAt,omitempty,omitzero"`
+	FQDN       string            `json:"fqdn"`
+	SigningKid string            `json:"signingKid"`
+	Tags       map[string]string `json:"tags"`
 }
 
 // JWK A public key as a JSON Web Key. Private members are refused.
@@ -430,8 +432,8 @@ type RevokeAgentRequestReason string
 
 // SignatureRequest defines model for SignatureRequest.
 type SignatureRequest struct {
-	// Signature The entity signature over the canonical content (`sg`).
-	Signature string `json:"signature"`
+	// Signature The entity signature over the canonical content (`sg`). Empty asks the registry to sign with its entity key.
+	Signature string `json:"signature,omitempty,omitzero"`
 }
 
 // SignatureResponse defines model for SignatureResponse.
@@ -868,7 +870,14 @@ type ClientInterface interface {
 	// GetIdentityRecordWithBody The canonical `_dnsid` record content.
 	//
 	// Builds the unsigned canonical TXT content for the agent, targeted at
-	// the entity signing key named by `signingKid`.
+	// the entity signing key named by `signingKid`. This server holds one
+	// entity key, the one its `ek` document serves; `signingKid` must be
+	// its `kid` or empty. The content is dnsid-go's canonical form: every
+	// tag but `sg`, sorted, joined with semicolons.
+	//
+	// Codes: `invalid_request` (400: no body), `signing_key_unknown`
+	// (400: `signingKid` names a key this registry does not sign with),
+	// `agent_not_found` (404).
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -878,7 +887,14 @@ type ClientInterface interface {
 	// GetIdentityRecord The canonical `_dnsid` record content.
 	//
 	// Builds the unsigned canonical TXT content for the agent, targeted at
-	// the entity signing key named by `signingKid`.
+	// the entity signing key named by `signingKid`. This server holds one
+	// entity key, the one its `ek` document serves; `signingKid` must be
+	// its `kid` or empty. The content is dnsid-go's canonical form: every
+	// tag but `sg`, sorted, joined with semicolons.
+	//
+	// Codes: `invalid_request` (400: no body), `signing_key_unknown`
+	// (400: `signingKid` names a key this registry does not sign with),
+	// `agent_not_found` (404).
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -978,12 +994,36 @@ type ClientInterface interface {
 
 	// SubmitSignatureWithBody Submit the entity signature over the canonical record.
 	//
+	// Answers with the signed `_dnsid` record the registry publishes for
+	// the agent. This server holds the entity key, so an empty or absent
+	// `signature` asks it to sign; a `signature` that is given must be
+	// the entity key's own, as unpadded base64url over the canonical
+	// content, which lets a caller that holds the same key drive the
+	// SDK's client-controlled flow. `status` is the agent's workflow
+	// status, as the status route reports it.
+	//
+	// Codes: `invalid_request` (400: no body), `signature_invalid` (400:
+	// the signature does not verify under the entity key),
+	// `agent_not_found` (404).
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /api/v1/agent/{fqdn}/signature (the `SubmitSignature` operationId).
 	SubmitSignatureWithBody(ctx context.Context, fqdn FQDN, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SubmitSignature Submit the entity signature over the canonical record.
+	//
+	// Answers with the signed `_dnsid` record the registry publishes for
+	// the agent. This server holds the entity key, so an empty or absent
+	// `signature` asks it to sign; a `signature` that is given must be
+	// the entity key's own, as unpadded base64url over the canonical
+	// content, which lets a caller that holds the same key drive the
+	// SDK's client-controlled flow. `status` is the agent's workflow
+	// status, as the status route reports it.
+	//
+	// Codes: `invalid_request` (400: no body), `signature_invalid` (400:
+	// the signature does not verify under the entity key),
+	// `agent_not_found` (404).
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1343,7 +1383,14 @@ func (c *Client) ListAgentEvents(ctx context.Context, fqdn FQDN, params *ListAge
 // GetIdentityRecordWithBody The canonical `_dnsid` record content.
 //
 // Builds the unsigned canonical TXT content for the agent, targeted at
-// the entity signing key named by `signingKid`.
+// the entity signing key named by `signingKid`. This server holds one
+// entity key, the one its `ek` document serves; `signingKid` must be
+// its `kid` or empty. The content is dnsid-go's canonical form: every
+// tag but `sg`, sorted, joined with semicolons.
+//
+// Codes: `invalid_request` (400: no body), `signing_key_unknown`
+// (400: `signingKid` names a key this registry does not sign with),
+// `agent_not_found` (404).
 //
 // Takes any type of body and a specified content type.
 //
@@ -1363,7 +1410,14 @@ func (c *Client) GetIdentityRecordWithBody(ctx context.Context, fqdn FQDN, conte
 // GetIdentityRecord The canonical `_dnsid` record content.
 //
 // Builds the unsigned canonical TXT content for the agent, targeted at
-// the entity signing key named by `signingKid`.
+// the entity signing key named by `signingKid`. This server holds one
+// entity key, the one its `ek` document serves; `signingKid` must be
+// its `kid` or empty. The content is dnsid-go's canonical form: every
+// tag but `sg`, sorted, joined with semicolons.
+//
+// Codes: `invalid_request` (400: no body), `signing_key_unknown`
+// (400: `signingKid` names a key this registry does not sign with),
+// `agent_not_found` (404).
 //
 // Takes a body of the `application/json` content type.
 //
@@ -1523,6 +1577,18 @@ func (c *Client) RevokeAgent(ctx context.Context, fqdn FQDN, body RevokeAgentJSO
 
 // SubmitSignatureWithBody Submit the entity signature over the canonical record.
 //
+// Answers with the signed `_dnsid` record the registry publishes for
+// the agent. This server holds the entity key, so an empty or absent
+// `signature` asks it to sign; a `signature` that is given must be
+// the entity key's own, as unpadded base64url over the canonical
+// content, which lets a caller that holds the same key drive the
+// SDK's client-controlled flow. `status` is the agent's workflow
+// status, as the status route reports it.
+//
+// Codes: `invalid_request` (400: no body), `signature_invalid` (400:
+// the signature does not verify under the entity key),
+// `agent_not_found` (404).
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /api/v1/agent/{fqdn}/signature (the `SubmitSignature` operationId).
@@ -1539,6 +1605,18 @@ func (c *Client) SubmitSignatureWithBody(ctx context.Context, fqdn FQDN, content
 }
 
 // SubmitSignature Submit the entity signature over the canonical record.
+//
+// Answers with the signed `_dnsid` record the registry publishes for
+// the agent. This server holds the entity key, so an empty or absent
+// `signature` asks it to sign; a `signature` that is given must be
+// the entity key's own, as unpadded base64url over the canonical
+// content, which lets a caller that holds the same key drive the
+// SDK's client-controlled flow. `status` is the agent's workflow
+// status, as the status route reports it.
+//
+// Codes: `invalid_request` (400: no body), `signature_invalid` (400:
+// the signature does not verify under the entity key),
+// `agent_not_found` (404).
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2902,7 +2980,14 @@ type ClientWithResponsesInterface interface {
 	// GetIdentityRecordWithBodyWithResponse The canonical `_dnsid` record content.
 	//
 	// Builds the unsigned canonical TXT content for the agent, targeted at
-	// the entity signing key named by `signingKid`.
+	// the entity signing key named by `signingKid`. This server holds one
+	// entity key, the one its `ek` document serves; `signingKid` must be
+	// its `kid` or empty. The content is dnsid-go's canonical form: every
+	// tag but `sg`, sorted, joined with semicolons.
+	//
+	// Codes: `invalid_request` (400: no body), `signing_key_unknown`
+	// (400: `signingKid` names a key this registry does not sign with),
+	// `agent_not_found` (404).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2912,7 +2997,14 @@ type ClientWithResponsesInterface interface {
 	// GetIdentityRecordWithResponse The canonical `_dnsid` record content.
 	//
 	// Builds the unsigned canonical TXT content for the agent, targeted at
-	// the entity signing key named by `signingKid`.
+	// the entity signing key named by `signingKid`. This server holds one
+	// entity key, the one its `ek` document serves; `signingKid` must be
+	// its `kid` or empty. The content is dnsid-go's canonical form: every
+	// tag but `sg`, sorted, joined with semicolons.
+	//
+	// Codes: `invalid_request` (400: no body), `signing_key_unknown`
+	// (400: `signingKid` names a key this registry does not sign with),
+	// `agent_not_found` (404).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -3014,12 +3106,36 @@ type ClientWithResponsesInterface interface {
 
 	// SubmitSignatureWithBodyWithResponse Submit the entity signature over the canonical record.
 	//
+	// Answers with the signed `_dnsid` record the registry publishes for
+	// the agent. This server holds the entity key, so an empty or absent
+	// `signature` asks it to sign; a `signature` that is given must be
+	// the entity key's own, as unpadded base64url over the canonical
+	// content, which lets a caller that holds the same key drive the
+	// SDK's client-controlled flow. `status` is the agent's workflow
+	// status, as the status route reports it.
+	//
+	// Codes: `invalid_request` (400: no body), `signature_invalid` (400:
+	// the signature does not verify under the entity key),
+	// `agent_not_found` (404).
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /api/v1/agent/{fqdn}/signature (the `SubmitSignature` operationId).
 	SubmitSignatureWithBodyWithResponse(ctx context.Context, fqdn FQDN, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SubmitSignatureResponse, error)
 
 	// SubmitSignatureWithResponse Submit the entity signature over the canonical record.
+	//
+	// Answers with the signed `_dnsid` record the registry publishes for
+	// the agent. This server holds the entity key, so an empty or absent
+	// `signature` asks it to sign; a `signature` that is given must be
+	// the entity key's own, as unpadded base64url over the canonical
+	// content, which lets a caller that holds the same key drive the
+	// SDK's client-controlled flow. `status` is the agent's workflow
+	// status, as the status route reports it.
+	//
+	// Codes: `invalid_request` (400: no body), `signature_invalid` (400:
+	// the signature does not verify under the entity key),
+	// `agent_not_found` (404).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -4707,7 +4823,14 @@ func (c *ClientWithResponses) ListAgentEventsWithResponse(ctx context.Context, f
 // GetIdentityRecordWithBodyWithResponse The canonical `_dnsid` record content.
 //
 // Builds the unsigned canonical TXT content for the agent, targeted at
-// the entity signing key named by `signingKid`.
+// the entity signing key named by `signingKid`. This server holds one
+// entity key, the one its `ek` document serves; `signingKid` must be
+// its `kid` or empty. The content is dnsid-go's canonical form: every
+// tag but `sg`, sorted, joined with semicolons.
+//
+// Codes: `invalid_request` (400: no body), `signing_key_unknown`
+// (400: `signingKid` names a key this registry does not sign with),
+// `agent_not_found` (404).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -4723,7 +4846,14 @@ func (c *ClientWithResponses) GetIdentityRecordWithBodyWithResponse(ctx context.
 // GetIdentityRecordWithResponse The canonical `_dnsid` record content.
 //
 // Builds the unsigned canonical TXT content for the agent, targeted at
-// the entity signing key named by `signingKid`.
+// the entity signing key named by `signingKid`. This server holds one
+// entity key, the one its `ek` document serves; `signingKid` must be
+// its `kid` or empty. The content is dnsid-go's canonical form: every
+// tag but `sg`, sorted, joined with semicolons.
+//
+// Codes: `invalid_request` (400: no body), `signing_key_unknown`
+// (400: `signingKid` names a key this registry does not sign with),
+// `agent_not_found` (404).
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -4861,6 +4991,18 @@ func (c *ClientWithResponses) RevokeAgentWithResponse(ctx context.Context, fqdn 
 
 // SubmitSignatureWithBodyWithResponse Submit the entity signature over the canonical record.
 //
+// Answers with the signed `_dnsid` record the registry publishes for
+// the agent. This server holds the entity key, so an empty or absent
+// `signature` asks it to sign; a `signature` that is given must be
+// the entity key's own, as unpadded base64url over the canonical
+// content, which lets a caller that holds the same key drive the
+// SDK's client-controlled flow. `status` is the agent's workflow
+// status, as the status route reports it.
+//
+// Codes: `invalid_request` (400: no body), `signature_invalid` (400:
+// the signature does not verify under the entity key),
+// `agent_not_found` (404).
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /api/v1/agent/{fqdn}/signature (the `SubmitSignature` operationId).
@@ -4873,6 +5015,18 @@ func (c *ClientWithResponses) SubmitSignatureWithBodyWithResponse(ctx context.Co
 }
 
 // SubmitSignatureWithResponse Submit the entity signature over the canonical record.
+//
+// Answers with the signed `_dnsid` record the registry publishes for
+// the agent. This server holds the entity key, so an empty or absent
+// `signature` asks it to sign; a `signature` that is given must be
+// the entity key's own, as unpadded base64url over the canonical
+// content, which lets a caller that holds the same key drive the
+// SDK's client-controlled flow. `status` is the agent's workflow
+// status, as the status route reports it.
+//
+// Codes: `invalid_request` (400: no body), `signature_invalid` (400:
+// the signature does not verify under the entity key),
+// `agent_not_found` (404).
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

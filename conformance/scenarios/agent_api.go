@@ -136,7 +136,11 @@ type agentDetail struct {
 	RevocationReason  string    `json:"revocation_reason"`
 	RevokedAt         time.Time `json:"revoked_at"`
 	PublicationConfig struct {
-		KuURL string `json:"ku_url"`
+		GovernanceID string `json:"governance_id"`
+		KuURL        string `json:"ku_url"`
+		EkURL        string `json:"ek_url"`
+		LogRef       string `json:"log_ref"`
+		StatusURL    string `json:"status_url"`
 	} `json:"publication_config"`
 }
 

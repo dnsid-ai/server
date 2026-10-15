@@ -35,6 +35,9 @@ type fakeRegistry struct {
 	// events across every agent, oldest first; the index plus one is the
 	// event's id and the paging cursor.
 	events []fakeEvent
+	// entityKey signs every record; its public half is the ek document,
+	// served on the zone, the fake's entity.
+	entityKey ed25519.PrivateKey
 
 	// Defects, each off by default.
 	createStatus   int    // status to answer create with instead of 201
@@ -83,6 +86,25 @@ type fakeRegistry struct {
 	revokeStatus    int    // status to answer a revoke with instead of 204
 	keepRevoked     bool   // a revoked key keeps authenticating
 	revokeTwice     bool   // revoking a revoked key answers 204 again
+
+	// Record defects.
+	omitEkURL        bool   // publication_config.ek_url left empty
+	ekURLHost        string // host to put in ek_url instead of the entity
+	ekStatus         int    // status to answer the ek document with instead of 200
+	ekOmitKid        bool   // leave kid out of the ek key
+	ekOtherKey       bool   // serve a key other than the one that signs
+	recordStatus     int    // status to answer the record route with instead of 200
+	recordKid        string // signingKid to echo instead of the requested one
+	recordDropTag    string // leave this tag out of the canonical content
+	recordKuHost     string // host to put in ku instead of the agent's name
+	recordUnsorted   bool   // canonical content not in canonical order
+	signStatus       int    // status to answer the signature route with instead of 200
+	signOtherKey     bool   // sign with a key the ek document does not serve
+	signNoRecords    bool   // answer the signature route with no records
+	signWrongName    bool   // publish at the agent's name, not _dnsid.<name>
+	signOtherContent bool   // sign a record with a tag the canonical content lacked
+	acceptAnySig     bool   // accept a signature by any key
+	recordUnknownIs  int    // status for an unknown agent on the record route instead of 404
 
 	// Reject defects.
 	rejectStatus         int    // status to answer reject with instead of 200
@@ -164,11 +186,18 @@ func newFakeRegistry(t *testing.T, f *fakeRegistry) conformance.Target {
 	f.agents = map[string]*fakeAgent{}
 	f.adminKey = "fake-admin-key"
 	f.keys = map[string]*fakeKey{f.adminKey: {id: "bootstrap", name: "bootstrap", role: "admin"}}
+	var err error
+	if _, f.entityKey, err = ed25519.GenerateKey(nil); err != nil {
+		t.Fatal(err)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/agent", f.member(f.create))
 	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", f.member(f.status))
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/challenge", f.member(f.challenge))
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/record", f.member(f.canonicalRecord))
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/signature", f.member(f.signature))
 	mux.HandleFunc("GET /.well-known/jwks.json", f.jwks)
+	mux.HandleFunc("GET /.well-known/dnsid-ek.json", f.entityKeyDocument)
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/reject", f.admin(f.reject))
 	mux.HandleFunc("POST /api/v1/api-keys", f.admin(f.createKey))
 	mux.HandleFunc("GET /api/v1/api-keys", f.admin(f.listKeys))
@@ -394,16 +423,13 @@ func (f *fakeRegistry) create(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 
 	resp := map[string]any{
-		"id":             a.domain,
-		"domain":         a.domain,
-		"domain_display": a.domain,
-		"name":           name,
-		"status":         a.status,
-		"status_url":     "http://" + r.Host + "/api/v1/agent/" + a.domain + "/status",
-		"publication_config": map[string]any{
-			"publish_profile": "dnsid-draft-01", "governance_id": f.zone,
-			"ku_url": f.kuURL(a), "ek_url": "", "log_ref": "", "status_url": "",
-		},
+		"id":                 a.domain,
+		"domain":             a.domain,
+		"domain_display":     a.domain,
+		"name":               name,
+		"status":             a.status,
+		"status_url":         "http://" + r.Host + "/api/v1/agent/" + a.domain + "/status",
+		"publication_config": f.publicationConfig(a),
 	}
 	if f.omitID {
 		delete(resp, "id")
@@ -460,21 +486,18 @@ func (f *fakeRegistry) status(w http.ResponseWriter, r *http.Request) {
 		protocol["revocationReason"] = a.reason
 	}
 	resp := map[string]any{
-		"id":             a.domain,
-		"domain":         a.domain,
-		"domain_display": a.domain,
-		"environment":    "production",
-		"status":         a.status,
-		"status_url":     "http://" + r.Host + "/api/v1/agent/" + a.domain + "/status",
-		"managed":        "dnsid",
-		"dns_published":  false,
-		"protocolStatus": protocol,
-		"publication_config": map[string]any{
-			"publish_profile": "dnsid-draft-01", "governance_id": f.zone,
-			"ku_url": f.kuURL(a), "ek_url": "", "log_ref": "", "status_url": "",
-		},
-		"created_at": a.created,
-		"updated_at": a.lastTrans,
+		"id":                 a.domain,
+		"domain":             a.domain,
+		"domain_display":     a.domain,
+		"environment":        "production",
+		"status":             a.status,
+		"status_url":         "http://" + r.Host + "/api/v1/agent/" + a.domain + "/status",
+		"managed":            "dnsid",
+		"dns_published":      false,
+		"protocolStatus":     protocol,
+		"publication_config": f.publicationConfig(a),
+		"created_at":         a.created,
+		"updated_at":         a.lastTrans,
 	}
 	if (a.state == "PROVISIONING" || (a.rejected && f.rejectKeepsChallenge)) && !f.omitChallenge {
 		resp["challenge"] = a.nonce
@@ -524,6 +547,194 @@ func (f *fakeRegistry) challenge(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// publicationConfig is what the fake says it publishes for the agent:
+// the record's URLs, with the entity on the zone.
+func (f *fakeRegistry) publicationConfig(a *fakeAgent) map[string]any {
+	return map[string]any{
+		"publish_profile": "dnsid-draft-01", "governance_id": f.zone,
+		"ku_url": f.kuURL(a), "ek_url": f.ekURL(), "log_ref": f.logRef(a), "status_url": f.suURL(a),
+	}
+}
+
+// ekURL is where the fake serves its entity key: on the zone, which is
+// its gi, unless a defect moves it.
+func (f *fakeRegistry) ekURL() string {
+	if f.omitEkURL {
+		return ""
+	}
+	host := f.zone
+	if f.ekURLHost != "" {
+		host = f.ekURLHost
+	}
+	return "https://" + host + "/.well-known/dnsid-ek.json"
+}
+
+func (f *fakeRegistry) suURL(a *fakeAgent) string {
+	return "https://" + f.zone + "/status/" + a.domain
+}
+
+func (f *fakeRegistry) logRef(a *fakeAgent) string {
+	return "c2sp-tlog:testnet:https://" + f.zone + "/log#" + base64.RawURLEncoding.EncodeToString([]byte(a.domain))[:16]
+}
+
+// recordTags are the agent's record tags without v and sg, as the fake
+// publishes them, with the defects applied.
+func (f *fakeRegistry) recordTags(a *fakeAgent) map[string]string {
+	ku := f.kuURL(a)
+	if f.recordKuHost != "" {
+		ku = "https://" + f.recordKuHost + "/.well-known/jwks.json"
+	}
+	tags := map[string]string{"gi": f.zone, "ek": f.ekURL(), "ku": ku, "lr": f.logRef(a), "su": f.suURL(a)}
+	if f.recordDropTag != "" {
+		delete(tags, f.recordDropTag)
+	}
+	return tags
+}
+
+// canonical is the draft-01 signing form: every tag, v included, sorted
+// by name, joined with semicolons.
+func canonical(tags map[string]string) string {
+	names := make([]string, 0, len(tags)+1)
+	for name := range tags {
+		names = append(names, name)
+	}
+	names = append(names, "v")
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		value := tags[name]
+		if name == "v" {
+			value = "dnsid-draft-01"
+		}
+		parts = append(parts, name+"="+value)
+	}
+	return strings.Join(parts, ";")
+}
+
+// wire is the TXT value: v first, the rest sorted.
+func wire(tags map[string]string) string {
+	names := make([]string, 0, len(tags))
+	for name := range tags {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	parts := []string{"v=dnsid-draft-01"}
+	for _, name := range names {
+		parts = append(parts, name+"="+tags[name])
+	}
+	return strings.Join(parts, ";")
+}
+
+// canonicalRecord answers the record route: the agent's unsigned
+// canonical content, targeted at the requested signing key.
+func (f *fakeRegistry) canonicalRecord(w http.ResponseWriter, r *http.Request) {
+	if f.recordUnknownIs != 0 {
+		f.unknownIs = f.recordUnknownIs
+	}
+	a := f.lookup(w, r)
+	if a == nil {
+		return
+	}
+	var req struct {
+		SigningKid string `json:"signingKid"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		f.fail(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	kid := req.SigningKid
+	if f.recordKid != "" {
+		kid = f.recordKid
+	}
+	tags := f.recordTags(a)
+	content := canonical(tags)
+	if f.recordUnsorted {
+		content = wire(tags)
+	}
+	tags["v"] = "dnsid-draft-01"
+	status := http.StatusOK
+	if f.recordStatus != 0 {
+		status = f.recordStatus
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"fqdn": a.domain, "canonicalContent": content, "signingKid": kid, "tags": tags})
+}
+
+func (f *fakeRegistry) signature(w http.ResponseWriter, r *http.Request) {
+	a := f.lookup(w, r)
+	if a == nil {
+		return
+	}
+	var req struct {
+		Signature string `json:"signature"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		f.fail(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	tags := f.recordTags(a)
+	content := canonical(tags)
+	key := f.entityKey
+	if f.signOtherKey {
+		_, key, _ = ed25519.GenerateKey(nil)
+	}
+	if req.Signature != "" && !f.acceptAnySig {
+		sig, err := base64.RawURLEncoding.DecodeString(req.Signature)
+		if err != nil || !ed25519.Verify(key.Public().(ed25519.PublicKey), []byte(content), sig) {
+			f.fail(w, http.StatusBadRequest, "signature_invalid", "not the entity key's signature")
+			return
+		}
+	}
+	if f.signOtherContent {
+		tags["cu"] = "https://" + a.domain + "/card"
+		content = canonical(tags)
+	}
+	tags["sg"] = base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, []byte(content)))
+	name := "_dnsid." + a.domain
+	if f.signWrongName {
+		name = a.domain
+	}
+	records := []map[string]any{{"name": name, "type": "TXT", "value": wire(tags), "ttl": 60}}
+	if f.signNoRecords {
+		records = nil
+	}
+	status := http.StatusOK
+	if f.signStatus != 0 {
+		status = f.signStatus
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"fqdn": a.domain, "status": a.status, "records": records})
+}
+
+// entityKeyDocument serves the ek document on the zone, the fake's
+// entity, by Host, as a registry hosting the entity's name does.
+func (f *fakeRegistry) entityKeyDocument(w http.ResponseWriter, r *http.Request) {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if !strings.EqualFold(host, f.zone) {
+		http.NotFound(w, r)
+		return
+	}
+	if f.ekStatus != 0 {
+		w.WriteHeader(f.ekStatus)
+		return
+	}
+	pub := f.entityKey.Public().(ed25519.PublicKey)
+	if f.ekOtherKey {
+		pub, _, _ = ed25519.GenerateKey(nil)
+	}
+	key := map[string]any{"kty": "OKP", "crv": "Ed25519", "x": base64.RawURLEncoding.EncodeToString(pub), "use": "sig", "kid": ed25519Thumbprint(pub), "alg": "EdDSA"}
+	if f.ekOmitKid {
+		delete(key, "kid")
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"keys": []any{key}})
 }
 
 // kuURL is where the fake says the agent's JWKS is: on the agent's own
