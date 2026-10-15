@@ -7,8 +7,9 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
-// The table is keyed by exactly dnsid-go's six states, so a state the SDK
-// adds or renames cannot go unnoticed here.
+// TestTransitionTableCoversEveryState checks that the table is keyed by
+// exactly dnsid-go's six states, so a state the SDK adds or renames fails
+// here.
 func TestTransitionTableCoversEveryState(t *testing.T) {
 	want := dnsidlog.AgentStates()
 	got := make([]dnsidlog.AgentState, 0, len(transitions))

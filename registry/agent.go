@@ -9,10 +9,8 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
-// transitions is the transition table: the states each state may move to.
-// Registration walks PENDING, PROVISIONING, VERIFYING, ACTIVE. An ACTIVE
-// agent retires. Any non-terminal state revokes. RETIRED and REVOKED are
-// terminal and leave nowhere.
+// transitions is the transition table: the states each state can move to.
+// RETIRED and REVOKED are terminal.
 var transitions = map[dnsidlog.AgentState][]dnsidlog.AgentState{
 	dnsidlog.AgentStatePending:      {dnsidlog.AgentStateProvisioning, dnsidlog.AgentStateRevoked},
 	dnsidlog.AgentStateProvisioning: {dnsidlog.AgentStateVerifying, dnsidlog.AgentStateRevoked},
@@ -32,12 +30,12 @@ func (e *TransitionError) Error() string {
 	return fmt.Sprintf("registry: transition %s to %s refused", e.From, e.To)
 }
 
-// ErrInvalidRevocationReason is returned when a revocation carries a reason
-// the specification does not define, including the empty string.
+// ErrInvalidRevocationReason reports a revocation reason the specification
+// does not define. The empty string is one.
 var ErrInvalidRevocationReason = errors.New("registry: invalid revocation reason")
 
-// ErrRevocationNeedsReason is returned when a transition to REVOKED is
-// attempted without a reason; use Agent.Revoke instead.
+// ErrRevocationNeedsReason reports a call to Transition with REVOKED, which
+// carries no reason. Revoke does.
 var ErrRevocationNeedsReason = errors.New("registry: revocation needs a reason")
 
 // Agent is a managed or self-managed agent as the registry tracks it. The
@@ -54,12 +52,13 @@ type Agent struct {
 	// reports alongside the state.
 	LastTransitionAt time.Time
 
-	// RevocationReason is the specification's reason code, set once the
-	// agent is REVOKED and empty otherwise.
+	// RevocationReason is the specification's reason code. It is set when
+	// the agent is REVOKED and empty otherwise.
 	RevocationReason string
 }
 
-// NewAgent returns an agent at fqdn in PENDING as of now.
+// NewAgent returns an agent at fqdn in PENDING, with now as its last
+// transition time.
 func NewAgent(fqdn string, now time.Time) *Agent {
 	return &Agent{
 		FQDN:             fqdn,
@@ -68,10 +67,10 @@ func NewAgent(fqdn string, now time.Time) *Agent {
 	}
 }
 
-// Transition moves the agent to the state to as of now, if the transition
-// table allows it. A move to REVOKED is refused with
-// ErrRevocationNeedsReason; Revoke carries the reason the specification
-// requires. On refusal the agent is unchanged.
+// Transition moves the agent to the state to, if the transition table
+// allows it, and records now as the transition time. A move to REVOKED
+// returns ErrRevocationNeedsReason: Revoke carries the reason the
+// specification requires. A refused call leaves the agent unchanged.
 func (a *Agent) Transition(to dnsidlog.AgentState, now time.Time) error {
 	if to == dnsidlog.AgentStateRevoked {
 		return ErrRevocationNeedsReason
@@ -79,9 +78,10 @@ func (a *Agent) Transition(to dnsidlog.AgentState, now time.Time) error {
 	return a.move(to, now)
 }
 
-// Revoke moves the agent to REVOKED as of now with the given reason, if the
-// agent is in a non-terminal state and the reason is one the specification
-// defines. On refusal the agent is unchanged.
+// Revoke moves the agent to REVOKED with the given reason and records now
+// as the transition time. It returns ErrInvalidRevocationReason for a
+// reason the specification does not define, and a TransitionError for an
+// agent in a terminal state. A refused call leaves the agent unchanged.
 func (a *Agent) Revoke(reason string, now time.Time) error {
 	if !dnsidlog.ValidRevocationReason(reason) {
 		return ErrInvalidRevocationReason

@@ -44,8 +44,9 @@ func isAllowed(from, to dnsidlog.AgentState) bool {
 	return false
 }
 
-// agentIn returns an agent whose state is s, by construction rather than by
-// walking the lifecycle, so each case starts from exactly what it names.
+// agentIn returns an agent in state s. It builds the agent directly instead
+// of walking the lifecycle, so a case does not depend on the transitions it
+// tests.
 func agentIn(s dnsidlog.AgentState) *registry.Agent {
 	return &registry.Agent{FQDN: "agent.example.test", State: s, LastTransitionAt: t0}
 }
