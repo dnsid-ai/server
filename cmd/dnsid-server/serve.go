@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -12,6 +11,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/dnsid-ai/server/buildinfo"
+	"github.com/dnsid-ai/server/server"
 )
 
 // Store profiles. The local profile is in-memory with a state.json
@@ -80,7 +80,7 @@ func serve(ctx context.Context, cfg serveConfig) error {
 	log.Printf("dnsid-server %s listening on %s (store=%s)", buildinfo.Version, cfg.listen, cfg.store)
 	httpSrv := &http.Server{
 		Addr:              cfg.listen,
-		Handler:           newRouter(),
+		Handler:           server.New(server.Deps{}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -96,35 +96,4 @@ func serve(ctx context.Context, cfg serveConfig) error {
 		defer cancel()
 		return httpSrv.Shutdown(shutdownCtx)
 	}
-}
-
-// healthResponse is the JSON body of GET /health. Readiness is the same
-// endpoint until a readiness seam is wired.
-type healthResponse struct {
-	Status string            `json:"status"`
-	Checks map[string]string `json:"checks"`
-}
-
-// versionResponse is the JSON body of GET /version.
-type versionResponse struct {
-	Version string `json:"version"`
-	Commit  string `json:"commit"`
-}
-
-func newRouter() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, healthResponse{Status: "ok", Checks: map[string]string{}})
-	})
-	mux.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, versionResponse{Version: buildinfo.Version, Commit: buildinfo.Commit})
-	})
-	return mux
-}
-
-// writeJSON encodes v as the JSON body of a response with the given status.
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
 }
