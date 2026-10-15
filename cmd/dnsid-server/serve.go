@@ -15,6 +15,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/dnsid-ai/server/buildinfo"
+	"github.com/dnsid-ai/server/dnsprovider/coredns"
 	"github.com/dnsid-ai/server/dnsserver"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server"
@@ -27,6 +28,18 @@ const (
 	storeMemory = "memory"
 	storeSQLite = "sqlite"
 )
+
+// DNS provider profiles. The memory provider holds records for the local
+// nameserver; the CoreDNS provider writes a zone file for a CoreDNS file
+// plugin to serve.
+const (
+	dnsProviderMemory  = "memory"
+	dnsProviderCoreDNS = "coredns"
+)
+
+// corednsDir is where the CoreDNS zone file lives under the data directory
+// unless --coredns-zone-file says otherwise.
+const corednsDir = "coredns"
 
 // defaultListen binds every interface because the container does not
 // terminate TLS and sits behind the operator's ingress or the local harness.
@@ -60,6 +73,9 @@ type serveConfig struct {
 	dnsListen              string
 	zone                   string
 	entity                 string
+	dnsProvider            string
+	corednsZoneFile        string
+	corednsNameservers     []string
 }
 
 func serveCommand() *cli.Command {
@@ -128,9 +144,28 @@ func serveCommand() *cli.Command {
 			},
 			&cli.StringFlag{
 				Name:        "dns-listen",
-				Usage:       "address of the local nameserver that serves the memory profile's _dnsid records; off when empty",
+				Usage:       "address of the local nameserver that serves the memory provider's _dnsid records; off when empty",
 				Sources:     cli.EnvVars("DNSID_DNS_LISTEN"),
 				Destination: &cfg.dnsListen,
+			},
+			&cli.StringFlag{
+				Name:        "dns-provider",
+				Usage:       "where _dnsid records are published: memory (local nameserver) or coredns (zone file)",
+				Value:       dnsProviderMemory,
+				Sources:     cli.EnvVars("DNSID_DNS_PROVIDER"),
+				Destination: &cfg.dnsProvider,
+			},
+			&cli.StringFlag{
+				Name:        "coredns-zone-file",
+				Usage:       "zone file the coredns provider writes (default: <data>/" + corednsDir + "/<zone>.zone)",
+				Sources:     cli.EnvVars("DNSID_COREDNS_ZONE_FILE"),
+				Destination: &cfg.corednsZoneFile,
+			},
+			&cli.StringSliceFlag{
+				Name:        "coredns-nameserver",
+				Usage:       "NS record of the zone in the written file, repeatable; the first is the SOA primary (default: ns1.<zone>)",
+				Sources:     cli.EnvVars("DNSID_COREDNS_NAMESERVER"),
+				Destination: &cfg.corednsNameservers,
 			},
 		},
 		Action: func(ctx context.Context, _ *cli.Command) error {
@@ -172,6 +207,9 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 	if cfg.dnsListen != "" && cfg.store != storeMemory {
 		return fmt.Errorf("--dns-listen serves the memory profile's records; it needs --store=%s", storeMemory)
 	}
+	if cfg.dnsListen != "" && cmp.Or(cfg.dnsProvider, dnsProviderMemory) != dnsProviderMemory {
+		return fmt.Errorf("--dns-listen serves the memory provider's records; it needs --dns-provider=%s", dnsProviderMemory)
+	}
 	switch cfg.store {
 	case storeMemory:
 	case storeSQLite:
@@ -211,12 +249,20 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 	d.Log = lg
 	d.LogPrefix = logPrefix
 
-	// The memory provider is the memory profile's DNSProvider. Nothing
-	// hands it records yet; step 4.4 publishes on each transition.
-	provider := &registry.MemoryDNSProvider{}
+	// Nothing hands the provider records yet; step 4.4 publishes on each
+	// transition. The CoreDNS provider still writes its zone file on open,
+	// so the nameserver has a zone to load from the first start.
+	provider, err := openDNSProvider(ctx, cfg, d.Zone)
+	if err != nil {
+		return err
+	}
 	closeNameserver := func() error { return nil }
 	if cfg.dnsListen != "" {
-		ns, err := dnsserver.Listen(ctx, dnsserver.Config{Addr: cfg.dnsListen, Records: provider})
+		memory, ok := provider.(*registry.MemoryDNSProvider)
+		if !ok {
+			return fmt.Errorf("--dns-listen serves the memory provider's records; it needs --dns-provider=%s", dnsProviderMemory)
+		}
+		ns, err := dnsserver.Listen(ctx, dnsserver.Config{Addr: cfg.dnsListen, Records: memory})
 		if err != nil {
 			return err
 		}
@@ -224,7 +270,7 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 		log.Printf("dnsid-server nameserver listening on %s", ns.Addr())
 	}
 
-	log.Printf("dnsid-server %s listening on %s (store=%s base-url=%s zone=%s entity=%s log-prefix=%s log-scope=%s)", buildinfo.Version, cfg.listen, cfg.store, baseURL, d.Zone, d.Entity, logPrefix, logScope)
+	log.Printf("dnsid-server %s listening on %s (store=%s dns-provider=%s base-url=%s zone=%s entity=%s log-prefix=%s log-scope=%s)", buildinfo.Version, cfg.listen, cfg.store, cmp.Or(cfg.dnsProvider, dnsProviderMemory), baseURL, d.Zone, d.Entity, logPrefix, logScope)
 	httpSrv := &http.Server{
 		Addr:              cfg.listen,
 		Handler:           server.New(d),
@@ -242,6 +288,27 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		return errors.Join(httpSrv.Shutdown(shutdownCtx), closeNameserver())
+	}
+}
+
+// openDNSProvider is the DNSProvider the flags select, for the managed
+// zone deps validated. The memory provider needs nothing; the CoreDNS
+// provider writes its zone file under the data directory unless told
+// where else.
+func openDNSProvider(ctx context.Context, cfg serveConfig, zone string) (registry.DNSProvider, error) {
+	switch cmp.Or(cfg.dnsProvider, dnsProviderMemory) {
+	case dnsProviderMemory:
+		return &registry.MemoryDNSProvider{}, nil
+	case dnsProviderCoreDNS:
+		path := cmp.Or(cfg.corednsZoneFile, filepath.Join(cfg.dataDir, corednsDir, zone+".zone"))
+		p, err := coredns.Open(coredns.Config{ZoneFile: path, Zone: zone, Nameservers: cfg.corednsNameservers})
+		if err != nil {
+			return nil, fmt.Errorf("opening the CoreDNS zone file: %w", err)
+		}
+		log.Printf("dnsid-server publishing _dnsid records for %s into %s", zone, path)
+		return p, nil
+	default:
+		return nil, fmt.Errorf("unknown --dns-provider %q (want %s or %s)", cfg.dnsProvider, dnsProviderMemory, dnsProviderCoreDNS)
 	}
 }
 

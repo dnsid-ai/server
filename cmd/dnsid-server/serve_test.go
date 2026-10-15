@@ -202,6 +202,14 @@ func TestServeDNSListen(t *testing.T) {
 		}
 	})
 
+	t.Run("needs the memory provider", func(t *testing.T) {
+		cfg := serveConfig{listen: "127.0.0.1:0", store: storeMemory, dnsListen: "127.0.0.1:0", dnsProvider: dnsProviderCoreDNS, zone: "example.test", dataDir: t.TempDir()}
+		err := serve(context.Background(), cfg)
+		if err == nil || !strings.Contains(err.Error(), "--dns-provider") {
+			t.Fatalf("serve returned %v, want an error naming --dns-provider", err)
+		}
+	})
+
 	t.Run("bad address fails at start", func(t *testing.T) {
 		cfg := serveConfig{zone: "agents.example.test", listen: "127.0.0.1:0", store: storeMemory, dnsListen: "127.0.0.1:notaport", dataDir: t.TempDir()}
 		if err := serve(context.Background(), cfg); err == nil {
@@ -218,6 +226,64 @@ func TestServeDNSListen(t *testing.T) {
 		cancel()
 		if err := <-done; err != nil {
 			t.Fatalf("serve returned %v after cancel, want nil", err)
+		}
+	})
+}
+
+func TestServeDNSProvider(t *testing.T) {
+	t.Run("unknown provider is refused", func(t *testing.T) {
+		cfg := serveConfig{listen: "127.0.0.1:0", store: storeMemory, dnsProvider: "route53", dataDir: t.TempDir()}
+		if err := serve(context.Background(), cfg); err == nil {
+			t.Fatal("serve returned nil for an unknown --dns-provider")
+		}
+	})
+
+	t.Run("coredns needs a zone", func(t *testing.T) {
+		cfg := serveConfig{listen: "127.0.0.1:0", store: storeMemory, dnsProvider: dnsProviderCoreDNS, dataDir: t.TempDir()}
+		err := serve(context.Background(), cfg)
+		if err == nil || !strings.Contains(err.Error(), "--zone") {
+			t.Fatalf("serve returned %v, want an error naming --zone", err)
+		}
+	})
+
+	t.Run("coredns writes the zone file under the data directory", func(t *testing.T) {
+		dir := t.TempDir()
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- serve(ctx, serveConfig{listen: "127.0.0.1:0", store: storeMemory, dnsProvider: dnsProviderCoreDNS, zone: "agents.example", dataDir: dir})
+		}()
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("serve returned %v after cancel, want nil", err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, corednsDir, "agents.example.zone"))
+		if err != nil {
+			t.Fatalf("zone file was not written on first start: %v", err)
+		}
+		if !strings.Contains(string(data), "agents.example. 3600 IN SOA ns1.agents.example.") {
+			t.Fatalf("zone file does not carry the SOA for the zone:\n%s", data)
+		}
+	})
+
+	t.Run("coredns honours the zone file and nameserver flags", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "zones", "z.zone")
+		cfg := serveConfig{listen: "127.0.0.1:0", store: storeMemory, dnsProvider: dnsProviderCoreDNS, zone: "agents.example", corednsZoneFile: path, corednsNameservers: []string{"a.ns.example", "b.ns.example"}, dataDir: t.TempDir()}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- serve(ctx, cfg) }()
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("serve returned %v after cancel, want nil", err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("zone file was not written at --coredns-zone-file: %v", err)
+		}
+		for _, want := range []string{"IN SOA a.ns.example.", "IN NS a.ns.example.", "IN NS b.ns.example."} {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("zone file lacks %q:\n%s", want, data)
+			}
 		}
 	})
 }
