@@ -60,6 +60,9 @@ func TestExitCodes(t *testing.T) {
 		{"no base url", []string{"--suite", "core"}, exitUsage},
 		{"base url without scheme", []string{"--base-url", "localhost:8080"}, exitUsage},
 		{"base url with wrong scheme", []string{"--base-url", "ftp://localhost:8080"}, exitUsage},
+		{"log url without scheme", []string{"--base-url", healthy, "--suite", "core", "--log-url", "localhost:8080/log"}, exitUsage},
+		{"log url with query", []string{"--base-url", healthy, "--suite", "core", "--log-url", "http://localhost:8080/log?x=1"}, exitUsage},
+		{"log url accepted", []string{"--base-url", healthy, "--suite", "core", "--log-url", "http://localhost:8080/log/"}, exitOK},
 		{"unknown suite", []string{"--base-url", healthy, "--suite", "nope"}, exitUsage},
 		{"unknown flag", []string{"--base-url", healthy, "--bogus"}, exitUsage},
 		{"stray argument", []string{"--base-url", healthy, "extra"}, exitUsage},
@@ -221,6 +224,28 @@ func TestList(t *testing.T) {
 			t.Fatalf("exit %d", code)
 		}
 	})
+}
+
+func TestResolveLogURL(t *testing.T) {
+	cases := []struct {
+		raw, baseURL, want string
+		wantErr            bool
+	}{
+		{"", "http://localhost:8080", "http://localhost:8080/log", false},
+		{"", "http://localhost:8080/", "http://localhost:8080/log", false},
+		{"https://log.example/log", "http://localhost:8080", "https://log.example/log", false},
+		{"https://log.example/log/", "http://localhost:8080", "https://log.example/log", false},
+		{"https://log.example", "http://localhost:8080", "https://log.example", false},
+		{"log.example/log", "http://localhost:8080", "", true},
+		{"ftp://log.example/log", "http://localhost:8080", "", true},
+		{"https://log.example/log#x", "http://localhost:8080", "", true},
+	}
+	for _, tc := range cases {
+		got, err := resolveLogURL(tc.raw, tc.baseURL)
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Errorf("resolveLogURL(%q, %q) = %q, %v; want %q, err %v", tc.raw, tc.baseURL, got, err, tc.want, tc.wantErr)
+		}
+	}
 }
 
 func TestHumanSize(t *testing.T) {

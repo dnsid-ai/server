@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/urfave/cli/v3"
@@ -62,6 +63,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 type config struct {
 	baseURL string
+	logURL  string
 	suites  []string
 	skip    []string
 	release bool
@@ -88,6 +90,12 @@ func newApp() *cli.Command {
 				Usage:       "origin of the reference API, such as http://localhost:8080",
 				Sources:     cli.EnvVars("DNSID_CONFORMANCE_BASE_URL"),
 				Destination: &cfg.baseURL,
+			},
+			&cli.StringFlag{
+				Name:        "log-url",
+				Usage:       "prefix of the registry's tiled log, read by the spec suite's log scenarios (default: <base-url>/log)",
+				Sources:     cli.EnvVars("DNSID_CONFORMANCE_LOG_URL"),
+				Destination: &cfg.logURL,
 			},
 			&cli.StringSliceFlag{
 				Name:        "suite",
@@ -141,9 +149,14 @@ func runConformance(ctx context.Context, cfg config, stdout io.Writer) error {
 		if err := checkBaseURL(cfg.baseURL); err != nil {
 			return cli.Exit(err, exitUsage)
 		}
+		logURL, err := resolveLogURL(cfg.logURL, cfg.baseURL)
+		if err != nil {
+			return cli.Exit(err, exitUsage)
+		}
+		cfg.logURL = logURL
 	}
 	opts := conformance.Options{
-		Target:    conformance.Target{BaseURL: cfg.baseURL},
+		Target:    conformance.Target{BaseURL: cfg.baseURL, LogURL: cfg.logURL},
 		Skip:      cfg.skip,
 		Scenarios: scenarios.All(),
 	}
@@ -214,6 +227,25 @@ func checkBaseURL(raw string) error {
 		return fmt.Errorf("--base-url %q must be an http or https origin such as http://localhost:8080", raw)
 	}
 	return nil
+}
+
+// resolveLogURL validates --log-url, or derives <base-url>/log when none
+// was given, which is where dnsid-server serves its log by default. The
+// result has no trailing slash, since resources are found by appending
+// "/checkpoint" and the like. Once the runner reads the agent's record
+// (step 4.6) the lr tag supplies this and the flag becomes an override.
+func resolveLogURL(raw, baseURL string) (string, error) {
+	if raw == "" {
+		return strings.TrimRight(baseURL, "/") + "/log", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("--log-url: %w", err)
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("--log-url %q must be an http or https URL prefix such as http://localhost:8080/log", raw)
+	}
+	return strings.TrimRight(raw, "/"), nil
 }
 
 // writeReport renders to stdout, or to the file named by dest when it is

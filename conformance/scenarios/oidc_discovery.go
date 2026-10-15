@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -143,26 +142,16 @@ func oidcDiscovery() *conformance.Scenario {
 }
 
 // getJSON fetches an absolute URL the target handed out, such as a
-// jwks_uri, requires 200 and decodes the body into v. Target.Get only
-// takes a path under the base URL.
+// jwks_uri, requires 200 and decodes the body into v.
 func getJSON(ctx context.Context, t *conformance.Target, rawURL string, v any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return fmt.Errorf("building GET %s: %w", rawURL, err)
-	}
-	resp, err := t.Do(req)
+	resp, err := t.GetURL(ctx, rawURL)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return fmt.Errorf("reading GET %s body: %w", rawURL, err)
+	if resp.Status != http.StatusOK {
+		return fmt.Errorf("GET %s returned %d, want 200", rawURL, resp.Status)
 	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s returned %d, want 200", rawURL, resp.StatusCode)
-	}
-	if err := json.Unmarshal(body, v); err != nil {
+	if err := json.Unmarshal(resp.Body, v); err != nil {
 		return fmt.Errorf("GET %s body is not the expected JSON: %w", rawURL, err)
 	}
 	return nil

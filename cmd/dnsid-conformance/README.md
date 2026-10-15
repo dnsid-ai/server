@@ -48,6 +48,8 @@ dnsid-conformance --base-url http://localhost:8080 --release   # every suite, re
 dnsid-conformance --base-url http://localhost:8080 --format markdown -o report.md
 ```
 
+`--log-url` names the prefix of the registry's tiled log for the `spec` suite's `log-checkpoint` and `log-tiles` scenarios; it defaults to `<base-url>/log`, where `dnsid-server` serves its log, and must match the prefix the server was started with because the checkpoint's origin is derived from it. Once the runner reads the agent's record (step 4.6 of the plan) the `lr` tag supplies the log URL and the flag becomes an override.
+
 `--format` is `pretty` (the default, coloured when stdout is a terminal and `NO_COLOR` is unset), `json` or `markdown`. `--list` prints the scenarios of the chosen suites with their steps in the same formats and never contacts the target. Run `dnsid-conformance -h` for every flag.
 
 ## Adding a scenario
@@ -89,4 +91,4 @@ Then:
 5. Return `Preconditionf(code, ...)` with a stable code, such as `self_managed_disabled`, when the target reports it lacks the feature. Reserve FAIL for behaviour the target got wrong.
 6. Test it next to the scenario against an `httptest` stub of the target: a passing shape, each failing shape, and the precondition. Then run it against `dnsid-server serve` and watch it fail before implementing the server side, as `docs/implementation-plan.md` asks.
 
-`Target` offers `Get`, `GetJSON` and `Do`. Add a helper there when a second scenario needs the same request shape; transport errors must keep turning into the `target_unreachable` precondition. Anything that plays the agent, such as key generation, challenge signing or record parsing with dnsid-go, belongs in `scenarios`, not in the harness, so the harness stays standard library only.
+`Target` offers `Get`, `GetJSON`, `GetURL` (for an absolute URL the target handed out, such as a `jwks_uri` or a log resource) and `Do`. Add a helper there when a second scenario needs the same request shape; transport errors must keep turning into the `target_unreachable` precondition. Anything that plays the agent, such as key generation, challenge signing or record parsing with dnsid-go, belongs in `scenarios`, not in the harness, so the harness stays standard library only.

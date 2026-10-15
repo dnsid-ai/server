@@ -20,6 +20,12 @@ type Target struct {
 	// BaseURL is the reference API's origin, such as http://localhost:8080.
 	// Empty when the runner has only an agent name and a resolver.
 	BaseURL string
+	// LogURL is the prefix of the registry's tiled log, such as
+	// http://localhost:8080/log, with no trailing slash. The spec suite's
+	// log scenarios read checkpoint, tiles and policy under it. The runner
+	// takes it from --log-url until it can read the lr tag of the agent's
+	// record; empty means the log scenarios report a precondition.
+	LogURL string
 	// HTTPClient makes every request. Nil means a client with a short
 	// timeout.
 	HTTPClient *http.Client
@@ -50,27 +56,51 @@ func (t *Target) Do(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
+// maxBody caps how much of a response a scenario reads. Nothing a registry
+// serves is larger; a body that is gets truncated and fails to parse.
+const maxBody = 1 << 20
+
+// Response is what GetURL returns: the status, the headers and the whole
+// body, read in full so the connection is reusable.
+type Response struct {
+	Status int
+	Header http.Header
+	Body   []byte
+}
+
 // Get fetches path under BaseURL and returns the status and the whole
 // body.
 func (t *Target) Get(ctx context.Context, path string) (int, []byte, error) {
 	if t.BaseURL == "" {
 		return 0, nil, Preconditionf(CodeMissingBaseURL, "the scenario needs --base-url")
 	}
-	u := strings.TrimRight(t.BaseURL, "/") + "/" + strings.TrimLeft(path, "/")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	resp, err := t.GetURL(ctx, strings.TrimRight(t.BaseURL, "/")+"/"+strings.TrimLeft(path, "/"))
 	if err != nil {
 		return 0, nil, err
+	}
+	return resp.Status, resp.Body, nil
+}
+
+// GetURL fetches an absolute URL, one the target handed out such as a
+// jwks_uri or a resource under the log prefix, and returns the whole
+// response. A transport failure is the target_unreachable precondition, as
+// with Do; any status the target answered with is returned for the caller
+// to judge.
+func (t *Target) GetURL(ctx context.Context, rawURL string) (*Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("building GET %s: %w", rawURL, err)
 	}
 	resp, err := t.Do(req)
 	if err != nil {
-		return 0, nil, err
+		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
-		return resp.StatusCode, nil, fmt.Errorf("reading GET %s body: %w", path, err)
+		return nil, fmt.Errorf("reading GET %s body: %w", rawURL, err)
 	}
-	return resp.StatusCode, body, nil
+	return &Response{Status: resp.StatusCode, Header: resp.Header, Body: body}, nil
 }
 
 // GetJSON fetches path, asserts the status is wantStatus and decodes the
