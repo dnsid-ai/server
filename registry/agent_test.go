@@ -2,6 +2,7 @@ package registry_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,12 +16,14 @@ var (
 	t1 = t0.Add(time.Minute)
 )
 
-// allowed is every transition the table permits. Every other pair of states
-// must be refused.
-var allowed = []struct {
+type transition struct {
 	name     string
 	from, to dnsidlog.AgentState
-}{
+}
+
+// allowed is every transition the table permits. Every other pair of states
+// must be refused.
+var allowed = []transition{
 	{"pending provisions", dnsidlog.AgentStatePending, dnsidlog.AgentStateProvisioning},
 	{"provisioning verifies", dnsidlog.AgentStateProvisioning, dnsidlog.AgentStateVerifying},
 	{"verifying activates", dnsidlog.AgentStateVerifying, dnsidlog.AgentStateActive},
@@ -36,12 +39,9 @@ var allowed = []struct {
 var reasons = []string{"keyCompromise", "policyViolation", "superseded", "cessationOfOperation"}
 
 func isAllowed(from, to dnsidlog.AgentState) bool {
-	for _, tc := range allowed {
-		if tc.from == from && tc.to == to {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(allowed, func(tc transition) bool {
+		return tc.from == from && tc.to == to
+	})
 }
 
 // agentIn returns an agent in state s. It builds the agent directly instead

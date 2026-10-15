@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"maps"
 	"slices"
 	"testing"
 
@@ -12,12 +13,8 @@ import (
 // here.
 func TestTransitionTableCoversEveryState(t *testing.T) {
 	want := dnsidlog.AgentStates()
-	got := make([]dnsidlog.AgentState, 0, len(transitions))
-	for s := range transitions {
-		got = append(got, s)
-	}
 	slices.Sort(want)
-	slices.Sort(got)
+	got := slices.Sorted(maps.Keys(transitions))
 	if !slices.Equal(got, want) {
 		t.Errorf("transition table states = %v, want %v", got, want)
 	}
