@@ -13,12 +13,12 @@ import (
 )
 
 // tlogIssuance logs an agent's ISSUANCE the way dnsid-go's managed
-// issuance does and checks the registry's write surface: the prepared
+// issuance does and checks the registry's write surface. The prepared
 // entry is the bilateral binding of this agent with the entity signature
-// in place, the countersigned bytes are accepted with their hash, an
-// index and a final event reference, the exact bytes sit in the log at
-// that index, the same bytes submitted again are accepted at the same
-// index, and a second ISSUANCE, a tampered entry, an agent that has not
+// in place. The countersigned bytes are accepted with their hash, an
+// index and a final event reference, and the exact bytes sit in the log
+// at that index. The same bytes submitted again are accepted at the same
+// index. A second ISSUANCE, a tampered entry, an agent that has not
 // answered its challenge and an unknown agent are refused.
 func tlogIssuance() *conformance.Scenario {
 	var (

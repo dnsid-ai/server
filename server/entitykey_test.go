@@ -28,10 +28,10 @@ func readKeySet(t *testing.T, code int, body []byte) map[string]json.RawMessage 
 }
 
 // TestEntityKey reads the ek document on the entity's host for the three
-// ways an operator can place the entity: on the zone (the default), on a
-// name of its own, and on the base URL's own host, where the API answers
-// first and the document must still be there. The key is the configured
-// one, with kid its thumbprint and alg EdDSA.
+// ways an operator can place the entity. The entity is on the zone (the
+// default), on a name of its own, or on the base URL's own host, where
+// the API answers first and the document must still be there. The key is
+// the configured one, with kid its thumbprint and alg EdDSA.
 func TestEntityKey(t *testing.T) {
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -109,9 +109,9 @@ func TestEntityKeyDefault(t *testing.T) {
 }
 
 // TestPublicationConfig pins the URLs the create and status responses
-// report for the record's documents: ku on the agent's name, ek on the
-// entity's host, the log reference in this server's log with the agent's
-// own stream, each under the hosting the deps describe.
+// report for the record's documents. ku is on the agent's name, ek on the
+// entity's host, and the log reference is in this server's log with the
+// agent's own stream, each under the hosting the deps describe.
 func TestPublicationConfig(t *testing.T) {
 	_, key := testAgentKey(t)
 	tests := []struct {

@@ -2,11 +2,11 @@
 // records by writing an RFC 1035 zone file for the CoreDNS file plugin.
 //
 // The file is the state. Every change rewrites it whole, atomically, with
-// the SOA serial bumped so CoreDNS reloads the zone; a provider opened on
+// the SOA serial bumped so CoreDNS reloads the zone. A provider opened on
 // an existing file holds the records in it, so a restart keeps what was
 // published. The SOA and NS records come from the configuration, never
 // from the file, and the file holds nothing but them and the _dnsid TXT
-// records: a file with any other record is refused on open, because a
+// records. A file with any other record is refused on open, because a
 // record this server did not write is lost on the next rewrite.
 package coredns
 

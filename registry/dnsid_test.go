@@ -95,11 +95,12 @@ func TestThumbprintMatchesSDK(t *testing.T) {
 	}
 }
 
-// TestRecordVerifiesWithSDK is the record as a relying party reads it: the
-// agent under one name and the entity under another, the TXT value parsed
-// and validated by dnsid-go, lr parsed by its c2sptlog reference, the ek
-// document accepted as a draft-01 record-signing key set, and sg verified
-// with the one key it serves over the canonical content dnsid-go computes.
+// TestRecordVerifiesWithSDK is the record as a relying party reads it, with
+// the agent under one name and the entity under another. The TXT value is
+// parsed and validated by dnsid-go, and lr is parsed by its c2sptlog
+// reference. The ek document is accepted as a draft-01 record-signing key
+// set, and sg is verified with the one key it serves over the canonical
+// content dnsid-go computes.
 func TestRecordVerifiesWithSDK(t *testing.T) {
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

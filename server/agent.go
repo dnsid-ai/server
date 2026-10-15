@@ -49,9 +49,9 @@ func statusName(state registry.State) string {
 // name, stores the agent and issues its challenge in one transaction. The
 // challenge itself is read from the status route, as the SDK expects.
 // managed: true, which dnsid-go sends for a registry-hosted agent, is the
-// main path; managed absent or false with a domain is a self-managed
-// agent on its own name, refused with self_managed_disabled unless
-// Deps.AllowSelfManaged is set.
+// main path. managed absent or false with a domain is a self-managed
+// agent on its own name, which is refused with self_managed_disabled
+// unless Deps.AllowSelfManaged is set.
 func (s *server) CreateAgent(w http.ResponseWriter, r *http.Request, _ CreateAgentParams) {
 	var req CreateAgentJSONRequestBody
 	if err := readJSON(r, &req); err != nil {
@@ -173,10 +173,10 @@ func (s *server) GetAgentStatus(w http.ResponseWriter, r *http.Request, fqdn FQD
 // SubmitChallenge implements ServerInterface: POST /api/v1/agent/{fqdn}/challenge,
 // the agent's answer to its registration challenge. The registry checks
 // the nonce, its expiry and the signature under the agent's operational
-// key, for a self-managed agent fetches the key set from the agent's own
-// host and requires the registered key in it, then consumes the nonce
-// and moves the agent to ACTIVE in one transaction; a right answer is 202
-// with no body, as dnsid-go expects.
+// key. For a self-managed agent it also fetches the key set from the
+// agent's own host and requires the registered key in it. It then
+// consumes the nonce and moves the agent to ACTIVE in one transaction. A
+// right answer is 202 with no body, as dnsid-go expects.
 func (s *server) SubmitChallenge(w http.ResponseWriter, r *http.Request, fqdn FQDN) {
 	var req SubmitChallengeJSONRequestBody
 	if err := readJSON(r, &req); err != nil {
@@ -219,7 +219,7 @@ func (s *server) SubmitChallenge(w http.ResponseWriter, r *http.Request, fqdn FQ
 // RejectAgent implements ServerInterface: POST /api/v1/agent/{fqdn}/reject,
 // an admin turning away a registration that has not answered its
 // challenge. The registry moves the agent to REVOKED with the reason
-// policyViolation and withdraws the challenge; the answer is the SDK's
+// policyViolation and withdraws the challenge. The answer is the SDK's
 // lifecycle shape with the status REVOKED, since the specification has no
 // rejected state. 409 outside PROVISIONING, 404 for an unknown agent; the
 // admin role is enforced by the route table before this runs.
@@ -280,11 +280,12 @@ func statusURL(origin, fqdn string) string {
 	return origin + "/api/v1/agent/" + url.PathEscape(fqdn) + "/status"
 }
 
-// publicationConfig says who hosts what for the agent, the URLs its
-// record carries: the operational key on the agent's own name, the entity
-// key on the entity's host, the log reference naming the agent's stream in
-// this server's log, and the status document (su) on the base URL. The
-// registry derives them from its hosting configuration; a log reference
+// publicationConfig says who hosts what for the agent: the URLs its
+// record carries. The operational key is on the agent's own name, the
+// entity key on the entity's host, the log reference names the agent's
+// stream in this server's log, and the status document (su) is on the
+// base URL. The registry derives them from its hosting configuration; a
+// log reference
 // the configuration cannot make valid is reported empty rather than
 // wrong. The top-level status_url of the create and status responses is
 // the reference API's detail route instead, which is what the SDK polls.

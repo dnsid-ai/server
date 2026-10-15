@@ -14,8 +14,8 @@ import (
 )
 
 // LogWriter is the transparency log's write side as the handlers call it:
-// one method, which appends an entry and returns its index once a
-// published checkpoint covers it. *tlog.Log implements it beside Log; the
+// one method, which appends an entry and returns its index after a
+// published checkpoint covers it. *tlog.Log implements it beside Log. The
 // interface lives here because this package is its only consumer, and it
 // is separate from Log so the read surface can be served from a log
 // nothing here may write to.
@@ -120,13 +120,13 @@ func (s *server) PrepareIssuance(w http.ResponseWriter, r *http.Request, fqdn FQ
 
 // PrepareKeyRotation implements ServerInterface:
 // POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare. The body names the
-// current key by thumbprint and carries the new public key; the registry
+// current key by thumbprint and carries the new public key. The registry
 // builds the KEY_ROTATION entry for the agent's stream, which the agent
 // signs with both keys and submits through SubmitLogEvent. The agent must
-// be ACTIVE with its ISSUANCE in the stream; a previous_key_id that is
-// not the current key is 409 previous_key_mismatch, a key that is not a
-// public Ed25519 or P-256 JWK, or is the current or the entity key, 400
-// invalid_public_key.
+// be ACTIVE with its ISSUANCE in the stream. A previous_key_id that is
+// not the current key is 409 previous_key_mismatch. A key that is not a
+// public Ed25519 or P-256 JWK, or is the current or the entity key, is
+// 400 invalid_public_key.
 func (s *server) PrepareKeyRotation(w http.ResponseWriter, r *http.Request, fqdn FQDN, _ PrepareKeyRotationParams) {
 	if !s.requireLog(w) {
 		return
@@ -160,11 +160,11 @@ func (s *server) PrepareKeyRotation(w http.ResponseWriter, r *http.Request, fqdn
 // SubmitLogEvent implements ServerInterface:
 // POST /api/v1/agent/{fqdn}/tlog/events. The body is the signed entry
 // exactly as prepared, an ISSUANCE or a KEY_ROTATION, read as bytes since
-// that is what the log stores and what the agent signed. Once verified
-// against the agent's key and the prepared content it is appended, its
-// position recorded on the agent (a rotation also makes the new key
-// current and republishes the record), and the result is accepted with
-// the index, the entry hash and the final event reference. The same
+// that is what the log stores and what the agent signed. After it is
+// verified against the agent's key and the prepared content it is
+// appended and its position recorded on the agent; a rotation also makes
+// the new key current and republishes the record. The result is accepted
+// with the index, the entry hash and the final event reference. The same
 // bytes submitted again are accepted again with the same index, so a
 // client whose first answer was lost can retry; different bytes for a
 // stream that already has its entry are a conflict.

@@ -15,10 +15,11 @@ import (
 	"time"
 )
 
-// The OIDC half of stub, enough for the core suite's agent-lifecycle: a
-// discovery document naming the stub as issuer, a JWKS of one RSA key, and
-// a token endpoint that checks an Ed25519 assertion against the agent's
-// registered key and mints an RS256 token for an agent that is READY.
+// The OIDC half of stub, enough for the core suite's agent-lifecycle. It
+// serves a discovery document naming the stub as issuer, a JWKS of one
+// RSA key, and a token endpoint. The endpoint checks an Ed25519 assertion
+// against the agent's registered key and mints an RS256 token for an
+// agent that is READY.
 
 const stubGrant = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 

@@ -25,8 +25,8 @@ import (
 
 // fakeLog is the fake registry's transparency log: entries appended in
 // order, served as a C2SP tiled log under /log on the registry's own
-// URL, with a checkpoint signed by a fresh note key and the policy that
-// names it. It is the stub log of log_test.go with an append.
+// URL. The checkpoint is signed by a fresh note key, and the policy names
+// that key. It is the stub log of log_test.go with an append.
 type fakeLog struct {
 	origin  string
 	signer  note.Signer

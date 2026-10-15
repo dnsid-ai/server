@@ -232,7 +232,7 @@ func findServer(named string) (string, error) {
 
 // childEnv is the environment the children start with: this process's,
 // minus every DNSID_* variable, so a value in the developer's shell never
-// changes what the server or the front does; up passes everything they
+// changes what the server or the front does. up passes everything they
 // need as flags, and the admin key as its own variable.
 func childEnv() []string {
 	var env []string

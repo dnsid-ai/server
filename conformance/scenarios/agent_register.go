@@ -8,9 +8,9 @@ import (
 )
 
 // agentRegister registers a managed agent the way dnsid-go does and reads
-// it back: the registry assigns a name under its zone, answers 201 with
-// the id, domain and the VERIFICATION status, and the status route shows
-// the agent in PROVISIONING with a challenge to answer.
+// it back. The registry assigns a name under its zone and answers 201
+// with the id, domain and the VERIFICATION status. The status route then
+// shows the agent in PROVISIONING with a challenge to answer.
 func agentRegister() *conformance.Scenario {
 	var a *agent
 	return &conformance.Scenario{

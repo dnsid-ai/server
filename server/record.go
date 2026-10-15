@@ -52,10 +52,10 @@ func (s *server) GetIdentityRecord(w http.ResponseWriter, r *http.Request, fqdn 
 // SubmitSignature implements ServerInterface: POST /api/v1/agent/{fqdn}/signature,
 // the signed record the registry publishes for the agent. With no
 // signature in the body the registry signs with its entity key, which is
-// what a managed registry does for every agent it hosts; a signature that
+// what a managed registry does for every agent it hosts. A signature that
 // is given must be the entity key's own over the canonical content, so a
-// caller holding the same key can drive the SDK's client-controlled flow,
-// and anything else is refused.
+// caller holding the same key can drive the SDK's client-controlled flow.
+// Anything else is refused.
 func (s *server) SubmitSignature(w http.ResponseWriter, r *http.Request, fqdn FQDN) {
 	var req SubmitSignatureJSONRequestBody
 	if err := readJSON(r, &req); err != nil {

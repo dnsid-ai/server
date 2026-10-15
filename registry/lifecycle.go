@@ -125,10 +125,10 @@ func (r *Registry) end(ctx context.Context, fqdn string, allow func(*Agent) erro
 	return agent, nil
 }
 
-// RotateKey makes newKey the agent's current operational key once its
-// KEY_ROTATION entry has been appended to the log at head: the key it
+// RotateKey makes newKey the agent's current operational key after its
+// KEY_ROTATION entry has been appended to the log at head. The key it
 // replaces joins KeyHistory, the stream head moves, and an
-// EventKeyRotation is recorded, all in one transaction, then the Observer
+// EventKeyRotation is recorded, all in one transaction. Then the Observer
 // is told so the record is republished. The agent must be ACTIVE
 // (ErrTransition) and head must follow the stored head (ErrLogPosition).
 // An unknown name matches ErrNotFound.

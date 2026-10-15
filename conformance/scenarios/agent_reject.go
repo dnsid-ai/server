@@ -53,8 +53,8 @@ func (a *agent) activate(ctx context.Context, t *conformance.Target) error {
 }
 
 // agentReject is an admin turning away a registration that has not
-// answered its challenge: the agent becomes REVOKED with the reason
-// policyViolation, a second reject and a reject of an ACTIVE agent are
+// answered its challenge. The agent becomes REVOKED with the reason
+// policyViolation. A second reject and a reject of an ACTIVE agent are
 // refused as conflicts, and an unknown agent is 404.
 func agentReject() *conformance.Scenario {
 	var a *agent

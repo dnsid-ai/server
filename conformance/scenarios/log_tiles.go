@@ -10,11 +10,12 @@ import (
 )
 
 // logTiles reads the whole tree the checkpoint describes through the
-// tile resources, as a verifier replaying a stream does: every level-0
-// hash tile, every entry bundle, the leaf hashes against the entries and
-// the root against the checkpoint. It appends nothing: an empty log, with
-// a checkpoint of size 0 and no tiles, passes. A tile beyond the tree
-// must be 404, so a client can tell "not yet" from a broken log.
+// tile resources, as a verifier replaying a stream does. It reads every
+// level-0 hash tile and every entry bundle, and checks the leaf hashes
+// against the entries and the root against the checkpoint. It appends
+// nothing: an empty log, with a checkpoint of size 0 and no tiles,
+// passes. A tile beyond the tree must be 404, so a client can tell "not
+// yet" from a broken log.
 func logTiles() *conformance.Scenario {
 	var (
 		prefix string

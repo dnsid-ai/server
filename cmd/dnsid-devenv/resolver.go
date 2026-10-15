@@ -14,14 +14,14 @@ import (
 )
 
 // resolver is the nameserver env hands to the SDKs and the runner. It
-// answers for the environment's own names, forwards _dnsid queries under
-// the zone to dnsid-server's nameserver, which holds the records, and
-// forwards everything else to the system's nameservers, so a process can
-// use it as its only resolver.
+// answers for the environment's own names and forwards _dnsid queries
+// under the zone to dnsid-server's nameserver, which holds the records.
+// Everything else goes to the system's nameservers, so a process can use
+// it as its only resolver.
 //
 // For the base host, the zone, the entity and every name below the zone
 // it answers A with the front's address, so an https URL on an agent's
-// name reaches the front; AAAA and other types at those names are empty
+// name reaches the front. AAAA and other types at those names are empty
 // NOERROR answers, since the front listens on IPv4.
 type resolver struct {
 	zone     string

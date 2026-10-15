@@ -58,10 +58,11 @@ func stubNameserver(t *testing.T, records map[string][]string) string {
 	return pc.LocalAddr().String()
 }
 
-// TestAgentRecord reads the record through a stub nameserver: the strings
-// of a long record are joined, exactly one record is required, a missing
-// name is an ordinary failure, a dead resolver is the unreachable
-// precondition, and no agent name is its own precondition.
+// TestAgentRecord reads the record through a stub nameserver. The
+// strings of a long record are joined and exactly one record is
+// required. A missing name is an ordinary failure, a dead resolver is
+// the unreachable precondition, and no agent name is its own
+// precondition.
 func TestAgentRecord(t *testing.T) {
 	long := "v=dnsid-draft-01;sg=" + strings.Repeat("abcdefghij", 40) + ";su=https://registry.test/status/alice.test"
 	addr := stubNameserver(t, map[string][]string{

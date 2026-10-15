@@ -17,17 +17,17 @@ import (
 const eventRevocation = "REVOCATION"
 
 // agentLifecycle ends agents the way dnsid-go's RevokeAgent and
-// CancelAgent do and checks what a relying party then sees: an ACTIVE
-// agent is issued an OIDC token for its assertion, revoked at the owner's
-// request it is REVOKED with the draft's cessationOfOperation reason in
-// its status document, its operational key URL answers the 410 tombstone,
-// the token endpoint refuses it naming the state, a second revocation is
-// refused, the history records a REVOCATION and the transparency log
-// holds the registry's REVOCATION entry after the ISSUANCE. A registration that has
-// not completed can be cancelled, which is the same revocation and leaves
-// the challenge unanswerable; an ACTIVE agent cannot be cancelled; a
-// reason the SDK does not send is refused; and key_compromise maps onto
-// keyCompromise.
+// CancelAgent do and checks what a relying party then sees. An ACTIVE
+// agent is issued an OIDC token for its assertion. Revoked at the owner's
+// request, it is REVOKED with the draft's cessationOfOperation reason in
+// its status document. Its operational key URL answers the 410 tombstone,
+// the token endpoint refuses it naming the state, and a second revocation
+// is refused. The history records a REVOCATION and the transparency log
+// holds the registry's REVOCATION entry after the ISSUANCE. A registration
+// that has not completed can be cancelled, which is the same revocation
+// and leaves the challenge unanswerable. An ACTIVE agent cannot be
+// cancelled, a reason the SDK does not send is refused, and key_compromise
+// maps onto keyCompromise.
 func agentLifecycle() *conformance.Scenario {
 	var revoked, cancelled, compromised *agent
 	var issuer *oidcDiscoveryDocument

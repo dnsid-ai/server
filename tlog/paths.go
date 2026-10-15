@@ -52,8 +52,8 @@ func ParseTileLevel(s string) (uint64, error) {
 
 // ParseTileIndex parses the {N} part of a "tile/{L}/{N}" or
 // "tile/entries/{N}" path as C2SP tlog-tiles encodes it: groups of three
-// digits, every group but the last prefixed with "x" and joined by "/", with
-// an optional ".p/{W}" suffix for a partial tile. "x001/x234/067.p/8" is
+// digits, every group but the last prefixed with "x" and joined by "/".
+// An optional ".p/{W}" suffix marks a partial tile. "x001/x234/067.p/8" is
 // index 1234067 and width 8; a full tile has width 0.
 func ParseTileIndex(s string) (index uint64, width uint8, err error) {
 	index, width, err = layout.ParseTileIndexPartial(s)

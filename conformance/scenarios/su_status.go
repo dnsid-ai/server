@@ -34,9 +34,10 @@ func publishedRecord(ctx context.Context, t *conformance.Target) (*dnsid.TXTReco
 }
 
 // suStatus reads the status document the agent's record names in su, the
-// way dnsid-go's verifier does, and checks it says what the draft
-// requires: the agent's current lifecycle state, when it last changed,
-// and a reason code when it is REVOKED. Any of the six states passes;
+// way dnsid-go's verifier does. It checks the document says what the
+// draft requires: the agent's current lifecycle state, when it last
+// changed, and a reason code when it is REVOKED. Any of the six states
+// passes;
 // which one the agent is in is the registry's business.
 func suStatus() *conformance.Scenario {
 	var (

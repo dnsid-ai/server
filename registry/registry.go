@@ -317,12 +317,12 @@ func (r *Registry) Lookup(ctx context.Context, fqdn string) (*Agent, *Challenge,
 }
 
 // AnswerChallenge checks the agent's answer and, when it is right, moves
-// the agent PROVISIONING, VERIFYING, ACTIVE, consumes the challenge and
-// records an EventIssuance with the agent itself as the actor, in one
+// the agent PROVISIONING, VERIFYING, ACTIVE. It consumes the challenge and
+// records an EventIssuance with the agent itself as the actor, all in one
 // transaction. A wrong answer leaves the agent as it was, so it can
 // answer again until the challenge expires.
 //
-// A self-managed agent must also be hosting the key it registered: after
+// A self-managed agent must also be hosting the key it registered. After
 // the answer itself has been checked, and before the transaction, the
 // key set is fetched from the agent's own name over HTTPS through the
 // KeyFetcher and must hold the registered key. The fetch happens outside
@@ -395,7 +395,7 @@ func (r *Registry) AnswerChallenge(ctx context.Context, fqdn, nonce string, sign
 }
 
 // checkAnswer judges an answer against the agent and its outstanding
-// challenge, nil when the agent has none, without changing either: the
+// challenge, nil when the agent has none, without changing either. The
 // agent must be able to enter VERIFYING, the nonce must be the outstanding
 // one and not expired, and the signature must verify over it under the
 // agent's operational key.

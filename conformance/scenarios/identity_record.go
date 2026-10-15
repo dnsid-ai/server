@@ -91,15 +91,15 @@ func (a *agent) publishedRecord(resp *signatureResponse) (*dnsid.TXTRecord, erro
 }
 
 // identityRecord proves the registry builds the agent's _dnsid record and
-// signs it with the entity key the record's ek names: the entity key
-// document is fetched from the ek_url the registry reports, the unsigned
-// canonical content is parsed with dnsid-go and its tags checked against
-// what the registry said it would publish, the signed record is parsed
-// and its sg verified with the ek key over the canonical content dnsid-go
-// computes, a signature by another key is refused, and after the
+// signs it with the entity key the record's ek names. The entity key
+// document is fetched from the ek_url the registry reports. The unsigned
+// canonical content is parsed with dnsid-go and its tags are checked
+// against what the registry said it would publish. The signed record is
+// parsed and its sg verified with the ek key over the canonical content
+// dnsid-go computes; a signature by another key is refused. After the
 // challenge is answered the registry still reports the record published
 // and still signs the same content, which is what republishing on a
-// transition means from this side of the API; the record in DNS itself
+// transition means from this side of the API. The record in DNS itself
 // is the spec suite's to read.
 func identityRecord() *conformance.Scenario {
 	var (

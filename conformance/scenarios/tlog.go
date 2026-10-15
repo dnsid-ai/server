@@ -18,10 +18,11 @@ import (
 )
 
 // The agent's side of the transparency log, as dnsid-go's client does
-// it: ask the registry to prepare an entry, parse it against the stream
-// the record names, sign it with the operational key and submit the exact
-// bytes; and a relying party's side, reading the stream back out of the
-// tiled log by walking the entry bundles the way log-tiles does.
+// it. The agent asks the registry to prepare an entry, parses it against
+// the stream the record names, signs it with the operational key and
+// submits the exact bytes. Also a relying party's side, reading the
+// stream back out of the tiled log by walking the entry bundles the way
+// log-tiles does.
 
 // logReferenceHeader is where a prepare route says which stream the
 // entry belongs to; dnsid-go refuses an entry whose header names another.
@@ -135,8 +136,8 @@ func (a *agent) prepare(ctx context.Context, t *conformance.Target, suffix strin
 }
 
 // prepareIssuance asks for the agent's ISSUANCE entry and checks it is
-// the bilateral binding of this agent: an ISSUANCE for its name and
-// entity, its own key as ku, the entity's signature in place and no
+// the bilateral binding of this agent. That is an ISSUANCE for its name
+// and entity, its own key as ku, the entity's signature in place and no
 // countersignature yet.
 func (a *agent) prepareIssuance(ctx context.Context, t *conformance.Target) (*c2sptlog.PreparedEvent, error) {
 	prepared, _, err := a.prepare(ctx, t, "/tlog/issuance/prepare", nil)
@@ -348,8 +349,8 @@ func streamEvent(ref c2sptlog.Reference, se streamEntry, domain string, want dns
 }
 
 // verifyingClient is dnsid-go's c2sp-tlog client over the live log, the
-// one its verifier uses when it follows lr: the policy the log serves
-// names the log key, the SDK scans the tiled log at the reference's
+// one its verifier uses when it follows lr. The policy the log serves
+// names the log key. The SDK scans the tiled log at the reference's
 // prefix and verifies the checkpoint, every entry's inclusion, signatures
 // and stream chain. It is also what the SDK signs a rotation with, since
 // the signer reads the stream's current key from the log first. The
@@ -395,9 +396,9 @@ func verifiedHistory(ctx context.Context, t *conformance.Target, ref c2sptlog.Re
 }
 
 // expectEnded checks that the agent's stream ends with the registry's
-// entry for the transition: the raw stream read out of the entry bundles
-// has exactly n entries, the last a canonical entry of the type for the
-// agent with the reason, signed by the entity key; and dnsid-go's
+// entry for the transition. The raw stream read out of the entry bundles
+// has exactly n entries. The last is a canonical entry of the type for
+// the agent with the reason, signed by the entity key. dnsid-go's
 // verifier accepts it as the last event of the stream.
 func (a *agent) expectEnded(ctx context.Context, t *conformance.Target, n int, want dnsidlog.LogEventType, reason string) error {
 	ref, err := a.logRef(ctx, t)

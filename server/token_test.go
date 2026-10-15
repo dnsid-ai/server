@@ -403,10 +403,10 @@ func TestUsedAssertions(t *testing.T) {
 	}
 }
 
-// TestExchangeTokenWithSDK is the compatibility check: dnsid-go's OIDC
+// TestExchangeTokenWithSDK is the compatibility check. dnsid-go's OIDC
 // profile mints a token through discovery and the token endpoint, and
 // verifies it through discovery and the issuer JWKS, for both key types
-// an agent can register; after revocation the SDK sees invalid_grant
+// an agent can register. After revocation the SDK sees invalid_grant
 // naming the state.
 func TestExchangeTokenWithSDK(t *testing.T) {
 	providers := map[string]func() *dnsid.LocalKeyProvider{

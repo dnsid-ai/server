@@ -131,13 +131,13 @@ func (k publicJWK) algorithm() string {
 	return AlgES256
 }
 
-// PublishedKey returns an operational key as the agent's JWKS serves it:
-// every member of the JWK the agent registered, verbatim, with kid set to
-// the key's RFC 7638 thumbprint and alg to the JWS algorithm of its type,
-// the two members the draft-01 profile requires of every published key. A
-// registered kid or alg that says otherwise is replaced; dnsid-go sends
-// exactly these, so for an SDK agent nothing changes. A key that Register
-// refuses matches ErrInvalidKey.
+// PublishedKey returns an operational key as the agent's JWKS serves it.
+// Every member of the JWK the agent registered is kept verbatim. The kid
+// is set to the key's RFC 7638 thumbprint and the alg to the JWS algorithm
+// of its type, the two members the draft-01 profile requires of every
+// published key. A registered kid or alg that says otherwise is replaced;
+// dnsid-go sends exactly these, so for an SDK agent nothing changes. A key
+// that Register refuses matches ErrInvalidKey.
 func PublishedKey(raw []byte) (map[string]json.RawMessage, error) {
 	k, _, err := parseJWK(raw)
 	if err != nil {

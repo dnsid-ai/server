@@ -16,7 +16,7 @@ import (
 )
 
 // ErrOperationalKeyUnreachable is matched when a self-managed agent's
-// operational key cannot be read from the agent's own host: no
+// operational key cannot be read from the agent's own host. That covers no
 // connection, a certificate that does not verify for the agent's name, a
 // status other than 200, or a document that is not a JWKS.
 var ErrOperationalKeyUnreachable = errors.New("operational key unreachable")

@@ -72,10 +72,11 @@ func revokeAPIKey(ctx context.Context, t *conformance.Target, id string) (int, e
 	return requestJSON(ctx, t, http.MethodDelete, apiKeyPath(id), nil, nil)
 }
 
-// apiKeys exercises key management and the two roles: an admin creates a
-// member key, the listing shows it without the key itself, the member can
-// reach an agent route but not an admin one, and once revoked the key is
-// refused. Around that it checks that no key at all is refused.
+// apiKeys exercises key management and the two roles. An admin creates a
+// member key and the listing shows it without the key itself. The member
+// can reach an agent route but not an admin one, and after the key is
+// revoked it is refused. Around that it checks that no key at all is
+// refused.
 func apiKeys() *conformance.Scenario {
 	var member *apiKeyCreated
 	const probe = "/api/v1/agent/nobody.unknown.invalid/status"

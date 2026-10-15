@@ -11,9 +11,9 @@ import (
 )
 
 // fakeNameserver answers _dnsid TXT queries from the fake registry's
-// agents, over UDP and TCP on a free port, the way dnsid-server's local
-// nameserver does from the memory provider, so a spec scenario can
-// resolve a record. A name with no agent is NXDOMAIN; a dropped agent
+// agents, over UDP and TCP on a free port, so a spec scenario can resolve
+// a record. It does what dnsid-server's local nameserver does from the
+// memory provider. A name with no agent is NXDOMAIN; a dropped agent
 // (f.unpublished) has no record either.
 func fakeNameserver(t *testing.T, f *fakeRegistry) string {
 	t.Helper()

@@ -9,7 +9,7 @@ import (
 )
 
 // RecordPublisher is the Observer that keeps DNS in step with the
-// registry: it publishes an agent's signed record when the agent enters
+// registry. It publishes an agent's signed record when the agent enters
 // PROVISIONING, republishes it on every later transition that leaves the
 // agent live, and withdraws it when the agent is REVOKED or RETIRED. It
 // runs after the transition has committed, on the request's goroutine,
@@ -18,7 +18,7 @@ import (
 // A publish that fails is retried a few times and then logged; the
 // transition stands, since the store is the source of truth and the next
 // transition republishes. The status route reports what the registry
-// intends to be published, not what DNS holds; an operator who sees the
+// intends to be published, not what DNS holds. An operator who sees the
 // log line re-publishes by moving the agent, or by restarting a provider
 // that rebuilds from the store. An outbox that retries in the background
 // is the next step if a hosted provider turns out to fail often.

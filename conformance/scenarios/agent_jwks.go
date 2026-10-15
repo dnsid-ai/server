@@ -18,18 +18,19 @@ import (
 )
 
 // agentJWKS proves the registry hosts the agent's operational key on the
-// agent's own name, where the ku URL of its record points: register,
-// answer the challenge, read ku_url from the status document, fetch it, and
-// check the JWKS holds exactly one current key with the kid and alg the
-// draft-01 profile requires, and that it is the key the agent registered.
-// dnsid-go parses and judges the document, so the check is the one a
-// relying party makes.
+// agent's own name, where the ku URL of its record points. The scenario
+// registers, answers the challenge, reads ku_url from the status document
+// and fetches it. The JWKS must hold exactly one current key with the kid
+// and alg the draft-01 profile requires. That key must be the one the
+// agent registered. dnsid-go parses and judges the document, so the check
+// is the one a relying party makes.
 //
 // The runner cannot resolve the agent's name, and the registry under test
-// might sit behind an ingress that terminates TLS for it, so the document
-// is fetched from --base-url with the Host header set to the ku URL's
-// host: the request an ingress forwards. Target.GetHosted does that. The ku
-// URL's scheme is therefore checked to be http or https but not followed.
+// might sit behind an ingress that terminates TLS for it. The document is
+// therefore fetched from --base-url with the Host header set to the ku
+// URL's host, which is the request an ingress forwards. Target.GetHosted
+// does that. The ku URL's scheme is checked to be http or https but not
+// followed.
 func agentJWKS() *conformance.Scenario {
 	var a *agent
 	var ku *url.URL

@@ -57,9 +57,9 @@ func publishingRegistry(t *testing.T, dns DNSProvider, logs *bytes.Buffer) *Regi
 }
 
 // TestPublishOnTransitions follows an agent through its life and checks
-// the provider after each move: the signed record appears on
+// the provider after each move. The signed record appears on
 // registration, is still there (republished) after the challenge, and is
-// gone after revocation; a retired agent's record is withdrawn too, and
+// gone after revocation. A retired agent's record is withdrawn too, and
 // every way of revoking withdraws it.
 func TestPublishOnTransitions(t *testing.T) {
 	t.Run("register, answer, revoke", func(t *testing.T) {
@@ -155,10 +155,10 @@ func TestPublishOnTransitions(t *testing.T) {
 	})
 }
 
-// TestPublishRetriesAndLogs checks the failure policy: a provider that
-// fails once is retried and the record lands; one that always fails is
+// TestPublishRetriesAndLogs checks the failure policy. A provider that
+// fails once is retried and the record lands. One that always fails is
 // given up on after the attempts, the failure is logged with the agent
-// and the event, and the transition stands; a record missing at
+// and the event, and the transition stands. A record missing at
 // republish time is published rather than reported absent.
 func TestPublishRetriesAndLogs(t *testing.T) {
 	t.Run("transient failure", func(t *testing.T) {
@@ -254,9 +254,9 @@ func signWith(priv ed25519.PrivateKey, nonce string) []byte {
 	return ed25519.Sign(priv, []byte(nonce))
 }
 
-// TestPublishAll is the start-time resync: a provider that has forgotten
+// TestPublishAll is the start-time resync. A provider that has forgotten
 // its records gets one for every live agent, with the same content the
-// transitions published, none for an agent that has ended, and a stale
+// transitions published, and none for an agent that has ended. A stale
 // record it still holds is replaced.
 func TestPublishAll(t *testing.T) {
 	r := publishingRegistry(t, &MemoryDNSProvider{}, &bytes.Buffer{})

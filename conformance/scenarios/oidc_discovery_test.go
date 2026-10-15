@@ -15,8 +15,8 @@ import (
 var modulus = strings.Repeat("A", 342)
 
 // stubIssuer serves a discovery document and a JWKS the way dnsid-server
-// does. doc receives the origin the request arrived on so a conformant stub
-// can name itself as issuer; a nil doc serves no discovery document.
+// does. doc receives the origin the request arrived on, so a conformant
+// stub can name itself as issuer. A nil doc serves no discovery document.
 func stubIssuer(t *testing.T, doc func(origin string) map[string]any, keys map[string]any) conformance.Target {
 	t.Helper()
 	mux := http.NewServeMux()

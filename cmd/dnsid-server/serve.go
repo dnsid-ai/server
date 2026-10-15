@@ -261,12 +261,13 @@ func serveCommand() *cli.Command {
 }
 
 // deps picks the concrete dependencies the flags select that need no
-// store or listener: the zone, the entity, the hosted port, the token
-// lifetime, the self-managed switch and the key fetcher for self-managed
-// agents. serve adds the store, the authenticator over it, the base URL,
-// the issuer key and the log it resolved and hands the result to
-// server.New. The zone, the entity, the hosted port, the CA file and the
-// resolve entries are validated here so a misspelt flag fails at start.
+// store or listener. Those are the zone, the entity, the hosted port, the
+// token lifetime, the self-managed switch and the key fetcher for
+// self-managed agents. serve adds the store, the authenticator over it,
+// the base URL, the issuer key and the log it resolved and hands the
+// result to server.New. The zone, the entity, the hosted port, the CA
+// file and the resolve entries are validated here so a misspelt flag
+// fails at start.
 func deps(cfg serveConfig) (server.Deps, error) {
 	d := server.Deps{AllowSelfManaged: cfg.allowSelfManaged}
 	if cfg.zone == "" {
@@ -499,10 +500,10 @@ func serve(ctx context.Context, cfg serveConfig) (err error) {
 }
 
 // openDNSProvider is the DNSProvider the flags select, for the managed
-// zone deps validated. The memory provider needs nothing; the CoreDNS
+// zone deps validated. The memory provider needs nothing. The CoreDNS
 // provider writes its zone file under the data directory unless told
-// where else; Route 53 needs the hosted zone and takes its client from
-// the AWS environment inside its own package, so the SDK stays there;
+// where else. Route 53 needs the hosted zone and takes its client from
+// the AWS environment inside its own package, so the SDK stays there.
 // Name.com needs the credentials and publishes into the managed zone as
 // the domain. A hosted provider is not reached here: a bad credential
 // surfaces on the first publish.

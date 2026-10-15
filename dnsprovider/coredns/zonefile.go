@@ -11,7 +11,7 @@ import (
 
 // The SOA timers and the zone's default TTL. CoreDNS is the primary and
 // the only server of this file, so refresh, retry and expire concern no
-// secondary; minimum is the negative-caching TTL a resolver uses for a
+// secondary. minimum is the negative-caching TTL a resolver uses for a
 // name that has no record yet, which is why it is short.
 const (
 	zoneTTL    = 3600
@@ -80,12 +80,13 @@ type zone struct {
 }
 
 // parseZone reads a zone file for origin. It accepts the forms a person
-// writes as well as what renderZone writes: relative owner names, @,
-// a blank owner that repeats the previous one, an optional TTL and class
-// in either order, comments, parentheses across lines and escapes in
-// strings. It refuses $ directives other than $ORIGIN for this zone and
-// $TTL, and every record that is not the SOA, an NS at the apex or a TXT
-// at a _dnsid name under the zone, since the next write drops it.
+// writes as well as what renderZone writes. Those are relative owner
+// names, @, a blank owner that repeats the previous one, an optional TTL
+// and class in either order, comments, parentheses across lines and
+// escapes in strings. It refuses $ directives other than $ORIGIN for this
+// zone and $TTL. It also refuses every record that is not the SOA, an NS
+// at the apex or a TXT at a _dnsid name under the zone, since the next
+// write drops it.
 func parseZone(data []byte, origin string) (zone, error) {
 	z := zone{records: make(map[string]string)}
 	entries, err := tokenize(data)

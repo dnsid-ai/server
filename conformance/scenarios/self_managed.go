@@ -44,12 +44,13 @@ const (
 
 // selfManagedRegister registers an agent on a name of its own, the way
 // dnsid-go does when the agent hosts its own documents: a domain and no
-// managed field. The registry must take the name as given, report the
-// agent as self-hosted with a challenge to answer and the ku URL on the
-// agent's name over HTTPS, refuse a self-managed registration without a
-// domain, and not claim the name itself: a request for it is not answered
-// with the agent's key. A registry with self-managed agents off reports
-// the self_managed_disabled precondition at the first step.
+// managed field. The registry must take the name as given and report the
+// agent as self-hosted, with a challenge to answer and the ku URL on the
+// agent's name over HTTPS. It must refuse a self-managed registration
+// without a domain, and it must not claim the name itself: a request for
+// it is not answered with the agent's key. A registry with self-managed
+// agents off reports the self_managed_disabled precondition at the first
+// step.
 func selfManagedRegister() *conformance.Scenario {
 	var a *agent
 	return &conformance.Scenario{
@@ -97,8 +98,8 @@ func selfManagedRegister() *conformance.Scenario {
 // selfManagedVerify proves the registry verifies a self-managed agent
 // against the agent's own host before activating it. The runner hosts
 // the agent's operational key over HTTPS on a throwaway CA the registry
-// was told to trust, registers, answers the challenge, and checks the
-// agent is ACTIVE and that the registry fetched the key with a TLS
+// was told to trust, registers and answers the challenge. It then checks
+// the agent is ACTIVE and that the registry fetched the key with a TLS
 // handshake for the agent's name. Then two agents that must not activate:
 // one whose host serves a key other than the one it registered, and one
 // whose host presents a certificate the CA did not sign. A registry with
@@ -260,9 +261,9 @@ func (a *agent) expectChallengeRefused(ctx context.Context, t *conformance.Targe
 	return nil
 }
 
-// expectHostNotClaimed asks the registry, with the agent's own name as
-// Host the way an ingress does, for the operational key path and
-// requires that it does not answer with the agent's key: a self-managed
+// expectHostNotClaimed asks the registry for the operational key path
+// with the agent's own name as Host, the way an ingress does, and
+// requires that it does not answer with the agent's key. A self-managed
 // agent hosts that itself, and a registry that serves it is claiming a
 // name it does not control.
 func (a *agent) expectHostNotClaimed(ctx context.Context, t *conformance.Target) error {

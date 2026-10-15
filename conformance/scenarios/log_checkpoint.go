@@ -14,7 +14,7 @@ import (
 )
 
 // logCheckpoint fetches the log's policy and checkpoint the way a relying
-// party does and checks that the checkpoint is a signed note by the key
+// party does. It checks that the checkpoint is a signed note by the key
 // the policy names, for the origin the log URL implies, with a well-formed
 // tree size and root. It appends nothing, so an empty log passes.
 func logCheckpoint() *conformance.Scenario {

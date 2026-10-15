@@ -134,10 +134,11 @@ func stubNameserver(t *testing.T, url string) string {
 	return pc.LocalAddr().String()
 }
 
-// stubAgents is the agent half of stub: domain to workflow status, the
-// Ed25519 key each agent registered, the entity key that signs every
-// record, and the history of every agent, oldest first, whose index plus
-// one is the event id and the cursor.
+// stubAgents is the agent half of stub. It maps each domain to its
+// workflow status and holds the Ed25519 key each agent registered and
+// the entity key that signs every record. It also keeps the history of
+// every agent, oldest first; an event's index plus one is its id and the
+// cursor.
 type stubAgents struct {
 	mu        sync.Mutex
 	state     map[string]string
@@ -793,10 +794,10 @@ func TestHumanSize(t *testing.T) {
 }
 
 // TestSelfManagedSuite checks the runner's side of the self-managed
-// suite: --new-self-managed-ca writes a CA and nothing else, the suite
-// against a registry with the feature off is two preconditions whether
-// or not the runner has a host to serve, which --release does not fail on
-// since the scenarios are optional, and a bad CA directory or listen
+// suite. --new-self-managed-ca writes a CA and nothing else. Against a
+// registry with the feature off the suite is two preconditions, whether
+// or not the runner has a host to serve, and --release does not fail on
+// them since the scenarios are optional. A bad CA directory or listen
 // address is a usage error.
 func TestSelfManagedSuite(t *testing.T) {
 	url := stub(t, true)

@@ -18,13 +18,13 @@ import (
 const eventRetirement = "RETIREMENT"
 
 // agentRetirement ends an agent in good standing the way dnsid-go's
-// RetireAgent does and checks what a relying party then sees: the agent
+// RetireAgent does and checks what a relying party then sees. The agent
 // is RETIRED with no revocation reason, retiring it again changes
-// nothing, it can no longer be revoked or cancelled, its operational key
-// is still served since what it signed stays verifiable, the history
+// nothing, and it can no longer be revoked or cancelled. Its operational
+// key is still served, since what it signed stays verifiable. The history
 // records one RETIREMENT and the transparency log holds the registry's one
-// RETIREMENT entry after the ISSUANCE. An agent that never answered its challenge, or
-// one already revoked, cannot be retired.
+// RETIREMENT entry after the ISSUANCE. An agent that never answered its
+// challenge, or one already revoked, cannot be retired.
 func agentRetirement() *conformance.Scenario {
 	var a, unverified, revoked *agent
 	var retiredAt time.Time

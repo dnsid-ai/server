@@ -513,8 +513,8 @@ func mustPrepareIssuance(t *testing.T, r *registry.Registry, a *registry.Agent) 
 
 // signRotation signs a prepared KEY_ROTATION with the current key and the
 // new key by hand. dnsid-go's own signer for a rotation rebuilds the
-// stream's history first, which needs a log to read; here the signatures
-// go straight into the envelope and the standard encoder's sorted output
+// stream's history first, which needs a log to read. Here the signatures
+// go straight into the envelope, and the standard encoder's sorted output
 // is the canonical form, since every member is ASCII.
 func signRotation(t *testing.T, lr string, prepared []byte, keys *dnsid.LocalKeyProvider, newKid string) []byte {
 	t.Helper()

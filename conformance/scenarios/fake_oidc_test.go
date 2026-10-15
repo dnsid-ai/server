@@ -16,9 +16,9 @@ import (
 )
 
 // The OIDC half of the fake registry: a discovery document naming itself
-// as issuer, a JWKS of one RSA key, and a token endpoint that exchanges an
-// agent's Ed25519-signed JWT-bearer assertion for an RS256 token the way
-// dnsid-server does, with knobs to answer wrongly.
+// as issuer, a JWKS of one RSA key, and a token endpoint. The endpoint
+// exchanges an agent's Ed25519-signed JWT-bearer assertion for an RS256
+// token the way dnsid-server does, with knobs to answer wrongly.
 
 const fakeGrantJWTBearer = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 
