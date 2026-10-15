@@ -108,7 +108,7 @@ Scenarios: `oidc-discovery`, `oidc-token-exchange` (oidc); completes `agent-life
 
 - [x] **11.1 Provider contract test.** `dnsprovidertest.Run` exercising publish, update and remove, run against the memory provider. Done when the memory provider passes it.
 - [ ] **11.2 CoreDNS.** Zone-file writer for a CoreDNS `file` plugin. Done when the contract test passes against it and the spec suite passes through a CoreDNS container resolving the written zone.
-- [ ] **11.3 Route 53.** The only package that imports the AWS SDK. Done when the contract test passes against a fake and no other package imports it.
+- [x] **11.3 Route 53.** The only package that imports the AWS SDK. Done when the contract test passes against a fake and no other package imports it.
 - [ ] **11.4 Name.com.** Done when the contract test passes against a fake of the Name.com API.
 
 ### Slice 12: Developer environment and CLI
