@@ -88,12 +88,12 @@ func (t *Target) LookupTXT(ctx context.Context, name string) ([]string, error) {
 			Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 				// The Go resolver asks over UDP first and retries over
 				// TCP when the answer was truncated; both go to Resolver.
-				d := net.Dialer{Timeout: defaultTimeout}
+				d := net.Dialer{Timeout: DefaultTimeout}
 				return d.DialContext(ctx, network, t.Resolver)
 			},
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	ctx, cancel := context.WithTimeout(ctx, DefaultTimeout)
 	defer cancel()
 	// The trailing dot keeps the stub resolver from trying search
 	// domains.
@@ -136,15 +136,18 @@ func (t *Target) AgentRecord(ctx context.Context) (string, error) {
 	return t.record, nil
 }
 
-// defaultTimeout bounds one request. A registry that takes longer than this
-// to answer a health check is as good as unreachable.
-const defaultTimeout = 10 * time.Second
+// DefaultTimeout bounds one request, and one resolver exchange, when
+// HTTPClient is nil. A registry that takes longer than this to answer a
+// health check is as good as unreachable. A caller that supplies its own
+// HTTPClient, such as one trusting a private CA, gives it the same bound
+// for the same reason.
+const DefaultTimeout = 10 * time.Second
 
 func (t *Target) client() *http.Client {
 	if t.HTTPClient != nil {
 		return t.HTTPClient
 	}
-	return &http.Client{Timeout: defaultTimeout}
+	return &http.Client{Timeout: DefaultTimeout}
 }
 
 // Do sends req and returns the response, adding the target's API key as

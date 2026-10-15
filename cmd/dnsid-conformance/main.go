@@ -10,10 +10,13 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -68,6 +71,7 @@ type config struct {
 	baseURL   string
 	logURL    string
 	apiKey    string
+	caFile    string
 	agentFQDN string
 	resolver  string
 	suites    []string
@@ -133,6 +137,12 @@ func newApp() *cli.Command {
 				Usage:       "API key sent as a bearer token on every request; the auth suite needs an admin key",
 				Sources:     cli.EnvVars("DNSID_CONFORMANCE_API_KEY"),
 				Destination: &cfg.apiKey,
+			},
+			&cli.StringFlag{
+				Name:        "ca-file",
+				Usage:       "PEM file of certificates to trust for the target's TLS, beside the system's, such as the private CA of dnsid-devenv",
+				Sources:     cli.EnvVars("DNSID_CONFORMANCE_CA_FILE"),
+				Destination: &cfg.caFile,
 			},
 			&cli.StringSliceFlag{
 				Name:        "suite",
@@ -221,8 +231,12 @@ func runConformance(ctx context.Context, cfg config, cmd *cli.Command) error {
 		}
 		cfg.logURL = logURL
 	}
+	httpClient, err := clientWithCA(cfg.caFile)
+	if err != nil {
+		return cli.Exit(err, exitUsage)
+	}
 	opts := conformance.Options{
-		Target:    conformance.Target{BaseURL: cfg.baseURL, LogURL: cfg.logURL, APIKey: cfg.apiKey, AgentFQDN: cfg.agentFQDN, Resolver: cfg.resolver},
+		Target:    conformance.Target{BaseURL: cfg.baseURL, LogURL: cfg.logURL, APIKey: cfg.apiKey, AgentFQDN: cfg.agentFQDN, Resolver: cfg.resolver, HTTPClient: httpClient},
 		Skip:      cfg.skip,
 		Scenarios: scenarios.All(),
 	}
@@ -342,6 +356,31 @@ func selfManagedHost(cfg config, suites []conformance.Suite) (conformance.SelfMa
 	}
 	host.CA, host.Listener = ca, ln
 	return host, func() { _ = ln.Close() }, nil
+}
+
+// clientWithCA is the HTTP client the target is reached with when
+// --ca-file names certificates to trust: the harness's own timeout, the
+// system's roots plus the file's. Nil, meaning the harness's default
+// client, when no file is named.
+func clientWithCA(path string) (*http.Client, error) {
+	if path == "" {
+		return nil, nil
+	}
+	pem, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("--ca-file: %w", err)
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		pool = x509.NewCertPool()
+	}
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("--ca-file %q holds no certificate", path)
+	}
+	return &http.Client{
+		Timeout:   conformance.DefaultTimeout,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}},
+	}, nil
 }
 
 // checkBaseURL rejects a base URL the client could not use, so a typo is

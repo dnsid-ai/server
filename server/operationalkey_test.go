@@ -135,17 +135,19 @@ func TestOperationalKey(t *testing.T) {
 func TestOperationalKeyURL(t *testing.T) {
 	_, key := testAgentKey(t)
 	tests := []struct {
-		name    string
-		baseURL string
-		want    string
+		name       string
+		baseURL    string
+		hostedPort string
+		want       string
 	}{
-		{"no base url is https", "", "https://alice." + testZone + registry.OperationalKeyPath},
-		{"http base url", "http://localhost:8080", "http://alice." + testZone + registry.OperationalKeyPath},
-		{"https base url with a port", "https://registry.example:8443", "https://alice." + testZone + registry.OperationalKeyPath},
+		{"no base url is https", "", "", "https://alice." + testZone + registry.OperationalKeyPath},
+		{"http base url", "http://localhost:8080", "", "http://alice." + testZone + registry.OperationalKeyPath},
+		{"https base url with a port", "https://registry.example:8443", "", "https://alice." + testZone + registry.OperationalKeyPath},
+		{"hosted port", "https://localhost:8443", "8443", "https://alice." + testZone + ":8443" + registry.OperationalKeyPath},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h, _ := newTestServer(t, Deps{BaseURL: tt.baseURL})
+			h, _ := newTestServer(t, Deps{BaseURL: tt.baseURL, HostedPort: tt.hostedPort})
 			created := register(t, h, "alice", key)
 			if created.PublicationConfig.KuURL != tt.want {
 				t.Fatalf("create ku_url = %q, want %q", created.PublicationConfig.KuURL, tt.want)

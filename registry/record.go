@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 
@@ -55,6 +56,12 @@ type Hosting struct {
 	// when there is no base URL either, which is what the draft requires
 	// of a deployed registry.
 	Scheme string
+	// Port of the ku and ek URLs, on the agent's and the entity's names,
+	// for when whatever terminates TLS for those names listens on a port
+	// other than the scheme's, as the developer environment's one
+	// listener does. Empty means none: the URLs are on the scheme's own
+	// port, which is what a deployed registry behind an ingress wants.
+	Port string
 	// BaseURL is the origin this server is reached at, scheme and host,
 	// no path, no trailing slash: where su is served and, by default,
 	// the log. Empty means https://<zone>.
@@ -109,10 +116,20 @@ func (r *Registry) logScope() string {
 	return DefaultLogScope
 }
 
+// hostOrigin is the origin of a document served on one of the names the
+// registry publishes documents on: the scheme, the name and the port when
+// Hosting names one.
+func (r *Registry) hostOrigin(host string) string {
+	if r.Hosting.Port != "" {
+		host = net.JoinHostPort(host, r.Hosting.Port)
+	}
+	return r.scheme() + "://" + host
+}
+
 // OperationalKeyURL is the agent's ku URL: OperationalKeyPath on the
 // agent's own name, never on the base URL's host.
 func (r *Registry) OperationalKeyURL(fqdn string) string {
-	return r.scheme() + "://" + fqdn + OperationalKeyPath
+	return r.hostOrigin(fqdn) + OperationalKeyPath
 }
 
 // AgentKeyURL is the ku URL of the agent's record: OperationalKeyURL for
@@ -131,7 +148,7 @@ func (r *Registry) AgentKeyURL(a *Agent) string {
 // entity's host, which is the gi domain itself, as the draft requires it
 // to be at or under gi.
 func (r *Registry) EntityKeyURL() string {
-	return r.scheme() + "://" + r.entity() + EntityKeyPath
+	return r.hostOrigin(r.entity()) + EntityKeyPath
 }
 
 // StatusURL is the agent's su URL: StatusPathPrefix and the agent's name

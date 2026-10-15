@@ -71,6 +71,15 @@ func TestRecordURLs(t *testing.T) {
 			false,
 		},
 		{
+			"port of its own on the names, none on the base url",
+			&Registry{Zone: "agents.example.test", Hosting: Hosting{BaseURL: "https://localhost:8443", Port: "8443"}},
+			"https://alice.agents.example.test:8443/.well-known/jwks.json",
+			"https://agents.example.test:8443/.well-known/dnsid-ek.json",
+			"https://localhost:8443/status/alice.agents.example.test",
+			"c2sp-tlog:testnet:https://localhost:8443/log#stream",
+			false,
+		},
+		{
 			"public scope needs https",
 			&Registry{Zone: "agents.example.test", Hosting: Hosting{BaseURL: "http://localhost:8080", LogScope: "public"}},
 			"", "", "", "", true,

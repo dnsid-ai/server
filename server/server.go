@@ -44,6 +44,12 @@ type Deps struct {
 	// the issuer is the same whatever hostname a request arrives on.
 	BaseURL string
 
+	// HostedPort is the port of the ku and ek URLs, the documents on the
+	// agents' and the entity's own names, when whatever terminates TLS for
+	// those names listens on a port other than the scheme's. Empty means
+	// none, the deployed case.
+	HostedPort string
+
 	// Store keeps the agents and their challenges. Nil means a fresh
 	// registry.MemoryStore, the local profile's store, which forgets
 	// everything when the process exits.
@@ -212,7 +218,7 @@ func New(deps Deps, opts ...Option) http.Handler {
 // newRegistry is the registry New builds over deps: the store, the zone,
 // the entity and its key, and the hosting the record URLs derive from.
 func newRegistry(deps Deps) *registry.Registry {
-	hosting := registry.Hosting{BaseURL: deps.BaseURL, LogPrefix: deps.LogPrefix}
+	hosting := registry.Hosting{BaseURL: deps.BaseURL, Port: deps.HostedPort, LogPrefix: deps.LogPrefix}
 	if deps.Log != nil {
 		hosting.LogScope = deps.Log.Scope()
 	}

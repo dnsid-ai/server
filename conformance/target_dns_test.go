@@ -113,7 +113,7 @@ func TestAgentRecord(t *testing.T) {
 		dead := ln.LocalAddr().String()
 		ln.Close()
 		target := &Target{AgentFQDN: "alice.test", Resolver: dead, HTTPClient: nil}
-		ctx, cancel := context.WithTimeout(t.Context(), defaultTimeout)
+		ctx, cancel := context.WithTimeout(t.Context(), DefaultTimeout)
 		defer cancel()
 		var pe *PreconditionError
 		if _, err := target.AgentRecord(ctx); !errors.As(err, &pe) || pe.Code != CodeTargetUnreachable {

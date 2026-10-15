@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"maps"
 	"net"
@@ -564,6 +565,8 @@ func TestExitCodes(t *testing.T) {
 		{"unknown flag", []string{"--base-url", healthy, "--bogus"}, exitUsage},
 		{"stray argument", []string{"--base-url", healthy, "extra"}, exitUsage},
 		{"list needs no base url", []string{"--list"}, exitOK},
+		{"ca file that does not exist", []string{"--base-url", healthy, "--suite", "core", "--ca-file", filepath.Join(t.TempDir(), "none.pem")}, exitUsage},
+		{"ca file without a certificate", []string{"--base-url", healthy, "--suite", "core", "--ca-file", writeFile(t, "empty.pem", "not a certificate")}, exitUsage},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -832,5 +835,44 @@ func TestFlagsFromEnvironment(t *testing.T) {
 	code, stdout, _ := runArgs(t)
 	if code != exitFail || !strings.Contains(stdout, `"status": "FAIL"`) {
 		t.Fatalf("exit %d stdout %s", code, stdout)
+	}
+}
+
+// writeFile writes content to a file of the name in a fresh temporary
+// directory and returns its path.
+func writeFile(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestCAFile runs the health scenario against a TLS stub whose
+// certificate the runner trusts only through --ca-file: without the file
+// the handshake fails, which the harness reports as the target's
+// behaviour, a FAIL; with it the scenario passes.
+func TestCAFile(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case "/version":
+			_, _ = w.Write([]byte(`{"version":"test"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	caFile := writeFile(t, "ca.pem", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})))
+
+	code, _, stderr := runArgs(t, "--base-url", srv.URL, "--suite", "core", "--skip", "agent-register", "--skip", "agent-challenge", "--skip", "agent-jwks", "--skip", "identity-record", "--skip", "agent-events", "--skip", "list-agents", "--skip", "agent-lifecycle")
+	if code != exitFail {
+		t.Fatalf("without --ca-file: exit %d, want %d; stderr %s", code, exitFail, stderr)
+	}
+	code, stdout, stderr := runArgs(t, "--base-url", srv.URL, "--suite", "core", "--ca-file", caFile, "--skip", "agent-register", "--skip", "agent-challenge", "--skip", "agent-jwks", "--skip", "identity-record", "--skip", "agent-events", "--skip", "list-agents", "--skip", "agent-lifecycle")
+	if code != exitOK || !strings.Contains(stdout, "server-health") {
+		t.Fatalf("with --ca-file: exit %d, want 0; stdout %s stderr %s", code, stdout, stderr)
 	}
 }

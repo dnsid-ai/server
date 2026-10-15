@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -96,6 +97,7 @@ type serveConfig struct {
 	agentCAFile            string
 	selfManagedResolve     []string
 	bootstrapAdminKey      string
+	hostedPort             string
 	dnsListen              string
 	zone                   string
 	entity                 string
@@ -203,6 +205,12 @@ func serveCommand() *cli.Command {
 				Destination: &cfg.bootstrapAdminKey,
 			},
 			&cli.StringFlag{
+				Name:        "hosted-port",
+				Usage:       "port of the ku and ek URLs on the agents' and the entity's own names, when the TLS front for those names listens on one other than the scheme's; none when empty",
+				Sources:     cli.EnvVars("DNSID_HOSTED_PORT"),
+				Destination: &cfg.hostedPort,
+			},
+			&cli.StringFlag{
 				Name:        "dns-listen",
 				Usage:       "address of the local nameserver that serves the memory provider's _dnsid records, which are forgotten on restart; off when empty",
 				Sources:     cli.EnvVars("DNSID_DNS_LISTEN"),
@@ -253,12 +261,12 @@ func serveCommand() *cli.Command {
 }
 
 // deps picks the concrete dependencies the flags select that need no
-// store or listener: the zone, the entity, the token lifetime, the
-// self-managed switch and the key fetcher for self-managed agents. serve
-// adds the store, the authenticator over it, the base URL, the issuer key
-// and the log it resolved and hands the result to server.New. The zone,
-// the entity, the CA file and the resolve entries are validated here so a
-// misspelt flag fails at start.
+// store or listener: the zone, the entity, the hosted port, the token
+// lifetime, the self-managed switch and the key fetcher for self-managed
+// agents. serve adds the store, the authenticator over it, the base URL,
+// the issuer key and the log it resolved and hands the result to
+// server.New. The zone, the entity, the hosted port, the CA file and the
+// resolve entries are validated here so a misspelt flag fails at start.
 func deps(cfg serveConfig) (server.Deps, error) {
 	d := server.Deps{AllowSelfManaged: cfg.allowSelfManaged}
 	if cfg.zone == "" {
@@ -280,6 +288,13 @@ func deps(cfg serveConfig) (server.Deps, error) {
 	}
 	if d.KeyFetcher, err = keyFetcher(cfg); err != nil {
 		return d, err
+	}
+	if cfg.hostedPort != "" {
+		port, err := strconv.Atoi(cfg.hostedPort)
+		if err != nil || port < 1 || port > 65535 {
+			return d, fmt.Errorf("invalid --hosted-port %q: want a port number", cfg.hostedPort)
+		}
+		d.HostedPort = cfg.hostedPort
 	}
 	return d, nil
 }

@@ -161,7 +161,7 @@ is `ErrNotFound`.
 
 ## The record
 
-`Hosting{Scheme, BaseURL, LogPrefix, LogScope}` says where the documents a
+`Hosting{Scheme, Port, BaseURL, LogPrefix, LogScope}` says where the documents a
 record points at are served; every field has a default, and the defaults
 put everything on the zone: `gi` and `ek` on the zone, `ku` on the agent's
 name, `su` and the log on `https://<zone>`. `Entity` (default the zone) is
@@ -173,7 +173,9 @@ name, `su` and the log on `https://<zone>`. `Entity` (default the zone) is
 `c2sptlog.Reference`); the paths are the constants `OperationalKeyPath`,
 `EntityKeyPath` and `StatusPathPrefix`, which `server` registers its
 handlers under. `Scheme` defaults to the base URL's, or `https` when there
-is none.
+is none. `Port`, when set, goes into the `ku` and `ek` URLs after the name,
+for a TLS front that serves those names on a port other than the scheme's,
+as the developer environment's one listener does; empty means none.
 
 `UnsignedRecord(agent)` is the draft-01 record as a `dnsid.TXTRecord` with
 every required tag and no `sg`; `Record(agent)` signs it with `SignRecord`,
