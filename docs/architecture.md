@@ -24,6 +24,7 @@ server/
 │   ├── route53/             DNSProvider on the AWS SDK (the only AWS import)
 │   └── namecom/             DNSProvider on the Name.com API
 ├── storetest/               the Store contract every store passes; imports registry only
+├── dnsprovidertest/         the DNSProvider contract every provider passes; imports registry only
 ├── conformance/             the runner's harness: Scenario, Step, Target,
 │   │                        Run, Report, List; standard library only
 │   └── scenarios/           the catalogue of scenarios; imports the harness
@@ -44,6 +45,7 @@ tlog ──► tessera
 
 sqlite ──► registry           (implements registry.Store)
 storetest ──► registry        (every Store's tests run it)
+dnsprovidertest ──► registry  (every DNSProvider's tests run it)
 dnsprovider/* ──► registry    (implement registry.DNSProvider)
 dnsserver ──► registry        (reads the memory provider)
 
