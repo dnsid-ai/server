@@ -80,7 +80,7 @@ func runOIDC(t *testing.T, target conformance.Target) (*conformance.Report, conf
 	r, err := conformance.Run(t.Context(), conformance.Options{
 		Target:    target,
 		Suites:    []conformance.Suite{conformance.SuiteOIDC},
-		Scenarios: scenarios.All(),
+		Scenarios: only(scenarios.All(), "oidc-discovery"),
 	})
 	if err != nil {
 		t.Fatal(err)

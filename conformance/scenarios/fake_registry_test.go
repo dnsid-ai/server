@@ -165,6 +165,33 @@ type fakeRegistry struct {
 	listRepeats  bool // every page starts again from the first agent
 	listNoLimit  bool // limit is ignored
 	listNoCursor bool // next_cursor is never given
+
+	// OIDC token defects. jtis remembers every assertion exchanged.
+	jtis             map[string]bool
+	noOIDC           bool   // serve no discovery document
+	tokenRefuseAll   bool   // refuse every assertion
+	tokenAnySig      bool   // accept an assertion whose signature does not verify
+	tokenAnyAudience bool   // accept an assertion addressed to any issuer
+	tokenReplay      bool   // accept an assertion a second time
+	tokenUnverified  bool   // mint for a PROVISIONING agent
+	tokenForRevoked  bool   // mint for a REVOKED agent
+	tokenForRetired  bool   // mint for a RETIRED agent
+	tokenRefusalCode string // code of a refusal instead of invalid_grant
+	tokenRefusalHTTP int    // status of a refusal instead of 400
+	tokenNoReason    bool   // refuse with no error_description
+	tokenStateless   bool   // refuse a revoked or retired agent without naming the state
+	tokenIss         string // iss claim instead of the issuer
+	tokenSub         string // sub claim instead of the agent
+	tokenAud         any    // aud claim instead of the requested audience
+	tokenNoJTI       bool   // leave jti out of the token
+	tokenExpired     bool   // exp in the past
+	tokenAlg         string // alg header instead of RS256
+	tokenNoKid       bool   // leave kid out of the header
+	tokenExtraHeader bool   // an extra header member
+	tokenOtherKey    bool   // sign with a key the issuer JWKS does not hold
+	tokenType        string // token_type instead of Bearer
+	tokenNoAccess    bool   // leave access_token out of the answer
+	tokenScope       string // scope instead of the requested one
 }
 
 // fakeKey is one API key the fake knows.
@@ -227,6 +254,11 @@ func newFakeRegistry(t *testing.T, f *fakeRegistry) conformance.Target {
 	mux.HandleFunc("GET /api/v1/agent", f.member(f.list))
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/retire", f.member(f.retire))
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/cancel", f.member(f.cancel))
+	if !f.noOIDC {
+		mux.HandleFunc("GET /.well-known/openid-configuration", f.discovery)
+	}
+	mux.HandleFunc("GET /oidc/jwks.json", f.issuerJWKS)
+	mux.HandleFunc("POST /oidc/token", f.token)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return conformance.Target{BaseURL: srv.URL, APIKey: f.adminKey, HTTPClient: srv.Client()}

@@ -68,19 +68,11 @@ func oidcDiscovery() *conformance.Scenario {
 			{
 				Name: "fetch-discovery",
 				Run: func(ctx context.Context, t *conformance.Target) error {
-					status, body, err := t.Get(ctx, oidcDiscoveryPath)
+					fetched, err := discoverOIDC(ctx, t)
 					if err != nil {
 						return err
 					}
-					if status == http.StatusNotFound {
-						return conformance.Preconditionf(CodeOIDCNotSupported, "GET %s returned 404: the target serves no OIDC issuer", oidcDiscoveryPath)
-					}
-					if status != http.StatusOK {
-						return fmt.Errorf("GET %s returned %d, want 200", oidcDiscoveryPath, status)
-					}
-					if err := json.Unmarshal(body, &doc); err != nil {
-						return fmt.Errorf("GET %s body is not a discovery document: %w", oidcDiscoveryPath, err)
-					}
+					doc = *fetched
 					return nil
 				},
 			},

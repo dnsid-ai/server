@@ -16,16 +16,18 @@ const eventRevocation = "REVOCATION"
 
 // agentLifecycle ends agents the way dnsid-go's RevokeAgent and
 // CancelAgent do and checks what a relying party then sees: an ACTIVE
-// agent revoked at the owner's request is REVOKED with the draft's
-// cessationOfOperation reason in its status document, its operational key
-// URL answers the 410 tombstone, a second revocation is refused, and the
-// history records a REVOCATION. A registration that has not completed can
-// be cancelled, which is the same revocation and leaves the challenge
-// unanswerable; an ACTIVE agent cannot be cancelled; a reason the SDK does
-// not send is refused; and key_compromise maps onto keyCompromise. The
-// OIDC steps of this scenario arrive with slice 9.
+// agent is issued an OIDC token for its assertion, revoked at the owner's
+// request it is REVOKED with the draft's cessationOfOperation reason in
+// its status document, its operational key URL answers the 410 tombstone,
+// the token endpoint refuses it naming the state, a second revocation is
+// refused, and the history records a REVOCATION. A registration that has
+// not completed can be cancelled, which is the same revocation and leaves
+// the challenge unanswerable; an ACTIVE agent cannot be cancelled; a
+// reason the SDK does not send is refused; and key_compromise maps onto
+// keyCompromise.
 func agentLifecycle() *conformance.Scenario {
 	var revoked, cancelled, compromised *agent
+	var issuer *oidcDiscoveryDocument
 	return &conformance.Scenario{
 		ID:    "agent-lifecycle",
 		Suite: conformance.SuiteCore,
@@ -51,6 +53,24 @@ func agentLifecycle() *conformance.Scenario {
 				},
 			},
 			{
+				Name: "oidc-token",
+				Run: func(ctx context.Context, t *conformance.Target) error {
+					var err error
+					if issuer, err = discoverOIDC(ctx, t); err != nil {
+						return err
+					}
+					var set oidcJWKS
+					if err := getJSON(ctx, t, issuer.JWKSURI, &set); err != nil {
+						return err
+					}
+					tok, err := revoked.mintToken(ctx, t, issuer)
+					if err != nil {
+						return fmt.Errorf("POST %s for an ACTIVE agent: %w", issuer.TokenEndpoint, err)
+					}
+					return checkIssuedToken(tok.AccessToken, set, issuer.Issuer, revoked.domain)
+				},
+			},
+			{
 				Name: "revoke",
 				Run: func(ctx context.Context, t *conformance.Target) error {
 					res, err := revoked.revoke(ctx, t, revokeReasonOwnerRequest)
@@ -67,6 +87,13 @@ func agentLifecycle() *conformance.Scenario {
 				Name: "wait-revoked",
 				Run: func(ctx context.Context, t *conformance.Target) error {
 					return revoked.waitRevoked(ctx, t, reasonCessationOfOperation)
+				},
+			},
+			{
+				Name: "oidc-token-refused",
+				Run: func(ctx context.Context, t *conformance.Target) error {
+					_, err := revoked.mintToken(ctx, t, issuer)
+					return expectTokenError(err, "POST "+issuer.TokenEndpoint+" for a revoked agent", codeInvalidGrant, stateRevoked)
 				},
 			},
 			{

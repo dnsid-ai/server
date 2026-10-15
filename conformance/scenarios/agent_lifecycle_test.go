@@ -15,7 +15,7 @@ func TestAgentLifecyclePasses(t *testing.T) {
 	if !got.Required() {
 		t.Fatal("agent-lifecycle is not tagged required")
 	}
-	want := []string{"register", "answer-challenge", "revoke", "wait-revoked", "jwks-tombstone", "revoke-again", "events-revocation", "cancel", "cancelled-challenge-refused", "cancel-active-refused", "unknown-reason-refused", "revoke-key-compromise", "unknown-agent"}
+	want := []string{"register", "answer-challenge", "oidc-token", "revoke", "wait-revoked", "oidc-token-refused", "jwks-tombstone", "revoke-again", "events-revocation", "cancel", "cancelled-challenge-refused", "cancel-active-refused", "unknown-reason-refused", "revoke-key-compromise", "unknown-agent"}
 	if len(got.Steps) != len(want) {
 		t.Fatalf("steps = %+v, want %v", got.Steps, want)
 	}
@@ -31,21 +31,25 @@ func TestAgentLifecycleFails(t *testing.T) {
 		fake *fakeRegistry
 		step string
 	}{
-		"revoke answers another status": {&fakeRegistry{agentRevokeStatus: "CANCELLED"}, "revoke"},
-		"state not revoked":             {&fakeRegistry{revokeState: "ACTIVE"}, "wait-revoked"},
-		"reason missing":                {&fakeRegistry{omitReason: true}, "wait-revoked"},
-		"reason wrong":                  {&fakeRegistry{wrongReason: "keyCompromise"}, "wait-revoked"},
-		"key still served":              {&fakeRegistry{noTombstone: true}, "jwks-tombstone"},
-		"tombstone is 404":              {&fakeRegistry{tombstoneCode: http.StatusNotFound}, "jwks-tombstone"},
-		"tombstone names no status":     {&fakeRegistry{tombstoneBody: `{"keys":[]}`}, "jwks-tombstone"},
-		"tombstone keeps a key":         {&fakeRegistry{tombstoneBody: `{"status":"revoked","keys":[{}]}`}, "jwks-tombstone"},
-		"revoke twice accepted":         {&fakeRegistry{agentRevokeTwice: true}, "revoke-again"},
-		"no revocation event":           {&fakeRegistry{noRevocation: true}, "events-revocation"},
-		"cancel answers another status": {&fakeRegistry{cancelStatus: "CANCELLED"}, "cancel"},
-		"cancelled challenge accepted":  {&fakeRegistry{cancelKeeps: true}, "cancelled-challenge-refused"},
-		"active agent cancellable":      {&fakeRegistry{cancelAny: true}, "cancel-active-refused"},
-		"any reason accepted":           {&fakeRegistry{anyReason: true}, "unknown-reason-refused"},
-		"unknown agent revocable":       {&fakeRegistry{unknownIs: http.StatusOK}, "unknown-agent"},
+		"token refused for an active agent": {&fakeRegistry{tokenRefuseAll: true}, "oidc-token"},
+		"token not for the agent":           {&fakeRegistry{tokenSub: "someone-else"}, "oidc-token"},
+		"token minted for a revoked agent":  {&fakeRegistry{tokenForRevoked: true}, "oidc-token-refused"},
+		"refusal names no state":            {&fakeRegistry{tokenStateless: true}, "oidc-token-refused"},
+		"revoke answers another status":     {&fakeRegistry{agentRevokeStatus: "CANCELLED"}, "revoke"},
+		"state not revoked":                 {&fakeRegistry{revokeState: "ACTIVE"}, "wait-revoked"},
+		"reason missing":                    {&fakeRegistry{omitReason: true}, "wait-revoked"},
+		"reason wrong":                      {&fakeRegistry{wrongReason: "keyCompromise"}, "wait-revoked"},
+		"key still served":                  {&fakeRegistry{noTombstone: true}, "jwks-tombstone"},
+		"tombstone is 404":                  {&fakeRegistry{tombstoneCode: http.StatusNotFound}, "jwks-tombstone"},
+		"tombstone names no status":         {&fakeRegistry{tombstoneBody: `{"keys":[]}`}, "jwks-tombstone"},
+		"tombstone keeps a key":             {&fakeRegistry{tombstoneBody: `{"status":"revoked","keys":[{}]}`}, "jwks-tombstone"},
+		"revoke twice accepted":             {&fakeRegistry{agentRevokeTwice: true}, "revoke-again"},
+		"no revocation event":               {&fakeRegistry{noRevocation: true}, "events-revocation"},
+		"cancel answers another status":     {&fakeRegistry{cancelStatus: "CANCELLED"}, "cancel"},
+		"cancelled challenge accepted":      {&fakeRegistry{cancelKeeps: true}, "cancelled-challenge-refused"},
+		"active agent cancellable":          {&fakeRegistry{cancelAny: true}, "cancel-active-refused"},
+		"any reason accepted":               {&fakeRegistry{anyReason: true}, "unknown-reason-refused"},
+		"unknown agent revocable":           {&fakeRegistry{unknownIs: http.StatusOK}, "unknown-agent"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

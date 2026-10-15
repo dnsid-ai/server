@@ -62,6 +62,7 @@ func stub(t *testing.T, healthy bool) string {
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/cancel", agents.cancel)
 	mux.HandleFunc("GET /.well-known/dnsid-ek.json", agents.entityKeyDocument)
 	mux.HandleFunc("GET /status/{fqdn}", agents.statusDocument)
+	agents.registerOIDC(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	stubRegistries.Store(srv.URL, agents)

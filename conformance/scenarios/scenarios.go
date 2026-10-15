@@ -32,5 +32,6 @@ func All() []*conformance.Scenario {
 		listAgentsScenario(),
 		agentRetirement(),
 		oidcDiscovery(),
+		oidcTokenExchange(),
 	}
 }
