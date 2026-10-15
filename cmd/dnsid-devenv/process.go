@@ -30,7 +30,7 @@ func startDetached(dir, pidFile, logFile, prog string, args, env []string) (pid 
 	}
 	defer logs.Close() // the child holds its own descriptor
 	// Background on purpose: the child must outlive up, so no context of
-	// up's may end it.
+	// up's can end it.
 	cmd := exec.CommandContext(context.Background(), prog, args...)
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = logs, logs

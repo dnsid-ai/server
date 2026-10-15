@@ -48,7 +48,7 @@ func rsaJWK(pub *rsa.PublicKey) (map[string]any, string) {
 	return map[string]any{"kty": "RSA", "n": n, "e": e, "kid": kid, "alg": "RS256", "use": "sig"}, kid
 }
 
-// signRS256 serializes a compact JWS of the header and claims signed by
+// signRS256 serialises a compact JWS of the header and claims signed by
 // key with PKCS #1 v1.5 over SHA-256.
 func signRS256(key *rsa.PrivateKey, header, claims map[string]any) string {
 	h, _ := json.Marshal(header)

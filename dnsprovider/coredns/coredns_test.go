@@ -236,7 +236,7 @@ func TestOpenRefuses(t *testing.T) {
 }
 
 // TestOpenReadsHandWrittenFile checks that the reader accepts the forms a
-// person, not only this writer, would use: relative names, @, a missing
+// person, not only this writer, uses: relative names, @, a missing
 // class or TTL, comments, a parenthesised SOA and an escaped string.
 func TestOpenReadsHandWrittenFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), zone+".zone")

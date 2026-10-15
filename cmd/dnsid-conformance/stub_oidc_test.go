@@ -22,8 +22,8 @@ import (
 
 const stubGrant = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 
-// stubIssuerKey is shared by every stub; generating one per test is the
-// slowest thing the tests would do.
+// stubIssuerKey is shared by every stub; generating one per test is
+// slower than anything else the tests do.
 var stubIssuerKey = sync.OnceValue(func() *rsa.PrivateKey {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {

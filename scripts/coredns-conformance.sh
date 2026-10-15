@@ -41,7 +41,7 @@ mkdir -p "$(dirname "$REPORT")"
 go build -o bin/dnsid-server ./cmd/dnsid-server
 go build -o bin/dnsid-conformance ./cmd/dnsid-conformance
 
-# The zone directory is bind-mounted into the container, which may run as
+# The zone directory is bind-mounted into the container, which might run as
 # another user, so it must be world-readable; mktemp makes it private.
 STATE="$(mktemp -d)"
 ZONES="$STATE/coredns"
@@ -91,7 +91,7 @@ echo "--- zone file written by dnsid-server ---"
 cat "$ZONES/$ZONE.zone"
 
 # The directory, not the file, is mounted: every write replaces the file by
-# rename, and a mount of the file itself would keep the old inode. The
+# rename, and a mount of the file itself keeps the old inode. The
 # file plugin re-reads the zone when the SOA serial changes.
 cat >"$STATE/Corefile" <<COREFILE
 $ZONE {

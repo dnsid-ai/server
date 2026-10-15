@@ -107,7 +107,7 @@ func WriteSelfManagedCA(ca tls.Certificate, certPath, keyPath string) error {
 }
 
 // LoadSelfManagedCA reads a CA WriteSelfManagedCA wrote, or any PEM
-// certificate and key pair whose certificate may sign others.
+// certificate and key pair whose certificate can sign others.
 func LoadSelfManagedCA(certPath, keyPath string) (tls.Certificate, error) {
 	ca, err := tls.LoadX509KeyPair(certPath, keyPath)
 	if err != nil {

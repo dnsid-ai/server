@@ -215,7 +215,7 @@ func selfManagedDomain(t *conformance.Target) string {
 
 // expectSelfManagedProvisioning is expectProvisioning plus what a
 // self-managed agent's status must say: managed self, and the ku URL on
-// the agent's own name over HTTPS, since the registry will fetch it.
+// the agent's own name over HTTPS, since the registry fetches it.
 func (a *agent) expectSelfManagedProvisioning(ctx context.Context, t *conformance.Target) error {
 	detail, err := a.expectProvisioning(ctx, t)
 	if err != nil {
@@ -261,10 +261,10 @@ func (a *agent) expectChallengeRefused(ctx context.Context, t *conformance.Targe
 }
 
 // expectHostNotClaimed asks the registry, with the agent's own name as
-// Host the way an ingress would, for the operational key path and
+// Host the way an ingress does, for the operational key path and
 // requires that it does not answer with the agent's key: a self-managed
-// agent hosts that itself, and a registry that served it would be
-// claiming a name it does not control.
+// agent hosts that itself, and a registry that serves it is claiming a
+// name it does not control.
 func (a *agent) expectHostNotClaimed(ctx context.Context, t *conformance.Target) error {
 	resp, err := t.GetHosted(ctx, a.domain, operationalKeyPath)
 	if err != nil {

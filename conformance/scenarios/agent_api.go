@@ -229,7 +229,7 @@ func newAgent() (*agent, error) {
 }
 
 // newSelfManagedAgent is newAgent for an agent on a name of its own below
-// domain, which it will host its operational key on.
+// domain, which it hosts its operational key on.
 func newSelfManagedAgent(domain string) (*agent, error) {
 	label, err := freshLabel()
 	if err != nil {

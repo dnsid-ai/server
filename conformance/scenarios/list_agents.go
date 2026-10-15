@@ -14,7 +14,7 @@ const maxListPages = 1000
 
 // listAgentsScenario reads the registry's agents the way dnsid-go's
 // ListAgents does: two agents it registered appear in the listing, which
-// may hold agents from earlier runs too, so it is followed page by page
+// might hold agents from earlier runs too, so it is followed page by page
 // through next_cursor without a repeat; a page holds at most limit items
 // and a limit of one leaves more to read; a limit below one is refused.
 func listAgentsScenario() *conformance.Scenario {

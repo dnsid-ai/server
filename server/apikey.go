@@ -19,8 +19,8 @@ import (
 // 256-bit value a client presents as a bearer token. The store keeps the
 // SHA-256 of the key and nothing else. A plain hash is enough because the
 // key is not a password: with 256 bits of entropy there is nothing for a
-// dictionary or a rainbow table to guess, and a slow password hash would
-// only add its cost to every request. The one key that may be weaker is
+// dictionary or a rainbow table to guess, and a slow password hash only
+// adds its cost to every request. The one key that might be weaker is
 // the operator's --bootstrap-admin-key, which is why EnsureBootstrapKey
 // refuses one shorter than MinAPIKeyLength.
 

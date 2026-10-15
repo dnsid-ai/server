@@ -7,7 +7,7 @@
 // published. The SOA and NS records come from the configuration, never
 // from the file, and the file holds nothing but them and the _dnsid TXT
 // records: a file with any other record is refused on open, because a
-// record this server did not write would be lost on the next rewrite.
+// record this server did not write is lost on the next rewrite.
 package coredns
 
 import (
@@ -25,7 +25,7 @@ import (
 )
 
 // ErrOutsideZone is returned when an agent's name is not in the managed
-// zone, so its record could not be served from this zone file.
+// zone, so its record cannot be served from this zone file.
 var ErrOutsideZone = errors.New("coredns: name outside the managed zone")
 
 // DefaultTTL is the TTL of a _dnsid TXT record when Config.TTL is zero.
@@ -37,7 +37,7 @@ type Config struct {
 	// ZoneFile is the path of the zone file. Its directory is created
 	// when missing. CoreDNS must be given the directory, not the file:
 	// every write replaces the file by rename, and a bind mount of the
-	// file itself would keep pointing at the old one.
+	// file itself keeps pointing at the old one.
 	ZoneFile string
 	// Zone is the apex of the zone, the managed zone, such as
 	// "agents.example". Every agent name must be at or under it.
@@ -64,7 +64,7 @@ type Provider struct {
 var _ registry.DNSProvider = (*Provider)(nil)
 
 // Open validates cfg, reads the zone file if there is one and writes the
-// file as the configuration says it should be, so that after Open the
+// file as the configuration specifies, so that after Open the
 // file holds the configured SOA and NS and every record it held before.
 func Open(cfg Config) (*Provider, error) {
 	cfg, err := normalise(cfg)
@@ -170,7 +170,7 @@ func (p *Provider) agentName(fqdn string) (string, error) {
 	return name, nil
 }
 
-// commit writes the file with records and the next serial and, once the
+// commit writes the file with records and the next serial and, after the
 // file is in place, makes them the provider's state. The caller holds the
 // mutex, or is Open. A failed write changes nothing.
 func (p *Provider) commit(records map[string]string) error {
@@ -221,7 +221,7 @@ func writeAtomically(path string, data []byte) (err error) {
 }
 
 // syncDir makes the rename durable: the directory entry is what a crash
-// after the rename would lose without it.
+// after the rename loses without it.
 func syncDir(dir string) error {
 	if dir == "" {
 		dir = "."

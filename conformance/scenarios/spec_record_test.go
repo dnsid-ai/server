@@ -98,7 +98,7 @@ func TestSpecScenariosFail(t *testing.T) {
 func TestLogScenariosReadTheRecord(t *testing.T) {
 	// The fake's lr names a log nothing serves, so the checkpoint fetch
 	// must go there and fail as unreachable, not to <base URL>/log, which
-	// the fake serves and which would pass.
+	// the fake serves and which passes.
 	nowhere := "https://" + strings.TrimPrefix(closedTarget(t).BaseURL, "http://") + "/log"
 	f := &fakeRegistry{logRefPrefix: nowhere}
 	target := specTarget(t, f, "")

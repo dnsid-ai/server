@@ -16,7 +16,7 @@ import (
 // resolver is the nameserver env hands to the SDKs and the runner. It
 // answers for the environment's own names, forwards _dnsid queries under
 // the zone to dnsid-server's nameserver, which holds the records, and
-// forwards everything else to the system's nameservers, so a process may
+// forwards everything else to the system's nameservers, so a process can
 // use it as its only resolver.
 //
 // For the base host, the zone, the entity and every name below the zone

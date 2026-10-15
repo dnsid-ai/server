@@ -157,7 +157,7 @@ func mustJSON(t *testing.T, r result, v any) {
 // TestLifecycle is the runner's agent-side path as shell invocations:
 // register, read the status, answer the challenge, see READY, revoke, see
 // REVOKED; then a second agent is retired. Everything the commands need
-// comes from the environment, as a script would set it.
+// comes from the environment, as a script sets it.
 func TestLifecycle(t *testing.T) {
 	base := startServer(t)
 	dir := t.TempDir()

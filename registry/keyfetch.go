@@ -16,7 +16,7 @@ import (
 )
 
 // ErrOperationalKeyUnreachable is matched when a self-managed agent's
-// operational key could not be read from the agent's own host: no
+// operational key cannot be read from the agent's own host: no
 // connection, a certificate that does not verify for the agent's name, a
 // status other than 200, or a document that is not a JWKS.
 var ErrOperationalKeyUnreachable = errors.New("operational key unreachable")
@@ -29,8 +29,8 @@ var ErrOperationalKeyMismatch = errors.New("operational key mismatch")
 // agent's own host. The Registry consumes it when such an agent answers
 // its challenge, so that only an agent that controls the name it claims,
 // and serves the key it registered there, is activated. HTTPSKeyFetcher
-// is the working default; a verifier running as a separate process would
-// implement it the same way.
+// is the working default; a verifier running as a separate process
+// implements it the same way.
 type KeyFetcher interface {
 	// FetchOperationalKey returns the JWKS document served at
 	// https://<fqdn><OperationalKeyPath>. Whatever stops it being read

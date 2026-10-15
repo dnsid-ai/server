@@ -41,7 +41,7 @@ const (
 )
 
 // defaultClient is used when Provider.Client is nil. A client without a
-// timeout would wait forever on a stalled API.
+// timeout waits forever on a stalled API.
 var defaultClient = &http.Client{Timeout: 30 * time.Second}
 
 // Provider publishes into one domain through one set of credentials.
@@ -110,8 +110,8 @@ func (p *Provider) PublishRecord(ctx context.Context, fqdn, record string) error
 	return p.do(ctx, http.MethodPost, p.recordsURL(0), p.record(host, record), nil)
 }
 
-// UpdateRecord implements registry.DNSProvider. Should more than one TXT
-// record be at the host, the first is updated and the rest removed, so the
+// UpdateRecord implements registry.DNSProvider. If more than one TXT
+// record is at the host, the first is updated and the rest removed, so the
 // agent is left with exactly one.
 func (p *Provider) UpdateRecord(ctx context.Context, fqdn, record string) error {
 	host, err := p.host(ctx, fqdn)

@@ -11,7 +11,8 @@ import (
 )
 
 // TestNewFromEnvironment builds a provider from the default AWS
-// configuration under a hermetic environment: static dummy credentials, a
+// configuration under a hermetic environment: static placeholder
+// credentials, a
 // region, no shared files and the instance metadata service disabled, so
 // nothing is read from the machine and nothing reaches the network.
 func TestNewFromEnvironment(t *testing.T) {

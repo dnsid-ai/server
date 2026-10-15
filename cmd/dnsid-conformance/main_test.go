@@ -538,7 +538,7 @@ func (s *stubAgents) events(w http.ResponseWriter, r *http.Request) {
 }
 
 // coreCount is how many scenarios the core suite has, so the assertions
-// below need no edit when a step adds one.
+// that use it need no edit when a step adds one.
 func coreCount() int {
 	n := 0
 	for _, sc := range scenarios.All() {

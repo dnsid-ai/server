@@ -225,7 +225,7 @@ func (r *Registry) Record(a *Agent) (*dnsid.TXTRecord, error) {
 }
 
 // RecordTXT is the agent's signed record as the one TXT value published at
-// _dnsid.<fqdn>. It fails when the record would not be a valid draft-01
+// _dnsid.<fqdn>. It fails when the record is not a valid draft-01
 // record, which means the hosting configuration is incomplete.
 func (r *Registry) RecordTXT(a *Agent) (string, error) {
 	rec, err := r.Record(a)

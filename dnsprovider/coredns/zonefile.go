@@ -80,12 +80,12 @@ type zone struct {
 }
 
 // parseZone reads a zone file for origin. It accepts the forms a person
-// would write as well as what renderZone writes: relative owner names, @,
+// writes as well as what renderZone writes: relative owner names, @,
 // a blank owner that repeats the previous one, an optional TTL and class
 // in either order, comments, parentheses across lines and escapes in
 // strings. It refuses $ directives other than $ORIGIN for this zone and
 // $TTL, and every record that is not the SOA, an NS at the apex or a TXT
-// at a _dnsid name under the zone, since the next write would drop it.
+// at a _dnsid name under the zone, since the next write drops it.
 func parseZone(data []byte, origin string) (zone, error) {
 	z := zone{records: make(map[string]string)}
 	entries, err := tokenize(data)
@@ -109,7 +109,7 @@ func parseZone(data []byte, origin string) (zone, error) {
 		if owner == "" {
 			return z, fmt.Errorf("line %d: record without an owner name", e.line)
 		}
-		// TTL and class are optional and may come in either order.
+		// TTL and class are optional and can come in either order.
 		for len(toks) > 0 && (isTTL(toks[0]) || strings.EqualFold(toks[0].text, "IN")) {
 			toks = toks[1:]
 		}
@@ -156,9 +156,9 @@ func parseZone(data []byte, origin string) (zone, error) {
 }
 
 // checkDirective accepts $ORIGIN naming this zone and $TTL, since the
-// writer emits them, and refuses the rest: $INCLUDE and $GENERATE would
-// be lost on the next write, and another $ORIGIN would change what the
-// relative names after it mean.
+// writer emits them, and refuses the rest: $INCLUDE and $GENERATE are
+// lost on the next write, and another $ORIGIN changes what the relative
+// names after it mean.
 func checkDirective(e entry, origin string) error {
 	switch strings.ToUpper(e.tokens[0].text) {
 	case "$ORIGIN":

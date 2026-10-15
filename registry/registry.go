@@ -89,7 +89,7 @@ type Registration struct {
 	SelfManaged bool
 	// OperationalKey is the agent's public key as a JWK document.
 	OperationalKey []byte
-	// Actor is who asked, for the event the registration records. May be
+	// Actor is who asked, for the event the registration records. Can be
 	// empty.
 	Actor string
 }
@@ -185,7 +185,7 @@ func (r *Registry) Register(ctx context.Context, reg Registration) (*Agent, *Cha
 
 // move applies a transition to the agent, writes it back and records the
 // event, inside the caller's transaction. It returns the event so the
-// caller can hand it to the Observer once the transaction has committed.
+// caller can hand it to the Observer after the transaction has committed.
 // A key rotation is the one event that is not a state change: the agent
 // stays ACTIVE, the caller has swapped its key, and only UpdatedAt moves.
 func (r *Registry) move(ctx context.Context, tx Tx, agent *Agent, to State, typ EventType, reason RevocationReason, actor string, now time.Time) (*Event, error) {
@@ -333,7 +333,7 @@ func (r *Registry) Lookup(ctx context.Context, fqdn string) (*Agent, *Challenge,
 // not the outstanding one matches ErrChallengeMismatch, one past its
 // expiry ErrChallengeExpired, and a signature that does not verify over
 // the nonce under the agent's operational key ErrSignatureInvalid. A
-// self-managed agent whose key could not be fetched matches
+// self-managed agent whose key cannot be fetched matches
 // ErrOperationalKeyUnreachable, and one hosting another key
 // ErrOperationalKeyMismatch.
 func (r *Registry) AnswerChallenge(ctx context.Context, fqdn, nonce string, signature []byte) (*Agent, error) {

@@ -568,7 +568,7 @@ func resolveBaseURL(raw, listen string) (string, error) {
 // resolveLogPrefix validates the operator's --log-prefix, or derives
 // <base-url>/log when none was given, and returns it with the checkpoint
 // origin a verifier derives from it. The prefix is what a record's lr tag
-// will name (step 7.3) and what the read surface is mounted under.
+// names and what the read surface is mounted under.
 func resolveLogPrefix(raw, baseURL string) (prefix, origin string, err error) {
 	if raw == "" {
 		raw = baseURL + "/log"

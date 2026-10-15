@@ -58,7 +58,7 @@ type Authenticator interface {
 
 // Anonymous is the Authenticator that makes every request an admin. It is
 // what --allow-insecure-anonymous enables for the local profile, and it is
-// only safe behind something that has already decided who may reach the
+// only safe behind something that has already decided who can reach the
 // server.
 type Anonymous struct{}
 

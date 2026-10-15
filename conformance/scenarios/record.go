@@ -145,7 +145,7 @@ func verifySignature(key *dnsid.JWK, message []byte, signature string) error {
 // profile, that ku is on the agent's own name, that gi is a domain and ek
 // is on it or under it, that su is an absolute URL, and that lr is a
 // c2sp-tlog reference. URLs are required to be http or https, not https
-// alone, because this runner may face a registry whose TLS an ingress
+// alone, because this runner might face a registry whose TLS an ingress
 // terminates; a deployed registry must use https.
 func checkRecordTags(rec *dnsid.TXTRecord, domain string) error {
 	var errs []error

@@ -253,8 +253,8 @@ func newRegistry(deps Deps) *registry.Registry {
 }
 
 // PublishAll publishes the record of every live agent in deps.Store into
-// deps.DNSProvider, as the registry New builds from the same deps would
-// have on each agent's transitions. The composition root calls it before
+// deps.DNSProvider, as the registry New builds from the same deps does
+// on each agent's transitions. The composition root calls it before
 // serving when the provider forgets its records on restart, as the memory
 // provider does, so an agent registered before the restart is answered
 // for again without a new transition or event. Every failure is returned,

@@ -224,7 +224,7 @@ func TestDevenv(t *testing.T) {
 		t.Fatalf("answering the challenge through the SDK: %v", err)
 	}
 
-	// Verify it as a relying party would: record through the resolver,
+	// Verify it as a relying party does: record through the resolver,
 	// documents on the agent's and the entity's names through the front.
 	// With no log trust the SDK gets as far as the log and no further,
 	// which shows DNS, TLS, the keys and the status all passed; with the

@@ -250,8 +250,8 @@ func (r *Registry) PrepareIssuance(a *Agent) ([]byte, error) {
 // PrepareIssuance prepared it, now signed by both keys: the same stream,
 // content and timestamp, the entity signature under the entity key and
 // the countersignature under the agent's operational key, as dnsid-go
-// verifies them. It returns the head the stream will have once the entry
-// is appended, with its Index still to be filled in. Anything else about
+// verifies them. It returns the head the stream has after the entry is
+// appended, with its Index still to be filled in. Anything else about
 // the entry matches ErrLogEntry; the state and position rules are
 // PrepareIssuance's.
 func (r *Registry) VerifyIssuance(ctx context.Context, a *Agent, entry []byte) (LogHead, error) {
@@ -300,8 +300,8 @@ func (r *Registry) VerifyIssuance(ctx context.Context, a *Agent, entry []byte) (
 	return LogHead{Seq: 1, EventID: c2sptlog.EventID(prepared.SignedBytes()), EntryHash: EntryHash(entry)}, nil
 }
 
-// RecordLogEntry moves the agent's stream head to head, once the entry it
-// describes has been appended to the log. head must follow the stored
+// RecordLogEntry moves the agent's stream head to head, after the entry
+// it describes has been appended to the log. head must follow the stored
 // head (ErrLogPosition otherwise), so a stale caller cannot move it back
 // or skip ahead. An unknown name matches ErrNotFound.
 func (r *Registry) RecordLogEntry(ctx context.Context, fqdn string, head LogHead) (*Agent, error) {
@@ -333,11 +333,11 @@ func (r *Registry) RecordLogEntry(ctx context.Context, fqdn string, head LogHead
 // RETIREMENT the agent has gone through: the event's type, reason and
 // time for the agent's stream, chained to the stream's head and signed by
 // the entity key, as the profile has the accountable entity sign the
-// events it authorises. It returns the entry and the head the stream will
-// have once it is appended, with Index to be filled in. An event of any
+// events it authorises. It returns the entry and the head the stream has
+// after it is appended, with Index to be filled in. An event of any
 // other type is a programming error; a stream with no ISSUANCE yet
 // matches ErrLogPosition, since nothing can chain to it and a verifier
-// would not see the entry anyway.
+// does not see the entry anyway.
 func (r *Registry) LifecycleEntry(a *Agent, e *Event) ([]byte, LogHead, error) {
 	var typ dnsidlog.LogEventType
 	switch e.Type {
@@ -461,9 +461,9 @@ func (r *Registry) PrepareKeyRotation(a *Agent, previousKeyID string, newKey []b
 // PrepareKeyRotation prepares one for the agent as it now is, signed by
 // the current key and by the new key the entry carries: the same stream,
 // chain, timestamp and keys, so a rotation prepared against an older head
-// is refused. It returns the new key as the agent will keep it and the
-// head the stream will have once the entry is appended, with Index to be
-// filled in. Anything else about the entry matches ErrLogEntry, a
+// is refused. It returns the new key as the agent keeps it and the head
+// the stream has after the entry is appended, with Index to be filled
+// in. Anything else about the entry matches ErrLogEntry, a
 // signature that does not verify ErrSignatureInvalid; the state and
 // position rules are PrepareKeyRotation's.
 func (r *Registry) VerifyKeyRotation(a *Agent, entry []byte) (newKey []byte, head LogHead, err error) {

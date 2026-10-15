@@ -617,7 +617,7 @@ func testCAPEM(t *testing.T) []byte {
 
 // TestServeRepublishesAtStart is the memory provider's resync: an agent
 // the sqlite store remembers from before a restart is answered for by
-// the nameserver again once the server is back, with no new transition.
+// the nameserver again after the server is back, with no new transition.
 func TestServeRepublishesAtStart(t *testing.T) {
 	dir := t.TempDir()
 	st, err := sqlite.Open(filepath.Join(dir, registryDBFile))

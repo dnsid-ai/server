@@ -45,7 +45,7 @@ type sdkAgent struct {
 }
 
 // activateSDKAgent registers the agent through the handlers and answers
-// its challenge, the way dnsid-go would, returning it ACTIVE.
+// its challenge, the way dnsid-go does, returning it ACTIVE.
 func activateSDKAgent(t *testing.T, h http.Handler, name string) *sdkAgent {
 	t.Helper()
 	a := registerSDKAgent(t, h, name)

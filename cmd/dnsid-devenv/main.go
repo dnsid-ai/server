@@ -67,7 +67,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return exitFail
 }
 
-// usageError turns a flag or argument the library could not parse into
+// usageError turns a flag or argument the library cannot parse into
 // the usage exit code. It is set on the root and on every command, since
 // the library consults only the command the error happened in.
 func usageError(_ context.Context, _ *cli.Command, err error, _ bool) error {

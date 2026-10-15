@@ -57,7 +57,7 @@ func agentClaims(domain, issuer string) map[string]any {
 	}
 }
 
-// signAssertion serializes the header and claims as a compact JWS signed
+// signAssertion serialises the header and claims as a compact JWS signed
 // by priv over the signing input, as dnsid-go signs an assertion.
 func signAssertion(t *testing.T, priv ed25519.PrivateKey, header, claims map[string]any) string {
 	t.Helper()
@@ -406,7 +406,7 @@ func TestUsedAssertions(t *testing.T) {
 // TestExchangeTokenWithSDK is the compatibility check: dnsid-go's OIDC
 // profile mints a token through discovery and the token endpoint, and
 // verifies it through discovery and the issuer JWKS, for both key types
-// an agent may register; after revocation the SDK sees invalid_grant
+// an agent can register; after revocation the SDK sees invalid_grant
 // naming the state.
 func TestExchangeTokenWithSDK(t *testing.T) {
 	providers := map[string]func() *dnsid.LocalKeyProvider{

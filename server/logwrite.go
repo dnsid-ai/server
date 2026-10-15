@@ -34,7 +34,7 @@ const logReferenceHeader = "DNSID-Log-Reference"
 // logEntries writes the agents' lifecycle streams: it serialises every
 // append, since the registry is the streams' only writer and two entries
 // for one agent must not race, and records each entry's position on the
-// agent once the log holds it. It is nil when Deps.LogWriter is nil.
+// agent after the log holds it. It is nil when Deps.LogWriter is nil.
 type logEntries struct {
 	mu       sync.Mutex
 	writer   LogWriter
@@ -280,7 +280,7 @@ func (e *logEntries) result(agent *registry.Agent, head registry.LogHead) (*Subm
 // rebuilding the stream sees the identity end. It runs after the
 // transition, on the request's goroutine, under the same lock as the
 // agent-signed entries. An agent whose stream has no ISSUANCE gets no
-// entry, since nothing could chain to it, and the status document still
+// entry, since nothing can chain to it, and the status document still
 // says what happened; any other failure is logged with the agent and the
 // event, and the transition stands.
 func (e *logEntries) Observe(ctx context.Context, agent *registry.Agent, event *registry.Event) {

@@ -62,7 +62,7 @@ func logTiles() *conformance.Scenario {
 						}
 						n := uint64(len(resp.Body)) / hashSize
 						// A partial tile may be answered with the full tile
-						// once the log has grown past it.
+						// after the log has grown past it.
 						if uint64(len(resp.Body))%hashSize != 0 || n < a.Width || n > tileWidth {
 							return fmt.Errorf("GET %s is %d bytes, want %d hashes of %d bytes", u, len(resp.Body), a.Width, hashSize)
 						}

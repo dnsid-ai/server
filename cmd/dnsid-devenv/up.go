@@ -18,7 +18,7 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-// Defaults of up. The listen addresses are loopback on ports a user may
+// Defaults of up. The listen addresses are loopback on ports a user can
 // bind; the zone is a name no public resolver answers for.
 const (
 	defaultZone           = "agents.localhost.test"
@@ -186,7 +186,7 @@ func decide(ctx context.Context, flags upConfig, saved config) (config, error) {
 
 // concreteAddr returns addr with a port of 0 replaced by one that was
 // free a moment ago, so it can be written down and handed to a child
-// process. Any other address is returned as it is, once it parses.
+// process. Any other address that parses is returned as it is.
 func concreteAddr(ctx context.Context, addr string) (string, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {

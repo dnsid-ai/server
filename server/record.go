@@ -95,7 +95,7 @@ func (s *server) SubmitSignature(w http.ResponseWriter, r *http.Request, fqdn FQ
 
 // lookupAgent finds the agent of a route under /api/v1/agent/{fqdn} and
 // answers 404 or 500 itself when it cannot; ok reports whether the
-// handler may go on.
+// handler can go on.
 func (s *server) lookupAgent(w http.ResponseWriter, r *http.Request, fqdn string) (agent *registry.Agent, ok bool) {
 	agent, _, err := s.registry.Lookup(r.Context(), fqdn)
 	switch {

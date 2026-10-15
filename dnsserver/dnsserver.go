@@ -1,7 +1,7 @@
 // Package dnsserver is the local nameserver of the DNSid server: it
 // answers _dnsid TXT queries from the records the memory DNSProvider
-// holds, so a resolver pointed at it sees what a registry would have
-// published into a real zone. It exists for the local profile and the
+// holds, so a resolver pointed at it sees what a registry publishes
+// into a real zone. It exists for the local profile and the
 // developer environment; a self-hosted server publishes through a real
 // provider and runs no nameserver.
 //
@@ -68,7 +68,7 @@ type Server struct {
 	udp     *dns.Server
 	tcp     *dns.Server
 	// running holds the listeners that reported started, the only ones
-	// Shutdown may be called on.
+	// Shutdown can be called on.
 	running []*dns.Server
 
 	// serveErr receives one result per listener goroutine.

@@ -3,7 +3,7 @@
 // chosen suites and writes a report.
 //
 // Exit codes: 0 when nothing failed, 1 on any FAIL (or, with --release, any
-// required scenario that did not PASS, or a report that could not be
+// required scenario that did not PASS, or a report that cannot be
 // written), 2 when the target was unreachable, 64 on bad flags, 130 when
 // interrupted.
 package main
@@ -333,7 +333,7 @@ func writeSelfManagedCA(dir string, stdout io.Writer) error {
 	return err
 }
 
-// selfManagedHost is what the self-managed suite will host its agents
+// selfManagedHost is what the self-managed suite hosts its agents
 // with: the domain always, and, when the suite is among those to run and
 // --self-managed-ca-dir was given, the CA loaded from there and a
 // listener on --self-managed-listen. Without a CA directory the suite's
@@ -383,7 +383,7 @@ func clientWithCA(path string) (*http.Client, error) {
 	}, nil
 }
 
-// checkBaseURL rejects a base URL the client could not use, so a typo is
+// checkBaseURL rejects a base URL the client cannot use, so a typo is
 // a usage error rather than an unreachable target that CI keeps retrying.
 func checkBaseURL(raw string) error {
 	if raw == "" {

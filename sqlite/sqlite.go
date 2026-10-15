@@ -159,7 +159,7 @@ func (s *Store) Events(ctx context.Context, fqdn string, before int64, limit int
 // InTransaction implements registry.Store. fn runs inside one BEGIN
 // IMMEDIATE transaction, committed when fn returns nil and rolled back
 // otherwise. Because the store has one connection, fn must not call the
-// Store itself; that would wait for the connection the transaction holds.
+// Store itself; that waits for the connection the transaction holds.
 func (s *Store) InTransaction(ctx context.Context, fn func(tx registry.Tx) error) error {
 	if err := ctx.Err(); err != nil {
 		return err

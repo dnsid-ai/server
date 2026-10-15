@@ -48,7 +48,7 @@ func newStubLog(t *testing.T, n int) *stubLog {
 
 // start serves the stub and returns a target whose LogURL points at it.
 // The origin, the key name and the policy are derived from the address,
-// as a verifier would derive them from the lr tag.
+// as a verifier derives them from the lr tag.
 func (s *stubLog) start(t *testing.T) conformance.Target {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -333,7 +333,7 @@ func TestLogTilesFails(t *testing.T) {
 }
 
 // TestLogTilesAcceptsFullTileForPartial: the specification lets a log
-// answer a partial-tile request with the full tile once it is complete,
+// answer a partial-tile request with the full tile after it is complete,
 // and a log that grew between the checkpoint and the tile fetch does that.
 func TestLogTilesAcceptsFullTileForPartial(t *testing.T) {
 	s := newStubLog(t, 3)

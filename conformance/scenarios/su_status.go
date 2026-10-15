@@ -13,7 +13,7 @@ import (
 	"github.com/dnsid-ai/server/conformance"
 )
 
-// clockSkew is how far in the future a lastTransitionAt may be before it
+// clockSkew is how far in the future a lastTransitionAt can be before it
 // is wrong rather than a clock difference between the runner and the
 // registry.
 const clockSkew = 5 * time.Minute

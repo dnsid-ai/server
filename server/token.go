@@ -25,9 +25,9 @@ const (
 const tokenTypeBearer = "Bearer"
 
 // What the issuer tolerates of an assertion's time claims: the longest
-// life an assertion may claim, which is dnsid-go's maximum, so a client
+// life an assertion can claim, which is dnsid-go's maximum, so a client
 // at its limit is accepted and one minted for a day is not; and how far
-// ahead of this server's clock an iat or nbf may be.
+// ahead of this server's clock an iat or nbf can be.
 const (
 	maxAssertionLifetime = 15 * time.Minute
 	assertionClockSkew   = 30 * time.Second
@@ -58,7 +58,7 @@ type assertionHeader struct {
 
 // assertionClaims are the claims of an assertion as this server reads
 // them, the RFC 7523 set. The time claims are pointers so an absent one
-// can be told from zero; aud is raw because it may be a string or a list.
+// can be told from zero; aud is raw because it can be a string or a list.
 type assertionClaims struct {
 	Iss string          `json:"iss"`
 	Sub string          `json:"sub"`
@@ -78,7 +78,7 @@ type assertion struct {
 	sig    []byte
 }
 
-// parseAssertion reads the compact JWS serialization. Every component is
+// parseAssertion reads the compact JWS serialisation. Every component is
 // unpadded base64url, strictly, as dnsid-go both writes and reads it.
 func parseAssertion(raw string) (*assertion, error) {
 	parts := strings.Split(raw, ".")

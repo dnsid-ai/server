@@ -214,7 +214,7 @@ func (t *Target) GetURL(ctx context.Context, rawURL string) (*Response, error) {
 // cannot resolve that name, so this is how the documents a registry hosts
 // there, such as the operational key JWKS, are read. The scheme is the
 // base URL's whatever the document's URL says, since the registry under
-// test may sit behind something that terminates TLS for it.
+// test might sit behind something that terminates TLS for it.
 func (t *Target) GetHosted(ctx context.Context, host, path string) (*Response, error) {
 	if t.BaseURL == "" {
 		return nil, Preconditionf(CodeMissingBaseURL, "the scenario needs --base-url")
@@ -231,7 +231,7 @@ func (t *Target) GetHosted(ctx context.Context, host, path string) (*Response, e
 // GetPublished fetches a URL a registry published, such as the ek, ku or
 // su URL of a record, the way the runner can reach it: when BaseURL is
 // set the request is dialled there with the URL's host as Host, as
-// GetHosted does, since the runner may not be able to resolve the name or
+// GetHosted does, since the runner might not be able to resolve the name or
 // speak TLS to it; with no BaseURL the URL is fetched as it is, which a
 // deployed registry with real DNS and TLS allows. The scheme must be
 // http or https.

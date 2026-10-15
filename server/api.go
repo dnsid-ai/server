@@ -36,7 +36,7 @@ const (
 	codeChallengeMismatch    = "challenge_mismatch"
 	codeChallengeExpired     = "challenge_expired"
 	codeSignatureInvalid     = "signature_invalid"
-	// A self-managed agent's hosted key could not be read, or is not the
+	// A self-managed agent's hosted key cannot be read, or is not the
 	// key it registered.
 	codeOperationalKeyUnreachable = "operational_key_unreachable"
 	codeOperationalKeyMismatch    = "operational_key_mismatch"
@@ -75,7 +75,7 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 }
 
 // handleParamError is the ErrorHandlerFunc of the generated registration:
-// a path, query or header parameter the generated wrapper could not bind
+// a path, query or header parameter the generated wrapper cannot bind
 // is answered 400 in the error shape before the handler runs. Every error
 // the wrapper reports is the caller's, so there is one status.
 func (s *server) handleParamError(w http.ResponseWriter, _ *http.Request, err error) {
@@ -83,7 +83,7 @@ func (s *server) handleParamError(w http.ResponseWriter, _ *http.Request, err er
 }
 
 // paramError reports whether err is one the generated wrapper raises for a
-// request it could not bind; it exists so a test can name the condition.
+// request it cannot bind; it exists so a test can name the condition.
 func paramError(err error) bool {
 	var required *RequiredParamError
 	var invalid *InvalidParamFormatError
