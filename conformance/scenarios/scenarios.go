@@ -15,5 +15,6 @@ import "github.com/dnsid-ai/server/conformance"
 func All() []*conformance.Scenario {
 	return []*conformance.Scenario{
 		serverHealth(),
+		oidcDiscovery(),
 	}
 }

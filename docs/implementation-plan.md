@@ -96,7 +96,7 @@ Scenarios: `key-rotation` (lifecycle).
 
 Scenarios: `oidc-discovery`, `oidc-token-exchange` (oidc); completes `agent-lifecycle`.
 
-- [ ] **9.1 Issuer.** Discovery document and issuer JWKS at the issuer URL derived from configuration. Done when `oidc-discovery` passes.
+- [x] **9.1 Issuer.** Discovery document and issuer JWKS at the issuer URL derived from configuration. Done when `oidc-discovery` passes.
 - [ ] **9.2 Token exchange.** The token endpoint exchanging an agent-signed assertion for an issuer token; revoked agents are refused. Done when `token-exchange` and `token-rejects-revoked` pass and `agent-lifecycle` is complete.
 
 ### Slice 10: SQLite store

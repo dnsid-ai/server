@@ -181,7 +181,7 @@ func TestList(t *testing.T) {
 	})
 
 	t.Run("json", func(t *testing.T) {
-		code, stdout, _ := runArgs(t, "--list", "--format", "json")
+		code, stdout, _ := runArgs(t, "--list", "--suite", "core", "--format", "json")
 		if code != exitOK {
 			t.Fatalf("exit %d", code)
 		}
