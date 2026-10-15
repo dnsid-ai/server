@@ -1,9 +1,13 @@
-package registry
+package registry_test
 
 import (
 	"errors"
 	"testing"
 	"time"
+
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+
+	"github.com/dnsid-ai/server/registry"
 )
 
 var (
@@ -11,18 +15,47 @@ var (
 	t1 = t0.Add(time.Minute)
 )
 
+// allowed is every transition the table permits. Every other pair of states
+// must be refused.
+var allowed = []struct {
+	name     string
+	from, to dnsidlog.AgentState
+}{
+	{"pending provisions", dnsidlog.AgentStatePending, dnsidlog.AgentStateProvisioning},
+	{"provisioning verifies", dnsidlog.AgentStateProvisioning, dnsidlog.AgentStateVerifying},
+	{"verifying activates", dnsidlog.AgentStateVerifying, dnsidlog.AgentStateActive},
+	{"active retires", dnsidlog.AgentStateActive, dnsidlog.AgentStateRetired},
+	{"pending revokes", dnsidlog.AgentStatePending, dnsidlog.AgentStateRevoked},
+	{"provisioning revokes", dnsidlog.AgentStateProvisioning, dnsidlog.AgentStateRevoked},
+	{"verifying revokes", dnsidlog.AgentStateVerifying, dnsidlog.AgentStateRevoked},
+	{"active revokes", dnsidlog.AgentStateActive, dnsidlog.AgentStateRevoked},
+}
+
+// reasons is every REVOCATION reason code the specification defines, as
+// dnsid-go accepts them.
+var reasons = []string{"keyCompromise", "policyViolation", "superseded", "cessationOfOperation"}
+
+func isAllowed(from, to dnsidlog.AgentState) bool {
+	for _, tc := range allowed {
+		if tc.from == from && tc.to == to {
+			return true
+		}
+	}
+	return false
+}
+
 // agentIn returns an agent whose state is s, by construction rather than by
 // walking the lifecycle, so each case starts from exactly what it names.
-func agentIn(s State) *Agent {
-	return &Agent{FQDN: "agent.example.test", State: s, LastTransitionAt: t0}
+func agentIn(s dnsidlog.AgentState) *registry.Agent {
+	return &registry.Agent{FQDN: "agent.example.test", State: s, LastTransitionAt: t0}
 }
 
 func TestNewAgent(t *testing.T) {
-	a := NewAgent("agent.example.test", t0)
+	a := registry.NewAgent("agent.example.test", t0)
 	if a.FQDN != "agent.example.test" {
 		t.Errorf("FQDN = %q, want agent.example.test", a.FQDN)
 	}
-	if a.State != StatePending {
+	if a.State != dnsidlog.AgentStatePending {
 		t.Errorf("State = %s, want PENDING", a.State)
 	}
 	if !a.LastTransitionAt.Equal(t0) {
@@ -33,12 +66,17 @@ func TestNewAgent(t *testing.T) {
 	}
 }
 
+// TestAgentTransition walks every pair of states and expects exactly the
+// allowed table to succeed. Moves to REVOKED go through Revoke, which
+// TestAgentRevoke covers the same way.
 func TestAgentTransition(t *testing.T) {
-	for _, from := range States() {
-		for _, to := range States() {
-			if to == StateRevoked {
-				continue // Transition never revokes; see TestAgentTransitionToRevokedNeedsReason.
+	checked := 0
+	for _, from := range dnsidlog.AgentStates() {
+		for _, to := range dnsidlog.AgentStates() {
+			if to == dnsidlog.AgentStateRevoked {
+				continue
 			}
+			checked++
 			t.Run(string(from)+" to "+string(to), func(t *testing.T) {
 				a := agentIn(from)
 				err := a.Transition(to, t1)
@@ -54,7 +92,7 @@ func TestAgentTransition(t *testing.T) {
 					}
 					return
 				}
-				var te *TransitionError
+				var te *registry.TransitionError
 				if !errors.As(err, &te) {
 					t.Fatalf("Transition(%s) from %s: %v, want *TransitionError", to, from, err)
 				}
@@ -70,13 +108,16 @@ func TestAgentTransition(t *testing.T) {
 			})
 		}
 	}
+	if want := 6 * 5; checked != want {
+		t.Errorf("checked %d pairs, want %d", checked, want)
+	}
 }
 
 func TestAgentTransitionToRevokedNeedsReason(t *testing.T) {
-	for _, from := range States() {
+	for _, from := range dnsidlog.AgentStates() {
 		t.Run(string(from), func(t *testing.T) {
 			a := agentIn(from)
-			if err := a.Transition(StateRevoked, t1); !errors.Is(err, ErrRevocationNeedsReason) {
+			if err := a.Transition(dnsidlog.AgentStateRevoked, t1); !errors.Is(err, registry.ErrRevocationNeedsReason) {
 				t.Fatalf("Transition(REVOKED) from %s: %v, want ErrRevocationNeedsReason", from, err)
 			}
 			if a.State != from {
@@ -87,16 +128,16 @@ func TestAgentTransitionToRevokedNeedsReason(t *testing.T) {
 }
 
 func TestAgentRevoke(t *testing.T) {
-	for _, from := range States() {
-		for _, reason := range RevocationReasons() {
-			t.Run(string(from)+" "+string(reason), func(t *testing.T) {
+	for _, from := range dnsidlog.AgentStates() {
+		for _, reason := range reasons {
+			t.Run(string(from)+" "+reason, func(t *testing.T) {
 				a := agentIn(from)
 				err := a.Revoke(reason, t1)
-				if isAllowed(from, StateRevoked) {
+				if isAllowed(from, dnsidlog.AgentStateRevoked) {
 					if err != nil {
 						t.Fatalf("Revoke from %s: %v, want nil", from, err)
 					}
-					if a.State != StateRevoked {
+					if a.State != dnsidlog.AgentStateRevoked {
 						t.Errorf("State = %s, want REVOKED", a.State)
 					}
 					if a.RevocationReason != reason {
@@ -107,7 +148,7 @@ func TestAgentRevoke(t *testing.T) {
 					}
 					return
 				}
-				var te *TransitionError
+				var te *registry.TransitionError
 				if !errors.As(err, &te) {
 					t.Fatalf("Revoke from %s: %v, want *TransitionError", from, err)
 				}
@@ -123,13 +164,13 @@ func TestAgentRevoke(t *testing.T) {
 }
 
 func TestAgentRevokeInvalidReason(t *testing.T) {
-	for _, reason := range []RevocationReason{"", "owner_request", "KEYCOMPROMISE"} {
-		t.Run(string(reason), func(t *testing.T) {
-			a := agentIn(StateActive)
-			if err := a.Revoke(reason, t1); !errors.Is(err, ErrInvalidRevocationReason) {
+	for _, reason := range []string{"", "owner_request", "key_compromise", "KEYCOMPROMISE"} {
+		t.Run(reason, func(t *testing.T) {
+			a := agentIn(dnsidlog.AgentStateActive)
+			if err := a.Revoke(reason, t1); !errors.Is(err, registry.ErrInvalidRevocationReason) {
 				t.Fatalf("Revoke(%q): %v, want ErrInvalidRevocationReason", reason, err)
 			}
-			if a.State != StateActive {
+			if a.State != dnsidlog.AgentStateActive {
 				t.Errorf("State = %s after refusal, want ACTIVE unchanged", a.State)
 			}
 			if a.RevocationReason != "" {
@@ -140,17 +181,27 @@ func TestAgentRevokeInvalidReason(t *testing.T) {
 }
 
 func TestAgentLifecycleWalk(t *testing.T) {
-	a := NewAgent("agent.example.test", t0)
-	for i, to := range []State{StateProvisioning, StateVerifying, StateActive, StateRetired} {
-		at := t0.Add(time.Duration(i+1) * time.Minute)
-		if err := a.Transition(to, at); err != nil {
+	a := registry.NewAgent("agent.example.test", t0)
+	steps := []dnsidlog.AgentState{
+		dnsidlog.AgentStateProvisioning,
+		dnsidlog.AgentStateVerifying,
+		dnsidlog.AgentStateActive,
+		dnsidlog.AgentStateRetired,
+	}
+	for i, to := range steps {
+		if err := a.Transition(to, t0.Add(time.Duration(i+1)*time.Minute)); err != nil {
 			t.Fatalf("step %d to %s: %v", i, to, err)
 		}
 	}
-	if !a.State.Terminal() {
-		t.Errorf("State = %s, want terminal", a.State)
+	var te *registry.TransitionError
+	if err := a.Revoke("keyCompromise", t1); !errors.As(err, &te) {
+		t.Errorf("Revoke after RETIRED: %v, want *TransitionError", err)
 	}
-	if err := a.Revoke(ReasonKeyCompromise, t1); err == nil {
-		t.Error("Revoke after RETIRED: nil, want refusal")
+}
+
+func TestTransitionErrorMessage(t *testing.T) {
+	err := &registry.TransitionError{From: dnsidlog.AgentStateRetired, To: dnsidlog.AgentStateActive}
+	if got, want := err.Error(), "registry: transition RETIRED to ACTIVE refused"; got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
 	}
 }
