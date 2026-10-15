@@ -11,6 +11,8 @@ info:
 
     This document is the source of truth for the contract. The handler
     interface, the route registration and the client are generated from it.
+    Schemas marked `x-go-type` are bound to the dnsid-go type of the same
+    wire shape, and dnsid-go is authoritative for those.
     Pre-1.0, a breaking change to the contract is a minor bump of `version`.
 
     The spec surface (the operational key, entity key and status documents
@@ -256,11 +258,11 @@ paths:
         "200":
           description: |
             The signed record and zone file for a self-managed agent, whose
-            owner publishes them.
+            owner publishes them; `zoneFile` is set.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SignatureResponseSelfManaged"
+                $ref: "#/components/schemas/SignatureResponse"
         "202":
           description: |
             The signed records of a managed agent are being published to the
@@ -268,7 +270,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SignatureResponseManaged"
+                $ref: "#/components/schemas/SignatureResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -552,13 +554,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/TLogSubmissionResponse"
+                $ref: "#/components/schemas/SubmissionResult"
         "201":
           description: The entry is appended to the log.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/TLogSubmissionResponse"
+                $ref: "#/components/schemas/SubmissionResult"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -727,6 +729,11 @@ components:
             $ref: "#/components/schemas/ErrorResponse"
 
   schemas:
+    # Schemas with x-go-type are bound to the dnsid-go type of the same wire
+    # shape, so the server, the client and the SDK share one definition and
+    # the generator emits no struct for them. Their property lists below
+    # document the Go type; dnsid-go is authoritative for the shape.
+
     HealthResponse:
       type: object
       properties:
@@ -781,6 +788,10 @@ components:
     ProtocolStatus:
       type: string
       description: The specification's lifecycle state.
+      x-go-type: dnsid.AgentState
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       enum:
         - PENDING
         - PROVISIONING
@@ -801,6 +812,10 @@ components:
     AgentProtocolStatus:
       type: object
       description: The specification's state together with its transition metadata.
+      x-go-type: dnsid.AgentStatus
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         state:
           $ref: "#/components/schemas/ProtocolStatus"
@@ -821,6 +836,10 @@ components:
     PublicationConfig:
       type: object
       description: The values the registry uses when it builds the agent's `_dnsid` record.
+      x-go-type: dnsid.PublicationConfig
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         publish_profile:
           type: string
@@ -846,6 +865,10 @@ components:
 
     AgentError:
       type: object
+      x-go-type: dnsid.AgentError
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         code:
           type: string
@@ -859,6 +882,14 @@ components:
 
     CreateAgentRequest:
       type: object
+      description: |
+        The SDK's registration request. This server reads `domain`, `managed`,
+        `name`, `public_key` and `capabilities_url`; the other fields exist
+        for SDK compatibility and are ignored.
+      x-go-type: dnsid.CreateAgentRequest
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         domain:
           type: string
@@ -882,9 +913,32 @@ components:
         capabilities_url:
           type: string
           description: An optional HTTPS URL to the agent's capabilities document.
+        governance_domain:
+          type: string
+          description: Ignored; the accountable entity comes from configuration.
+        root_domain:
+          type: string
+          description: Ignored.
+        tier:
+          type: string
+          description: Ignored; there is one tier.
+        environment:
+          type: string
+          description: Ignored; there is one environment.
+        zone_id:
+          type: string
+          description: Ignored; there is one managed zone.
+        metadata:
+          type: object
+          additionalProperties: true
+          description: Ignored.
 
     CreatedAgent:
       type: object
+      x-go-type: dnsid.CreateAgentResponse
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         id:
           type: string
@@ -910,6 +964,10 @@ components:
     Agent:
       type: object
       description: One agent as the list route returns it.
+      x-go-type: dnsid.AgentListItem
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         id:
           type: string
@@ -917,20 +975,25 @@ components:
           type: string
         domain_display:
           type: string
+        environment:
+          type: string
+          description: Always empty; there is one environment.
         status:
           $ref: "#/components/schemas/AgentStatus"
-        protocolStatus:
-          $ref: "#/components/schemas/AgentProtocolStatus"
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
-      required: [id, domain, domain_display, status, protocolStatus, created_at, updated_at]
+      required: [id, domain, domain_display, environment, status, created_at, updated_at]
 
     AgentListResponse:
       type: object
+      x-go-type: dnsid.AgentListResponse
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         agents:
           type: array
@@ -943,6 +1006,10 @@ components:
 
     AgentDetail:
       type: object
+      x-go-type: dnsid.AgentDetail
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         id:
           type: string
@@ -953,10 +1020,16 @@ components:
         name:
           type: string
           maxLength: 255
+        environment:
+          type: string
+          description: Always empty; there is one environment.
         status:
           $ref: "#/components/schemas/AgentStatus"
         protocolStatus:
           $ref: "#/components/schemas/AgentProtocolStatus"
+        serverStatus:
+          type: string
+          description: Absent; `status` is the server's status.
         status_url:
           type: string
         managed:
@@ -977,6 +1050,12 @@ components:
           type: string
           format: date-time
           nullable: true
+        chain_record_status:
+          type: string
+          description: Absent.
+        transaction_id:
+          type: string
+          description: Absent.
         revocation_reason:
           type: string
         revoked_at:
@@ -1009,8 +1088,8 @@ components:
         - id
         - domain
         - domain_display
+        - environment
         - status
-        - protocolStatus
         - status_url
         - managed
         - dns_published
@@ -1020,6 +1099,10 @@ components:
 
     ChallengeRequest:
       type: object
+      x-go-type: dnsid.ChallengeRequest
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         nonce:
           type: string
@@ -1031,6 +1114,10 @@ components:
 
     IdentityRecordRequest:
       type: object
+      x-go-type: dnsid.IdentityRecordRequest
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         signingKid:
           type: string
@@ -1039,6 +1126,10 @@ components:
 
     IdentityRecordResponse:
       type: object
+      x-go-type: dnsid.IdentityRecordResponse
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         fqdn:
           type: string
@@ -1059,6 +1150,10 @@ components:
 
     SignatureRequest:
       type: object
+      x-go-type: dnsid.SignatureRequest
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         signature:
           type: string
@@ -1071,6 +1166,10 @@ components:
 
     DNSRecord:
       type: object
+      x-go-type: dnsid.DNSRecord
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         name:
           type: string
@@ -1082,8 +1181,16 @@ components:
           type: string
       required: [name, type, ttl, value]
 
-    SignatureResponseManaged:
+    SignatureResponse:
       type: object
+      description: |
+        The records the signature produced. For a managed agent the registry
+        publishes them and `message` says so; for a self-managed agent
+        `zoneFile` carries them in zone-file syntax, ready to paste.
+      x-go-type: dnsid.SignatureResponse
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         fqdn:
           type: string
@@ -1095,23 +1202,9 @@ components:
             $ref: "#/components/schemas/DNSRecord"
         message:
           type: string
-      required: [fqdn, status, records, message]
-
-    SignatureResponseSelfManaged:
-      type: object
-      properties:
-        fqdn:
-          type: string
-        status:
-          $ref: "#/components/schemas/PublicationStatus"
-        records:
-          type: array
-          items:
-            $ref: "#/components/schemas/DNSRecord"
         zoneFile:
           type: string
-          description: The records in zone-file syntax, ready to paste.
-      required: [fqdn, status, records, zoneFile]
+      required: [fqdn, status, records]
 
     EventType:
       type: string
@@ -1134,6 +1227,10 @@ components:
 
     AgentEvent:
       type: object
+      x-go-type: dnsid.AgentEvent
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         id:
           type: string
@@ -1155,6 +1252,10 @@ components:
 
     EventListResponse:
       type: object
+      x-go-type: dnsid.EventListResponse
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         events:
           type: array
@@ -1167,6 +1268,10 @@ components:
 
     LifecycleResponse:
       type: object
+      x-go-type: dnsid.LifecycleResponse
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         id:
           type: string
@@ -1179,10 +1284,18 @@ components:
     RevocationReason:
       type: string
       description: The reasons a revoke request may give. The status document maps them to the specification's codes.
+      x-go-type: dnsid.RegistryRevocationReason
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       enum: [owner_request, key_compromise]
 
     RevokeRequest:
       type: object
+      x-go-type: dnsid.RevokeAgentRequest
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         agent_id:
           type: string
@@ -1192,6 +1305,10 @@ components:
 
     RetireRequest:
       type: object
+      x-go-type: dnsid.RetireAgentRequest
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         agent_id:
           type: string
@@ -1199,6 +1316,10 @@ components:
 
     PrepareKeyRotationRequest:
       type: object
+      x-go-type: dnsid.KeyRotationPreparationRequest
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         previous_key_id:
           type: string
@@ -1210,24 +1331,36 @@ components:
 
     SubmissionState:
       type: string
-      enum: [prepared, submitting, accepted, rejected, indeterminate, abandoned]
+      x-go-type: dnsid.SubmissionState
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
+      enum: [pending, prepared, submitting, accepted, rejected, indeterminate]
 
-    TLogSubmissionResponse:
+    SubmissionResult:
       type: object
+      x-go-type: dnsid.SubmissionResult
+      x-go-type-import:
+        path: github.com/dnsid-ai/dnsid-go
+        name: dnsid
       properties:
         state:
           $ref: "#/components/schemas/SubmissionState"
+        entry_hash:
+          type: string
         index:
           type: integer
-          description: The entry's index in the log.
-        entry_hash:
+          format: uint64
+          description: The entry's index in the log; set once accepted.
+        key_id:
           type: string
         lr:
           type: string
           description: The log reference the entry was appended to.
-        key_id:
+        error_code:
           type: string
-      required: [state, index, entry_hash, lr]
+          description: Why the entry was rejected, when it was.
+      required: [state, entry_hash]
 
     APIKeyCreateRequest:
       type: object

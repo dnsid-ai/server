@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	dnsid "github.com/dnsid-ai/dnsid-go"
 	"github.com/oapi-codegen/runtime"
 )
 
@@ -176,36 +177,6 @@ func (e ProtocolRevocationReason) Valid() bool {
 	}
 }
 
-// Defines values for ProtocolStatus.
-const (
-	ProtocolStatusACTIVE       ProtocolStatus = "ACTIVE"
-	ProtocolStatusPENDING      ProtocolStatus = "PENDING"
-	ProtocolStatusPROVISIONING ProtocolStatus = "PROVISIONING"
-	ProtocolStatusRETIRED      ProtocolStatus = "RETIRED"
-	ProtocolStatusREVOKED      ProtocolStatus = "REVOKED"
-	ProtocolStatusVERIFYING    ProtocolStatus = "VERIFYING"
-)
-
-// Valid indicates whether the value is a known member of the ProtocolStatus enum.
-func (e ProtocolStatus) Valid() bool {
-	switch e {
-	case ProtocolStatusACTIVE:
-		return true
-	case ProtocolStatusPENDING:
-		return true
-	case ProtocolStatusPROVISIONING:
-		return true
-	case ProtocolStatusRETIRED:
-		return true
-	case ProtocolStatusREVOKED:
-		return true
-	case ProtocolStatusVERIFYING:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for PublicationStatus.
 const (
 	PublicationStatusPublishing          PublicationStatus = "publishing"
@@ -218,54 +189,6 @@ func (e PublicationStatus) Valid() bool {
 	case PublicationStatusPublishing:
 		return true
 	case PublicationStatusReadyForPublication:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for RevocationReason.
-const (
-	RevocationReasonKeyCompromise RevocationReason = "key_compromise"
-	RevocationReasonOwnerRequest  RevocationReason = "owner_request"
-)
-
-// Valid indicates whether the value is a known member of the RevocationReason enum.
-func (e RevocationReason) Valid() bool {
-	switch e {
-	case RevocationReasonKeyCompromise:
-		return true
-	case RevocationReasonOwnerRequest:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for SubmissionState.
-const (
-	SubmissionStateAbandoned     SubmissionState = "abandoned"
-	SubmissionStateAccepted      SubmissionState = "accepted"
-	SubmissionStateIndeterminate SubmissionState = "indeterminate"
-	SubmissionStatePrepared      SubmissionState = "prepared"
-	SubmissionStateRejected      SubmissionState = "rejected"
-	SubmissionStateSubmitting    SubmissionState = "submitting"
-)
-
-// Valid indicates whether the value is a known member of the SubmissionState enum.
-func (e SubmissionState) Valid() bool {
-	switch e {
-	case SubmissionStateAbandoned:
-		return true
-	case SubmissionStateAccepted:
-		return true
-	case SubmissionStateIndeterminate:
-		return true
-	case SubmissionStatePrepared:
-		return true
-	case SubmissionStateRejected:
-		return true
-	case SubmissionStateSubmitting:
 		return true
 	default:
 		return false
@@ -308,102 +231,22 @@ type APIKeyListResponse struct {
 }
 
 // Agent One agent as the list route returns it.
-type Agent struct {
-	CreatedAt     time.Time `json:"created_at"`
-	Domain        string    `json:"domain"`
-	DomainDisplay string    `json:"domain_display"`
-	Id            string    `json:"id"`
-
-	// ProtocolStatus The specification's state together with its transition metadata.
-	ProtocolStatus AgentProtocolStatus `json:"protocolStatus"`
-
-	// Status The agent's status in the SDK's names. READY is the specification's
-	// ACTIVE and VERIFICATION its PROVISIONING; `protocolStatus` carries the
-	// specification's state.
-	Status    AgentStatus `json:"status"`
-	UpdatedAt time.Time   `json:"updated_at"`
-}
+type Agent = dnsid.AgentListItem
 
 // AgentDetail defines model for AgentDetail.
-type AgentDetail struct {
-	// Challenge The nonce to sign; present only in PROVISIONING.
-	Challenge          *string    `json:"challenge,omitempty"`
-	ChallengeExpiresAt *time.Time `json:"challenge_expires_at,omitempty"`
-	CreatedAt          time.Time  `json:"created_at"`
-
-	// DnsPublished Whether the registry has published the agent's record and JWKS
-	// into the managed zone. False for a self-managed agent.
-	DnsPublished            bool        `json:"dns_published"`
-	DnsPublishedAt          *time.Time  `json:"dns_published_at,omitempty"`
-	Domain                  string      `json:"domain"`
-	DomainDisplay           string      `json:"domain_display"`
-	Error                   *AgentError `json:"error,omitempty"`
-	Id                      string      `json:"id"`
-	IdentityRecordExpiresAt *time.Time  `json:"identity_record_expires_at,omitempty"`
-
-	// IdentityRecordExpiring True inside the record's renewal window. Absent for a self-managed agent.
-	IdentityRecordExpiring *bool `json:"identity_record_expiring,omitempty"`
-
-	// Managed `dnsid` when the registry hosts the agent's documents and publishes
-	// its record; `self` when the domain owner does.
-	Managed       ManagedMode `json:"managed"`
-	Name          *string     `json:"name,omitempty"`
-	OidcIssuerUrl *string     `json:"oidc_issuer_url,omitempty"`
-
-	// ProtocolStatus The specification's state together with its transition metadata.
-	ProtocolStatus AgentProtocolStatus `json:"protocolStatus"`
-
-	// PublicationConfig The values the registry uses when it builds the agent's `_dnsid` record.
-	PublicationConfig PublicationConfig `json:"publication_config"`
-	RevocationReason  *string           `json:"revocation_reason,omitempty"`
-	RevokedAt         *time.Time        `json:"revoked_at,omitempty"`
-
-	// Status The agent's status in the SDK's names. READY is the specification's
-	// ACTIVE and VERIFICATION its PROVISIONING; `protocolStatus` carries the
-	// specification's state.
-	Status    AgentStatus `json:"status"`
-	StatusUrl string      `json:"status_url"`
-	UpdatedAt time.Time   `json:"updated_at"`
-}
+type AgentDetail = dnsid.AgentDetail
 
 // AgentError defines model for AgentError.
-type AgentError struct {
-	Code        string `json:"code"`
-	Detail      string `json:"detail"`
-	Remediation string `json:"remediation"`
-	Title       string `json:"title"`
-}
+type AgentError = dnsid.AgentError
 
 // AgentEvent defines model for AgentEvent.
-type AgentEvent struct {
-	ActorId   *string                 `json:"actor_id,omitempty"`
-	AgentId   string                  `json:"agent_id"`
-	CreatedAt time.Time               `json:"created_at"`
-	Details   *map[string]interface{} `json:"details,omitempty"`
-
-	// EventType Agent lifecycle event type.
-	EventType EventType `json:"event_type"`
-	Id        string    `json:"id"`
-}
+type AgentEvent = dnsid.AgentEvent
 
 // AgentListResponse defines model for AgentListResponse.
-type AgentListResponse struct {
-	Agents []Agent `json:"agents"`
-
-	// NextCursor Absent on the last page.
-	NextCursor *string `json:"next_cursor,omitempty"`
-}
+type AgentListResponse = dnsid.AgentListResponse
 
 // AgentProtocolStatus The specification's state together with its transition metadata.
-type AgentProtocolStatus struct {
-	LastTransitionAt time.Time `json:"lastTransitionAt"`
-
-	// RevocationReason The specification's revocation reason codes.
-	RevocationReason *ProtocolRevocationReason `json:"revocationReason,omitempty"`
-
-	// State The specification's lifecycle state.
-	State ProtocolStatus `json:"state"`
-}
+type AgentProtocolStatus = dnsid.AgentStatus
 
 // AgentStatus The agent's status in the SDK's names. READY is the specification's
 // ACTIVE and VERIFICATION its PROVISIONING; `protocolStatus` carries the
@@ -411,65 +254,18 @@ type AgentProtocolStatus struct {
 type AgentStatus string
 
 // ChallengeRequest defines model for ChallengeRequest.
-type ChallengeRequest struct {
-	// Nonce The challenge from the status route.
-	Nonce string `json:"nonce"`
+type ChallengeRequest = dnsid.ChallengeRequest
 
-	// Signature Base64url signature over the nonce bytes by the operational key.
-	Signature string `json:"signature"`
-}
-
-// CreateAgentRequest defines model for CreateAgentRequest.
-type CreateAgentRequest struct {
-	// CapabilitiesUrl An optional HTTPS URL to the agent's capabilities document.
-	CapabilitiesUrl *string `json:"capabilities_url,omitempty"`
-
-	// Domain Required for a self-managed agent. Optional for a managed agent,
-	// which otherwise receives a name under the managed zone; when
-	// given, it must be under the managed zone.
-	Domain *string `json:"domain,omitempty"`
-
-	// Managed True for a managed agent (the default), false for self-managed.
-	Managed *bool `json:"managed,omitempty"`
-
-	// Name An optional display name. Metadata only; it is not published.
-	Name *string `json:"name,omitempty"`
-
-	// PublicKey The operational public key as a JWK. Required for a managed agent;
-	// optional for a self-managed agent, whose key is fetched from its
-	// JWKS during verification.
-	PublicKey *map[string]interface{} `json:"public_key,omitempty"`
-}
+// CreateAgentRequest The SDK's registration request. This server reads `domain`, `managed`,
+// `name`, `public_key` and `capabilities_url`; the other fields exist
+// for SDK compatibility and are ignored.
+type CreateAgentRequest = dnsid.CreateAgentRequest
 
 // CreatedAgent defines model for CreatedAgent.
-type CreatedAgent struct {
-	Domain string `json:"domain"`
-
-	// DomainDisplay The Unicode form of the domain.
-	DomainDisplay string  `json:"domain_display"`
-	Id            string  `json:"id"`
-	Name          *string `json:"name,omitempty"`
-
-	// OidcIssuerUrl The issuer that mints this agent's OIDC tokens.
-	OidcIssuerUrl *string `json:"oidc_issuer_url,omitempty"`
-
-	// PublicationConfig The values the registry uses when it builds the agent's `_dnsid` record.
-	PublicationConfig PublicationConfig `json:"publication_config"`
-
-	// Status The agent's status in the SDK's names. READY is the specification's
-	// ACTIVE and VERIFICATION its PROVISIONING; `protocolStatus` carries the
-	// specification's state.
-	Status    AgentStatus `json:"status"`
-	StatusUrl string      `json:"status_url"`
-}
+type CreatedAgent = dnsid.CreateAgentResponse
 
 // DNSRecord defines model for DNSRecord.
-type DNSRecord struct {
-	Name  string `json:"name"`
-	Ttl   int    `json:"ttl"`
-	Type  string `json:"type"`
-	Value string `json:"value"`
-}
+type DNSRecord = dnsid.DNSRecord
 
 // ErrorResponse defines model for ErrorResponse.
 type ErrorResponse struct {
@@ -481,10 +277,7 @@ type ErrorResponse struct {
 }
 
 // EventListResponse defines model for EventListResponse.
-type EventListResponse struct {
-	Events     []AgentEvent `json:"events"`
-	NextCursor *string      `json:"next_cursor,omitempty"`
-}
+type EventListResponse = dnsid.EventListResponse
 
 // EventType Agent lifecycle event type.
 type EventType string
@@ -500,133 +293,55 @@ type HealthResponse struct {
 type HealthResponseStatus string
 
 // IdentityRecordRequest defines model for IdentityRecordRequest.
-type IdentityRecordRequest struct {
-	// SigningKid The `kid` of the entity key that will sign the record.
-	SigningKid string `json:"signingKid"`
-}
+type IdentityRecordRequest = dnsid.IdentityRecordRequest
 
 // IdentityRecordResponse defines model for IdentityRecordResponse.
-type IdentityRecordResponse struct {
-	// CanonicalContent The canonical form of the record, the bytes to sign.
-	CanonicalContent string `json:"canonicalContent"`
-	ExpiresAt        string `json:"expiresAt"`
-	Fqdn             string `json:"fqdn"`
-
-	// SigningKid The `kid` of the entity key expected to sign.
-	SigningKid string `json:"signingKid"`
-
-	// Tags The record's tags by name.
-	Tags map[string]string `json:"tags"`
-}
+type IdentityRecordResponse = dnsid.IdentityRecordResponse
 
 // LifecycleResponse defines model for LifecycleResponse.
-type LifecycleResponse struct {
-	Id string `json:"id"`
-
-	// Status The agent's status in the SDK's names. READY is the specification's
-	// ACTIVE and VERIFICATION its PROVISIONING; `protocolStatus` carries the
-	// specification's state.
-	Status     AgentStatus `json:"status"`
-	StatusNote *string     `json:"status_note,omitempty"`
-}
+type LifecycleResponse = dnsid.LifecycleResponse
 
 // ManagedMode `dnsid` when the registry hosts the agent's documents and publishes
 // its record; `self` when the domain owner does.
 type ManagedMode string
 
 // PrepareKeyRotationRequest defines model for PrepareKeyRotationRequest.
-type PrepareKeyRotationRequest struct {
-	// PreviousKeyId The `kid` of the key being rotated out.
-	PreviousKeyId string `json:"previous_key_id"`
-
-	// PublicKey The new operational public key as a JWK.
-	PublicKey map[string]interface{} `json:"public_key"`
-}
+type PrepareKeyRotationRequest = dnsid.KeyRotationPreparationRequest
 
 // ProtocolRevocationReason The specification's revocation reason codes.
 type ProtocolRevocationReason string
 
 // ProtocolStatus The specification's lifecycle state.
-type ProtocolStatus string
+type ProtocolStatus = dnsid.AgentState
 
 // PublicationConfig The values the registry uses when it builds the agent's `_dnsid` record.
-type PublicationConfig struct {
-	CapabilitiesUrl *string `json:"capabilities_url,omitempty"`
-
-	// EkUrl The entity key JWKS URL (`ek`).
-	EkUrl        string `json:"ek_url"`
-	GovernanceId string `json:"governance_id"`
-
-	// KuUrl The operational key JWKS URL (`ku`).
-	KuUrl string `json:"ku_url"`
-
-	// LogRef The log reference (`lr`).
-	LogRef         string  `json:"log_ref"`
-	MaxKeyAge      *string `json:"max_key_age,omitempty"`
-	PublishProfile string  `json:"publish_profile"`
-
-	// StatusUrl The status service URL (`su`).
-	StatusUrl string `json:"status_url"`
-}
+type PublicationConfig = dnsid.PublicationConfig
 
 // PublicationStatus defines model for PublicationStatus.
 type PublicationStatus string
 
 // RetireRequest defines model for RetireRequest.
-type RetireRequest struct {
-	AgentId string `json:"agent_id"`
-}
+type RetireRequest = dnsid.RetireAgentRequest
 
 // RevocationReason The reasons a revoke request may give. The status document maps them to the specification's codes.
-type RevocationReason string
+type RevocationReason = dnsid.RegistryRevocationReason
 
 // RevokeRequest defines model for RevokeRequest.
-type RevokeRequest struct {
-	AgentId string `json:"agent_id"`
-
-	// Reason The reasons a revoke request may give. The status document maps them to the specification's codes.
-	Reason RevocationReason `json:"reason"`
-}
+type RevokeRequest = dnsid.RevokeAgentRequest
 
 // SignatureRequest defines model for SignatureRequest.
-type SignatureRequest struct {
-	// Signature Base64url signature over the canonical content by the entity key.
-	Signature string `json:"signature"`
-}
+type SignatureRequest = dnsid.SignatureRequest
 
-// SignatureResponseManaged defines model for SignatureResponseManaged.
-type SignatureResponseManaged struct {
-	Fqdn    string            `json:"fqdn"`
-	Message string            `json:"message"`
-	Records []DNSRecord       `json:"records"`
-	Status  PublicationStatus `json:"status"`
-}
+// SignatureResponse The records the signature produced. For a managed agent the registry
+// publishes them and `message` says so; for a self-managed agent
+// `zoneFile` carries them in zone-file syntax, ready to paste.
+type SignatureResponse = dnsid.SignatureResponse
 
-// SignatureResponseSelfManaged defines model for SignatureResponseSelfManaged.
-type SignatureResponseSelfManaged struct {
-	Fqdn    string            `json:"fqdn"`
-	Records []DNSRecord       `json:"records"`
-	Status  PublicationStatus `json:"status"`
-
-	// ZoneFile The records in zone-file syntax, ready to paste.
-	ZoneFile string `json:"zoneFile"`
-}
+// SubmissionResult defines model for SubmissionResult.
+type SubmissionResult = dnsid.SubmissionResult
 
 // SubmissionState defines model for SubmissionState.
-type SubmissionState string
-
-// TLogSubmissionResponse defines model for TLogSubmissionResponse.
-type TLogSubmissionResponse struct {
-	EntryHash string `json:"entry_hash"`
-
-	// Index The entry's index in the log.
-	Index int     `json:"index"`
-	KeyId *string `json:"key_id,omitempty"`
-
-	// Lr The log reference the entry was appended to.
-	Lr    string          `json:"lr"`
-	State SubmissionState `json:"state"`
-}
+type SubmissionState = dnsid.SubmissionState
 
 // VersionResponse defines model for VersionResponse.
 type VersionResponse struct {
@@ -3420,9 +3135,9 @@ type SubmitSignatureResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *SignatureResponseSelfManaged
+	JSON200 *SignatureResponse
 	// JSON202 the response for an HTTP 202 `application/json` response
-	JSON202 *SignatureResponseManaged
+	JSON202 *SignatureResponse
 	// JSON400 the response for an HTTP 400 `application/json` response
 	JSON400 *BadRequest
 	// JSON401 the response for an HTTP 401 `application/json` response
@@ -3438,12 +3153,12 @@ type SubmitSignatureResponse struct {
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r SubmitSignatureResponse) GetJSON200() *SignatureResponseSelfManaged {
+func (r SubmitSignatureResponse) GetJSON200() *SignatureResponse {
 	return r.JSON200
 }
 
 // GetJSON202 returns the response for an HTTP 202 `application/json` response
-func (r SubmitSignatureResponse) GetJSON202() *SignatureResponseManaged {
+func (r SubmitSignatureResponse) GetJSON202() *SignatureResponse {
 	return r.JSON202
 }
 
@@ -3579,9 +3294,9 @@ type SubmitPreparedEventResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *TLogSubmissionResponse
+	JSON200 *SubmissionResult
 	// JSON201 the response for an HTTP 201 `application/json` response
-	JSON201 *TLogSubmissionResponse
+	JSON201 *SubmissionResult
 	// JSON400 the response for an HTTP 400 `application/json` response
 	JSON400 *BadRequest
 	// JSON401 the response for an HTTP 401 `application/json` response
@@ -3601,12 +3316,12 @@ type SubmitPreparedEventResponse struct {
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r SubmitPreparedEventResponse) GetJSON200() *TLogSubmissionResponse {
+func (r SubmitPreparedEventResponse) GetJSON200() *SubmissionResult {
 	return r.JSON200
 }
 
 // GetJSON201 returns the response for an HTTP 201 `application/json` response
-func (r SubmitPreparedEventResponse) GetJSON201() *TLogSubmissionResponse {
+func (r SubmitPreparedEventResponse) GetJSON201() *SubmissionResult {
 	return r.JSON201
 }
 
@@ -5139,14 +4854,14 @@ func ParseSubmitSignatureResponse(rsp *http.Response) (*SubmitSignatureResponse,
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest SignatureResponseSelfManaged
+		var dest SignatureResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
 		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest SignatureResponseManaged
+		var dest SignatureResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -5268,14 +4983,14 @@ func ParseSubmitPreparedEventResponse(rsp *http.Response) (*SubmitPreparedEventR
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest TLogSubmissionResponse
+		var dest SubmissionResult
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
 		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest TLogSubmissionResponse
+		var dest SubmissionResult
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
