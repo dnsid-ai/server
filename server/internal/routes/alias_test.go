@@ -35,11 +35,15 @@ func TestEverySchemaIsAnAlias(t *testing.T) {
 
 // isPlumbing reports whether name is a type the server side owns rather
 // than a schema: the per-operation parameter and body types, the handler
-// interface and its wrapper, and the binding errors.
+// interface and its wrapper, and the parameter binding errors. The list is
+// exact where it can be, so a schema that happens to end in Error or Body
+// is still caught.
 func isPlumbing(name string) bool {
 	switch name {
-	case "ServerInterface", "ServerInterfaceWrapper", "MiddlewareFunc", "ServeMux", "StdHTTPServerOptions":
+	case "ServerInterface", "ServerInterfaceWrapper", "MiddlewareFunc", "ServeMux", "StdHTTPServerOptions",
+		"UnescapedCookieParamError", "UnmarshalingParamError", "RequiredParamError",
+		"RequiredHeaderError", "InvalidParamFormatError", "TooManyValuesForParamError":
 		return true
 	}
-	return strings.HasSuffix(name, "Params") || strings.HasSuffix(name, "Body") || strings.HasSuffix(name, "Error")
+	return strings.HasSuffix(name, "Params") || strings.HasSuffix(name, "JSONBody") || strings.HasSuffix(name, "JSONRequestBody")
 }

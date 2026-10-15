@@ -1,6 +1,6 @@
 # Package map
 
-Fourteen packages, three binaries, one direction of imports. Everything points at `registry`, and `registry` points at nothing of ours. The conformance runner and the generated `api` package stand apart: nothing of ours points at the runner, `api` points at nothing of ours, and only `server` points at `api`.
+Fourteen packages, three binaries, one direction of imports. Everything points at `registry`, and `registry` points at nothing of ours. The conformance runner and the generated `api` package stand apart: nothing of ours points at the runner, `api` points at nothing of ours, and only `server` and its internal `routes` package point at `api`.
 
 ```
 server/
