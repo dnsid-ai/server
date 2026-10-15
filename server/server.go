@@ -7,8 +7,9 @@
 // registration are generated from api/openapi.yaml (ADR 0002); the
 // handlers are the ServerInterface methods on the server struct. Today
 // health and version are real, the OIDC issuer's discovery document and
-// JWKS are hand-written beside them, and every other operation in the
-// document answers 501 until its slice lands.
+// JWKS and the transparency log's read surface are hand-written beside
+// them, and every other operation in the document answers 501 until its
+// slice lands.
 package server
 
 import (
@@ -40,6 +41,18 @@ type Deps struct {
 	// verifying after a restart. cmd/dnsid-server loads one from the data
 	// directory.
 	IssuerKey *rsa.PrivateKey
+
+	// Log is the transparency log whose read surface (checkpoint, tiles,
+	// entry bundles and policy) is served under LogPrefix. Nil means the
+	// server has no log and serves none of those routes; cmd/dnsid-server
+	// always opens one.
+	Log Log
+
+	// LogPrefix is the URL the log is published at, the prefix a record's
+	// lr tag names, such as https://registry.example/log. Its path is
+	// where the read surface is mounted. Empty means <BaseURL>/log, which
+	// mounts at /log.
+	LogPrefix string
 }
 
 // Option adjusts the handler New builds.
@@ -66,9 +79,10 @@ type server struct {
 
 // New returns the server's handler: a standard-library ServeMux with every
 // route of the reference contract registered from the document, the OIDC
-// discovery and JWKS routes, plus whatever the options mount, behind the
-// auth middleware that guards /api/v1. The health, version and OIDC routes
-// are outside /api/v1, so a relying party reads them without credentials.
+// discovery and JWKS routes and the log's read routes, plus whatever the
+// options mount, behind the auth middleware that guards /api/v1. The
+// health, version, OIDC and log routes are outside /api/v1, so a relying
+// party reads them without credentials.
 func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
@@ -77,6 +91,9 @@ func New(deps Deps, opts ...Option) http.Handler {
 	HandlerWithOptions(s, StdHTTPServerOptions{BaseRouter: s.mux, ErrorHandlerFunc: s.handleParamError})
 	s.mux.HandleFunc("GET "+oidcDiscoveryPath, s.handleOIDCDiscovery)
 	s.mux.HandleFunc("GET "+oidcJWKSPath, s.handleOIDCJWKS)
+	if deps.Log != nil {
+		s.registerLog(logPath(deps.LogPrefix))
+	}
 	for _, opt := range opts {
 		opt(s)
 	}

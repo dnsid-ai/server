@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/dnsid-ai/server/dnsserver"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server"
+	"github.com/dnsid-ai/server/tlog"
 )
 
 // Store profiles. The local profile is in-memory with a state.json
@@ -37,11 +39,23 @@ const defaultDataDir = "/data"
 // directory. Other long-lived keys (entity, log) join it in keys/.
 const issuerKeyFile = "keys/oidc-issuer.pem"
 
+// logDir is where the transparency log lives under the data directory:
+// the log key and tessera's storage, as tlog lays them out.
+const logDir = "tlog"
+
+// defaultLogScope is the DNSid log scope a server runs with unless told
+// otherwise: testnet, which verifiers accept without a witness quorum. An
+// empty serveConfig.logScope means this, so a config built without the
+// flag still opens a log.
+const defaultLogScope = "testnet"
+
 type serveConfig struct {
 	listen                 string
 	store                  string
 	dataDir                string
 	baseURL                string
+	logPrefix              string
+	logScope               string
 	allowInsecureAnonymous bool
 	dnsListen              string
 }
@@ -79,6 +93,19 @@ func serveCommand() *cli.Command {
 				Sources:     cli.EnvVars("DNSID_BASE_URL"),
 				Destination: &cfg.baseURL,
 			},
+			&cli.StringFlag{
+				Name:        "log-prefix",
+				Usage:       "URL the transparency log is published at; its host and path are the checkpoint origin (default: <base-url>/log)",
+				Sources:     cli.EnvVars("DNSID_LOG_PREFIX"),
+				Destination: &cfg.logPrefix,
+			},
+			&cli.StringFlag{
+				Name:        "log-scope",
+				Usage:       "DNSid log scope written into lr references: public, testnet or private-<name>",
+				Value:       defaultLogScope,
+				Sources:     cli.EnvVars("DNSID_LOG_SCOPE"),
+				Destination: &cfg.logScope,
+			},
 			&cli.BoolFlag{
 				Name:        "allow-insecure-anonymous",
 				Usage:       "treat every API request as an admin; local profile only",
@@ -111,8 +138,9 @@ func deps(cfg serveConfig) server.Deps {
 }
 
 // serve runs the HTTP server, and the local nameserver when asked for
-// one, until ctx is cancelled or a listener fails.
-func serve(ctx context.Context, cfg serveConfig) error {
+// one, until ctx is cancelled or a listener fails. The transparency log is
+// open for as long as the server runs.
+func serve(ctx context.Context, cfg serveConfig) (err error) {
 	if cfg.dnsListen != "" && cfg.store != storeMemory {
 		return fmt.Errorf("--dns-listen serves the memory profile's records; it needs --store=%s", storeMemory)
 	}
@@ -128,14 +156,29 @@ func serve(ctx context.Context, cfg serveConfig) error {
 	if err != nil {
 		return err
 	}
+	logPrefix, origin, err := resolveLogPrefix(cfg.logPrefix, baseURL)
+	if err != nil {
+		return err
+	}
 	issuerKey, err := loadOrCreateRSAKey(filepath.Join(cfg.dataDir, issuerKeyFile))
 	if err != nil {
 		return fmt.Errorf("loading the OIDC issuer key: %w", err)
 	}
+	// The log is opened before the listener so a server that cannot serve
+	// its checkpoint never answers at all, and closed after the listener
+	// so the last checkpoint is published once no request can append.
+	logScope := cmp.Or(cfg.logScope, defaultLogScope)
+	lg, err := tlog.Open(ctx, tlog.Config{Dir: filepath.Join(cfg.dataDir, logDir), Origin: origin, Scope: logScope})
+	if err != nil {
+		return fmt.Errorf("opening the transparency log: %w", err)
+	}
+	defer func() { err = errors.Join(err, lg.Close()) }()
 
 	d := deps(cfg)
 	d.BaseURL = baseURL
 	d.IssuerKey = issuerKey
+	d.Log = lg
+	d.LogPrefix = logPrefix
 
 	// The memory provider is the memory profile's DNSProvider. Nothing
 	// hands it records yet; step 4.4 publishes on each transition.
@@ -150,7 +193,7 @@ func serve(ctx context.Context, cfg serveConfig) error {
 		log.Printf("dnsid-server nameserver listening on %s", ns.Addr())
 	}
 
-	log.Printf("dnsid-server %s listening on %s (store=%s base-url=%s)", buildinfo.Version, cfg.listen, cfg.store, baseURL)
+	log.Printf("dnsid-server %s listening on %s (store=%s base-url=%s log-prefix=%s log-scope=%s)", buildinfo.Version, cfg.listen, cfg.store, baseURL, logPrefix, logScope)
 	httpSrv := &http.Server{
 		Addr:              cfg.listen,
 		Handler:           server.New(d),
@@ -195,6 +238,21 @@ func resolveBaseURL(raw, listen string) (string, error) {
 		return "", fmt.Errorf("invalid --base-url %q: a path prefix is not supported", raw)
 	}
 	return u.Scheme + "://" + u.Host, nil
+}
+
+// resolveLogPrefix validates the operator's --log-prefix, or derives
+// <base-url>/log when none was given, and returns it with the checkpoint
+// origin a verifier derives from it. The prefix is what a record's lr tag
+// will name (step 7.3) and what the read surface is mounted under.
+func resolveLogPrefix(raw, baseURL string) (prefix, origin string, err error) {
+	if raw == "" {
+		raw = baseURL + "/log"
+	}
+	origin, err = tlog.OriginFromLogPrefix(raw)
+	if err != nil {
+		return "", "", fmt.Errorf("invalid --log-prefix: %w", err)
+	}
+	return raw, origin, nil
 }
 
 // defaultBaseURL is the origin a local run is reached at: http on the

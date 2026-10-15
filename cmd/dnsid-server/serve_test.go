@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -70,6 +71,71 @@ func TestServeCreatesIssuerKey(t *testing.T) {
 	}
 	if _, err := loadOrCreateRSAKey(filepath.Join(dir, issuerKeyFile)); err != nil {
 		t.Fatalf("issuer key was not written on first start: %v", err)
+	}
+}
+
+// TestServeOpensLog checks that a first start creates the transparency log
+// under the data directory, key and storage, where the next start reopens it.
+func TestServeOpensLog(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, serveConfig{listen: "127.0.0.1:0", store: storeMemory, dataDir: dir})
+	}()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("serve returned %v after cancel, want nil", err)
+	}
+	for _, name := range []string{"tlog/log.key", "tlog/log/checkpoint"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s was not written on first start: %v", name, err)
+		}
+	}
+}
+
+func TestServeRejectsBadLogConfig(t *testing.T) {
+	cases := map[string]serveConfig{
+		"prefix with a trailing slash": {listen: "127.0.0.1:0", store: storeMemory, logPrefix: "http://localhost:8080/log/"},
+		"prefix without a scheme":      {listen: "127.0.0.1:0", store: storeMemory, logPrefix: "localhost:8080/log"},
+		"unknown scope":                {listen: "127.0.0.1:0", store: storeMemory, logScope: "mainnet"},
+	}
+	for name, cfg := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg.dataDir = t.TempDir()
+			if err := serve(context.Background(), cfg); err == nil {
+				t.Fatal("serve returned nil, want an error")
+			}
+		})
+	}
+}
+
+func TestResolveLogPrefix(t *testing.T) {
+	tests := []struct {
+		name       string
+		raw        string
+		baseURL    string
+		wantPrefix string
+		wantOrigin string
+		wantErr    bool
+	}{
+		{"derived from base url", "", "http://localhost:8080", "http://localhost:8080/log", "localhost:8080/log", false},
+		{"explicit prefix", "https://log.example/dnsid", "http://localhost:8080", "https://log.example/dnsid", "log.example/dnsid", false},
+		{"prefix at the root", "https://registry.example", "http://localhost:8080", "https://registry.example", "registry.example", false},
+		{"trailing slash refused", "https://registry.example/log/", "http://localhost:8080", "", "", true},
+		{"query refused", "https://registry.example/log?x", "http://localhost:8080", "", "", true},
+		{"no scheme refused", "registry.example/log", "http://localhost:8080", "", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prefix, origin, err := resolveLogPrefix(tt.raw, tt.baseURL)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if prefix != tt.wantPrefix || origin != tt.wantOrigin {
+				t.Fatalf("got %q, %q; want %q, %q", prefix, origin, tt.wantPrefix, tt.wantOrigin)
+			}
+		})
 	}
 }
 

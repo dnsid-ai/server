@@ -5,19 +5,24 @@ The server's transparency log: one C2SP tiled log per server, stored by
 and signed by an Ed25519 log key kept beside it.
 
 The package isolates tessera. Nothing in its exported API mentions a tessera
-type, so the HTTP read surface (step 7.2) and the registry (steps 7.3 and 7.4)
-use the log without knowing how it is stored.
+type, so the HTTP read surface in `server` and the registry (steps 7.3 and
+7.4) use the log without knowing how it is stored.
 
 ## Touchpoints
 
 - **Imports**: tessera and its posix driver, `golang.org/x/mod/sumdb/note`
   for the signed-note key format. Nothing of ours.
-- **Imported by** (planned): `server` for the read surface, `registry` for
-  appending lifecycle entries, `cmd/dnsid-server` to open it.
-- **Interfaces**: none exported. Internally the log key implements tessera's
-  `note.Signer`.
-- **Flags and environment**: none. Everything arrives in `Config` from the
-  caller.
+- **Imported by**: `server`, which serves `Checkpoint`, `Tile`, `EntriesTile`
+  and `Policy` as the log's read surface and maps `ErrNotFound` to 404;
+  `cmd/dnsid-server`, which opens the log under `<data>/tlog` on start and
+  closes it on shutdown. Planned: `registry` for appending lifecycle entries.
+- **Interfaces**: none exported. `*Log` implements `server.Log`, the read
+  interface `server` defines for itself. Internally the log key implements
+  tessera's `note.Signer`.
+- **Flags and environment**: none here. `cmd/dnsid-server` fills `Config`
+  from `--log-prefix` (`DNSID_LOG_PREFIX`, default `<base-url>/log`, through
+  `OriginFromLogPrefix`), `--log-scope` (`DNSID_LOG_SCOPE`, default
+  `testnet`) and `--data`.
 
 ## Configuration inputs
 
@@ -69,6 +74,22 @@ the next publish.
 
 Read methods return an error wrapping `ErrNotFound` when the resource does
 not exist, which the read surface maps to 404.
+
+## Read surface
+
+`server` serves the log under the path of the log prefix, `/log` by default:
+
+| Resource | Method | Content type |
+|---|---|---|
+| `<prefix>/checkpoint` | `Checkpoint` | `text/plain; charset=utf-8` |
+| `<prefix>/dnsid-policy` | `Policy` | `text/plain; charset=utf-8` |
+| `<prefix>/tile/{L}/{N}[.p/{W}]` | `Tile` | `application/octet-stream` |
+| `<prefix>/tile/entries/{N}[.p/{W}]` | `EntriesTile` | `application/octet-stream` |
+
+The conformance scenarios `log-checkpoint` and `log-tiles` (spec suite) read
+it the way a verifier does: the checkpoint must verify against the key on the
+policy's `log` line under the origin derived from the log URL, and every
+level-0 tile and entry bundle must reproduce the checkpoint's root.
 
 ## Entries
 

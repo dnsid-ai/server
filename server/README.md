@@ -8,6 +8,7 @@ The reference contract's routes are generated from [`api/openapi.yaml`](../api/R
 
 - `GET /health` and `GET /version`, open to everyone, served by `GetHealth` and `GetVersion` in `health.go`.
 - The OIDC discovery document and issuer JWKS, hand-written in `oidc.go`.
+- The transparency log's read surface under the log prefix's path (`/log` by default), hand-written in `log.go`: `checkpoint`, `dnsid-policy`, `tile/{L}/{N}` and `tile/entries/{N}`, with the partial-tile `.p/{W}` suffix, served from `Deps.Log` with the content types the C2SP tlog-tiles specification names. A resource the log does not have, or a tile name that cannot be one, is 404. This is spec surface, registered on the mux beside the generated routes, not part of the OpenAPI document (ADR 0002).
 - Every other operation in the document answers 501 `not_implemented` from `unimplemented.go`. A slice that implements one deletes its stub there and adds the real method beside the code it calls.
 - Everything at or under `/api/v1` needs a principal: the middleware asks `Deps.Authenticator` for one and answers 401 otherwise. The middleware wraps the whole mux rather than each route, so it covers routes however they are registered, by hand, through `WithHandler`, or generated from the OpenAPI document (ADR 0002).
 - A path, query or header parameter the generated wrapper cannot bind, such as a missing `Idempotency-Key` or a non-integer `limit`, is answered 400 `invalid_request` by `handleParamError` before any handler runs.
@@ -21,9 +22,10 @@ The reference contract's routes are generated from [`api/openapi.yaml`](../api/R
 
 ## Touchpoints
 
-- **Imports**: `buildinfo` and `github.com/oapi-codegen/runtime` (parameter binding in the generated wrapper). Later: `registry`, `tlog`, `dnsid-go`.
+- **Imports**: `buildinfo`, `tlog` (for `ErrNotFound` and the tile path parsers) and `github.com/oapi-codegen/runtime` (parameter binding in the generated wrapper). Later: `registry`, `dnsid-go`.
 - **Imported by**: `cmd/dnsid-server`, and any program that embeds the server.
-- **`Deps`**: the concrete values the handlers call. `Authenticator` (nil means nobody is authenticated). Later slices add the store, zone, entity, DNS provider and log.
+- **`Deps`**: the concrete values the handlers call. `Authenticator` (nil means nobody is authenticated), `BaseURL` and `IssuerKey` for the OIDC issuer, `Log` (nil means no log routes) and `LogPrefix` (the URL the log is published at; its path is the mount point, empty means `/log`). Later slices add the store, zone, entity and DNS provider.
+- **`Log`**: `Checkpoint(ctx)`, `Tile(ctx, level, index, width)`, `EntriesTile(ctx, index, width)`, `Policy()`, the read methods the log handlers call, defined here because this package is their only consumer. `*tlog.Log` implements it; a read that finds nothing returns an error wrapping `tlog.ErrNotFound`.
 - **`Authenticator`**: `Authenticate(*http.Request) (*Principal, error)`, defined here because this package is its only consumer. A nil principal with a nil error is "no credentials" (401); an error is the authenticator's own failure (500). `Anonymous{}` makes every request an admin; `--allow-insecure-anonymous` installs it. Handlers read the principal with `PrincipalFrom(ctx)`.
 - **`Principal`** and **`Role`**: `Principal{Name, Role}`; roles are `RoleAdmin` and `RoleMember`. Slice 6 adds the route table that names the role each route needs.
 - **Errors**: one JSON shape for every error, the document's `ErrorResponse`: `{"error": "<stable code>", "message": "..."}`, the two keys the dnsid-go client decodes. `writeError` writes it; codes are constants in `api.go`.
@@ -37,4 +39,4 @@ The reference contract's routes are generated from [`api/openapi.yaml`](../api/R
 go test -race ./server/
 ```
 
-`server_test.go` covers health, version, `WithHandler`, every generated route's 501 stub, that the generated routes are guarded, and the 400 for an unbindable parameter; `auth_test.go` drives the middleware with a stub handler and checks through `New` that `/api/v1` is guarded and nothing else is; `oidc_test.go` covers the issuer surface.
+`server_test.go` covers health, version, `WithHandler`, every generated route's 501 stub, that the generated routes are guarded, and the 400 for an unbindable parameter; `auth_test.go` drives the middleware with a stub handler and checks through `New` that `/api/v1` is guarded and nothing else is; `oidc_test.go` covers the issuer surface; `log_test.go` drives the log routes against a fake `Log` and checks the mount point follows `LogPrefix`.
