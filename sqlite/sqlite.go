@@ -11,6 +11,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -198,16 +199,16 @@ type tx struct {
 
 var _ registry.Tx = (*tx)(nil)
 
-const agentColumns = "fqdn, state, operational_key, self_managed, revocation_reason, log_stream, log_seq, log_index, log_event_id, log_entry_hash, created_at, updated_at, last_transition_at"
+const agentColumns = "fqdn, state, operational_key, key_since, key_history, self_managed, revocation_reason, log_stream, log_seq, log_index, log_event_id, log_entry_hash, created_at, updated_at, last_transition_at"
 
 func (tx *tx) CreateAgent(ctx context.Context, a *registry.Agent) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	res, err := tx.q.ExecContext(ctx,
-		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (fqdn) DO NOTHING`,
-		a.FQDN, string(a.State), blob(a.OperationalKey), a.SelfManaged, string(a.RevocationReason), a.LogStream,
+		a.FQDN, string(a.State), blob(a.OperationalKey.JWK), formatTime(a.OperationalKey.Since), keyHistory(a.KeyHistory), a.SelfManaged, string(a.RevocationReason), a.LogStream,
 		a.LogHead.Seq, a.LogHead.Index, a.LogHead.EventID, a.LogHead.EntryHash,
 		formatTime(a.CreatedAt), formatTime(a.UpdatedAt), formatTime(a.LastTransitionAt))
 	if err != nil {
@@ -241,10 +242,10 @@ func (tx *tx) UpdateAgent(ctx context.Context, a *registry.Agent) error {
 		return err
 	}
 	res, err := tx.q.ExecContext(ctx,
-		`UPDATE agents SET state = ?, operational_key = ?, self_managed = ?, revocation_reason = ?, log_stream = ?,
+		`UPDATE agents SET state = ?, operational_key = ?, key_since = ?, key_history = ?, self_managed = ?, revocation_reason = ?, log_stream = ?,
 		 log_seq = ?, log_index = ?, log_event_id = ?, log_entry_hash = ?,
 		 created_at = ?, updated_at = ?, last_transition_at = ? WHERE fqdn = ?`,
-		string(a.State), blob(a.OperationalKey), a.SelfManaged, string(a.RevocationReason), a.LogStream,
+		string(a.State), blob(a.OperationalKey.JWK), formatTime(a.OperationalKey.Since), keyHistory(a.KeyHistory), a.SelfManaged, string(a.RevocationReason), a.LogStream,
 		a.LogHead.Seq, a.LogHead.Index, a.LogHead.EventID, a.LogHead.EntryHash,
 		formatTime(a.CreatedAt), formatTime(a.UpdatedAt), formatTime(a.LastTransitionAt), a.FQDN)
 	if err != nil {
@@ -505,9 +506,11 @@ func scanAgent(row scanner) (*registry.Agent, error) {
 	var (
 		a                            registry.Agent
 		state, reason                string
+		keySince                     string
+		history                      []byte
 		created, updated, transition string
 	)
-	if err := row.Scan(&a.FQDN, &state, &a.OperationalKey, &a.SelfManaged, &reason, &a.LogStream,
+	if err := row.Scan(&a.FQDN, &state, &a.OperationalKey.JWK, &keySince, &history, &a.SelfManaged, &reason, &a.LogStream,
 		&a.LogHead.Seq, &a.LogHead.Index, &a.LogHead.EventID, &a.LogHead.EntryHash,
 		&created, &updated, &transition); err != nil {
 		return nil, err
@@ -515,6 +518,9 @@ func scanAgent(row scanner) (*registry.Agent, error) {
 	a.State = registry.State(state)
 	a.RevocationReason = registry.RevocationReason(reason)
 	var err error
+	if a.KeyHistory, err = parseKeyHistory(history); err != nil {
+		return nil, fmt.Errorf("key_history: %w", err)
+	}
 	if a.CreatedAt, err = parseTime(created); err != nil {
 		return nil, fmt.Errorf("created_at: %w", err)
 	}
@@ -524,7 +530,55 @@ func scanAgent(row scanner) (*registry.Agent, error) {
 	if a.LastTransitionAt, err = parseTime(transition); err != nil {
 		return nil, fmt.Errorf("last_transition_at: %w", err)
 	}
+	// A row from before the key_since column has no start for its key;
+	// it has been current since the agent was created.
+	a.OperationalKey.Since = a.CreatedAt
+	if keySince != "" {
+		if a.OperationalKey.Since, err = parseTime(keySince); err != nil {
+			return nil, fmt.Errorf("key_since: %w", err)
+		}
+	}
 	return &a, nil
+}
+
+// storedKey is one former key as the key_history column keeps it: a JSON
+// array of these, so a rotation is one column write and the history is
+// readable in the file.
+type storedKey struct {
+	JWK   json.RawMessage `json:"jwk"`
+	Since string          `json:"since"`
+}
+
+// keyHistory encodes the former keys for the key_history column; none is
+// an empty array.
+func keyHistory(keys []registry.Key) []byte {
+	stored := make([]storedKey, 0, len(keys))
+	for _, k := range keys {
+		stored = append(stored, storedKey{JWK: k.JWK, Since: formatTime(k.Since)})
+	}
+	out, _ := json.Marshal(stored)
+	return out
+}
+
+// parseKeyHistory decodes the key_history column; an empty column, from
+// before the column existed, is no history.
+func parseKeyHistory(raw []byte) ([]registry.Key, error) {
+	if len(raw) == 0 || string(raw) == "[]" {
+		return nil, nil
+	}
+	var stored []storedKey
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return nil, err
+	}
+	keys := make([]registry.Key, 0, len(stored))
+	for _, k := range stored {
+		since, err := parseTime(k.Since)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, registry.Key{JWK: []byte(k.JWK), Since: since})
+	}
+	return keys, nil
 }
 
 // blob makes a nil key storable in a NOT NULL column. A caller cannot tell

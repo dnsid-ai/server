@@ -46,7 +46,7 @@ func TestReopen(t *testing.T) {
 	a := &registry.Agent{
 		FQDN:             "a.example.test",
 		State:            registry.StatePending,
-		OperationalKey:   []byte(`{"kty":"OKP"}`),
+		OperationalKey:   registry.Key{JWK: []byte(`{"kty":"OKP"}`), Since: time.Date(2026, 10, 15, 9, 0, 0, 1, time.UTC)},
 		SelfManaged:      true,
 		CreatedAt:        time.Date(2026, 10, 15, 9, 0, 0, 1, time.UTC),
 		UpdatedAt:        time.Date(2026, 10, 15, 9, 0, 0, 2, time.UTC),
@@ -68,11 +68,11 @@ func TestReopen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Agent after reopen: %v", err)
 	}
-	if got.State != a.State || !bytes.Equal(got.OperationalKey, a.OperationalKey) || got.SelfManaged != a.SelfManaged || !got.LastTransitionAt.Equal(a.LastTransitionAt) {
+	if got.State != a.State || !bytes.Equal(got.OperationalKey.JWK, a.OperationalKey.JWK) || !got.OperationalKey.Since.Equal(a.OperationalKey.Since) || got.SelfManaged != a.SelfManaged || !got.LastTransitionAt.Equal(a.LastTransitionAt) {
 		t.Errorf("Agent after reopen = %+v, want %+v", got, a)
 	}
-	if v := s.SchemaVersion(); v != 7 {
-		t.Errorf("SchemaVersion = %d, want 7", v)
+	if v := s.SchemaVersion(); v != 8 {
+		t.Errorf("SchemaVersion = %d, want 8", v)
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("database file: %v", err)
@@ -122,8 +122,8 @@ func TestNilOperationalKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Agent: %v", err)
 	}
-	if len(got.OperationalKey) != 0 {
-		t.Errorf("OperationalKey = %q, want empty", got.OperationalKey)
+	if len(got.OperationalKey.JWK) != 0 || len(got.KeyHistory) != 0 {
+		t.Errorf("OperationalKey = %+v with history %v, want empty", got.OperationalKey, got.KeyHistory)
 	}
 	if !got.CreatedAt.IsZero() {
 		t.Errorf("CreatedAt = %v, want the zero time", got.CreatedAt)

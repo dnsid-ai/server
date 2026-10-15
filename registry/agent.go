@@ -77,16 +77,32 @@ func (r RevocationReason) String() string { return string(r) }
 // Valid reports whether r is one of the REVOCATION reason codes.
 func (r RevocationReason) Valid() bool { return slices.Contains(revocationReasons, r) }
 
-// Agent is one registered agent. The fields are what the state machine and
-// registration need; later slices add the rest.
+// Key is one operational key of an agent: the public JWK as the agent
+// gave it, which the JWKS serves in its published form, and when it
+// became the agent's current key.
+type Key struct {
+	// JWK is the public key as a JWK document.
+	JWK []byte
+	// Since is when the key became current: registration for the first
+	// key, the rotation for every later one.
+	Since time.Time
+}
+
+// Agent is one registered agent. The fields are what the state machine,
+// registration, the record and the log need.
 type Agent struct {
 	// FQDN is the agent's name and its identity in the Store.
 	FQDN string
 	// State is the current lifecycle state.
 	State State
-	// OperationalKey is the agent's current operational public key as the
-	// JWK document it registered. Placeholder: slice 3 gives keys a type.
-	OperationalKey []byte
+	// OperationalKey is the agent's current operational key, the one its
+	// JWKS serves and that signs for it.
+	OperationalKey Key
+	// KeyHistory is every operational key the agent had before, oldest
+	// first, each current from its Since until the next key's. Kept so
+	// what an old key signed can still be placed; the JWKS serves none
+	// of them.
+	KeyHistory []Key
 	// SelfManaged is true for an agent that hosts its own operational key
 	// on its own name, outside the managed zone; the registry verifies the
 	// key by fetching it from there rather than serving it. False, the

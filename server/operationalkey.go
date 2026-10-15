@@ -41,7 +41,7 @@ func (s *server) handleOperationalKey(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusGone, operationalKeyTombstone{Status: tombstoneRevoked})
 		return
 	}
-	key, err := registry.PublishedKey(agent.OperationalKey)
+	key, err := registry.PublishedKey(agent.OperationalKey.JWK)
 	if err != nil {
 		http.Error(w, "the agent's operational key cannot be published", http.StatusInternalServerError)
 		return

@@ -342,3 +342,154 @@ func TestLifecycleEntries(t *testing.T) {
 		}
 	})
 }
+
+// rotate does the agent's half of a KEY_ROTATION through the handlers and
+// dnsid-go: a new key, the prepared entry, both signatures, and returns
+// the new kid, the entry and the signed prepared event.
+func (a *sdkAgent) rotate(t *testing.T, h http.Handler) (string, []byte) {
+	t.Helper()
+	newKid, err := a.keys.GenerateKey(dnsid.JoseAlgEdDSA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, _ := a.keys.JWK().KeyID()
+	body, _ := json.Marshal(map[string]any{"previous_key_id": current, "public_key": a.keys.JWK(newKid)})
+	rec := tlogRequest(t, h, "/api/v1/agent/"+a.domain+"/tlog/key-rotation/prepare", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("prepare rotation = %d: %s", rec.Code, rec.Body.String())
+	}
+	if lr := rec.Header().Get(logReferenceHeader); lr != a.logRef {
+		t.Fatalf("prepare rotation %s = %q", logReferenceHeader, lr)
+	}
+	return newKid, signRotation(t, a.logRef, rec.Body.Bytes(), a.keys, newKid)
+}
+
+func TestKeyRotation(t *testing.T) {
+	writer := &fakeWriter{}
+	h, store := newTestServer(t, Deps{LogWriter: writer})
+	alice := activateSDKAgent(t, h, "alice")
+	alice.submit(t, h, alice.countersign(t, alice.prepareIssuance(t, h)))
+	oldKid, _ := alice.keys.JWK().KeyID()
+	newKid, entry := alice.rotate(t, h)
+
+	result := alice.submit(t, h, entry)
+	if result.State != Accepted || *result.Index != 1 || result.KeyID != newKid || result.Lr != alice.logRef+"@1" {
+		t.Fatalf("result = %+v", result)
+	}
+	if err := alice.keys.Activate(newKid); err != nil {
+		t.Fatal(err)
+	}
+	agent, _ := store.Agent(t.Context(), alice.domain)
+	if thumb, _ := registry.Thumbprint(agent.OperationalKey.JWK); thumb != newKid || len(agent.KeyHistory) != 1 || agent.LogHead.Seq != 2 || agent.State != registry.StateActive {
+		t.Fatalf("agent = %+v", agent)
+	}
+
+	t.Run("the JWKS serves exactly the new key", func(t *testing.T) {
+		rec := getHosted(t, h, http.MethodGet, alice.domain, registry.OperationalKeyPath)
+		var set keySet
+		decodeJSON(t, rec, &set)
+		if len(set.Keys) != 1 || string(set.Keys[0]["kid"]) != `"`+newKid+`"` {
+			t.Fatalf("JWKS = %s", rec.Body.String())
+		}
+	})
+	t.Run("the history records the rotation", func(t *testing.T) {
+		var page EventListResponse
+		decodeJSON(t, do(t, h, http.MethodGet, "/api/v1/agent/"+alice.domain+"/events?limit=1", nil), &page)
+		if len(page.Events) != 1 || page.Events[0].EventType != "KEY_ROTATION" || page.Events[0].ActorID != "anonymous" {
+			t.Fatalf("newest event = %+v", page.Events)
+		}
+	})
+	t.Run("the same bytes again", func(t *testing.T) {
+		again := alice.submit(t, h, entry)
+		if *again.Index != 1 || len(writer.entries) != 2 {
+			t.Fatalf("resubmission = %+v, log holds %d", again, len(writer.entries))
+		}
+	})
+	t.Run("refusals", func(t *testing.T) {
+		bob := activateSDKAgent(t, h, "bob")
+		carol := registerSDKAgent(t, h, "carol")
+		body := func(prev string, key any) []byte {
+			b, _ := json.Marshal(map[string]any{"previous_key_id": prev, "public_key": key})
+			return b
+		}
+		for _, tt := range []struct {
+			name     string
+			path     string
+			body     []byte
+			wantCode int
+			wantErr  string
+		}{
+			{"old key named as previous", "/api/v1/agent/" + alice.domain + "/tlog/key-rotation/prepare", body(oldKid, alice.keys.JWK(newKid)), http.StatusConflict, codePreviousKeyMismatch},
+			{"no issuance", "/api/v1/agent/" + bob.domain + "/tlog/key-rotation/prepare", body(newKid, alice.keys.JWK(newKid)), http.StatusConflict, codeLogEntryConflict},
+			{"not active", "/api/v1/agent/" + carol.domain + "/tlog/key-rotation/prepare", body(newKid, alice.keys.JWK(newKid)), http.StatusConflict, codeAgentNotActive},
+			{"unknown agent", "/api/v1/agent/nobody." + testZone + "/tlog/key-rotation/prepare", body(newKid, alice.keys.JWK(newKid)), http.StatusNotFound, codeAgentNotFound},
+			{"same key", "/api/v1/agent/" + alice.domain + "/tlog/key-rotation/prepare", body(newKid, alice.keys.JWK(newKid)), http.StatusBadRequest, codeInvalidPublicKey},
+			{"not a key", "/api/v1/agent/" + alice.domain + "/tlog/key-rotation/prepare", body(newKid, map[string]any{"kty": "oct"}), http.StatusBadRequest, codeInvalidPublicKey},
+			{"no body", "/api/v1/agent/" + alice.domain + "/tlog/key-rotation/prepare", nil, http.StatusBadRequest, codeInvalidRequest},
+			{"empty fields", "/api/v1/agent/" + alice.domain + "/tlog/key-rotation/prepare", []byte(`{}`), http.StatusBadRequest, codeInvalidRequest},
+			{"stale rotation resubmitted", "/api/v1/agent/" + alice.domain + "/tlog/events", []byte(strings.Replace(string(entry), `"ts":`, `"ts":1`, 1)), http.StatusBadRequest, codeLogEntryInvalid},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				rec := tlogRequest(t, h, tt.path, tt.body)
+				if rec.Code != tt.wantCode {
+					t.Fatalf("status = %d, want %d: %s", rec.Code, tt.wantCode, rec.Body.String())
+				}
+				if got := decodeError(t, rec); got.Error != tt.wantErr {
+					t.Fatalf("code = %s, want %s", got.Error, tt.wantErr)
+				}
+			})
+		}
+	})
+	t.Run("a second rotation and a retirement chain on", func(t *testing.T) {
+		kid2, entry2 := alice.rotate(t, h)
+		if res := alice.submit(t, h, entry2); *res.Index != 2 || res.KeyID != kid2 {
+			t.Fatalf("second rotation = %+v", res)
+		}
+		if rec := do(t, h, http.MethodPost, "/api/v1/agent/"+alice.domain+"/retire", nil); rec.Code != http.StatusOK {
+			t.Fatalf("retire = %d", rec.Code)
+		}
+		if len(writer.entries) != 4 {
+			t.Fatalf("log holds %d entries, want ISSUANCE, two rotations and the RETIREMENT", len(writer.entries))
+		}
+		agent, _ := store.Agent(t.Context(), alice.domain)
+		if len(agent.KeyHistory) != 2 || agent.LogHead.Seq != 4 {
+			t.Fatalf("agent = %+v", agent)
+		}
+	})
+}
+
+// signRotation signs a prepared KEY_ROTATION with the current key and the
+// new key by hand, since dnsid-go's own signer for a rotation reads the
+// stream's history first; the SDK test does it the SDK's way.
+func signRotation(t *testing.T, lr string, prepared []byte, keys *dnsid.LocalKeyProvider, newKid string) []byte {
+	t.Helper()
+	client, err := c2sptlog.New(lr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pe, err := client.ParsePreparedEvent(prepared)
+	if err != nil {
+		t.Fatalf("dnsid-go refuses the prepared rotation: %v", err)
+	}
+	prev, err := keys.Sign(pe.SignedBytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := keys.SignKey(newKid, pe.SignedBytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envelope map[string]any
+	if err := json.Unmarshal(prepared, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	envelope["sigs"] = map[string]any{
+		"prev_op": map[string]any{"kid": prev.Kid, "sig": base64.RawURLEncoding.EncodeToString(prev.Signature)},
+		"new_op":  map[string]any{"kid": next.Kid, "sig": base64.RawURLEncoding.EncodeToString(next.Signature)},
+	}
+	entry, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entry
+}

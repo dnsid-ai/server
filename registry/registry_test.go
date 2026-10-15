@@ -80,8 +80,8 @@ func TestRegister(t *testing.T) {
 			if !agent.CreatedAt.Equal(testNow) || !agent.LastTransitionAt.Equal(testNow) || !agent.UpdatedAt.Equal(testNow) {
 				t.Fatalf("timestamps = %v %v %v, want %v", agent.CreatedAt, agent.LastTransitionAt, agent.UpdatedAt, testNow)
 			}
-			if string(agent.OperationalKey) != string(tt.reg.OperationalKey) {
-				t.Fatalf("OperationalKey = %s, want the registered one", agent.OperationalKey)
+			if string(agent.OperationalKey.JWK) != string(tt.reg.OperationalKey) || !agent.OperationalKey.Since.Equal(testNow) || len(agent.KeyHistory) != 0 {
+				t.Fatalf("OperationalKey = %+v with history %v, want the registered one since %v", agent.OperationalKey, agent.KeyHistory, testNow)
 			}
 			if challenge.FQDN != agent.FQDN || challenge.Nonce == "" || !challenge.IssuedAt.Equal(testNow) || !challenge.ExpiresAt.Equal(testNow.Add(DefaultChallengeTTL)) {
 				t.Fatalf("challenge = %+v", challenge)

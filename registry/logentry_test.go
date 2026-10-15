@@ -1,6 +1,7 @@
 package registry_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -365,4 +366,185 @@ func TestLifecycleEntry(t *testing.T) {
 			}
 		}
 	})
+}
+
+// rotate does the agent's half of a KEY_ROTATION through dnsid-go: a new
+// key in the provider, the prepared entry parsed against the stream,
+// signed by the current key and the new one, and the exact bytes.
+func (a *sdkAgent) rotate(t *testing.T, r *registry.Registry, agent *registry.Agent) (newKid string, entry []byte) {
+	t.Helper()
+	newKid, err := a.keys.GenerateKey(dnsid.JoseAlgEdDSA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newKey, err := json.Marshal(a.keys.JWK(newKid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, _ := a.keys.JWK().KeyID()
+	prepared, err := r.PrepareKeyRotation(agent, current, newKey)
+	if err != nil {
+		t.Fatalf("PrepareKeyRotation: %v", err)
+	}
+	lr, _ := r.LogRef(agent)
+	return newKid, signRotation(t, lr, prepared, a.keys, newKid)
+}
+
+func TestKeyRotation(t *testing.T) {
+	r := newSDKRegistry(t)
+	alice := registerSDKAgent(t, r, "alice", true)
+	issued := issue(t, r, alice, 0)
+	oldKid, _ := alice.keys.JWK().KeyID()
+	newKid, entry := alice.rotate(t, r, issued)
+
+	event, err := c2sptlog.LogEventFromEntry(entry)
+	if err != nil {
+		t.Fatalf("dnsid-go refuses the signed rotation: %v", err)
+	}
+	if event.Type != dnsidlog.LogEventKeyRotation || event.PreviousOperationalThumbprint != oldKid || event.NewOperationalThumbprint != newKid || event.Domain != issued.FQDN {
+		t.Fatalf("event = %+v", event)
+	}
+	if event.InitialEntitySignature != "" {
+		t.Fatal("the registry signed a KEY_ROTATION; only the two operational keys sign it")
+	}
+
+	newKey, head, err := r.VerifyKeyRotation(issued, entry)
+	if err != nil {
+		t.Fatalf("VerifyKeyRotation: %v", err)
+	}
+	if thumb, _ := registry.Thumbprint(newKey); thumb != newKid || head.Seq != 2 || !head.Holds(entry) {
+		t.Fatalf("newKey %s head %+v", thumb, head)
+	}
+	head.Index = 5
+	rotated, err := r.RotateKey(t.Context(), issued.FQDN, newKey, head, "operator")
+	if err != nil {
+		t.Fatalf("RotateKey: %v", err)
+	}
+	if thumb, _ := registry.Thumbprint(rotated.OperationalKey.JWK); thumb != newKid || !rotated.OperationalKey.Since.Equal(r.Now()) {
+		t.Fatalf("current key = %+v, want %s since %v", rotated.OperationalKey, newKid, r.Now())
+	}
+	if len(rotated.KeyHistory) != 1 || !bytes.Equal(rotated.KeyHistory[0].JWK, issued.OperationalKey.JWK) || rotated.State != registry.StateActive || rotated.LogHead != head {
+		t.Fatalf("rotated = %+v", rotated)
+	}
+	events, err := r.Events(t.Context(), issued.FQDN, 0, 1)
+	if err != nil || len(events) != 1 || events[0].Type != registry.EventKeyRotation || events[0].From != registry.StateActive || events[0].To != registry.StateActive || events[0].Actor != "operator" {
+		t.Fatalf("events = %+v, %v", events, err)
+	}
+	if err := alice.keys.Activate(newKid); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("the rotation chains and the old key is refused", func(t *testing.T) {
+		if _, _, err := r.VerifyKeyRotation(rotated, entry); !errors.Is(err, registry.ErrLogEntry) {
+			t.Fatalf("the same rotation again = %v, want ErrLogEntry (stale chain)", err)
+		}
+		if _, err := r.PrepareKeyRotation(rotated, oldKid, issued.OperationalKey.JWK); !errors.Is(err, registry.ErrKeyMismatch) {
+			t.Fatalf("PrepareKeyRotation naming the old key = %v, want ErrKeyMismatch", err)
+		}
+		if _, err := r.PrepareKeyRotation(rotated, newKid, newKey); !errors.Is(err, registry.ErrInvalidKey) {
+			t.Fatalf("PrepareKeyRotation to the current key = %v, want ErrInvalidKey", err)
+		}
+		entityJWK, _ := r.EntityJWK()
+		raw, _ := json.Marshal(entityJWK)
+		if _, err := r.PrepareKeyRotation(rotated, newKid, raw); !errors.Is(err, registry.ErrInvalidKey) {
+			t.Fatalf("PrepareKeyRotation to the entity key = %v, want ErrInvalidKey", err)
+		}
+		// A second rotation from the new key works and chains on.
+		_, again := alice.rotate(t, r, rotated)
+		_, head2, err := r.VerifyKeyRotation(rotated, again)
+		if err != nil || head2.Seq != 3 {
+			t.Fatalf("second rotation = %+v, %v", head2, err)
+		}
+		if _, _, err := r.LifecycleEntry(rotated, &registry.Event{Type: registry.EventRetirement, At: r.Now()}); err != nil {
+			t.Fatalf("LifecycleEntry after a rotation: %v", err)
+		}
+	})
+	t.Run("refusals", func(t *testing.T) {
+		bob := registerSDKAgent(t, r, "bob", true)
+		carol := registerSDKAgent(t, r, "carol", false)
+		for name, tc := range map[string]struct {
+			agent *registry.Agent
+			entry []byte
+			want  error
+		}{
+			"no issuance": {bob.agent, entry, registry.ErrLogPosition},
+			"not active":  {carol.agent, entry, registry.ErrTransition},
+			"an issuance": {rotated, alice.countersign(t, r, mustPrepareIssuance(t, r, rotated)), registry.ErrLogEntry},
+			"garbage":     {rotated, []byte("{"), registry.ErrLogEntry},
+			"missing a signature": {rotated, func() []byte {
+				_, e := alice.rotate(t, r, rotated)
+				return []byte(strings.Replace(string(e), `"new_op":{`, `"new_opx":{`, 1))
+			}(), registry.ErrLogEntry},
+			"broken prev_op": {rotated, func() []byte {
+				_, e := alice.rotate(t, r, rotated)
+				return []byte(strings.Replace(string(e), `"prev_op":{"kid":"`+newKid+`","sig":"`, `"prev_op":{"kid":"`+newKid+`","sig":"AAAA`, 1))
+			}(), registry.ErrSignatureInvalid},
+		} {
+			t.Run(name, func(t *testing.T) {
+				if _, _, err := r.VerifyKeyRotation(tc.agent, tc.entry); !errors.Is(err, tc.want) {
+					t.Fatalf("VerifyKeyRotation = %v, want %v", err, tc.want)
+				}
+			})
+		}
+		if _, err := r.PrepareKeyRotation(bob.agent, "x", newKey); !errors.Is(err, registry.ErrLogPosition) {
+			t.Fatalf("PrepareKeyRotation with no issuance = %v", err)
+		}
+		if _, err := r.RotateKey(t.Context(), rotated.FQDN, newKey, registry.LogHead{Seq: 9}, ""); !errors.Is(err, registry.ErrLogPosition) {
+			t.Fatalf("RotateKey skipping ahead = %v", err)
+		}
+		if _, err := r.RotateKey(t.Context(), rotated.FQDN, []byte("nope"), registry.LogHead{Seq: 3}, ""); !errors.Is(err, registry.ErrInvalidKey) {
+			t.Fatalf("RotateKey with garbage = %v", err)
+		}
+	})
+}
+
+// mustPrepareIssuance prepares an ISSUANCE for an agent whose stream is
+// pretended empty, so a test can submit it where it does not belong.
+func mustPrepareIssuance(t *testing.T, r *registry.Registry, a *registry.Agent) []byte {
+	t.Helper()
+	fresh := *a
+	fresh.LogHead = registry.LogHead{}
+	prepared, err := r.PrepareIssuance(&fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return prepared
+}
+
+// signRotation signs a prepared KEY_ROTATION with the current key and the
+// new key by hand. dnsid-go's own signer for a rotation rebuilds the
+// stream's history first, which needs a log to read; here the signatures
+// go straight into the envelope and the standard encoder's sorted output
+// is the canonical form, since every member is ASCII.
+func signRotation(t *testing.T, lr string, prepared []byte, keys *dnsid.LocalKeyProvider, newKid string) []byte {
+	t.Helper()
+	client, err := c2sptlog.New(lr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pe, err := client.ParsePreparedEvent(prepared)
+	if err != nil {
+		t.Fatalf("dnsid-go refuses the prepared rotation: %v", err)
+	}
+	prev, err := keys.Sign(pe.SignedBytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := keys.SignKey(newKid, pe.SignedBytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envelope map[string]any
+	if err := json.Unmarshal(prepared, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	envelope["sigs"] = map[string]any{
+		"prev_op": map[string]any{"kid": prev.Kid, "sig": base64.RawURLEncoding.EncodeToString(prev.Signature)},
+		"new_op":  map[string]any{"kid": next.Kid, "sig": base64.RawURLEncoding.EncodeToString(next.Signature)},
+	}
+	entry, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entry
 }

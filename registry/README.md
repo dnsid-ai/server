@@ -40,8 +40,10 @@ HTTP layer's job.
 
 ## Agent
 
-`Agent` carries what the state machine and registration need: `FQDN`, `State`,
-`OperationalKey` (the registered public JWK as bytes), `SelfManaged` (true
+`Agent` carries what the state machine, registration, the record and the log
+need: `FQDN`, `State`, `OperationalKey` (a `Key`: the current public JWK as
+bytes and `Since`, when it became current), `KeyHistory` (every former `Key`,
+oldest first, kept after a rotation and never served), `SelfManaged` (true
 for an agent that hosts its own operational key on its own name, outside
 the zone; false, the zero value, is the main path), `RevocationReason`,
 `LogStream` (the opaque identifier of its lifecycle stream in the log, the
@@ -353,6 +355,24 @@ ISSUANCE matches `ErrLogPosition`: nothing could chain to the entry and no
 verifier would see it, so the transition is logged nowhere but the status
 document and the audit history.
 
+A KEY_ROTATION is signed by the outgoing and the incoming key, so it
+crosses the API like the ISSUANCE: `PrepareKeyRotation(agent,
+previousKeyID, newKey)` builds the entry for the stream, chained to its
+head, naming the current key by thumbprint and carrying the new key in its
+published form; `previousKeyID` must be the current key's thumbprint
+(`ErrKeyMismatch`), the new key a public Ed25519 or P-256 JWK that is
+neither the current nor the entity key (`ErrInvalidKey`), the agent ACTIVE
+with an ISSUANCE in its stream. `VerifyKeyRotation(agent, entry)` requires
+the entry to sit at the stream's head, rebuilds the rotation it would have
+prepared with the entry's timestamp and key and requires the signed bytes
+to match, then verifies `prev_op` under the current key and `new_op` under
+the new one; it returns the new key and the next head. `RotateKey(ctx,
+fqdn, newKey, head, actor)` then, in one transaction, moves the current key
+into `KeyHistory`, makes `newKey` current with `Since` now, moves the head
+and records an `EventKeyRotation` through `move`, the one event that is not
+a state change (the agent stays ACTIVE, `LastTransitionAt` does not move),
+and tells the Observer so the record is republished.
+
 Nothing here appends: `server` holds the log's write side, calls these
 around its append, and serialises them so one agent's entries never race;
 its log recorder is the `Observer` that calls `LifecycleEntry` after a
@@ -387,4 +407,8 @@ key provider and client, verifies and records it, and runs every refusal:
 an agent not ACTIVE, a stream already issued, another agent's entry, a
 missing or wrong countersignature, tampered content, garbage; and builds
 the REVOCATION and RETIREMENT entries after it, checking their chain fields
-and that dnsid-go accepts them for the stream.
+and that dnsid-go accepts them for the stream; then rotates the key, with
+the entry signed by both keys, and checks the history, the refusals (the
+old key as previous, the current or the entity key as the new one, a stale
+rotation, a stream without an issuance) and that a second rotation and a
+retirement chain on.

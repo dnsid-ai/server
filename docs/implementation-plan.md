@@ -90,7 +90,7 @@ Scenarios: `log-checkpoint`, `log-tiles`, `log-issuance-entry` (spec), `tlog-iss
 
 Scenarios: `key-rotation` (lifecycle).
 
-- [ ] **8.1 Rotation.** `POST .../tlog/key-rotation/prepare` and the rotation event, the new key becomes the one current key in the JWKS, the old one is retained as history, the record is republished. Done when `key-rotation` passes and `ku-operational-key` still sees exactly one current key.
+- [x] **8.1 Rotation.** `POST .../tlog/key-rotation/prepare` and the rotation event, the new key becomes the one current key in the JWKS, the old one is retained as history, the record is republished. Done when `key-rotation` passes and `ku-operational-key` still sees exactly one current key.
 
 ### Slice 9: OIDC
 

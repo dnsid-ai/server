@@ -156,7 +156,7 @@ func (r *Registry) Register(ctx context.Context, reg Registration) (*Agent, *Cha
 	agent := &Agent{
 		FQDN:             fqdn,
 		State:            StatePending,
-		OperationalKey:   reg.OperationalKey,
+		OperationalKey:   Key{JWK: reg.OperationalKey, Since: now},
 		LogStream:        stream,
 		SelfManaged:      reg.SelfManaged,
 		CreatedAt:        now,
@@ -185,12 +185,20 @@ func (r *Registry) Register(ctx context.Context, reg Registration) (*Agent, *Cha
 // move applies a transition to the agent, writes it back and records the
 // event, inside the caller's transaction. It returns the event so the
 // caller can hand it to the Observer once the transaction has committed.
+// A key rotation is the one event that is not a state change: the agent
+// stays ACTIVE, the caller has swapped its key, and only UpdatedAt moves.
 func (r *Registry) move(ctx context.Context, tx Tx, agent *Agent, to State, typ EventType, reason RevocationReason, actor string, now time.Time) (*Event, error) {
 	from := agent.State
 	var err error
-	if to == StateRevoked {
+	switch {
+	case typ == EventKeyRotation:
+		if agent.State != StateActive || to != StateActive {
+			err = &TransitionError{FQDN: agent.FQDN, From: agent.State, To: to}
+		}
+		agent.UpdatedAt = now
+	case to == StateRevoked:
 		err = agent.Revoke(reason, now)
-	} else {
+	default:
 		err = agent.Transition(to, now)
 	}
 	if err != nil {
@@ -403,7 +411,7 @@ func checkAnswer(agent *Agent, challenge *Challenge, nonce string, signature []b
 	if challenge.Expired(now) {
 		return fmt.Errorf("registry: agent %s: %w at %s", agent.FQDN, ErrChallengeExpired, challenge.ExpiresAt.UTC().Format(time.RFC3339))
 	}
-	return VerifySignature(agent.OperationalKey, []byte(challenge.Nonce), signature)
+	return VerifySignature(agent.OperationalKey.JWK, []byte(challenge.Nonce), signature)
 }
 
 // Events returns one page of the agent's history, newest first: at most

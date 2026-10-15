@@ -10,6 +10,7 @@ require (
 	github.com/lestrrat-go/jwx/v3 v3.2.0
 	github.com/miekg/dns v1.1.73
 	github.com/oapi-codegen/runtime v1.7.0
+	github.com/transparency-dev/formats v0.1.1
 	github.com/transparency-dev/tessera v1.0.4
 	github.com/urfave/cli/v3 v3.11.0
 	golang.org/x/mod v0.41.0
@@ -58,7 +59,6 @@ require (
 	github.com/segmentio/asm v1.2.1 // indirect
 	github.com/speakeasy-api/jsonpath v0.6.3 // indirect
 	github.com/speakeasy-api/openapi v1.24.0 // indirect
-	github.com/transparency-dev/formats v0.1.1 // indirect
 	github.com/transparency-dev/merkle v0.0.2 // indirect
 	github.com/valyala/fastjson v1.6.10 // indirect
 	github.com/vmware-labs/yaml-jsonpath v0.3.2 // indirect

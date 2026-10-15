@@ -218,7 +218,7 @@ func (s *server) exchange(r *http.Request, raw, audience string) (string, error)
 	case err != nil:
 		return "", err
 	}
-	if err := checkSignature(a, agent.OperationalKey); err != nil {
+	if err := checkSignature(a, agent.OperationalKey.JWK); err != nil {
 		return "", err
 	}
 	if agent.State != registry.StateActive {

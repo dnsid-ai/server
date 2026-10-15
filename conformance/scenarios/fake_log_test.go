@@ -248,6 +248,17 @@ func (f *fakeRegistry) submitEntry(w http.ResponseWriter, r *http.Request) {
 		f.writeSubmission(w, a, entry)
 		return
 	}
+	var typ struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(entry, &typ)
+	if typ.Type == "KEY_ROTATION" {
+		if !f.acceptRotation(w, a, entry) {
+			return
+		}
+		f.writeSubmission(w, a, entry)
+		return
+	}
 	if !f.acceptTampered {
 		client := f.tlogClient(a)
 		prepared, err := client.ParsePreparedEvent(entry)
@@ -406,4 +417,131 @@ func (f *fakeRegistry) logEnd(a *fakeAgent, typ dnsidlog.LogEventType, reason st
 	}
 	f.log.append(entry)
 	a.advance(entry)
+}
+
+// prepareRotation is POST .../tlog/key-rotation/prepare.
+func (f *fakeRegistry) prepareRotation(w http.ResponseWriter, r *http.Request) {
+	a := f.lookup(w, r)
+	if a == nil {
+		return
+	}
+	var req struct {
+		PreviousKeyID string `json:"previous_key_id"`
+		PublicKey     struct {
+			Kty string `json:"kty"`
+			Crv string `json:"crv"`
+			X   string `json:"x"`
+		} `json:"public_key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		f.fail(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.tlogAnyState && (a.state != "ACTIVE" || !a.issued) {
+		// Nothing to chain to; the defect is that the request is accepted
+		// at all.
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+		return
+	}
+	switch {
+	case a.state != "ACTIVE":
+		f.fail(w, http.StatusConflict, "agent_not_active", "not active")
+		return
+	case !a.issued:
+		f.fail(w, http.StatusConflict, "log_entry_conflict", "no issuance")
+		return
+	case req.PreviousKeyID != ed25519Thumbprint(a.key) && !f.rotateAnyPrevious:
+		f.fail(w, http.StatusConflict, "previous_key_mismatch", "not the current key")
+		return
+	}
+	x, err := base64.RawURLEncoding.DecodeString(req.PublicKey.X)
+	if err != nil || req.PublicKey.Kty != "OKP" || req.PublicKey.Crv != "Ed25519" || len(x) != ed25519.PublicKeySize {
+		f.fail(w, http.StatusBadRequest, "invalid_public_key", "want an Ed25519 JWK")
+		return
+	}
+	newPub := ed25519.PublicKey(x)
+	if bytes.Equal(newPub, a.key) && !f.rotateSameKey {
+		f.fail(w, http.StatusBadRequest, "invalid_public_key", "the current key")
+		return
+	}
+	if f.rotateOtherKey {
+		newPub, _, _ = ed25519.GenerateKey(nil)
+	}
+	newKey, err := ed25519JWKKey(newPub)
+	if err != nil {
+		panic(err)
+	}
+	prevThumb := ed25519Thumbprint(a.key)
+	if f.rotatePrevThumb {
+		prevThumb = ed25519Thumbprint(newPub)
+	}
+	chain := c2sptlog.Chain{
+		Sequence:          a.seq,
+		PreviousEventID:   a.eventID,
+		PreviousStateHash: fakeStateHash(a.domain, ed25519Thumbprint(f.entityKey.Public().(ed25519.PublicKey)), ed25519Thumbprint(a.key)),
+	}
+	if f.logBadChain {
+		chain.PreviousEventID = c2sptlog.EventID([]byte("elsewhere"))
+	}
+	event := dnsidlog.LogEvent{
+		Type: dnsidlog.LogEventKeyRotation, Domain: a.domain, Timestamp: time.Now().Truncate(time.Second),
+		PreviousOperationalThumbprint: prevThumb, NewOperationalThumbprint: ed25519Thumbprint(newPub), NewOperationalPublicKey: newKey,
+	}
+	prepared, err := f.tlogClient(a).PrepareEventWithChain(event, chain)
+	if err != nil {
+		f.fail(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	entry, err := prepared.Bytes()
+	if err != nil {
+		panic(err)
+	}
+	w.Header().Set("DNSID-Log-Reference", f.logRef(a))
+	w.Header().Set("Content-Type", "application/json")
+	if f.rotateStatus != 0 {
+		w.WriteHeader(f.rotateStatus)
+	}
+	_, _ = w.Write(entry)
+}
+
+// acceptRotation verifies a signed KEY_ROTATION the way the server does,
+// with the keys it knows, and applies it: the new key becomes the one the
+// JWKS serves, the rotation is recorded and logged. The caller holds f.mu.
+func (f *fakeRegistry) acceptRotation(w http.ResponseWriter, a *fakeAgent, entry []byte) bool {
+	event, err := c2sptlog.LogEventFromEntry(entry)
+	if err != nil {
+		f.fail(w, http.StatusBadRequest, "log_entry_invalid", err.Error())
+		return false
+	}
+	signed, err := c2sptlog.CanonicalFromEntry(entry)
+	if err != nil {
+		f.fail(w, http.StatusBadRequest, "log_entry_invalid", err.Error())
+		return false
+	}
+	var newPub ed25519.PublicKey
+	if err := jwk.Export(event.NewOperationalPublicKey, &newPub); err != nil {
+		f.fail(w, http.StatusBadRequest, "invalid_public_key", err.Error())
+		return false
+	}
+	prevSig, _ := base64.RawURLEncoding.DecodeString(event.PreviousOperationalSignature)
+	newSig, _ := base64.RawURLEncoding.DecodeString(event.NewOperationalSignature)
+	if event.PreviousOperationalKid != ed25519Thumbprint(a.key) || !ed25519.Verify(a.key, signed, prevSig) || !ed25519.Verify(newPub, signed, newSig) {
+		f.fail(w, http.StatusBadRequest, "signature_invalid", "bad signature")
+		return false
+	}
+	a.key = newPub
+	if !f.noRotationEvent {
+		f.record(a.domain, "KEY_ROTATION")
+	}
+	a.entry = bytes.Clone(entry)
+	if f.noLogRotation {
+		a.index = uint64(len(f.log.entries))
+	} else {
+		a.index = f.log.append(entry)
+	}
+	a.advance(entry)
+	return true
 }

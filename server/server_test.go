@@ -92,34 +92,6 @@ func TestWithHandler(t *testing.T) {
 // has implemented yet and checks it is routed, guarded and answered 501 in
 // the error shape, as an admin. A route that later lands drops out of this
 // table when its own test takes over.
-func TestGeneratedRoutes(t *testing.T) {
-	h := New(Deps{Authenticator: Anonymous{}})
-	tests := []struct {
-		method string
-		path   string
-	}{
-		{http.MethodPost, "/api/v1/agent/a.example/tlog/key-rotation/prepare"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
-			req := httptest.NewRequest(tt.method, tt.path, nil)
-			req.Header.Set("Idempotency-Key", "k")
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-			if rec.Code != http.StatusNotImplemented {
-				t.Fatalf("status = %d, want 501; body %s", rec.Code, rec.Body.String())
-			}
-			var body ErrorResponse
-			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-				t.Fatalf("decoding %s: %v", rec.Body.String(), err)
-			}
-			if body.Error != codeNotImplemented || body.Message == "" {
-				t.Fatalf("error = %+v, want code %q and a message", body, codeNotImplemented)
-			}
-		})
-	}
-}
-
 // TestGeneratedRoutesGuarded checks the generated routes sit behind the auth
 // middleware like a hand-registered one, and that the open routes do not.
 func TestGeneratedRoutesGuarded(t *testing.T) {

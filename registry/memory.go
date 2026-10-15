@@ -382,7 +382,14 @@ func (tx *memoryTx) Events(ctx context.Context, fqdn string, before int64, limit
 // cloneAgent copies a so that the copy shares no memory with it.
 func cloneAgent(a *Agent) Agent {
 	c := *a
-	c.OperationalKey = bytes.Clone(a.OperationalKey)
+	c.OperationalKey.JWK = bytes.Clone(a.OperationalKey.JWK)
+	c.KeyHistory = make([]Key, len(a.KeyHistory))
+	for i, k := range a.KeyHistory {
+		c.KeyHistory[i] = Key{JWK: bytes.Clone(k.JWK), Since: k.Since}
+	}
+	if len(c.KeyHistory) == 0 {
+		c.KeyHistory = nil
+	}
 	return c
 }
 

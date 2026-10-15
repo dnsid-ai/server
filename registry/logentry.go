@@ -123,7 +123,7 @@ func (r *Registry) stream(a *Agent) (*stream, error) {
 	if err != nil {
 		return nil, err
 	}
-	operationalThumb, err := Thumbprint(a.OperationalKey)
+	operationalThumb, err := Thumbprint(a.OperationalKey.JWK)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +191,7 @@ func requireActive(a *Agent) error {
 // bilateral binding of the entity key and the agent's operational key to
 // its name.
 func (r *Registry) issuanceEvent(s *stream, a *Agent, ts time.Time) (dnsidlog.LogEvent, error) {
-	operational, err := publishedJWKKey(a.OperationalKey)
+	operational, err := publishedJWKKey(a.OperationalKey.JWK)
 	if err != nil {
 		return dnsidlog.LogEvent{}, err
 	}
@@ -370,4 +370,163 @@ func (r *Registry) LifecycleEntry(a *Agent, e *Event) ([]byte, LogHead, error) {
 		return nil, LogHead{}, fmt.Errorf("registry: building the %s entry for %s: %w", e.Type, a.FQDN, err)
 	}
 	return entry, LogHead{Seq: a.LogHead.Seq + 1, EventID: c2sptlog.EventID(signed), EntryHash: EntryHash(entry)}, nil
+}
+
+// ErrKeyMismatch is matched when a rotation names a previous key that is
+// not the agent's current key.
+var ErrKeyMismatch = errors.New("previous key is not the current key")
+
+// rotationEvent is the agent's KEY_ROTATION to newKey at ts, unsigned:
+// the current key's thumbprint, the new key's, and the new key itself in
+// its published form.
+func (r *Registry) rotationEvent(s *stream, a *Agent, newKey []byte, ts time.Time) (dnsidlog.LogEvent, []byte, error) {
+	published, err := PublishedKey(newKey)
+	if err != nil {
+		return dnsidlog.LogEvent{}, nil, err
+	}
+	raw, err := json.Marshal(published)
+	if err != nil {
+		return dnsidlog.LogEvent{}, nil, fmt.Errorf("registry: encoding the new key: %w", err)
+	}
+	key, err := parseJWKKey(published)
+	if err != nil {
+		return dnsidlog.LogEvent{}, nil, err
+	}
+	newThumb, err := Thumbprint(raw)
+	if err != nil {
+		return dnsidlog.LogEvent{}, nil, err
+	}
+	switch newThumb {
+	case s.operationalThumb:
+		return dnsidlog.LogEvent{}, nil, fmt.Errorf("registry: %w: the new key is the current key", ErrInvalidKey)
+	case s.entityThumb:
+		return dnsidlog.LogEvent{}, nil, fmt.Errorf("registry: %w: the new key is the entity key", ErrInvalidKey)
+	}
+	return dnsidlog.LogEvent{
+		Type:                          dnsidlog.LogEventKeyRotation,
+		Domain:                        a.FQDN,
+		Timestamp:                     ts,
+		PreviousOperationalThumbprint: s.operationalThumb,
+		NewOperationalThumbprint:      newThumb,
+		NewOperationalPublicKey:       key,
+	}, raw, nil
+}
+
+// rotationStream is the stream of an agent about to rotate: ACTIVE, with
+// an ISSUANCE to chain the rotation to.
+func (r *Registry) rotationStream(a *Agent) (*stream, error) {
+	if err := requireActive(a); err != nil {
+		return nil, err
+	}
+	if a.LogHead.Seq == 0 {
+		return nil, fmt.Errorf("registry: agent %s: %w: the stream has no ISSUANCE to chain a KEY_ROTATION to", a.FQDN, ErrLogPosition)
+	}
+	return r.stream(a)
+}
+
+// PrepareKeyRotation returns the agent's KEY_ROTATION entry for the agent
+// to sign with both keys: the entry for its stream, chained to the
+// stream's head, timestamped now, naming the current key by thumbprint
+// and carrying the new key. previousKeyID must be the current key's
+// thumbprint (ErrKeyMismatch otherwise); the new key must be a public
+// Ed25519 or P-256 JWK that is neither the current key nor the entity key
+// (ErrInvalidKey). The agent must be ACTIVE (ErrTransition) with an
+// ISSUANCE in its stream (ErrLogPosition). The registry signs nothing: the
+// profile has the outgoing key authorise the rotation and the incoming
+// key prove itself.
+func (r *Registry) PrepareKeyRotation(a *Agent, previousKeyID string, newKey []byte) ([]byte, error) {
+	s, err := r.rotationStream(a)
+	if err != nil {
+		return nil, err
+	}
+	if previousKeyID != s.operationalThumb {
+		return nil, fmt.Errorf("registry: agent %s: %w: previous_key_id %q, the current key is %q", a.FQDN, ErrKeyMismatch, previousKeyID, s.operationalThumb)
+	}
+	event, _, err := r.rotationEvent(s, a, newKey, r.now().Truncate(time.Second))
+	if err != nil {
+		return nil, err
+	}
+	prepared, err := s.client.PrepareEventWithChain(event, s.chain(a))
+	if err != nil {
+		return nil, fmt.Errorf("registry: preparing KEY_ROTATION for %s: %w", a.FQDN, err)
+	}
+	entry, err := prepared.Bytes()
+	if err != nil {
+		return nil, fmt.Errorf("registry: preparing KEY_ROTATION for %s: %w", a.FQDN, err)
+	}
+	return entry, nil
+}
+
+// VerifyKeyRotation checks that entry is a KEY_ROTATION as
+// PrepareKeyRotation prepares one for the agent as it now is, signed by
+// the current key and by the new key the entry carries: the same stream,
+// chain, timestamp and keys, so a rotation prepared against an older head
+// is refused. It returns the new key as the agent will keep it and the
+// head the stream will have once the entry is appended, with Index to be
+// filled in. Anything else about the entry matches ErrLogEntry, a
+// signature that does not verify ErrSignatureInvalid; the state and
+// position rules are PrepareKeyRotation's.
+func (r *Registry) VerifyKeyRotation(a *Agent, entry []byte) (newKey []byte, head LogHead, err error) {
+	s, err := r.rotationStream(a)
+	if err != nil {
+		return nil, LogHead{}, err
+	}
+	prepared, err := s.client.ParsePreparedEvent(entry)
+	if err != nil {
+		return nil, LogHead{}, fmt.Errorf("registry: %w: %w", ErrLogEntry, err)
+	}
+	// LogEventFromEntry requires the complete signature set and that each
+	// signature's kid is the embedded key's.
+	event, err := c2sptlog.LogEventFromEntry(entry)
+	if err != nil {
+		return nil, LogHead{}, fmt.Errorf("registry: %w: %w", ErrLogEntry, err)
+	}
+	if event.Type != dnsidlog.LogEventKeyRotation {
+		return nil, LogHead{}, fmt.Errorf("registry: %w: the entry is a %s, want KEY_ROTATION", ErrLogEntry, event.Type)
+	}
+	// A rotation prepared at another position of the stream, such as one
+	// already applied, is refused before its key is looked at.
+	var position struct {
+		Seq       uint64 `json:"seq"`
+		PrevEvent string `json:"prev_event_id"`
+	}
+	if err := json.Unmarshal(entry, &position); err != nil || position.Seq != a.LogHead.Seq || position.PrevEvent != a.LogHead.EventID {
+		return nil, LogHead{}, fmt.Errorf("registry: %w: the entry is at seq %d after %q, the stream of %s is at seq %d after %q", ErrLogEntry, position.Seq, position.PrevEvent, a.FQDN, a.LogHead.Seq, a.LogHead.EventID)
+	}
+	submitted, err := json.Marshal(event.NewOperationalPublicKey)
+	if err != nil {
+		return nil, LogHead{}, fmt.Errorf("registry: %w: new_ku: %w", ErrLogEntry, err)
+	}
+	expected, newKey, err := r.rotationEvent(s, a, submitted, event.Timestamp)
+	if err != nil {
+		return nil, LogHead{}, err
+	}
+	want, err := s.client.CanonicalWithChain(expected, s.chain(a))
+	if err != nil {
+		return nil, LogHead{}, fmt.Errorf("registry: rebuilding KEY_ROTATION for %s: %w", a.FQDN, err)
+	}
+	signed := prepared.SignedBytes()
+	if !bytes.Equal(want, signed) {
+		return nil, LogHead{}, fmt.Errorf("registry: %w: the entry is not the KEY_ROTATION prepared for %s at its stream's head", ErrLogEntry, a.FQDN)
+	}
+	if event.PreviousOperationalKid != s.operationalThumb {
+		return nil, LogHead{}, fmt.Errorf("registry: %w: prev_op is by %q, want the current key %q", ErrSignatureInvalid, event.PreviousOperationalKid, s.operationalThumb)
+	}
+	if err := verifyEntrySignature(a.OperationalKey.JWK, signed, event.PreviousOperationalSignature); err != nil {
+		return nil, LogHead{}, fmt.Errorf("registry: prev_op: %w", err)
+	}
+	if err := verifyEntrySignature(newKey, signed, event.NewOperationalSignature); err != nil {
+		return nil, LogHead{}, fmt.Errorf("registry: new_op: %w", err)
+	}
+	return newKey, LogHead{Seq: a.LogHead.Seq + 1, EventID: c2sptlog.EventID(signed), EntryHash: EntryHash(entry)}, nil
+}
+
+// verifyEntrySignature checks an entry's unpadded base64url signature
+// over the signed bytes under a public JWK.
+func verifyEntrySignature(jwk, signed []byte, signature string) error {
+	sig, err := base64.RawURLEncoding.DecodeString(signature)
+	if err != nil {
+		return fmt.Errorf("%w: the signature is not base64url: %w", ErrSignatureInvalid, err)
+	}
+	return VerifySignature(jwk, signed, sig)
 }

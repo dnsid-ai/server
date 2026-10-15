@@ -169,7 +169,7 @@ func (r *Registry) keyFetcher() KeyFetcher {
 // 7638 thumbprint. It is the proof that the agent controls the name it
 // claims and serves the key it answers challenges with there.
 func (r *Registry) verifyHostedKey(ctx context.Context, agent *Agent) error {
-	want, err := Thumbprint(agent.OperationalKey)
+	want, err := Thumbprint(agent.OperationalKey.JWK)
 	if err != nil {
 		return err
 	}

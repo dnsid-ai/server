@@ -15,7 +15,6 @@ import (
 const (
 	codeInternal        = "internal_error"
 	codeInvalidRequest  = "invalid_request"
-	codeNotImplemented  = "not_implemented"
 	codeUnauthenticated = "unauthenticated"
 	codeForbidden       = "forbidden"
 
@@ -57,9 +56,10 @@ const (
 	// Log entries (prepareIssuance, prepareKeyRotation, submitLogEvent):
 	// no log to write to, an entry that is not the one prepared, and a
 	// stream that is not where the entry needs it.
-	codeLogUnavailable   = "log_unavailable"
-	codeLogEntryInvalid  = "log_entry_invalid"
-	codeLogEntryConflict = "log_entry_conflict"
+	codeLogUnavailable      = "log_unavailable"
+	codeLogEntryInvalid     = "log_entry_invalid"
+	codeLogEntryConflict    = "log_entry_conflict"
+	codePreviousKeyMismatch = "previous_key_mismatch"
 )
 
 // maxBodyBytes bounds a request body. No document the reference contract
@@ -80,12 +80,6 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 // the wrapper reports is the caller's, so there is one status.
 func (s *server) handleParamError(w http.ResponseWriter, _ *http.Request, err error) {
 	writeError(w, http.StatusBadRequest, codeInvalidRequest, err.Error())
-}
-
-// notImplemented answers an operation the document describes but no slice
-// has implemented yet. It is deleted from unimplemented.go as each lands.
-func notImplemented(w http.ResponseWriter, r *http.Request) {
-	writeError(w, http.StatusNotImplemented, codeNotImplemented, r.Method+" "+r.URL.Path+" is in the contract but not implemented yet")
 }
 
 // paramError reports whether err is one the generated wrapper raises for a

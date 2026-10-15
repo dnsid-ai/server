@@ -247,6 +247,15 @@ type fakeRegistry struct {
 	logUnsigned        bool   // the REVOCATION entry carries no entity signature
 	logBadSig          bool   // the end entry's entity signature is broken
 	logBadChain        bool   // the end entry names another previous event
+
+	// Key rotation defects.
+	rotateStatus      int  // status to answer the rotation prepare with instead of 200
+	rotatePrevThumb   bool // the prepared rotation names the new key as previous
+	rotateOtherKey    bool // the prepared rotation carries a key the agent did not send
+	noRotationEvent   bool // record no KEY_ROTATION event
+	noLogRotation     bool // the accepted rotation is not in the log
+	rotateAnyPrevious bool // any previous_key_id is accepted
+	rotateSameKey     bool // a rotation to the current key is accepted
 }
 
 // fakeKey is one API key the fake knows.
@@ -322,6 +331,7 @@ func newFakeRegistry(t *testing.T, f *fakeRegistry) conformance.Target {
 	mux.HandleFunc("POST /oidc/token", f.token)
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/issuance/prepare", f.member(f.prepareIssuance))
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/events", f.member(f.submitEntry))
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare", f.member(f.prepareRotation))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	f.url = srv.URL

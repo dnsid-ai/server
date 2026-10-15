@@ -1128,12 +1128,38 @@ type ClientInterface interface {
 
 	// PrepareKeyRotationWithBody Prepare a KEY_ROTATION log entry for the agent to sign.
 	//
+	// The body names the current key by its thumbprint (`previous_key_id`)
+	// and carries the new public key. The answer is the unsigned
+	// KEY_ROTATION entry for the agent's stream, byte-exact, with the
+	// `DNSID-Log-Reference` header; the agent signs it with the current
+	// key and the new key and submits it through `submitLogEvent`, after
+	// which the new key is the one the agent's JWKS serves. The agent must
+	// be ACTIVE (`agent_not_active`, 409) with its ISSUANCE in the stream
+	// (`log_entry_conflict`, 409); a `previous_key_id` that is not the
+	// current key is 409 `previous_key_mismatch`; a key that is not a
+	// public Ed25519 or P-256 JWK, or is the current or the entity key, is
+	// 400 `invalid_public_key`; a server with no log answers 503
+	// `log_unavailable`.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare (the `PrepareKeyRotation` operationId).
 	PrepareKeyRotationWithBody(ctx context.Context, fqdn FQDN, params *PrepareKeyRotationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PrepareKeyRotation Prepare a KEY_ROTATION log entry for the agent to sign.
+	//
+	// The body names the current key by its thumbprint (`previous_key_id`)
+	// and carries the new public key. The answer is the unsigned
+	// KEY_ROTATION entry for the agent's stream, byte-exact, with the
+	// `DNSID-Log-Reference` header; the agent signs it with the current
+	// key and the new key and submits it through `submitLogEvent`, after
+	// which the new key is the one the agent's JWKS serves. The agent must
+	// be ACTIVE (`agent_not_active`, 409) with its ISSUANCE in the stream
+	// (`log_entry_conflict`, 409); a `previous_key_id` that is not the
+	// current key is 409 `previous_key_mismatch`; a key that is not a
+	// public Ed25519 or P-256 JWK, or is the current or the entity key, is
+	// 400 `invalid_public_key`; a server with no log answers 503
+	// `log_unavailable`.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1851,6 +1877,19 @@ func (c *Client) PrepareIssuance(ctx context.Context, fqdn FQDN, params *Prepare
 
 // PrepareKeyRotationWithBody Prepare a KEY_ROTATION log entry for the agent to sign.
 //
+// The body names the current key by its thumbprint (`previous_key_id`)
+// and carries the new public key. The answer is the unsigned
+// KEY_ROTATION entry for the agent's stream, byte-exact, with the
+// `DNSID-Log-Reference` header; the agent signs it with the current
+// key and the new key and submits it through `submitLogEvent`, after
+// which the new key is the one the agent's JWKS serves. The agent must
+// be ACTIVE (`agent_not_active`, 409) with its ISSUANCE in the stream
+// (`log_entry_conflict`, 409); a `previous_key_id` that is not the
+// current key is 409 `previous_key_mismatch`; a key that is not a
+// public Ed25519 or P-256 JWK, or is the current or the entity key, is
+// 400 `invalid_public_key`; a server with no log answers 503
+// `log_unavailable`.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare (the `PrepareKeyRotation` operationId).
@@ -1867,6 +1906,19 @@ func (c *Client) PrepareKeyRotationWithBody(ctx context.Context, fqdn FQDN, para
 }
 
 // PrepareKeyRotation Prepare a KEY_ROTATION log entry for the agent to sign.
+//
+// The body names the current key by its thumbprint (`previous_key_id`)
+// and carries the new public key. The answer is the unsigned
+// KEY_ROTATION entry for the agent's stream, byte-exact, with the
+// `DNSID-Log-Reference` header; the agent signs it with the current
+// key and the new key and submits it through `submitLogEvent`, after
+// which the new key is the one the agent's JWKS serves. The agent must
+// be ACTIVE (`agent_not_active`, 409) with its ISSUANCE in the stream
+// (`log_entry_conflict`, 409); a `previous_key_id` that is not the
+// current key is 409 `previous_key_mismatch`; a key that is not a
+// public Ed25519 or P-256 JWK, or is the current or the entity key, is
+// 400 `invalid_public_key`; a server with no log answers 503
+// `log_unavailable`.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3404,12 +3456,38 @@ type ClientWithResponsesInterface interface {
 
 	// PrepareKeyRotationWithBodyWithResponse Prepare a KEY_ROTATION log entry for the agent to sign.
 	//
+	// The body names the current key by its thumbprint (`previous_key_id`)
+	// and carries the new public key. The answer is the unsigned
+	// KEY_ROTATION entry for the agent's stream, byte-exact, with the
+	// `DNSID-Log-Reference` header; the agent signs it with the current
+	// key and the new key and submits it through `submitLogEvent`, after
+	// which the new key is the one the agent's JWKS serves. The agent must
+	// be ACTIVE (`agent_not_active`, 409) with its ISSUANCE in the stream
+	// (`log_entry_conflict`, 409); a `previous_key_id` that is not the
+	// current key is 409 `previous_key_mismatch`; a key that is not a
+	// public Ed25519 or P-256 JWK, or is the current or the entity key, is
+	// 400 `invalid_public_key`; a server with no log answers 503
+	// `log_unavailable`.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare (the `PrepareKeyRotation` operationId).
 	PrepareKeyRotationWithBodyWithResponse(ctx context.Context, fqdn FQDN, params *PrepareKeyRotationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PrepareKeyRotationResponse, error)
 
 	// PrepareKeyRotationWithResponse Prepare a KEY_ROTATION log entry for the agent to sign.
+	//
+	// The body names the current key by its thumbprint (`previous_key_id`)
+	// and carries the new public key. The answer is the unsigned
+	// KEY_ROTATION entry for the agent's stream, byte-exact, with the
+	// `DNSID-Log-Reference` header; the agent signs it with the current
+	// key and the new key and submits it through `submitLogEvent`, after
+	// which the new key is the one the agent's JWKS serves. The agent must
+	// be ACTIVE (`agent_not_active`, 409) with its ISSUANCE in the stream
+	// (`log_entry_conflict`, 409); a `previous_key_id` that is not the
+	// current key is 409 `previous_key_mismatch`; a key that is not a
+	// public Ed25519 or P-256 JWK, or is the current or the entity key, is
+	// 400 `invalid_public_key`; a server with no log answers 503
+	// `log_unavailable`.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -4521,6 +4599,8 @@ type PrepareKeyRotationResponse struct {
 	JSON409 *Conflict
 	// JSON501 the response for an HTTP 501 `application/json` response
 	JSON501 *NotImplemented
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ServiceUnavailable
 	// Headers200 the parsed response headers for an HTTP 200 response
 	Headers200 *PrepareKeyRotationResponse200Headers
 }
@@ -4553,6 +4633,11 @@ func (r PrepareKeyRotationResponse) GetJSON409() *Conflict {
 // GetJSON501 returns the response for an HTTP 501 `application/json` response
 func (r PrepareKeyRotationResponse) GetJSON501() *NotImplemented {
 	return r.JSON501
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r PrepareKeyRotationResponse) GetJSON503() *ServiceUnavailable {
+	return r.JSON503
 }
 
 // GetBody returns the raw response body bytes
@@ -5405,6 +5490,19 @@ func (c *ClientWithResponses) PrepareIssuanceWithResponse(ctx context.Context, f
 
 // PrepareKeyRotationWithBodyWithResponse Prepare a KEY_ROTATION log entry for the agent to sign.
 //
+// The body names the current key by its thumbprint (`previous_key_id`)
+// and carries the new public key. The answer is the unsigned
+// KEY_ROTATION entry for the agent's stream, byte-exact, with the
+// `DNSID-Log-Reference` header; the agent signs it with the current
+// key and the new key and submits it through `submitLogEvent`, after
+// which the new key is the one the agent's JWKS serves. The agent must
+// be ACTIVE (`agent_not_active`, 409) with its ISSUANCE in the stream
+// (`log_entry_conflict`, 409); a `previous_key_id` that is not the
+// current key is 409 `previous_key_mismatch`; a key that is not a
+// public Ed25519 or P-256 JWK, or is the current or the entity key, is
+// 400 `invalid_public_key`; a server with no log answers 503
+// `log_unavailable`.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare (the `PrepareKeyRotation` operationId).
@@ -5417,6 +5515,19 @@ func (c *ClientWithResponses) PrepareKeyRotationWithBodyWithResponse(ctx context
 }
 
 // PrepareKeyRotationWithResponse Prepare a KEY_ROTATION log entry for the agent to sign.
+//
+// The body names the current key by its thumbprint (`previous_key_id`)
+// and carries the new public key. The answer is the unsigned
+// KEY_ROTATION entry for the agent's stream, byte-exact, with the
+// `DNSID-Log-Reference` header; the agent signs it with the current
+// key and the new key and submits it through `submitLogEvent`, after
+// which the new key is the one the agent's JWKS serves. The agent must
+// be ACTIVE (`agent_not_active`, 409) with its ISSUANCE in the stream
+// (`log_entry_conflict`, 409); a `previous_key_id` that is not the
+// current key is 409 `previous_key_mismatch`; a key that is not a
+// public Ed25519 or P-256 JWK, or is the current or the entity key, is
+// 400 `invalid_public_key`; a server with no log answers 503
+// `log_unavailable`.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -6430,6 +6541,13 @@ func ParsePrepareKeyRotationResponse(rsp *http.Response) (*PrepareKeyRotationRes
 			return nil, err
 		}
 		response.JSON501 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

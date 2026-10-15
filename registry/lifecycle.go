@@ -124,3 +124,42 @@ func (r *Registry) end(ctx context.Context, fqdn string, allow func(*Agent) erro
 	r.observe(ctx, agent, event)
 	return agent, nil
 }
+
+// RotateKey makes newKey the agent's current operational key once its
+// KEY_ROTATION entry has been appended to the log at head: the key it
+// replaces joins KeyHistory, the stream head moves, and an
+// EventKeyRotation is recorded, all in one transaction, then the Observer
+// is told so the record is republished. The agent must be ACTIVE
+// (ErrTransition) and head must follow the stored head (ErrLogPosition).
+// An unknown name matches ErrNotFound.
+func (r *Registry) RotateKey(ctx context.Context, fqdn string, newKey []byte, head LogHead, actor string) (*Agent, error) {
+	fqdn, err := NormalizeFQDN(fqdn)
+	if err != nil {
+		return nil, fmt.Errorf("registry: agent %q: %w", fqdn, ErrNotFound)
+	}
+	if _, err := parsePublicKey(newKey); err != nil {
+		return nil, err
+	}
+	now := r.now()
+	var agent *Agent
+	var event *Event
+	err = r.store().InTransaction(ctx, func(tx Tx) error {
+		agent, err = tx.Agent(ctx, fqdn)
+		if err != nil {
+			return err
+		}
+		if head.Seq != agent.LogHead.Seq+1 {
+			return fmt.Errorf("registry: agent %s: %w: recording seq %d after seq %d", fqdn, ErrLogPosition, head.Seq, agent.LogHead.Seq)
+		}
+		agent.KeyHistory = append(agent.KeyHistory, agent.OperationalKey)
+		agent.OperationalKey = Key{JWK: newKey, Since: now}
+		agent.LogHead = head
+		event, err = r.move(ctx, tx, agent, StateActive, EventKeyRotation, "", actor, now)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	r.observe(ctx, agent, event)
+	return agent, nil
+}

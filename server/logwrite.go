@@ -66,6 +66,8 @@ func writeLogEntryError(w http.ResponseWriter, fqdn string, err error) {
 		writeError(w, http.StatusConflict, codeAgentNotActive, err.Error())
 	case errors.Is(err, registry.ErrLogPosition):
 		writeError(w, http.StatusConflict, codeLogEntryConflict, err.Error())
+	case errors.Is(err, registry.ErrKeyMismatch):
+		writeError(w, http.StatusConflict, codePreviousKeyMismatch, err.Error())
 	case errors.Is(err, registry.ErrSignatureInvalid):
 		writeError(w, http.StatusBadRequest, codeSignatureInvalid, err.Error())
 	case errors.Is(err, registry.ErrInvalidKey):
@@ -116,13 +118,53 @@ func (s *server) PrepareIssuance(w http.ResponseWriter, r *http.Request, fqdn FQ
 	s.writePrepared(w, agent, entry)
 }
 
+// PrepareKeyRotation implements ServerInterface:
+// POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare. The body names the
+// current key by thumbprint and carries the new public key; the registry
+// builds the KEY_ROTATION entry for the agent's stream, which the agent
+// signs with both keys and submits through SubmitLogEvent. The agent must
+// be ACTIVE with its ISSUANCE in the stream; a previous_key_id that is
+// not the current key is 409 previous_key_mismatch, a key that is not a
+// public Ed25519 or P-256 JWK, or is the current or the entity key, 400
+// invalid_public_key.
+func (s *server) PrepareKeyRotation(w http.ResponseWriter, r *http.Request, fqdn FQDN, _ PrepareKeyRotationParams) {
+	if !s.requireLog(w) {
+		return
+	}
+	var req PrepareKeyRotationJSONRequestBody
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, err.Error())
+		return
+	}
+	if req.PreviousKeyID == "" || len(req.PublicKey) == 0 {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, "previous_key_id and public_key are required")
+		return
+	}
+	key, err := json.Marshal(req.PublicKey)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, codeInvalidPublicKey, "public_key is not a JWK object")
+		return
+	}
+	agent, ok := s.lookupAgent(w, r, fqdn)
+	if !ok {
+		return
+	}
+	entry, err := s.registry.PrepareKeyRotation(agent, req.PreviousKeyID, key)
+	if err != nil {
+		writeLogEntryError(w, fqdn, err)
+		return
+	}
+	s.writePrepared(w, agent, entry)
+}
+
 // SubmitLogEvent implements ServerInterface:
 // POST /api/v1/agent/{fqdn}/tlog/events. The body is the signed entry
-// exactly as prepared, read as bytes since that is what the log stores
-// and what the agent signed. Once verified against the agent's key and
-// the prepared content it is appended, its position recorded on the
-// agent, and the result is accepted with the index, the entry hash and
-// the final event reference. The same bytes submitted again are accepted
+// exactly as prepared, an ISSUANCE or a KEY_ROTATION, read as bytes since
+// that is what the log stores and what the agent signed. Once verified
+// against the agent's key and the prepared content it is appended, its
+// position recorded on the agent (a rotation also makes the new key
+// current and republishes the record), and the result is accepted with
+// the index, the entry hash and the final event reference. The same bytes submitted again are accepted
 // again with the same index, so a client whose first answer was lost can
 // retry; different bytes for a stream that already has its entry are a
 // conflict.
@@ -142,7 +184,7 @@ func (s *server) SubmitLogEvent(w http.ResponseWriter, r *http.Request, fqdn FQD
 		writeError(w, http.StatusBadRequest, codeInvalidRequest, fmt.Sprintf("an entry is at most %d bytes", maxEntryBytes))
 		return
 	}
-	result, err := s.entries.submit(r.Context(), fqdn, body)
+	result, err := s.entries.submit(r.Context(), fqdn, body, actor(r))
 	if err != nil {
 		writeLogEntryError(w, fqdn, err)
 		return
@@ -159,7 +201,7 @@ type entryType struct {
 // submit verifies, appends and records one agent-signed entry under the
 // writer's lock, so a second submission for the same agent waits and then
 // sees the stream as the first left it.
-func (e *logEntries) submit(ctx context.Context, fqdn string, entry []byte) (*SubmissionResult, error) {
+func (e *logEntries) submit(ctx context.Context, fqdn string, entry []byte, actor string) (*SubmissionResult, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	agent, _, err := e.registry.Lookup(ctx, fqdn)
@@ -174,32 +216,42 @@ func (e *logEntries) submit(ctx context.Context, fqdn string, entry []byte) (*Su
 		return nil, fmt.Errorf("registry: %w: the body is not a JSON object: %w", registry.ErrLogEntry, err)
 	}
 	var head registry.LogHead
+	var record func(ctx context.Context, head registry.LogHead) (*registry.Agent, error)
 	switch typ.Type {
 	case registry.EventIssuance:
 		head, err = e.registry.VerifyIssuance(ctx, agent, entry)
+		record = func(ctx context.Context, head registry.LogHead) (*registry.Agent, error) {
+			return e.registry.RecordLogEntry(ctx, agent.FQDN, head)
+		}
+	case registry.EventKeyRotation:
+		var newKey []byte
+		newKey, head, err = e.registry.VerifyKeyRotation(agent, entry)
+		record = func(ctx context.Context, head registry.LogHead) (*registry.Agent, error) {
+			return e.registry.RotateKey(ctx, agent.FQDN, newKey, head, actor)
+		}
 	default:
-		err = fmt.Errorf("registry: %w: an agent submits an ISSUANCE, not a %s", registry.ErrLogEntry, typ.Type)
+		err = fmt.Errorf("registry: %w: an agent submits an ISSUANCE or a KEY_ROTATION, not a %s", registry.ErrLogEntry, typ.Type)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if agent, err = e.append(ctx, agent, entry, head); err != nil {
+	if agent, err = e.append(ctx, agent, entry, head, record); err != nil {
 		return nil, err
 	}
 	return e.result(agent, agent.LogHead)
 }
 
-// append writes the entry and records where it landed. A failure after
-// the append is logged with the index, since the log holds the entry and
-// the agent does not know it; the next submission of the same bytes is a
-// conflict until an operator reconciles the two.
-func (e *logEntries) append(ctx context.Context, agent *registry.Agent, entry []byte, head registry.LogHead) (*registry.Agent, error) {
+// append writes the entry and has record note where it landed. A failure
+// after the append is logged with the index, since the log holds the
+// entry and the agent does not know it; the next submission of the same
+// bytes is a conflict until an operator reconciles the two.
+func (e *logEntries) append(ctx context.Context, agent *registry.Agent, entry []byte, head registry.LogHead, record func(context.Context, registry.LogHead) (*registry.Agent, error)) (*registry.Agent, error) {
 	index, err := e.writer.Append(ctx, entry)
 	if err != nil {
 		return nil, fmt.Errorf("appending to the log: %w", err)
 	}
 	head.Index = index
-	recorded, err := e.registry.RecordLogEntry(ctx, agent.FQDN, head)
+	recorded, err := record(ctx, head)
 	if err != nil {
 		e.logger.ErrorContext(ctx, "log entry appended but its position could not be recorded on the agent",
 			"agent", agent.FQDN, "index", index, "seq", head.Seq, "err", err)
@@ -214,7 +266,7 @@ func (e *logEntries) result(agent *registry.Agent, head registry.LogHead) (*Subm
 	if err != nil {
 		return nil, err
 	}
-	kid, err := registry.Thumbprint(agent.OperationalKey)
+	kid, err := registry.Thumbprint(agent.OperationalKey.JWK)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +298,10 @@ func (e *logEntries) Observe(ctx context.Context, agent *registry.Agent, event *
 		e.logger.ErrorContext(ctx, "building the log entry failed; the transition stands", "agent", agent.FQDN, "event", event.Type, "err", err)
 		return
 	}
-	if _, err := e.append(ctx, agent, entry, head); err != nil {
+	record := func(ctx context.Context, head registry.LogHead) (*registry.Agent, error) {
+		return e.registry.RecordLogEntry(ctx, agent.FQDN, head)
+	}
+	if _, err := e.append(ctx, agent, entry, head, record); err != nil {
 		e.logger.ErrorContext(ctx, "writing the log entry failed; the transition stands", "agent", agent.FQDN, "event", event.Type, "err", err)
 	}
 }

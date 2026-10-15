@@ -536,6 +536,19 @@ paths:
       operationId: prepareKeyRotation
       tags: [lifecycle]
       summary: Prepare a KEY_ROTATION log entry for the agent to sign.
+      description: |
+        The body names the current key by its thumbprint (`previous_key_id`)
+        and carries the new public key. The answer is the unsigned
+        KEY_ROTATION entry for the agent's stream, byte-exact, with the
+        `DNSID-Log-Reference` header; the agent signs it with the current
+        key and the new key and submits it through `submitLogEvent`, after
+        which the new key is the one the agent's JWKS serves. The agent must
+        be ACTIVE (`agent_not_active`, 409) with its ISSUANCE in the stream
+        (`log_entry_conflict`, 409); a `previous_key_id` that is not the
+        current key is 409 `previous_key_mismatch`; a key that is not a
+        public Ed25519 or P-256 JWK, or is the current or the entity key, is
+        400 `invalid_public_key`; a server with no log answers 503
+        `log_unavailable`.
       parameters:
         - $ref: "#/components/parameters/FQDN"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -565,6 +578,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "501":
           $ref: "#/components/responses/NotImplemented"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/v1/agent/{fqdn}/tlog/events:
     post:

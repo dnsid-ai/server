@@ -32,6 +32,7 @@ func All() []*conformance.Scenario {
 		agentLifecycle(),
 		listAgentsScenario(),
 		agentRetirement(),
+		keyRotation(),
 		oidcDiscovery(),
 		oidcTokenExchange(),
 		selfManagedRegister(),

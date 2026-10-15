@@ -139,10 +139,11 @@ func (s *sdkServer) issue(t *testing.T, domain, logRef string, keys *dnsid.Local
 	return state
 }
 
-// history reads the agent's stream back the way the SDK's verifier does:
-// a scan of the log named by lr, trusted through the policy the server
-// serves, every entry verified for inclusion, signatures and chain.
-func (s *sdkServer) history(t *testing.T, logRef, domain string) []dnsidlog.LogEvent {
+// verifier is the SDK's c2sp-tlog client over the live log: a scan of
+// the log named by lr, trusted through the policy the server serves, so
+// every read verifies inclusion, signatures and the chain, and a signer
+// for a rotation can see the stream's current key.
+func (s *sdkServer) verifier(t *testing.T, logRef string) *c2sptlog.Client {
 	t.Helper()
 	policy, err := c2sptlog.ParsePolicy(s.log.Policy())
 	if err != nil {
@@ -156,7 +157,13 @@ func (s *sdkServer) history(t *testing.T, logRef, domain string) []dnsidlog.LogE
 	if err != nil {
 		t.Fatal(err)
 	}
-	events, err := verifier.RebuildHistory(t.Context(), domain)
+	return verifier
+}
+
+// history reads the agent's stream back the way the SDK's verifier does.
+func (s *sdkServer) history(t *testing.T, logRef, domain string) []dnsidlog.LogEvent {
+	t.Helper()
+	events, err := s.verifier(t, logRef).RebuildHistory(t.Context(), domain)
 	if err != nil {
 		t.Fatalf("dnsid-go cannot rebuild the stream from the log: %v", err)
 	}
@@ -252,5 +259,64 @@ func TestSDKLifecycle(t *testing.T) {
 		if (err == nil) != tc.live {
 			t.Fatalf("VerifyNonRevocation(%s) = %v, want live=%v", tc.agent.domain, err, tc.live)
 		}
+	}
+}
+
+// rotationStore is the SDK's durable rotation state, in memory.
+type rotationStore struct {
+	mu    sync.Mutex
+	state *c2sptlog.ManagedKeyRotationState
+}
+
+func (s *rotationStore) PersistManagedKeyRotation(_ context.Context, state *c2sptlog.ManagedKeyRotationState) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state = state
+	return nil
+}
+
+// TestSDKKeyRotation rotates an issued agent's key with the SDK's managed
+// rotation and reads the stream back: the KEY_ROTATION chains to the
+// ISSUANCE, the JWKS serves the new key, and a revocation chains on.
+func TestSDKKeyRotation(t *testing.T) {
+	s := newSDKServer(t)
+	alice := s.registerAndActivate(t, "alice")
+	s.issue(t, alice.domain, alice.logRef, alice.keys)
+	oldKid, _ := alice.keys.JWK().KeyID()
+	// The SDK signs a rotation only after reading the stream's current key
+	// from the log, so its client here is the verifying one.
+	rotation, err := c2sptlog.RotateManagedOperationalKey(t.Context(), c2sptlog.ManagedKeyRotationOptions{
+		Domain: alice.domain, Client: s.verifier(t, alice.logRef), KeyProvider: alice.keys, RegistryClient: s.client, IdempotencyKey: "rotate-1",
+		Store:              &rotationStore{},
+		ApplicationSigning: c2sptlog.ApplicationSigningControllerFunc(func(context.Context, bool) error { return nil }),
+	})
+	if err != nil {
+		t.Fatalf("RotateManagedOperationalKey: %v", err)
+	}
+	if !rotation.Activated || rotation.ApplicationSigningPaused || rotation.Submission == nil || rotation.Submission.State != dnsid.SubmissionStateAccepted || *rotation.Submission.Index != 1 {
+		t.Fatalf("rotation = %+v", rotation)
+	}
+	newKid, _ := alice.keys.JWK().KeyID()
+	if newKid == oldKid || newKid != rotation.NewKid {
+		t.Fatalf("the provider's active key is %s, want the new key %s", newKid, rotation.NewKid)
+	}
+
+	events := s.history(t, alice.logRef, alice.domain)
+	if len(events) != 2 || events[1].Type != dnsidlog.LogEventKeyRotation || events[1].NewOperationalThumbprint != newKid || events[1].PreviousOperationalThumbprint != oldKid {
+		t.Fatalf("history = %+v, want ISSUANCE then KEY_ROTATION to %s", events, newKid)
+	}
+	rec := getHosted(t, s.handler, http.MethodGet, alice.domain, registry.OperationalKeyPath)
+	var set keySet
+	decodeJSON(t, rec, &set)
+	if len(set.Keys) != 1 || string(set.Keys[0]["kid"]) != `"`+newKid+`"` {
+		t.Fatalf("JWKS = %s", rec.Body.String())
+	}
+
+	if rec := do(t, s.handler, http.MethodPost, "/api/v1/agent/"+alice.domain+"/revoke", RevokeAgentRequest{Reason: OwnerRequest}); rec.Code != http.StatusOK {
+		t.Fatalf("revoke = %d", rec.Code)
+	}
+	events = s.history(t, alice.logRef, alice.domain)
+	if len(events) != 3 || events[2].Type != dnsidlog.LogEventRevocation {
+		t.Fatalf("history = %+v, want the REVOCATION after the rotation", events)
 	}
 }

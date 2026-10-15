@@ -44,8 +44,9 @@ func TestHealthAndVersion(t *testing.T) {
 }
 
 // TestErrorShape checks that an error the server writes decodes into the
-// client's typed error response: here the 501 of an operation no slice has
-// implemented, reached as an admin so the auth middleware lets it through.
+// client's typed error response: here the 404 of a retirement of an agent
+// that does not exist, reached as an admin so the auth middleware lets it
+// through.
 func TestErrorShape(t *testing.T) {
 	srv := httptest.NewServer(server.New(server.Deps{Authenticator: server.Anonymous{}}))
 	defer srv.Close()
@@ -54,14 +55,14 @@ func TestErrorShape(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resp, err := c.PrepareKeyRotationWithResponse(t.Context(), "a.example", &client.PrepareKeyRotationParams{IdempotencyKey: "k"}, client.KeyRotationPreparationRequest{})
+	resp, err := c.RetireAgentWithResponse(t.Context(), "nobody.example", client.RetireAgentRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.StatusCode() != http.StatusNotImplemented || resp.JSON501 == nil {
-		t.Fatalf("POST .../tlog/key-rotation/prepare = %d %s, want 501 with a JSON body", resp.StatusCode(), resp.Body)
+	if resp.StatusCode() != http.StatusNotFound || resp.JSON404 == nil {
+		t.Fatalf("POST .../retire = %d %s, want 404 with a JSON body", resp.StatusCode(), resp.Body)
 	}
-	if resp.JSON501.Error != "not_implemented" || resp.JSON501.Message == "" {
-		t.Fatalf("error = %+v, want code not_implemented and a message", resp.JSON501)
+	if resp.JSON404.Error != "agent_not_found" || resp.JSON404.Message == "" {
+		t.Fatalf("error = %+v, want code agent_not_found and a message", resp.JSON404)
 	}
 }

@@ -347,14 +347,15 @@ func streamEvent(ref c2sptlog.Reference, se streamEntry, domain string, want dns
 	return event, nil
 }
 
-// verifiedHistory rebuilds the agent's stream the way dnsid-go's verifier
-// does when it follows lr: the policy the log serves names the log key,
-// the SDK scans the tiled log at the reference's prefix, verifies the
-// checkpoint, every entry's inclusion, signatures and stream chain, and
-// returns the lifecycle events in order. An entry the SDK cannot verify is
-// simply absent from the result. The runner's own HTTP transport is used
-// so a private CA it trusts is trusted here too.
-func verifiedHistory(ctx context.Context, t *conformance.Target, ref c2sptlog.Reference, domain string) ([]dnsidlog.LogEvent, error) {
+// verifyingClient is dnsid-go's c2sp-tlog client over the live log, the
+// one its verifier uses when it follows lr: the policy the log serves
+// names the log key, the SDK scans the tiled log at the reference's
+// prefix and verifies the checkpoint, every entry's inclusion, signatures
+// and stream chain. It is also what the SDK signs a rotation with, since
+// the signer reads the stream's current key from the log first. The
+// runner's own HTTP transport is used so a private CA it trusts is
+// trusted here too.
+func verifyingClient(ctx context.Context, t *conformance.Target, ref c2sptlog.Reference) (*c2sptlog.Client, error) {
 	policyURL := strings.TrimRight(ref.LogPrefix, "/") + logPolicyPath
 	resp, err := t.GetURL(ctx, policyURL)
 	if err != nil {
@@ -375,7 +376,14 @@ func verifiedHistory(ctx context.Context, t *conformance.Target, ref c2sptlog.Re
 	if err != nil {
 		return nil, err
 	}
-	client, err := c2sptlog.New(ref.String(), c2sptlog.WithSource(source), c2sptlog.WithPolicy(policy))
+	return c2sptlog.New(ref.String(), c2sptlog.WithSource(source), c2sptlog.WithPolicy(policy))
+}
+
+// verifiedHistory rebuilds the agent's stream the way dnsid-go's verifier
+// does and returns the lifecycle events in order. An entry the SDK cannot
+// verify is simply absent from the result.
+func verifiedHistory(ctx context.Context, t *conformance.Target, ref c2sptlog.Reference, domain string) ([]dnsidlog.LogEvent, error) {
+	client, err := verifyingClient(ctx, t, ref)
 	if err != nil {
 		return nil, err
 	}

@@ -9,7 +9,7 @@ The draft defines these by semantics and required properties, and names them onl
 | Surface | Draft requires | This server | Suite |
 |---|---|---|---|
 | `_dnsid` TXT record | tags `v`, `gi`, `ek`, `ku`, `lr`, `su`, `sg`; canonical form and signature per dnsid-go | built and signed by the `registry` package, published through `DNSProvider` | `spec` |
-| Operational key (`ku`) | JWKS on the agent's own host, exactly one current key, `kid` and `alg`, HTTPS | served on the agent's FQDN by host routing, at `/.well-known/jwks.json`; the key as registered, `kid` the RFC 7638 thumbprint; TLS is the ingress's job | `spec` |
+| Operational key (`ku`) | JWKS on the agent's own host, exactly one current key, `kid` and `alg`, HTTPS | served on the agent's FQDN by host routing, at `/.well-known/jwks.json`; the current key as registered or rotated to, `kid` the RFC 7638 thumbprint, former keys never served; TLS is the ingress's job | `spec` |
 | Entity key (`ek`) | JWKS on the `gi` host or under it | served on the configured entity's host, the managed zone by default, at `/.well-known/dnsid-ek.json`; one Ed25519 key, `kid` the RFC 7638 thumbprint, generated on first start into the data directory | `spec` |
 | Status service (`su`) | current state, last transition timestamp, reason code when REVOKED, HTTPS | JSON document per agent at `<base URL>/status/<fqdn>`: `{"state", "lastTransitionAt", "revocationReason"}`, the shape dnsid-go reads, served `Cache-Control: no-store` | `spec` |
 | Log (`lr`) | C2SP tiled log: `checkpoint`, `tile/{L}/{N}`, `tile/entries/{N}`, optional `dnsid-policy`; Ed25519 checkpoint signature; each agent's stream begins with its bilateral ISSUANCE | tessera on posix storage under the data directory; `lr` names the agent's stream in it, whose entries the registry builds and verifies with dnsid-go's `c2sptlog` and appends as the stream's only writer | `spec` |
@@ -17,14 +17,14 @@ The draft defines these by semantics and required properties, and names them onl
 
 ## Reference contract
 
-This server's own API, described by `api/openapi.yaml`, from which the `server` routes and types and the `client` package are generated (ADR 0002). The wire shapes and the `/api/v1` prefix follow the dnsid-go client today; they may change, or become configurable, in a coordinated SDK release. Every error is `{"error": "<stable code>", "message": "..."}`; an operation the document describes but no slice has implemented yet answers 501 with the code `not_implemented`.
+This server's own API, described by `api/openapi.yaml`, from which the `server` routes and types and the `client` package are generated (ADR 0002). The wire shapes and the `/api/v1` prefix follow the dnsid-go client today; they may change, or become configurable, in a coordinated SDK release. Every error is `{"error": "<stable code>", "message": "..."}`. Every operation the document describes is implemented; a step that adds one to the document before its handler lands answers it 501 with the code `not_implemented` until then.
 
 | Surface | Suite | Notes |
 |---|---|---|
 | `POST /api/v1/agent`, `GET .../status`, `POST .../challenge` | `core` | Registration issues a challenge and publishes in PROVISIONING; answering it makes the agent ACTIVE (ADR 0001). `status` keeps the SDK names, `protocolStatus` carries the spec state. `publication_config.ku_url` is the operational key's URL on the agent's own name. |
 | `POST .../record`, `POST .../signature` | `core` | Canonical record and entity signature on demand. |
 | `GET .../events`, `POST .../revoke`, `POST .../cancel`, `GET /api/v1/agent` | `core` | |
-| `POST .../retire`, key rotation | `lifecycle` | |
+| `POST .../retire`, key rotation | `lifecycle` | A rotation is a prepared KEY_ROTATION entry (`POST .../tlog/key-rotation/prepare`, naming the current key by thumbprint and carrying the new one) that the agent signs with both keys and submits through `POST .../tlog/events`; the new key is then the one current key in the JWKS, the old one is kept as history on the agent, the record is republished and a `KEY_ROTATION` event recorded. |
 | `/api/v1/api-keys`, roles admin and member, `POST .../reject` | `auth` | No organisations: keys belong to the one tenant. |
 | OIDC discovery, issuer JWKS, token endpoint | `oidc` | Issuer URL from configuration. |
 | `POST .../tlog/issuance/prepare`, `.../tlog/key-rotation/prepare`, `.../tlog/events` | `tlog-write` | The registry prepares the `dnsid.lifecycle` entry (dnsid-go's `c2sptlog` envelope) with its own signature where the profile wants one, the agent signs it and submits the exact bytes, and the registry verifies and appends them. Activation does not wait for the ISSUANCE: the agent is ACTIVE on its challenge and logs the ISSUANCE after, as dnsid-go's client does; the same bytes resubmitted are accepted at the same index. |

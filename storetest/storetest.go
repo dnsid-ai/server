@@ -114,7 +114,8 @@ func testUpdate(t *testing.T, s registry.Store) {
 	if err := a.Transition(registry.StateProvisioning, a.CreatedAt.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	a.OperationalKey = []byte(`{"kty":"OKP","crv":"Ed25519","x":"updated"}`)
+	a.KeyHistory = append(a.KeyHistory, a.OperationalKey)
+	a.OperationalKey = registry.Key{JWK: []byte(`{"kty":"OKP","crv":"Ed25519","x":"updated"}`), Since: a.CreatedAt.Add(time.Second)}
 	a.LogStream = "stream-after-update"
 	a.SelfManaged = true
 	a.LogHead = registry.LogHead{Seq: 2, Index: 41, EventID: "event-two", EntryHash: "hash-two"}
@@ -170,11 +171,11 @@ func testCopies(t *testing.T, s registry.Store) {
 	a := newAgent("a.example.test")
 	mustCreate(t, s, a)
 	original := *a
-	original.OperationalKey = bytes.Clone(a.OperationalKey)
+	original.OperationalKey.JWK = bytes.Clone(a.OperationalKey.JWK)
 
 	// Changing the agent passed to CreateAgent changes nothing stored.
 	a.State = registry.StateRevoked
-	a.OperationalKey[0] = '?'
+	a.OperationalKey.JWK[0] = '?'
 	got, err := s.Agent(ctx, original.FQDN)
 	if err != nil {
 		t.Fatalf("Agent: %v", err)
@@ -183,7 +184,7 @@ func testCopies(t *testing.T, s registry.Store) {
 
 	// Changing a returned agent changes nothing stored either.
 	got.State = registry.StateRevoked
-	got.OperationalKey[0] = '?'
+	got.OperationalKey.JWK[0] = '?'
 	again, err := s.Agent(ctx, original.FQDN)
 	if err != nil {
 		t.Fatalf("Agent: %v", err)
@@ -878,7 +879,7 @@ func newAgent(fqdn string) *registry.Agent {
 	return &registry.Agent{
 		FQDN:             fqdn,
 		State:            registry.StatePending,
-		OperationalKey:   []byte(`{"kty":"OKP","crv":"Ed25519","x":"` + fqdn + `"}`),
+		OperationalKey:   registry.Key{JWK: []byte(`{"kty":"OKP","crv":"Ed25519","x":"` + fqdn + `"}`), Since: created},
 		LogStream:        "stream-" + fqdn,
 		CreatedAt:        created,
 		UpdatedAt:        created,
@@ -906,8 +907,17 @@ func assertSameAgent(t *testing.T, got, want *registry.Agent) {
 	if got.State != want.State {
 		t.Errorf("State = %s, want %s", got.State, want.State)
 	}
-	if !bytes.Equal(got.OperationalKey, want.OperationalKey) {
-		t.Errorf("OperationalKey = %q, want %q", got.OperationalKey, want.OperationalKey)
+	if !bytes.Equal(got.OperationalKey.JWK, want.OperationalKey.JWK) || !got.OperationalKey.Since.Equal(want.OperationalKey.Since) {
+		t.Errorf("OperationalKey = %+v, want %+v", got.OperationalKey, want.OperationalKey)
+	}
+	if len(got.KeyHistory) != len(want.KeyHistory) {
+		t.Errorf("KeyHistory has %d keys, want %d", len(got.KeyHistory), len(want.KeyHistory))
+	} else {
+		for i := range want.KeyHistory {
+			if !bytes.Equal(got.KeyHistory[i].JWK, want.KeyHistory[i].JWK) || !got.KeyHistory[i].Since.Equal(want.KeyHistory[i].Since) {
+				t.Errorf("KeyHistory[%d] = %+v, want %+v", i, got.KeyHistory[i], want.KeyHistory[i])
+			}
+		}
 	}
 	if got.SelfManaged != want.SelfManaged {
 		t.Errorf("SelfManaged = %v, want %v", got.SelfManaged, want.SelfManaged)

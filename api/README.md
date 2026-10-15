@@ -19,7 +19,7 @@ The API-key operations (`/api/v1/api-keys`) are this server's own: dnsid-go has 
 
 1. Edit `openapi.yaml`. A new route gets an `operationId` (camelCase; the generator turns it into the Go method name), a tag naming its conformance suite, the error responses it can answer, and `security: []` only when it is open to everyone.
 2. `make generate`. It regenerates `server/openapi.gen.go` (types, `ServerInterface`, `ServeMux` registration) and `client/openapi.gen.go` (types and client) with the `oapi-codegen` pinned as a tool in `go.mod`.
-3. Implement the new `ServerInterface` method on the `server` struct and delete its stub from `server/unimplemented.go`.
+3. Implement the new `ServerInterface` method on the `server` struct (a 501 `not_implemented` stub in the error shape while the handler is pending).
 4. Commit the generated files. CI runs `make generate` and fails when they differ.
 
 A breaking change to the contract is a minor version bump of the module, with no shim (pre-1.0 rule). Bump `info.version` in the document with it.
