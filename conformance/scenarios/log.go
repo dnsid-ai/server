@@ -47,10 +47,11 @@ const CodeMissingLogURL = "missing_log_url"
 // without it the runner has no key to verify the checkpoint against.
 const CodeLogPolicyUnavailable = "log_policy_unavailable"
 
-// logURL returns the log prefix the scenarios read from: --log-url when
-// given, otherwise the prefix the agent's record names in lr, which is
-// how a relying party finds the log, otherwise <base URL>/log, where
-// dnsid-server serves its log by default, otherwise the precondition.
+// logURL returns the log prefix the scenarios read from. It is --log-url
+// when given, otherwise the prefix the agent's record names in lr, which
+// is how a relying party finds the log, otherwise <base URL>/log, where
+// dnsid-server serves its log by default. With none of those it returns
+// the precondition.
 func logURL(ctx context.Context, t *conformance.Target) (string, error) {
 	switch {
 	case t.LogURL != "":
@@ -188,7 +189,7 @@ func leafHash(entry []byte) []byte {
 	return h.Sum(nil)
 }
 
-// merkleRoot is the RFC 6962 Merkle tree hash over leaf hashes: the empty
+// merkleRoot is the RFC 6962 Merkle tree hash over leaf hashes. The empty
 // tree is SHA-256 of nothing, one leaf is its own hash, and a larger tree
 // splits at the largest power of two below its size.
 func merkleRoot(hashes [][]byte) []byte {

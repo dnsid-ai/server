@@ -32,7 +32,7 @@ var routeRoles = map[string]Role{
 }
 
 // requireRole wraps the mux and enforces the route table on the part of
-// it under /api/v1: the request's pattern is looked up on the mux without
+// it under /api/v1. The request's pattern is looked up on the mux without
 // serving it, and a principal whose role does not allow the role the
 // table names is answered 403 in the error shape. It runs inside
 // requireAuth, so the principal is already in the context. A request that

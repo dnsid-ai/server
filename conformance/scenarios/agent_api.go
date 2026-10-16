@@ -229,7 +229,7 @@ func newAgent() (*agent, error) {
 }
 
 // newSelfManagedAgent is newAgent for an agent on a name of its own below
-// domain, which it will host its operational key on.
+// domain, which it hosts its operational key on.
 func newSelfManagedAgent(domain string) (*agent, error) {
 	label, err := freshLabel()
 	if err != nil {
@@ -264,7 +264,7 @@ func (a *agent) publicJWK() (json.RawMessage, error) {
 // register creates the agent at the registry and records the name it was
 // given. It is the first step of every scenario that needs an agent. A
 // managed agent asks for its label under the registry's zone, the way
-// dnsid-go does; a self-managed one gives its own domain and no managed
+// dnsid-go does. A self-managed one gives its own domain and no managed
 // field, which is also what dnsid-go sends, and must get exactly that
 // name back.
 func (a *agent) register(ctx context.Context, t *conformance.Target) error {

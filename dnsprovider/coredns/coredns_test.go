@@ -30,9 +30,9 @@ func TestContract(t *testing.T) {
 	dnsprovidertest.Run(t, func(t *testing.T) registry.DNSProvider { return open(t) })
 }
 
-// TestZoneFile checks what the contract cannot see: the file a publish
+// TestZoneFile checks what the contract cannot see. The file a publish
 // writes, parsed back by an independent reader, holds the SOA and NS the
-// provider was configured with and the TXT record at _dnsid.<fqdn>, and a
+// provider was configured with and the TXT record at _dnsid.<fqdn>. A
 // record over 255 bytes is split into strings a resolver joins back.
 func TestZoneFile(t *testing.T) {
 	ctx := t.Context()
@@ -236,7 +236,7 @@ func TestOpenRefuses(t *testing.T) {
 }
 
 // TestOpenReadsHandWrittenFile checks that the reader accepts the forms a
-// person, not only this writer, would use: relative names, @, a missing
+// person, not only this writer, uses: relative names, @, a missing
 // class or TTL, comments, a parenthesised SOA and an escaped string.
 func TestOpenReadsHandWrittenFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), zone+".zone")

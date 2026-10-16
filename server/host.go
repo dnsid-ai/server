@@ -14,7 +14,7 @@ import (
 // agentLookup finds a registered agent by name. The host router asks it
 // about every request whose Host is not the base URL's, so a request for an
 // agent's own name reaches the agent's handlers. *registry.Registry
-// satisfies it; it is defined here because this package is its only
+// satisfies it. It is defined here because this package is its only
 // consumer, and a test substitutes a map.
 type agentLookup interface {
 	// Lookup returns the agent with the name, or an error matching
@@ -23,14 +23,13 @@ type agentLookup interface {
 }
 
 // hostRouter is the outermost handler: it decides from the request's Host
-// whether the request is for the entity's name, which serves the entity
-// key, for a registered agent's own name, in which case the agent's
-// handlers answer, or for this server's API, which everything else is. An
-// operator may front the server with any name, so a host that is none of
-// those is still the API; only a name the registry knows and hosts is
-// treated as an agent host. A self-managed agent hosts its own documents
-// on its name, so the router never claims it: a request for that name is
-// the API like any other.
+// who answers. The entity's name serves the entity key, a registered
+// agent's own name goes to the agent's handlers, and everything else is
+// this server's API. An operator can front the server with any name, so
+// a host that is none of those is still the API; only a name the registry
+// knows and hosts is treated as an agent host. A self-managed agent hosts
+// its own documents on its name, so the router never claims it: a request
+// for that name is the API like any other.
 type hostRouter struct {
 	// baseHost is the host of Deps.BaseURL as hostName returns it. A
 	// request for it is the API without a lookup. Empty means every

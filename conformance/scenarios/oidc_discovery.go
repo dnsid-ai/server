@@ -54,9 +54,9 @@ type oidcJWK struct {
 }
 
 // oidcDiscovery fetches the discovery document from the base URL the way a
-// DNSid SDK does, checks it names the base URL as its issuer and endpoints
-// on the same origin, then fetches the issuer JWKS and checks it holds
-// exactly one labelled RS256 key.
+// DNSid SDK does. It checks the document names the base URL as its issuer
+// and endpoints on the same origin, then fetches the issuer JWKS and
+// checks it holds exactly one labelled RS256 key.
 func oidcDiscovery() *conformance.Scenario {
 	var doc oidcDiscoveryDocument
 	var set oidcJWKS
@@ -150,7 +150,7 @@ func getJSON(ctx context.Context, t *conformance.Target, rawURL string, v any) e
 }
 
 // sameOrigin checks that the endpoint named field is an absolute URL with a
-// path on the same scheme and host as the issuer, which is what the DNSid
+// path on the same scheme and host as the issuer. That is what the DNSid
 // SDKs require of every endpoint a discovery document names.
 func sameOrigin(field, rawURL, issuer string) error {
 	u, err := url.Parse(rawURL)

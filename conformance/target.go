@@ -75,7 +75,7 @@ func (t *Target) WithAPIKey(key string) *Target {
 const CodeMissingAgentFQDN = "missing_agent_fqdn"
 
 // LookupTXT resolves the TXT records at name through Resolver, or the
-// system resolver when it is empty, and returns one string per record,
+// system resolver when it is empty. It returns one string per record,
 // its character-strings joined with nothing between them, which is how a
 // DNSid record longer than 255 bytes is carried. A resolver that cannot
 // be reached is the target_unreachable precondition; a name that does not
@@ -207,14 +207,14 @@ func (t *Target) GetURL(ctx context.Context, rawURL string) (*Response, error) {
 	return t.get(req)
 }
 
-// GetHosted fetches path from the target on behalf of host: the request
+// GetHosted fetches path from the target on behalf of host. The request
 // is dialled to BaseURL like every other, but carries host in its Host
-// header, which is what an ingress in front of the registry sends when a
+// header. That is what an ingress in front of the registry sends when a
 // relying party asks for a document on an agent's own name. The runner
 // cannot resolve that name, so this is how the documents a registry hosts
 // there, such as the operational key JWKS, are read. The scheme is the
 // base URL's whatever the document's URL says, since the registry under
-// test may sit behind something that terminates TLS for it.
+// test might sit behind something that terminates TLS for it.
 func (t *Target) GetHosted(ctx context.Context, host, path string) (*Response, error) {
 	if t.BaseURL == "" {
 		return nil, Preconditionf(CodeMissingBaseURL, "the scenario needs --base-url")
@@ -229,11 +229,11 @@ func (t *Target) GetHosted(ctx context.Context, host, path string) (*Response, e
 }
 
 // GetPublished fetches a URL a registry published, such as the ek, ku or
-// su URL of a record, the way the runner can reach it: when BaseURL is
+// su URL of a record, the way the runner can reach it. When BaseURL is
 // set the request is dialled there with the URL's host as Host, as
-// GetHosted does, since the runner may not be able to resolve the name or
-// speak TLS to it; with no BaseURL the URL is fetched as it is, which a
-// deployed registry with real DNS and TLS allows. The scheme must be
+// GetHosted does, since the runner might not be able to resolve the name
+// or speak TLS to it. With no BaseURL the URL is fetched as it is, which
+// a deployed registry with real DNS and TLS allows. The scheme must be
 // http or https.
 func (t *Target) GetPublished(ctx context.Context, rawURL string) (*Response, error) {
 	u, err := url.Parse(rawURL)

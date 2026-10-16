@@ -76,7 +76,7 @@ type Event struct {
 // consumer; nil means no one is told. It is the hook for anything that
 // must follow a transition outside the store, such as publishing or
 // withdrawing the agent's record (step 4.4). It is called on the
-// request's goroutine, so it should not block for long, and it owns its
+// request's goroutine, so it must not block for long, and it owns its
 // own failures: the transition has already committed when it runs.
 type Observer interface {
 	Observe(ctx context.Context, agent *Agent, event *Event)

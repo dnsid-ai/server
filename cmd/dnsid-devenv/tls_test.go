@@ -10,9 +10,9 @@ import (
 	"testing"
 )
 
-// TestCA checks the CA persists across calls, that the leaf it issues
-// covers the base host, the zone, the names one label below it and the
-// entity, and that a client trusting the CA alone accepts a server
+// TestCA checks the CA persists across calls. The leaf it issues must
+// cover the base host, the zone, the names one label below it and the
+// entity, and a client trusting the CA alone must accept a server
 // presenting the leaf under each of those names.
 func TestCA(t *testing.T) {
 	dir := t.TempDir()

@@ -142,9 +142,9 @@ func TestHostRouter(t *testing.T) {
 }
 
 // TestHostRoutingThroughNew registers an agent through the API and checks
-// that New's handler sends a request for the agent's name to the agent's
-// handlers, which have no route for the API's paths, and sends a request
-// for an unregistered name to the API.
+// New's host routing. A request for the agent's name goes to the agent's
+// handlers, which have no route for the API's paths, and a request for an
+// unregistered name goes to the API.
 func TestHostRoutingThroughNew(t *testing.T) {
 	_, key := testAgentKey(t)
 	h, _ := newTestServer(t, Deps{BaseURL: "http://registry.example"})

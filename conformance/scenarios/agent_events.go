@@ -14,8 +14,8 @@ import (
 const eventIssuance = "ISSUANCE"
 
 // agentEvents reads an agent's history the way dnsid-go's GetAgentEvents
-// does: registration leaves at least one event, activation leaves an
-// ISSUANCE event as the newest, the list is newest first, and limit and
+// does. Registration leaves at least one event and activation leaves an
+// ISSUANCE event as the newest. The list is newest first, and limit and
 // cursor page through it without gaps or repeats. Around that it checks
 // the refusals: a limit below one, a cursor the registry never handed
 // out, and an agent that does not exist.

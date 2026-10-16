@@ -235,7 +235,7 @@ func describe(in *route53.ChangeResourceRecordSetsInput) string {
 }
 
 // fakeAPI is a hosted zone in memory with Route 53's listing and change
-// semantics: a list starts at the given name and type in order, UPSERT
+// semantics. A list starts at the given name and type in order, UPSERT
 // replaces a set, CREATE refuses an existing one and DELETE refuses a set
 // that does not match exactly. It records every change request sent.
 type fakeAPI struct {

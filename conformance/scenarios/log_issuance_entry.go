@@ -13,11 +13,11 @@ import (
 )
 
 // logIssuanceEntry follows the record's lr into the log the way a
-// relying party does and finds the agent's ISSUANCE there: the entries of
-// the stream the reference names are read out of the entry bundles, the
-// first is a canonical ISSUANCE for the agent and its gi, the keys it
-// embeds are the ones the record's ku and ek serve, and both lifecycle
-// signatures verify under them, as dnsid-go checks them.
+// relying party does and finds the agent's ISSUANCE there. The entries of
+// the stream the reference names are read out of the entry bundles. The
+// first must be a canonical ISSUANCE for the agent and its gi. The keys it
+// embeds must be the ones the record's ku and ek serve, and both lifecycle
+// signatures must verify under them, as dnsid-go checks them.
 func logIssuanceEntry() *conformance.Scenario {
 	var (
 		rec      *dnsid.TXTRecord

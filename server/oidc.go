@@ -143,9 +143,9 @@ func (i *issuer) issuerURL(r *http.Request) string {
 }
 
 // mint signs a token for the agent named sub, addressed to aud, valid from
-// now for the issuer's lifetime: an RS256 JWT whose header carries only
-// alg, kid and typ, which is all dnsid-go's verifier allows, and whose
-// claims are iss, sub, aud, iat, exp and a random jti.
+// now for the issuer's lifetime. The token is an RS256 JWT whose header
+// carries only alg, kid and typ, which is all dnsid-go's verifier allows,
+// and whose claims are iss, sub, aud, iat, exp and a random jti.
 func (i *issuer) mint(iss, sub, aud string, now time.Time) (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {

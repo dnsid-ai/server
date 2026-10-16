@@ -19,14 +19,14 @@ import (
 const eventKeyRotation = "KEY_ROTATION"
 
 // keyRotation rotates an agent's operational key the way dnsid-go's
-// managed rotation does and checks what a relying party then sees: the
+// managed rotation does and checks what a relying party then sees. The
 // registry prepares a KEY_ROTATION naming the current key and carrying
-// the new one, the agent signs it with both keys and submits it, after
-// which the JWKS on the agent's name serves exactly the new key, the agent
-// is still ACTIVE, the history records a KEY_ROTATION and the log holds
-// the entry chained to the ISSUANCE. A rotation naming a key that is not
-// the current one, a rotation to the current key, an agent that has not
-// answered its challenge and an unknown agent are refused.
+// the new one, and the agent signs it with both keys and submits it.
+// After that the JWKS on the agent's name serves exactly the new key, the
+// agent is still ACTIVE, the history records a KEY_ROTATION and the log
+// holds the entry chained to the ISSUANCE. A rotation naming a key that
+// is not the current one, a rotation to the current key, an agent that
+// has not answered its challenge and an unknown agent are refused.
 func keyRotation() *conformance.Scenario {
 	var (
 		a, unverified   *agent

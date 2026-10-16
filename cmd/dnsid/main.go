@@ -6,7 +6,7 @@
 //
 // Exit codes: 0 on success, 1 when the registry refused the request (its
 // error code and message are printed) or something local failed, 2 when
-// the registry could not be reached, 64 on bad flags or arguments, 130
+// the registry cannot be reached, 64 on bad flags or arguments, 130
 // when interrupted.
 package main
 
@@ -106,7 +106,7 @@ func writeJSON(w io.Writer, v any) error {
 	return enc.Encode(v)
 }
 
-// usageError turns a flag or argument the library could not parse into
+// usageError turns a flag or argument the library cannot parse into
 // the usage exit code. It is set on the root and on every command, since
 // the library consults only the command the error happened in.
 func usageError(_ context.Context, _ *cli.Command, err error, _ bool) error {
@@ -134,8 +134,8 @@ func newApp(cfg *config) *cli.Command {
 		// help text.
 		ExitErrHandler: func(context.Context, *cli.Command, error) {},
 		OnUsageError:   usageError,
-		// The flags below are not Local, so they are accepted before and
-		// after the command name.
+		// The following flags are not Local, so they are accepted before
+		// and after the command name.
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:        "registry",

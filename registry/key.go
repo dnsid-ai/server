@@ -89,7 +89,8 @@ func parseJWK(raw []byte) (publicJWK, crypto.PublicKey, error) {
 // unpadded base64url: the hash of its required members in lexicographic
 // order with no whitespace. It is the kid of every key this registry
 // publishes, and the kid dnsid-go gives the keys it generates, so the two
-// agree for an SDK agent. A key Register would refuse matches ErrInvalidKey.
+// agree for an SDK agent. A key that Register refuses matches
+// ErrInvalidKey.
 func Thumbprint(raw []byte) (string, error) {
 	k, _, err := parseJWK(raw)
 	if err != nil {
@@ -130,13 +131,13 @@ func (k publicJWK) algorithm() string {
 	return AlgES256
 }
 
-// PublishedKey returns an operational key as the agent's JWKS serves it:
-// every member of the JWK the agent registered, verbatim, with kid set to
-// the key's RFC 7638 thumbprint and alg to the JWS algorithm of its type,
-// the two members the draft-01 profile requires of every published key. A
-// registered kid or alg that says otherwise is replaced; dnsid-go sends
-// exactly these, so for an SDK agent nothing changes. A key Register would
-// refuse matches ErrInvalidKey.
+// PublishedKey returns an operational key as the agent's JWKS serves it.
+// Every member of the JWK the agent registered is kept verbatim. The kid
+// is set to the key's RFC 7638 thumbprint and the alg to the JWS algorithm
+// of its type, the two members the draft-01 profile requires of every
+// published key. A registered kid or alg that says otherwise is replaced;
+// dnsid-go sends exactly these, so for an SDK agent nothing changes. A key
+// that Register refuses matches ErrInvalidKey.
 func PublishedKey(raw []byte) (map[string]json.RawMessage, error) {
 	k, _, err := parseJWK(raw)
 	if err != nil {
@@ -155,8 +156,8 @@ func PublishedKey(raw []byte) (map[string]json.RawMessage, error) {
 
 // KeyAlgorithm returns the JWS algorithm of an operational key, AlgEdDSA
 // or AlgES256 by its type: the alg the agent's JWKS publishes and the one
-// a JWT signed with the key must name. A key Register would refuse matches
-// ErrInvalidKey.
+// a JWT signed with the key must name. A key that Register refuses
+// matches ErrInvalidKey.
 func KeyAlgorithm(raw []byte) (string, error) {
 	k, _, err := parseJWK(raw)
 	if err != nil {
@@ -169,8 +170,8 @@ func KeyAlgorithm(raw []byte) (string, error) {
 // how the challenge answer and an OIDC assertion are checked. An ES256
 // signature is the JWS form, R and S concatenated, which is what dnsid-go
 // produces; an Ed25519 signature is the standard 64 bytes. A signature
-// that does not verify matches ErrSignatureInvalid; a key Register would
-// refuse matches ErrInvalidKey.
+// that does not verify matches ErrSignatureInvalid; a key that Register
+// refuses matches ErrInvalidKey.
 func VerifySignature(jwk, message, sig []byte) error {
 	pub, err := parsePublicKey(jwk)
 	if err != nil {

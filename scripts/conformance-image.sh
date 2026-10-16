@@ -40,7 +40,7 @@ VOLUME=""
 cleanup() {
   if [ -n "$NAME" ]; then
     # rm -f removes the container before returning, so the volume it used
-    # can be removed right after; stop with --rm would race that.
+    # can be removed right after; stop with --rm races that.
     docker rm -f "$NAME" >/dev/null 2>&1 || true
   fi
   if [ -n "$VOLUME" ]; then

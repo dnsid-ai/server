@@ -11,9 +11,9 @@ import (
 // agentChallenge proves possession of the operational key the way dnsid-go
 // does: register, read the nonce from the status route, sign it, submit
 // it, and see the agent become READY. Around the right answer it checks
-// the refusals a registry must give: an answer without the nonce, a
-// signature by another key, a replay of the accepted answer, and an answer
-// for an agent that does not exist.
+// the refusals a registry must give. Those are an answer without the
+// nonce, a signature by another key, a replay of the accepted answer, and
+// an answer for an agent that does not exist.
 func agentChallenge() *conformance.Scenario {
 	var a *agent
 	var nonce, signature string

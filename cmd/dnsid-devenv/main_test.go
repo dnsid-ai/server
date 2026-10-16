@@ -102,7 +102,7 @@ func parseEnv(t *testing.T, out string) map[string]string {
 // sdk is dnsid-go configured from the exports: a registry client and a
 // verification-only identity manager, both through the private CA and
 // the resolver. logs is the log trust the manager verifies lifecycle
-// bindings with; nil means none, which makes every verification fail at
+// bindings with. nil means none, which makes every verification fail at
 // the log step, after the record, the keys and the status have passed.
 func sdk(t *testing.T, vars map[string]string, logs *dnsidlog.LogRegistry) (*dnsid.HTTPRegistryClient, *dnsid.IdentityManager) {
 	t.Helper()
@@ -128,10 +128,11 @@ func sdk(t *testing.T, vars map[string]string, logs *dnsidlog.LogRegistry) (*dns
 
 // issuedLog is the log trust the test verifies with until the server
 // writes ISSUANCE entries into its log (step 7.3) and publishes a
-// checkpoint the SDK accepts: a reader that vouches for the lifecycle
-// binding of every agent and fails everything else, as the SDK's own
-// NoopLogReader does. It stands in for the log alone; the record, the
-// keys and the status document still come from the environment.
+// checkpoint the SDK accepts. It is a reader that vouches for the
+// lifecycle binding of every agent and fails everything else, as the
+// SDK's own NoopLogReader does. It stands in for the log alone; the
+// record, the keys and the status document still come from the
+// environment.
 func issuedLog(t *testing.T) *dnsidlog.LogRegistry {
 	t.Helper()
 	logs := dnsidlog.NewLogRegistry()
@@ -166,10 +167,10 @@ func lookupTXT(t *testing.T, server, name string) []string {
 	return values
 }
 
-// TestDevenv is the done-when: after up, an agent registers and verifies
+// TestDevenv is the done-when. After up, an agent registers and verifies
 // with dnsid-go's standard client through the resolver and the private
-// CA, the spec and core suites pass through the runner on the exports
-// alone, and after down and up the same agent verifies again with no new
+// CA. The spec and core suites pass through the runner on the exports
+// alone. After down and up the same agent verifies again with no new
 // record or event.
 func TestDevenv(t *testing.T) {
 	bin := binaries(t)
@@ -224,7 +225,7 @@ func TestDevenv(t *testing.T) {
 		t.Fatalf("answering the challenge through the SDK: %v", err)
 	}
 
-	// Verify it as a relying party would: record through the resolver,
+	// Verify it as a relying party does: record through the resolver,
 	// documents on the agent's and the entity's names through the front.
 	// With no log trust the SDK gets as far as the log and no further,
 	// which shows DNS, TLS, the keys and the status all passed; with the

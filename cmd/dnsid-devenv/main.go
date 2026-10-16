@@ -1,15 +1,15 @@
 // Command dnsid-devenv runs a complete DNSid environment on one machine
-// for developing against: dnsid-server on the SQLite store with its local
-// nameserver, a private CA, and a TLS front that terminates HTTPS for the
-// registry's base URL, the entity's name and every agent's name, plus a
-// resolver that answers for those names and forwards _dnsid queries to the
-// server's nameserver. Everything lives in one state directory. The server
-// itself never does TLS; the front does, in a separate process of this
-// command.
+// for developing against. It runs dnsid-server on the SQLite store with
+// its local nameserver, a private CA, and a TLS front that terminates
+// HTTPS for the registry's base URL, the entity's name and every agent's
+// name. A resolver answers for those names and forwards _dnsid queries to
+// the server's nameserver. Everything lives in one state directory. The
+// server itself never does TLS. The front does, in a separate process of
+// this command.
 //
-// up starts it, down stops it, env prints the values the DNSid SDKs and
-// the conformance runner read from the environment, reset stops it and
-// wipes the state.
+// up starts it and down stops it. env prints the values the DNSid SDKs
+// and the conformance runner read from the environment. reset stops it
+// and wipes the state.
 //
 // Exit codes: 0 on success, 1 when something failed, 64 on bad flags or
 // arguments, 130 when interrupted.
@@ -67,7 +67,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return exitFail
 }
 
-// usageError turns a flag or argument the library could not parse into
+// usageError turns a flag or argument the library cannot parse into
 // the usage exit code. It is set on the root and on every command, since
 // the library consults only the command the error happened in.
 func usageError(_ context.Context, _ *cli.Command, err error, _ bool) error {

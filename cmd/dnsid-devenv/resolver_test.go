@@ -45,8 +45,8 @@ func (s *recordsStub) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 // TestResolver checks what the resolver answers for the environment's
 // names, that _dnsid queries under the zone reach the server's
 // nameserver, and that anything else is refused when there is no
-// upstream, over UDP and TCP and through Go's resolver, which is how
-// dnsid-go and the runner read it.
+// upstream. It asks over UDP and TCP and through Go's resolver, which is
+// how dnsid-go and the runner read it.
 func TestResolver(t *testing.T) {
 	records := &recordsStub{name: "_dnsid.alice.agents.example.test", txt: "v=dnsid1"}
 	recordsNS, err := listenDNS(t.Context(), "127.0.0.1:0", records)

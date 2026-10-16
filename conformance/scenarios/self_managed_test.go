@@ -10,8 +10,8 @@ import (
 
 // selfManagedTarget is newFakeRegistry with a host for the runner's
 // self-managed agents: a throwaway CA, a listener on a free port, and the
-// fake told to dial that port and trust that CA, the way dnsid-server is
-// told through --self-managed-resolve and --agent-ca-file.
+// fake told to dial that port and trust that CA. That is how dnsid-server
+// is told through --self-managed-resolve and --agent-ca-file.
 func selfManagedTarget(t *testing.T, f *fakeRegistry) conformance.Target {
 	t.Helper()
 	if f == nil {

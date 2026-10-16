@@ -22,11 +22,11 @@ import (
 	"github.com/dnsid-ai/server/conformance"
 )
 
-// The token exchange as dnsid-go's OIDC client performs it: an RFC 7523
-// JWT-bearer assertion signed by the agent's operational key, posted as a
-// form with the audience the agent wants and the scope openid, answered
-// with a bearer token. The audience below stands for a relying party; any
-// string the issuer echoes into the token will do.
+// The token exchange as dnsid-go's OIDC client performs it. An RFC 7523
+// JWT-bearer assertion signed by the agent's operational key is posted as
+// a form with the audience the agent wants and the scope openid. The
+// answer is a bearer token. The audience that follows stands for a relying
+// party; any string the issuer echoes into the token is enough.
 const (
 	tokenAudience     = "https://relying-party.example"
 	tokenScope        = "openid"
@@ -115,7 +115,7 @@ func (a *agent) assertion(issuer string) (string, error) {
 	return signJWT(a.keys, a.keys, claims)
 }
 
-// signJWT serializes a compact JWT whose header names the key of labelled
+// signJWT serialises a compact JWT whose header names the key of labelled
 // (kid, alg and typ JWT, the header dnsid-go writes) and whose signature
 // is made by signer. The two are the same provider for an honest agent;
 // a scenario that forges a signature passes another signer.
@@ -226,13 +226,13 @@ func expectTokenError(err error, what, wantCode, wantIn string) error {
 	return nil
 }
 
-// checkIssuedToken verifies the token a relying party would receive the
-// way dnsid-go's VerifyOIDCToken does, with the standard library: a
-// compact JWS whose header carries nothing but alg RS256, a kid and typ,
-// signed with PKCS #1 v1.5 over SHA-256 by the key the kid selects in the
-// issuer JWKS, with iss the issuer, sub the agent, exactly one audience
-// equal to the one requested, an exp in the future, an iat not after it,
-// and a jti.
+// checkIssuedToken verifies the token a relying party receives the way
+// dnsid-go's VerifyOIDCToken does, with the standard library. The token
+// is a compact JWS whose header carries nothing but alg RS256, a kid and
+// typ, signed with PKCS #1 v1.5 over SHA-256 by the key the kid selects
+// in the issuer JWKS. Its claims are iss the issuer, sub the agent,
+// exactly one audience equal to the one requested, an exp in the future,
+// an iat not after it, and a jti.
 func checkIssuedToken(token string, set oidcJWKS, issuer, subject string) error {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
@@ -375,12 +375,12 @@ func issuerKey(set oidcJWKS, kid string) (*rsa.PublicKey, error) {
 }
 
 // oidcTokenExchange is the token exchange an SDK agent performs and the
-// check a relying party then makes: an ACTIVE agent signs an assertion
+// check a relying party then makes. An ACTIVE agent signs an assertion
 // with its operational key and exchanges it for an RS256 token the issuer
 // JWKS verifies, carrying the agent as subject and the requested audience.
 // The endpoint refuses an assertion signed by another key, one addressed
 // to another issuer, one presented twice, and any agent that is not
-// ACTIVE, naming the state for a REVOKED or RETIRED one, all with
+// ACTIVE, naming the state for a REVOKED or RETIRED one. Each refusal is
 // invalid_grant.
 func oidcTokenExchange() *conformance.Scenario {
 	var doc *oidcDiscoveryDocument

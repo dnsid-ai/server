@@ -22,7 +22,7 @@ import (
 
 // The tests here exec the built dnsid binary against a dnsid-server built
 // from the same tree, so they prove the command line, the environment
-// variables, the output and the exit codes, not just the Go functions.
+// variables, the output and the exit codes.
 // Both binaries are built once per test process into a temporary
 // directory; -short skips everything that needs them.
 
@@ -157,7 +157,7 @@ func mustJSON(t *testing.T, r result, v any) {
 // TestLifecycle is the runner's agent-side path as shell invocations:
 // register, read the status, answer the challenge, see READY, revoke, see
 // REVOKED; then a second agent is retired. Everything the commands need
-// comes from the environment, as a script would set it.
+// comes from the environment, as a script sets it.
 func TestLifecycle(t *testing.T) {
 	base := startServer(t)
 	dir := t.TempDir()

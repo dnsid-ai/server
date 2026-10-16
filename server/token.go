@@ -24,10 +24,10 @@ const (
 // tokenTypeBearer is the token_type of every token the issuer mints.
 const tokenTypeBearer = "Bearer"
 
-// What the issuer tolerates of an assertion's time claims: the longest
-// life an assertion may claim, which is dnsid-go's maximum, so a client
-// at its limit is accepted and one minted for a day is not; and how far
-// ahead of this server's clock an iat or nbf may be.
+// What the issuer tolerates of an assertion's time claims. The longest
+// life an assertion can claim is dnsid-go's maximum, so a client at its
+// limit is accepted and one minted for a day is not. The skew is how far
+// ahead of this server's clock an iat or nbf can be.
 const (
 	maxAssertionLifetime = 15 * time.Minute
 	assertionClockSkew   = 30 * time.Second
@@ -58,7 +58,7 @@ type assertionHeader struct {
 
 // assertionClaims are the claims of an assertion as this server reads
 // them, the RFC 7523 set. The time claims are pointers so an absent one
-// can be told from zero; aud is raw because it may be a string or a list.
+// can be told from zero; aud is raw because it can be a string or a list.
 type assertionClaims struct {
 	Iss string          `json:"iss"`
 	Sub string          `json:"sub"`
@@ -78,7 +78,7 @@ type assertion struct {
 	sig    []byte
 }
 
-// parseAssertion reads the compact JWS serialization. Every component is
+// parseAssertion reads the compact JWS serialisation. Every component is
 // unpadded base64url, strictly, as dnsid-go both writes and reads it.
 func parseAssertion(raw string) (*assertion, error) {
 	parts := strings.Split(raw, ".")
@@ -125,10 +125,11 @@ func (c assertionClaims) audience() (string, error) {
 }
 
 // checkClaims refuses an assertion whose claims are not an agent's own
-// request to this issuer, made now: iss and sub the same name, this
-// issuer or its token endpoint as the one audience, iat, exp and jti
-// present, exp after iat and not more than maxAssertionLifetime later,
-// nothing in the future beyond the skew, nothing expired.
+// request to this issuer, made now. iss and sub must be the same name,
+// and the one audience this issuer or its token endpoint. iat, exp and
+// jti must be present, with exp after iat and not more than
+// maxAssertionLifetime later. Nothing is in the future beyond the skew
+// and nothing is expired.
 func checkClaims(c assertionClaims, issuerURL string, now time.Time) error {
 	switch {
 	case c.Sub == "":
@@ -196,11 +197,11 @@ func checkSignature(a *assertion, operationalKey []byte) error {
 	return nil
 }
 
-// exchange is the grant: the assertion is parsed and its claims checked,
-// the agent it names is looked up, its signature is verified under the
-// agent's registered key, the agent must be ACTIVE, the assertion must
-// not have been exchanged before, and a token is minted. A refusal is a
-// *grantError; any other error is the server's own.
+// exchange is the grant. The assertion is parsed and its claims checked,
+// the agent it names is looked up, and its signature is verified under
+// the agent's registered key. The agent must be ACTIVE and the assertion
+// must not have been exchanged before; then a token is minted. A refusal
+// is a *grantError; any other error is the server's own.
 func (s *server) exchange(r *http.Request, raw, audience string) (string, error) {
 	now := time.Now()
 	issuerURL := s.issuer.issuerURL(r)

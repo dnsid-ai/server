@@ -51,9 +51,9 @@ func env(dir string, stdout io.Writer) error {
 }
 
 // exports is the variable list env prints, in order. DNSID_LOG_POLICY_URL
-// is left out on purpose: with log trust configured dnsid-go's verifier
+// is left out on purpose. With log trust configured dnsid-go's verifier
 // requires the agent's ISSUANCE entry in the log and a timestamped
-// checkpoint, which the server does not publish yet; config.logPolicyURL
+// checkpoint, which the server does not publish yet. config.logPolicyURL
 // says where the document is for when it does.
 func exports(dir string, c config, adminKey string) [][2]string {
 	caFile := filepath.Join(dir, caCertFile)

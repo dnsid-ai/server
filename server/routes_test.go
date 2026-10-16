@@ -86,10 +86,10 @@ func (r fixedRole) Authenticate(*http.Request) (*Principal, error) {
 	return &Principal{Name: "fixed", Role: Role(r)}, nil
 }
 
-// TestRequireRole drives the table through New: a member is refused on
+// TestRequireRole drives the table through New. A member is refused on
 // every admin route with 403 in the error shape and admitted on a member
-// route; an admin passes both; an unlisted route mounted under /api/v1
-// takes any principal; nothing outside /api/v1 is touched.
+// route; an admin passes both. An unlisted route mounted under /api/v1
+// takes any principal, and nothing outside /api/v1 is touched.
 func TestRequireRole(t *testing.T) {
 	mounted := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "mounted") })
 	newHandler := func(role Role) http.Handler {

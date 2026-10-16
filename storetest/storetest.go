@@ -895,7 +895,7 @@ func mustCreate(t *testing.T, s registry.Store, a *registry.Agent) {
 }
 
 // assertSameAgent compares field by field, with time.Equal for the
-// timestamps so a store may keep them in any location.
+// timestamps so a store can keep them in any location.
 func assertSameAgent(t *testing.T, got, want *registry.Agent) {
 	t.Helper()
 	if got == nil {

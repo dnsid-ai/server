@@ -27,7 +27,7 @@ const (
 	// Fail means a step's assertion failed: the target is wrong.
 	Fail Status = "FAIL"
 	// Precondition means the target does not offer what the scenario needs,
-	// or the runner could not reach it. The scenario is reported, not
+	// or the runner cannot reach it. The scenario is reported, not
 	// counted as a failure.
 	Precondition Status = "PRECONDITION"
 	// Skipped marks a scenario left out with --skip. It appears in the
@@ -109,7 +109,7 @@ type Step struct {
 }
 
 // PreconditionError reports that the target does not offer what a scenario
-// needs, or could not be reached, so the scenario cannot say whether the
+// needs, or cannot be reached, so the scenario cannot say whether the
 // target is right or wrong. Code is stable, such as self_managed_disabled
 // or target_unreachable.
 type PreconditionError struct {
@@ -130,7 +130,7 @@ func Preconditionf(code, format string, args ...any) error {
 }
 
 // CodeTargetUnreachable is the precondition code for a target the runner
-// could not connect to. The command exits 2 when a scenario reports it.
+// cannot connect to. The command exits 2 when a scenario reports it.
 const CodeTargetUnreachable = "target_unreachable"
 
 // CodeMissingBaseURL is the precondition code for a scenario that needs

@@ -94,11 +94,11 @@ func TestGetIdentityRecord(t *testing.T) {
 	})
 }
 
-// TestSubmitSignature reads the signed record: with no signature the
-// registry signs it, the record is one TXT at _dnsid.<fqdn> that dnsid-go
+// TestSubmitSignature reads the signed record. With no signature the
+// registry signs it. The record is one TXT at _dnsid.<fqdn> that dnsid-go
 // parses and validates, and sg verifies under the key the served ek
 // document carries, with the agent under one name and the entity under
-// another; the entity's own signature is accepted back and any other is
+// another. The entity's own signature is accepted back and any other is
 // refused.
 func TestSubmitSignature(t *testing.T) {
 	_, entityKey, err := ed25519.GenerateKey(rand.Reader)

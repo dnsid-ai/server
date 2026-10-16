@@ -20,14 +20,14 @@ import (
 
 // The agent's lifecycle stream in the transparency log is a chain of
 // dnsid.lifecycle entries in the C2SP DNSid profile, which dnsid-go's
-// c2sptlog package encodes: every entry names the stream, its position
-// (seq) and, after the first, the entry before it and the lifecycle state
-// it leaves behind. The registry is the stream's only writer, so it keeps
-// the chain's head on the agent and builds each next entry from it. An
-// agent-signed entry (ISSUANCE, KEY_ROTATION) is prepared here, signed by
-// the agent elsewhere and verified here before it is appended; a
-// registry-signed entry (REVOCATION, RETIREMENT) is built and signed here
-// with the entity key.
+// c2sptlog package encodes. Every entry names the stream and its position
+// (seq); after the first, it also names the entry before it and the
+// lifecycle state it leaves behind. The registry is the stream's only
+// writer, so it keeps the chain's head on the agent and builds each next
+// entry from it. An agent-signed entry (ISSUANCE, KEY_ROTATION) is
+// prepared here, signed by the agent elsewhere and verified here before it
+// is appended. A registry-signed entry (REVOCATION, RETIREMENT) is built
+// and signed here with the entity key.
 
 // LogHead is where an agent's lifecycle stream in the log ends: what the
 // next entry chains from and what a resubmission is matched against. The
@@ -247,13 +247,13 @@ func (r *Registry) PrepareIssuance(a *Agent) ([]byte, error) {
 }
 
 // VerifyIssuance checks that entry is the agent's ISSUANCE as
-// PrepareIssuance prepared it, now signed by both keys: the same stream,
-// content and timestamp, the entity signature under the entity key and
-// the countersignature under the agent's operational key, as dnsid-go
-// verifies them. It returns the head the stream will have once the entry
-// is appended, with its Index still to be filled in. Anything else about
-// the entry matches ErrLogEntry; the state and position rules are
-// PrepareIssuance's.
+// PrepareIssuance prepared it, now signed by both keys. The same stream,
+// content and timestamp must be there, with the entity signature under
+// the entity key and the countersignature under the agent's operational
+// key, as dnsid-go verifies them. It returns the head the stream has
+// after the entry is appended, with its Index still to be filled in.
+// Anything else about the entry matches ErrLogEntry; the state and
+// position rules are PrepareIssuance's.
 func (r *Registry) VerifyIssuance(ctx context.Context, a *Agent, entry []byte) (LogHead, error) {
 	if err := requireActive(a); err != nil {
 		return LogHead{}, err
@@ -300,8 +300,8 @@ func (r *Registry) VerifyIssuance(ctx context.Context, a *Agent, entry []byte) (
 	return LogHead{Seq: 1, EventID: c2sptlog.EventID(prepared.SignedBytes()), EntryHash: EntryHash(entry)}, nil
 }
 
-// RecordLogEntry moves the agent's stream head to head, once the entry it
-// describes has been appended to the log. head must follow the stored
+// RecordLogEntry moves the agent's stream head to head, after the entry
+// it describes has been appended to the log. head must follow the stored
 // head (ErrLogPosition otherwise), so a stale caller cannot move it back
 // or skip ahead. An unknown name matches ErrNotFound.
 func (r *Registry) RecordLogEntry(ctx context.Context, fqdn string, head LogHead) (*Agent, error) {
@@ -330,14 +330,14 @@ func (r *Registry) RecordLogEntry(ctx context.Context, fqdn string, head LogHead
 }
 
 // LifecycleEntry is the registry-signed entry of a REVOCATION or
-// RETIREMENT the agent has gone through: the event's type, reason and
-// time for the agent's stream, chained to the stream's head and signed by
-// the entity key, as the profile has the accountable entity sign the
-// events it authorises. It returns the entry and the head the stream will
-// have once it is appended, with Index to be filled in. An event of any
-// other type is a programming error; a stream with no ISSUANCE yet
+// RETIREMENT the agent has gone through. It carries the event's type,
+// reason and time for the agent's stream, chained to the stream's head
+// and signed by the entity key. The profile has the accountable entity
+// sign the events it authorises. It returns the entry and the head the
+// stream has after it is appended, with Index to be filled in. An event
+// of any other type is a programming error. A stream with no ISSUANCE yet
 // matches ErrLogPosition, since nothing can chain to it and a verifier
-// would not see the entry anyway.
+// does not see the entry anyway.
 func (r *Registry) LifecycleEntry(a *Agent, e *Event) ([]byte, LogHead, error) {
 	var typ dnsidlog.LogEventType
 	switch e.Type {
@@ -425,10 +425,10 @@ func (r *Registry) rotationStream(a *Agent) (*stream, error) {
 }
 
 // PrepareKeyRotation returns the agent's KEY_ROTATION entry for the agent
-// to sign with both keys: the entry for its stream, chained to the
+// to sign with both keys. The entry is for its stream, chained to the
 // stream's head, timestamped now, naming the current key by thumbprint
 // and carrying the new key. previousKeyID must be the current key's
-// thumbprint (ErrKeyMismatch otherwise); the new key must be a public
+// thumbprint (ErrKeyMismatch otherwise). The new key must be a public
 // Ed25519 or P-256 JWK that is neither the current key nor the entity key
 // (ErrInvalidKey). The agent must be ACTIVE (ErrTransition) with an
 // ISSUANCE in its stream (ErrLogPosition). The registry signs nothing: the
@@ -459,13 +459,13 @@ func (r *Registry) PrepareKeyRotation(a *Agent, previousKeyID string, newKey []b
 
 // VerifyKeyRotation checks that entry is a KEY_ROTATION as
 // PrepareKeyRotation prepares one for the agent as it now is, signed by
-// the current key and by the new key the entry carries: the same stream,
-// chain, timestamp and keys, so a rotation prepared against an older head
-// is refused. It returns the new key as the agent will keep it and the
-// head the stream will have once the entry is appended, with Index to be
-// filled in. Anything else about the entry matches ErrLogEntry, a
-// signature that does not verify ErrSignatureInvalid; the state and
-// position rules are PrepareKeyRotation's.
+// the current key and by the new key the entry carries. The stream,
+// chain, timestamp and keys must be the same, so a rotation prepared
+// against an older head is refused. It returns the new key as the agent
+// keeps it and the head the stream has after the entry is appended, with
+// Index to be filled in. Anything else about the entry matches
+// ErrLogEntry, a signature that does not verify ErrSignatureInvalid; the
+// state and position rules are PrepareKeyRotation's.
 func (r *Registry) VerifyKeyRotation(a *Agent, entry []byte) (newKey []byte, head LogHead, err error) {
 	s, err := r.rotationStream(a)
 	if err != nil {

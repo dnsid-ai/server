@@ -1,14 +1,14 @@
 // Package route53 is the registry.DNSProvider that publishes _dnsid TXT
 // records into an Amazon Route 53 hosted zone. It is the only package in
 // this module that imports the AWS SDK, and it imports only the Route 53
-// service client: credentials, region and retries are the caller's
+// service client. Credentials, region and retries are the caller's
 // business, who constructs the client and hands it in.
 //
 // Each _dnsid record is one TXT resource record set with one value. Publish
-// and update are an UPSERT of that set, remove is a DELETE of the set as it
-// was found, and whether the agent has a record is decided by listing the
-// hosted zone from the owner name first, which is how ErrAlreadyExists and
-// ErrNotFound are told apart.
+// and update are an UPSERT of that set, and remove is a DELETE of the set
+// as it was found. Whether the agent has a record is decided by listing
+// the hosted zone from the owner name first, which is how ErrAlreadyExists
+// and ErrNotFound are told apart.
 package route53
 
 import (

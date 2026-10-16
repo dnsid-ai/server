@@ -22,11 +22,11 @@ import (
 	"github.com/dnsid-ai/server/conformance"
 )
 
-// The record as the scenarios read it: dnsid-go parses and canonicalises,
-// and the helpers here do what a relying party does around that, fetching
-// the documents a record names and checking the signature with the ek
-// key, since the SDK's verifier is one piece that also needs DNS, TLS and
-// log trust the runner does not have.
+// The record as the scenarios read it. dnsid-go parses and canonicalises.
+// The helpers here do what a relying party does around that: fetch the
+// documents a record names and check the signature with the ek key.
+// The helpers exist because the SDK's verifier is one piece that also
+// needs DNS, TLS and log trust the runner does not have.
 
 // fetchKeySet fetches a JWKS the record or the registry named and parses
 // it the way a relying party does: 200, application/json, and a set
@@ -141,11 +141,11 @@ func verifySignature(key *dnsid.JWK, message []byte, signature string) error {
 }
 
 // checkRecordTags checks what the draft requires of a record's tags for
-// an agent with the name, beyond what dnsid-go's parser checks: the
-// profile, that ku is on the agent's own name, that gi is a domain and ek
-// is on it or under it, that su is an absolute URL, and that lr is a
-// c2sp-tlog reference. URLs are required to be http or https, not https
-// alone, because this runner may face a registry whose TLS an ingress
+// an agent with the name, beyond what dnsid-go's parser checks. It checks
+// the profile, that ku is on the agent's own name, and that gi is a domain
+// with ek on it or under it. su must be an absolute URL and lr a c2sp-tlog
+// reference. URLs are required to be http or https, not https
+// alone, because this runner might face a registry whose TLS an ingress
 // terminates; a deployed registry must use https.
 func checkRecordTags(rec *dnsid.TXTRecord, domain string) error {
 	var errs []error

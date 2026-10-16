@@ -115,8 +115,8 @@ func (c config) frontIP() net.IP {
 	return net.IPv4(127, 0, 0, 1)
 }
 
-// privateHosts is the DNSID_PRIVATE_HOSTS value: every name the SDKs may
-// find resolving to loopback here, as exact names and a suffix for the
+// privateHosts is the DNSID_PRIVATE_HOSTS value: every name the SDKs
+// might find resolving to loopback here, as exact names and a suffix for the
 // zone, deduplicated.
 func (c config) privateHosts() string {
 	hosts := []string{c.BaseHost, "." + c.Zone}

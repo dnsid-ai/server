@@ -17,10 +17,11 @@ import (
 )
 
 // SelfManagedHost is what the self-managed suite needs to play an agent
-// that hosts its own operational key over HTTPS: a domain to register
-// names below, a listener the registry under test can reach for those
-// names, and a throwaway CA, with its key, to sign the host's certificate
-// with. The runner's flags fill it; the registry is told separately to
+// that hosts its own operational key over HTTPS. It holds a domain to
+// register names below, a listener the registry under test can reach
+// for those names, and a throwaway CA, with its key, to sign the host's
+// certificate with. The runner's flags fill it; the registry is told
+// separately to
 // dial the listener for the domain and to trust the CA. A target whose
 // host is not Ready makes the scenarios that host report
 // CodeMissingSelfManagedHost.
@@ -107,7 +108,7 @@ func WriteSelfManagedCA(ca tls.Certificate, certPath, keyPath string) error {
 }
 
 // LoadSelfManagedCA reads a CA WriteSelfManagedCA wrote, or any PEM
-// certificate and key pair whose certificate may sign others.
+// certificate and key pair whose certificate can sign others.
 func LoadSelfManagedCA(certPath, keyPath string) (tls.Certificate, error) {
 	ca, err := tls.LoadX509KeyPair(certPath, keyPath)
 	if err != nil {

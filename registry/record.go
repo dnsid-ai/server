@@ -47,7 +47,7 @@ var ErrEntityKey = errors.New("entity key is not an Ed25519 key")
 // Hosting says where the documents an agent's record points at are
 // served, so the registry can write their URLs into the record. Every
 // field has a working default, and together the defaults put everything
-// on the managed zone: an operator who sets nothing gets gi and ek on the
+// on the managed zone. An operator who sets nothing gets gi and ek on the
 // zone, ku on each agent's name below it, and su and lr on https://<zone>.
 type Hosting struct {
 	// Scheme of the ku and ek URLs, on the agent's and the entity's own
@@ -132,11 +132,11 @@ func (r *Registry) OperationalKeyURL(fqdn string) string {
 	return r.hostOrigin(fqdn) + OperationalKeyPath
 }
 
-// AgentKeyURL is the ku URL of the agent's record: OperationalKeyURL for
-// a managed agent, whose key this server serves on the scheme it is
-// reached by, and https on the agent's own name for a self-managed one,
-// whose key the registry fetches over TLS whatever scheme it is itself
-// reached by.
+// AgentKeyURL is the ku URL of the agent's record. For a managed agent it
+// is OperationalKeyURL: this server serves the key on the scheme it is
+// reached by. For a self-managed agent it is https on the agent's own
+// name: the registry fetches the key over TLS whatever scheme it is
+// itself reached by.
 func (r *Registry) AgentKeyURL(a *Agent) string {
 	if a.SelfManaged {
 		return "https://" + a.FQDN + OperationalKeyPath
@@ -190,9 +190,9 @@ func newStreamID() (string, error) {
 	return id, nil
 }
 
-// UnsignedRecord builds the agent's _dnsid record without its signature:
-// the draft-01 profile's required tags, with gi the entity, ek on the
-// entity's host, ku on the agent's name, su on the base URL and lr the
+// UnsignedRecord builds the agent's _dnsid record without its signature.
+// It holds the draft-01 profile's required tags, with gi the entity, ek on
+// the entity's host, ku on the agent's name, su on the base URL and lr the
 // agent's stream in this server's log. Record signs it.
 func (r *Registry) UnsignedRecord(a *Agent) (*dnsid.TXTRecord, error) {
 	lr, err := r.LogRef(a)
@@ -225,7 +225,7 @@ func (r *Registry) Record(a *Agent) (*dnsid.TXTRecord, error) {
 }
 
 // RecordTXT is the agent's signed record as the one TXT value published at
-// _dnsid.<fqdn>. It fails when the record would not be a valid draft-01
+// _dnsid.<fqdn>. It fails when the record is not a valid draft-01
 // record, which means the hosting configuration is incomplete.
 func (r *Registry) RecordTXT(a *Agent) (string, error) {
 	rec, err := r.Record(a)

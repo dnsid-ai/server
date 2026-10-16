@@ -194,7 +194,7 @@ func (l *Log) Policy() []byte {
 
 // Append adds one entry and returns its index. It returns once a published
 // checkpoint covers the entry, so a caller can hand the index to a client
-// that will verify inclusion straight away.
+// that verifies inclusion straight away.
 func (l *Log) Append(ctx context.Context, data []byte) (uint64, error) {
 	idx, err := l.add(ctx, tessera.NewEntry(data))()
 	if err != nil {

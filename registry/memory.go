@@ -159,8 +159,7 @@ func (s *MemoryStore) Events(ctx context.Context, fqdn string, before int64, lim
 // InTransaction implements Store. The mutex is held for the whole of fn,
 // which serialises transactions and keeps every other call out. If fn
 // fails, or panics, the agents, challenges, API keys and events are put
-// back as
-// they were.
+// back as they were.
 func (s *MemoryStore) InTransaction(ctx context.Context, fn func(tx Tx) error) error {
 	if err := ctx.Err(); err != nil {
 		return err

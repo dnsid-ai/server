@@ -89,7 +89,7 @@ type Registration struct {
 	SelfManaged bool
 	// OperationalKey is the agent's public key as a JWK document.
 	OperationalKey []byte
-	// Actor is who asked, for the event the registration records. May be
+	// Actor is who asked, for the event the registration records. Can be
 	// empty.
 	Actor string
 }
@@ -124,8 +124,9 @@ func (r *Registry) challengeTTL() time.Duration {
 // or Name and Domain that disagree, match ErrInvalidName. For a
 // self-managed agent the name is Domain, required, which must not be the
 // zone or below it, since the registry does not host it; a Domain that is
-// matches ErrInvalidName. A key that is not a public Ed25519 or P-256 JWK
-// matches ErrInvalidKey; a name already taken matches ErrAlreadyExists.
+// either matches ErrInvalidName. A key that is not a public Ed25519 or
+// P-256 JWK matches ErrInvalidKey; a name already taken matches
+// ErrAlreadyExists.
 func (r *Registry) Register(ctx context.Context, reg Registration) (*Agent, *Challenge, error) {
 	if r.Zone == "" {
 		return nil, nil, fmt.Errorf("registry: %w", ErrNoZone)
@@ -184,7 +185,7 @@ func (r *Registry) Register(ctx context.Context, reg Registration) (*Agent, *Cha
 
 // move applies a transition to the agent, writes it back and records the
 // event, inside the caller's transaction. It returns the event so the
-// caller can hand it to the Observer once the transaction has committed.
+// caller can hand it to the Observer after the transaction has committed.
 // A key rotation is the one event that is not a state change: the agent
 // stays ACTIVE, the caller has swapped its key, and only UpdatedAt moves.
 func (r *Registry) move(ctx context.Context, tx Tx, agent *Agent, to State, typ EventType, reason RevocationReason, actor string, now time.Time) (*Event, error) {
@@ -316,12 +317,12 @@ func (r *Registry) Lookup(ctx context.Context, fqdn string) (*Agent, *Challenge,
 }
 
 // AnswerChallenge checks the agent's answer and, when it is right, moves
-// the agent PROVISIONING, VERIFYING, ACTIVE, consumes the challenge and
-// records an EventIssuance with the agent itself as the actor, in one
+// the agent PROVISIONING, VERIFYING, ACTIVE. It consumes the challenge and
+// records an EventIssuance with the agent itself as the actor, all in one
 // transaction. A wrong answer leaves the agent as it was, so it can
 // answer again until the challenge expires.
 //
-// A self-managed agent must also be hosting the key it registered: after
+// A self-managed agent must also be hosting the key it registered. After
 // the answer itself has been checked, and before the transaction, the
 // key set is fetched from the agent's own name over HTTPS through the
 // KeyFetcher and must hold the registered key. The fetch happens outside
@@ -332,7 +333,7 @@ func (r *Registry) Lookup(ctx context.Context, fqdn string) (*Agent, *Challenge,
 // not the outstanding one matches ErrChallengeMismatch, one past its
 // expiry ErrChallengeExpired, and a signature that does not verify over
 // the nonce under the agent's operational key ErrSignatureInvalid. A
-// self-managed agent whose key could not be fetched matches
+// self-managed agent whose key cannot be fetched matches
 // ErrOperationalKeyUnreachable, and one hosting another key
 // ErrOperationalKeyMismatch.
 func (r *Registry) AnswerChallenge(ctx context.Context, fqdn, nonce string, signature []byte) (*Agent, error) {
@@ -394,7 +395,7 @@ func (r *Registry) AnswerChallenge(ctx context.Context, fqdn, nonce string, sign
 }
 
 // checkAnswer judges an answer against the agent and its outstanding
-// challenge, nil when the agent has none, without changing either: the
+// challenge, nil when the agent has none, without changing either. The
 // agent must be able to enter VERIFYING, the nonce must be the outstanding
 // one and not expired, and the signature must verify over it under the
 // agent's operational key.

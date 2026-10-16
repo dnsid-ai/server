@@ -7,12 +7,12 @@
 // registration are generated from api/openapi.yaml (ADR 0002); the
 // handlers are the ServerInterface methods on the server struct. The
 // OIDC issuer's discovery document and JWKS, the transparency log's read
-// surface and the spec surface's documents are hand-written beside them,
-// and every operation in the document no slice has landed yet answers
-// 501. A host router in front of it all sends a request for a registered
-// agent's own name to the agent's handlers, which serve the operational
-// key JWKS there, and a request for the entity's name to the entity key
-// JWKS; everything else is the API.
+// surface and the spec surface's documents are hand-written beside them.
+// Every operation in the document no slice has landed yet answers 501. A
+// host router in front of it all sends a request for a registered agent's
+// own name to the agent's handlers, which serve the operational key JWKS
+// there. A request for the entity's name goes to the entity key JWKS.
+// Everything else is the API.
 package server
 
 import (
@@ -41,7 +41,7 @@ type Deps struct {
 	// slash. It is the OIDC issuer, and every URL this server publishes
 	// about itself derives from it. Empty means each response derives the
 	// origin from the request's Host and scheme, which suits a test or an
-	// embedded server with no fixed address; a deployed server sets it so
+	// embedded server with no fixed address. A deployed server sets it so
 	// the issuer is the same whatever hostname a request arrives on.
 	BaseURL string
 
@@ -161,17 +161,17 @@ type server struct {
 	entries   *logEntries
 }
 
-// New returns the server's handler. Outermost is the host router: a
+// New returns the server's handler. Outermost is the host router. A
 // request whose Host is a registered agent's name goes to the agent's
-// handlers on their own ServeMux, one for the entity's name to the entity
-// key JWKS, and every other request to the API, a
+// handlers on their own ServeMux. One for the entity's name goes to the
+// entity key JWKS, and every other request to the API. The API is a
 // standard-library ServeMux with every route of the reference contract
-// registered from the document, the OIDC discovery and JWKS routes and the
+// registered from the document, the OIDC discovery and JWKS routes, the
 // log's read routes and the status documents, plus whatever the options
-// mount, behind the auth middleware that guards /api/v1 and the role
-// middleware that enforces the route table. The health, version, OIDC,
-// log and status routes are outside /api/v1, so a relying party reads
-// them without credentials.
+// mount. It sits behind the auth middleware that guards /api/v1 and the
+// role middleware that enforces the route table. The health, version,
+// OIDC, log and status routes are outside /api/v1, so a relying party
+// reads them without credentials.
 func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
@@ -253,8 +253,8 @@ func newRegistry(deps Deps) *registry.Registry {
 }
 
 // PublishAll publishes the record of every live agent in deps.Store into
-// deps.DNSProvider, as the registry New builds from the same deps would
-// have on each agent's transitions. The composition root calls it before
+// deps.DNSProvider, as the registry New builds from the same deps does
+// on each agent's transitions. The composition root calls it before
 // serving when the provider forgets its records on restart, as the memory
 // provider does, so an agent registered before the restart is answered
 // for again without a new transition or event. Every failure is returned,

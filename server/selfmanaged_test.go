@@ -193,11 +193,11 @@ func TestCreateSelfManagedAgent(t *testing.T) {
 	}
 }
 
-// TestSelfManagedStatusAndHost checks that a self-managed agent's status
-// says the agent hosts its own documents, that ku_url is https on its
-// name whatever scheme the server is reached by, and that a request for
-// the agent's name is not claimed by host routing: the registry does not
-// serve a key there.
+// TestSelfManagedStatusAndHost checks a self-managed agent's status and
+// host routing. The status says the agent hosts its own documents, and
+// ku_url is https on its name whatever scheme the server is reached by.
+// A request for the agent's name is not claimed by host routing: the
+// registry does not serve a key there.
 func TestSelfManagedStatusAndHost(t *testing.T) {
 	_, key := testAgentKey(t)
 	h, _ := newTestServer(t, Deps{AllowSelfManaged: true, BaseURL: "http://registry.example"})

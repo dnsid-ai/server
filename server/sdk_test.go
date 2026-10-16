@@ -21,9 +21,9 @@ import (
 	"github.com/dnsid-ai/server/tlog"
 )
 
-// The log as dnsid-go sees it: the SDK's registry client drives the
-// reference API over HTTP, its managed-issuance coordinator prepares,
-// countersigns and submits the ISSUANCE, and its verifier reads the
+// The log as dnsid-go sees it. The SDK's registry client drives the
+// reference API over HTTP, and its managed-issuance coordinator prepares,
+// countersigns and submits the ISSUANCE. Its verifier then reads the
 // stream back through the record's lr from the real tiled log, checking
 // the checkpoint signature, inclusion, both lifecycle signatures and the
 // stream chain. That is what makes lr point at a live stream.
@@ -31,7 +31,7 @@ import (
 // sdkServer is the server on a real log, reachable at a loopback base
 // URL, with the SDK's registry client pointed at it. Registration and the
 // challenge go through the handler in-process, since the SDK's CreateAgent
-// refuses the http ku URL a loopback base URL gives; the SDK's client is
+// refuses the http ku URL a loopback base URL gives. The SDK's client is
 // used for what is under test, the prepared-event routes.
 type sdkServer struct {
 	handler http.Handler
@@ -140,8 +140,8 @@ func (s *sdkServer) issue(t *testing.T, domain, logRef string, keys *dnsid.Local
 }
 
 // verifier is the SDK's c2sp-tlog client over the live log: a scan of
-// the log named by lr, trusted through the policy the server serves, so
-// every read verifies inclusion, signatures and the chain, and a signer
+// the log named by lr, trusted through the policy the server serves.
+// Every read verifies inclusion, signatures and the chain, and a signer
 // for a rotation can see the stream's current key.
 func (s *sdkServer) verifier(t *testing.T, logRef string) *c2sptlog.Client {
 	t.Helper()

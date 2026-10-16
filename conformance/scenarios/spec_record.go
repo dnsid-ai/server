@@ -11,9 +11,9 @@ import (
 )
 
 // ProvisionAgent registers an agent through the reference API, answers
-// its challenge and logs its ISSUANCE, so the registry publishes its
-// record, reports it ACTIVE and its stream in the log holds the entry the
-// record's lr leads to, and returns the agent's name. It is how the core
+// its challenge and logs its ISSUANCE, and returns the agent's name. The
+// registry then publishes its record, reports it ACTIVE, and its stream
+// in the log holds the entry the record's lr leads to. It is how the core
 // suite's agent code hands an agent to the spec suite: the runner calls
 // it when --agent-fqdn was not given and --base-url was, and gives the
 // name to Target.AgentFQDN. Against a registry without the reference API
@@ -36,10 +36,10 @@ func ProvisionAgent(ctx context.Context, t *conformance.Target) (string, error) 
 }
 
 // recordPublished proves the registry published a record for the agent
-// that a relying party accepts: exactly one TXT at _dnsid.<name>, which
-// dnsid-go parses, in the draft-01 profile, with every required tag, ku
-// on the agent's own name, ek at or under gi, su a URL and lr a c2sp-tlog
-// reference.
+// that a relying party accepts. There is exactly one TXT at _dnsid.<name>,
+// which dnsid-go parses, in the draft-01 profile, with every required
+// tag. Its ku is on the agent's own name, its ek at or under gi, its su a
+// URL and its lr a c2sp-tlog reference.
 func recordPublished() *conformance.Scenario {
 	var rec *dnsid.TXTRecord
 	return &conformance.Scenario{
@@ -79,8 +79,9 @@ func recordPublished() *conformance.Scenario {
 }
 
 // kuOperationalKey follows the record's ku to the operational key JWKS
-// on the agent's own name and checks it the way dnsid-go does: exactly
-// one current key with kid its thumbprint and an alg the profile allows.
+// on the agent's own name and checks it the way dnsid-go does. It must
+// hold exactly one current key with kid its thumbprint and an alg the
+// profile allows.
 func kuOperationalKey() *conformance.Scenario {
 	var (
 		rec *dnsid.TXTRecord
@@ -138,11 +139,11 @@ func kuOperationalKey() *conformance.Scenario {
 	}
 }
 
-// ekEntityKey follows the record's ek to the entity key JWKS, checks it
-// serves one record-signing key, verifies sg with it over the canonical
-// content dnsid-go computes, and checks the entity key and the operational
-// key are different key material, as the draft's two-key separation
-// requires.
+// ekEntityKey follows the record's ek to the entity key JWKS and checks
+// it serves one record-signing key. It verifies sg with that key over the
+// canonical content dnsid-go computes, and checks the entity key and the
+// operational key are different key material, as the draft's two-key
+// separation requires.
 func ekEntityKey() *conformance.Scenario {
 	var (
 		rec *dnsid.TXTRecord

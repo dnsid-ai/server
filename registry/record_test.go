@@ -11,9 +11,9 @@ import (
 )
 
 // TestRecordURLs pins where each document of a record lives for the
-// hosting configurations an operator can choose: nothing set puts
-// everything on the zone; a base URL moves su and the log there and lends
-// its scheme to ku and ek; an entity of its own carries ek.
+// hosting configurations an operator can choose. Nothing set puts
+// everything on the zone. A base URL moves su and the log there and lends
+// its scheme to ku and ek. An entity of its own carries ek.
 func TestRecordURLs(t *testing.T) {
 	agent := &Agent{FQDN: "alice.agents.example.test", LogStream: "stream"}
 	tests := []struct {
