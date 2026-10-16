@@ -1,9 +1,8 @@
 // Package config loads the server's configuration file (ADR 0003): one
 // YAML document with the server's own settings at the top level and, for
-// each replaceable part, a block naming the implementation and carrying
-// its settings. The loader does not interpret a block's settings; the
-// composition root decodes them into the struct the chosen implementation
-// exports. This package is the only one that imports the YAML library.
+// each replaceable part, a block naming the plugin that implements it and
+// carrying the plugin's settings. The loader does not interpret those; the
+// composition root decodes them into the struct the plugin exports. This package is the only one that imports the YAML library.
 //
 // The file is named by --config or DNSID_CONFIG. Without one the server
 // runs the local profile, which the composition root builds itself.
@@ -43,7 +42,7 @@ const (
 
 // File is the configuration document. The top level is closed: a field
 // not declared here is an error, so a misspelt key cannot silently fall
-// back to a default. A later step adds a field here as its seam lands.
+// back to a default. A later step adds a field here as its replaceable part lands.
 type File struct {
 	// Listen is the address the HTTP server binds.
 	Listen string `yaml:"listen"`
@@ -51,21 +50,22 @@ type File struct {
 	// log and key material.
 	Data string `yaml:"data"`
 	// Store selects and configures the registry's Store.
-	Store Seam `yaml:"store"`
+	Store Plugin `yaml:"store"`
 }
 
-// Seam selects one implementation of a replaceable part by Name and
-// carries its settings in Config, which the loader leaves as it found
-// them. Decode hands them to the implementation's own Config struct.
-type Seam struct {
+// Plugin is one block of the file: the implementation of a replaceable
+// part, selected by Name, and its settings in Config, which the loader
+// leaves as it found them. Decode hands them to the plugin's own Config
+// struct.
+type Plugin struct {
 	Name   string         `yaml:"name"`
 	Config map[string]any `yaml:"config"`
 }
 
-// Decode fills v, a pointer to the chosen implementation's Config struct,
-// from the seam's settings. A key the struct does not declare is an
+// Decode fills v, a pointer to the plugin's exported Config struct, from
+// its settings. A key the struct does not declare is an
 // error, for the same reason as at the top level.
-func (s Seam) Decode(v any) error {
+func (s Plugin) Decode(v any) error {
 	if len(s.Config) == 0 {
 		return nil
 	}
@@ -131,7 +131,7 @@ func decodeStrict(r io.Reader, v any) error {
 var reference = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
 // expand replaces every ${NAME} in the file's string values, at the top
-// level and anywhere inside a seam's settings.
+// level and anywhere inside a plugin's settings.
 func expand(file File, lookup func(string) (string, bool)) (File, error) {
 	for _, s := range []*string{&file.Listen, &file.Data, &file.Store.Name} {
 		v, err := expandString(*s, lookup)

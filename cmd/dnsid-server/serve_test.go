@@ -52,7 +52,7 @@ func writeConfig(t *testing.T, doc string) string {
 
 func TestServeRejectsUnknownStore(t *testing.T) {
 	file := localProfile()
-	file.Store = config.Seam{Name: "postgres"}
+	file.Store = config.Plugin{Name: "postgres"}
 	err := serve(context.Background(), file)
 	require.Error(t, err)
 	assert.Equal(t, `unknown store.name "postgres" (known: sqlite)`, err.Error())

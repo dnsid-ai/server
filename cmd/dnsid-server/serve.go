@@ -65,7 +65,7 @@ func localProfile() *config.File {
 	return &config.File{
 		Listen: config.DefaultListen,
 		Data:   config.DefaultData,
-		Store: config.Seam{
+		Store: config.Plugin{
 			Name:   "sqlite",
 			Config: map[string]any{"path": sqlite.Memory},
 		},

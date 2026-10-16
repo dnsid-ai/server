@@ -33,9 +33,9 @@ This server's own API. The wire shapes and the `/api/v1` prefix follow the dnsid
 
 ## Replaceable parts
 
-Each seam is an interface defined in the package that consumes it, with a working default, so the server runs with nothing else configured. A program that imports the module supplies its own implementation through `server.New` or the `registry` constructors; nothing in the protocol core changes.
+Each replaceable part is an interface defined in the package that consumes it, with a working default, so the server runs with nothing else configured. A plugin is one implementation of it, selected by `name` in the configuration file (ADR 0003). A program that imports the module supplies its own implementation through `server.New` or the `registry` constructors; nothing in the protocol core changes.
 
-| Seam | Consumed by | Default here | Also here |
+| Replaceable part | Consumed by | Default plugin | Also here |
 |---|---|---|---|
 | `Store` | `registry` | SQLite at `:memory:` | SQLite on a file under `/data` |
 | `DNSProvider` | `registry` | memory | CoreDNS zone files, Route 53, Name.com |

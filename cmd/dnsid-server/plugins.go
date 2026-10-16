@@ -13,8 +13,9 @@ import (
 	"github.com/dnsid-ai/server/sqlite"
 )
 
-// One table per seam, from the name in the configuration file to the
-// constructor that decodes the block and opens the implementation. main
+// One table per replaceable part, from the plugin name in the
+// configuration file to the constructor that decodes the block and opens
+// the plugin. main
 // is the only package that knows every implementation, so the tables
 // live here rather than in a registry the implementations join from
 // init. A program that imports the module builds its own table with its
@@ -27,9 +28,9 @@ type store interface {
 	Close() error
 }
 
-// storeConstructor opens the store a seam selects. dataDir is the data
+// storeConstructor opens the store a plugin block selects. dataDir is the data
 // directory, for an implementation whose default location is under it.
-type storeConstructor func(seam config.Seam, dataDir string) (store, error)
+type storeConstructor func(plugin config.Plugin, dataDir string) (store, error)
 
 // defaultStore is selected when a file has no store block.
 const defaultStore = "sqlite"
@@ -42,9 +43,9 @@ var stores = map[string]storeConstructor{
 	"sqlite": openSQLite,
 }
 
-func openSQLite(seam config.Seam, dataDir string) (store, error) {
+func openSQLite(plugin config.Plugin, dataDir string) (store, error) {
 	var c sqlite.Config
-	if err := seam.Decode(&c); err != nil {
+	if err := plugin.Decode(&c); err != nil {
 		return nil, err
 	}
 	return sqlite.Open(cmp.Or(c.Path, filepath.Join(dataDir, sqliteFile)))
@@ -52,26 +53,26 @@ func openSQLite(seam config.Seam, dataDir string) (store, error) {
 
 // openStore opens the store the file selects.
 func openStore(file *config.File) (store, error) {
-	seam := file.Store
-	seam.Name = cmp.Or(seam.Name, defaultStore)
-	open, err := pick("store", seam.Name, stores)
+	plugin := file.Store
+	plugin.Name = cmp.Or(plugin.Name, defaultStore)
+	open, err := pick("store", plugin.Name, stores)
 	if err != nil {
 		return nil, err
 	}
-	s, err := open(seam, file.Data)
+	s, err := open(plugin, file.Data)
 	if err != nil {
 		return nil, fmt.Errorf("store: %w", err)
 	}
 	return s, nil
 }
 
-// pick returns table's entry for name, or an error naming the seam and
-// listing the names the table knows.
-func pick[T any](seam, name string, table map[string]T) (T, error) {
+// pick returns table's entry for the plugin name, or an error naming the
+// block and listing the names the table knows.
+func pick[T any](block, name string, table map[string]T) (T, error) {
 	entry, ok := table[name]
 	if !ok {
 		known := slices.Sorted(maps.Keys(table))
-		return entry, fmt.Errorf("unknown %s.name %q (known: %s)", seam, name, strings.Join(known, ", "))
+		return entry, fmt.Errorf("unknown %s.name %q (known: %s)", block, name, strings.Join(known, ", "))
 	}
 	return entry, nil
 }

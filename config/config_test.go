@@ -46,16 +46,16 @@ store:
 			want: config.File{
 				Listen: "127.0.0.1:9090",
 				Data:   "/srv/dnsid",
-				Store: config.Seam{
+				Store: config.Plugin{
 					Name:   "sqlite",
 					Config: map[string]any{"path": "/srv/dnsid/registry.db", "busy_timeout": 5},
 				},
 			},
 		},
 		{
-			name: "a seam block with a name only",
+			name: "a block with a name only",
 			doc:  "store:\n  name: sqlite\n",
-			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Store: config.Seam{Name: "sqlite"}},
+			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Store: config.Plugin{Name: "sqlite"}},
 		},
 		{
 			name: "references are expanded everywhere",
@@ -74,7 +74,7 @@ store:
 			want: config.File{
 				Listen: "10.0.0.1:8080",
 				Data:   "/data",
-				Store: config.Seam{
+				Store: config.Plugin{
 					Name: "sqlite",
 					Config: map[string]any{
 						"path":   "/data/registry.db",
@@ -87,7 +87,7 @@ store:
 		{
 			name: "a bare $NAME is not a reference",
 			doc:  "store:\n  config:\n    path: $HOME/x\n",
-			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Store: config.Seam{Config: map[string]any{"path": "$HOME/x"}}},
+			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Store: config.Plugin{Config: map[string]any{"path": "$HOME/x"}}},
 		},
 		{
 			name:    "an unset variable is an error",
@@ -126,7 +126,7 @@ func TestLoad(t *testing.T) {
 
 	got, err := config.Load(path)
 	require.NoError(t, err)
-	assert.Equal(t, config.File{Listen: config.DefaultListen, Data: "/var/dnsid", Store: config.Seam{Name: "sqlite"}}, *got)
+	assert.Equal(t, config.File{Listen: config.DefaultListen, Data: "/var/dnsid", Store: config.Plugin{Name: "sqlite"}}, *got)
 
 	_, err = config.Load(filepath.Join(t.TempDir(), "missing.yaml"))
 	require.Error(t, err)
@@ -144,21 +144,21 @@ type fakeConfig struct {
 	Retries int    `yaml:"retries"`
 }
 
-func TestSeamDecode(t *testing.T) {
+func TestPluginDecode(t *testing.T) {
 	var c fakeConfig
-	seam := config.Seam{Name: "fake", Config: map[string]any{"path": "/x", "retries": 3}}
-	require.NoError(t, seam.Decode(&c))
+	plugin := config.Plugin{Name: "fake", Config: map[string]any{"path": "/x", "retries": 3}}
+	require.NoError(t, plugin.Decode(&c))
 	assert.Equal(t, fakeConfig{Path: "/x", Retries: 3}, c)
 
 	c = fakeConfig{Path: "kept"}
-	require.NoError(t, config.Seam{Name: "fake"}.Decode(&c), "no block leaves the struct as it was")
+	require.NoError(t, config.Plugin{Name: "fake"}.Decode(&c), "no block leaves the struct as it was")
 	assert.Equal(t, fakeConfig{Path: "kept"}, c)
 
-	err := config.Seam{Name: "fake", Config: map[string]any{"paht": "/x"}}.Decode(&c)
+	err := config.Plugin{Name: "fake", Config: map[string]any{"paht": "/x"}}.Decode(&c)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "fake block")
 	assert.Contains(t, err.Error(), "field paht not found")
 
-	err = config.Seam{Name: "fake", Config: map[string]any{"retries": "many"}}.Decode(&c)
+	err = config.Plugin{Name: "fake", Config: map[string]any{"retries": "many"}}.Decode(&c)
 	require.Error(t, err, "a value of the wrong type is refused")
 }
