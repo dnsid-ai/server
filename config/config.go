@@ -1,8 +1,9 @@
 // Package config loads the server's configuration file (ADR 0003): one
 // YAML document with the server's own settings at the top level and, for
 // each replaceable part, a block naming the plugin that implements it and
-// carrying the plugin's settings. The loader does not interpret those; the
-// composition root decodes them into the struct the plugin exports. This package is the only one that imports the YAML library.
+// carrying the plugin's settings. The loader does not interpret those;
+// the composition root decodes them into the struct the plugin exports.
+// This is the only package that imports the YAML library.
 //
 // The file is named by --config or DNSID_CONFIG. Without one the server
 // runs the local profile, which the composition root builds itself.
@@ -14,10 +15,10 @@
 //	  config:
 //	    path: /data/registry.db
 //
-// Every string value may reference an environment variable as ${NAME};
-// the loader replaces the reference and refuses an unset variable, so a
-// secret stays out of the file and a missing one fails at start rather
-// than at first use.
+// Every string value can reference an environment variable as ${NAME}.
+// The loader replaces the reference and refuses an unset variable, so a
+// secret stays out of the file and a missing one fails at start, before
+// first use.
 package config
 
 import (
@@ -42,7 +43,8 @@ const (
 
 // File is the configuration document. The top level is closed: a field
 // not declared here is an error, so a misspelt key cannot silently fall
-// back to a default. A later step adds a field here as its replaceable part lands.
+// back to a default. A later step adds a field here as its replaceable
+// part lands.
 type File struct {
 	// Listen is the address the HTTP server binds.
 	Listen string `yaml:"listen"`
@@ -63,8 +65,8 @@ type Plugin struct {
 }
 
 // Decode fills v, a pointer to the plugin's exported Config struct, from
-// its settings. A key the struct does not declare is an
-// error, for the same reason as at the top level.
+// its settings. A key the struct does not declare is an error, for the
+// same reason as at the top level.
 func (s Plugin) Decode(v any) error {
 	if len(s.Config) == 0 {
 		return nil

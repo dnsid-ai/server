@@ -24,7 +24,7 @@ An interface the server consumes with a working default, so the server runs with
 
 ## Plugin
 
-One implementation of a replaceable part, selected by `name` in that part's block of the configuration file and configured by the block's `config` map, which only the plugin reads. A plugin is a package implementing the interface, an exported `Config` struct with YAML tags, and one entry in the table for that part in `main`. The sqlite store is the first.
+One implementation of a replaceable part, selected by `name` in that part's block of the configuration file and configured by the block's `config` map, which only the plugin reads. A plugin is a package implementing the interface, an exported `Config` struct with YAML tags, and one entry in the table for that part in `main`.
 
 ## Memory store
 

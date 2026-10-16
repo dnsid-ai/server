@@ -16,11 +16,10 @@ import (
 
 // One table per replaceable part, from the plugin name in the
 // configuration file to the constructor that decodes the block and opens
-// the plugin. main
-// is the only package that knows every implementation, so the tables
-// live here rather than in a registry the implementations join from
-// init. A program that imports the module builds its own table with its
-// own entries and uses the same loader.
+// the plugin. main is the only package that knows every plugin, so the
+// tables live here and no plugin registers itself from init. A program
+// that imports the module builds its own table with its own entries and
+// uses the same loader.
 
 // store is what a store constructor returns: the registry's Store plus
 // Close, so serve can release it on shutdown. Close is required here and
@@ -32,8 +31,8 @@ type store interface {
 	io.Closer
 }
 
-// storeConstructor opens the store a plugin block selects. dataDir is the data
-// directory, for an implementation whose default location is under it.
+// storeConstructor opens the store a plugin block selects. dataDir is
+// the data directory, for a plugin whose default location is under it.
 type storeConstructor func(plugin config.Plugin, dataDir string) (store, error)
 
 // defaultStore is selected when a file has no store block.

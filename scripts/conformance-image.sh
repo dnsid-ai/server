@@ -4,8 +4,9 @@
 # Usage: scripts/conformance-image.sh IMAGE [REPORT.md]
 #
 # Starts the image, waits for it to answer health, runs every suite with
-# --release, prints the Markdown report and exits with the runner's code. CI calls this instead
-# of a curl smoke test and posts the report on the pull request.
+# --release, prints the Markdown report and exits with the runner's code.
+# CI calls this instead of a curl smoke test and posts the report on the
+# pull request.
 #
 # With DNSID_CONFORMANCE_CONFIG naming a configuration file, the file is
 # mounted into the container and the server runs with it; otherwise the
@@ -32,10 +33,11 @@ fi
 docker run "${run_args[@]}" "$IMAGE" >/dev/null
 trap 'docker stop "$NAME" >/dev/null 2>&1 || true' EXIT
 
-# Wait for the server, not just the port: Docker's proxy accepts a
-# connection before the container listens and then resets it, which the
-# runner rightly reports as the target's behaviour rather than as
-# unreachable. Health is the earliest answer the server gives.
+# Wait for the server to answer health, the earliest answer it gives.
+# Waiting for the port is not enough: Docker's proxy accepts a connection
+# before the container listens and then resets it, and the runner reports
+# a reset as the target's behaviour, which is a FAIL, where it reports a
+# refused connection as unreachable and exits 2.
 for _ in $(seq 1 40); do
   if curl -fsS -o /dev/null "http://localhost:$PORT/health"; then
     break
