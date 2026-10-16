@@ -2,7 +2,7 @@
 
 How the Open DNSid Server gets built, one testable increment at a time.
 
-Vocabulary is in [GLOSSARY.md](../GLOSSARY.md). The package map is [architecture.md](architecture.md). Which behaviour is spec-mandated and which is this server's own contract is in [surface.md](surface.md). The acceptance tool is described in [conformance.md](conformance.md). Decisions that would surprise a reader are in [adr/](adr/).
+Vocabulary is in [GLOSSARY.md](../GLOSSARY.md). The package map is [architecture.md](architecture.md). Which behaviour is spec-mandated and which is this server's own contract is in [surface.md](surface.md). The acceptance tool is described in [conformance.md](conformance.md). Decisions that would surprise a reader are in [adr/](adr/). The reasoning behind the overall shape is in [design.md](design.md).
 
 ## How to work this plan
 

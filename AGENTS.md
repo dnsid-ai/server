@@ -9,6 +9,7 @@ The open-source server half of the DNSid protocol. Module path `github.com/dnsid
 - `docs/surface.md` says which behaviour the spec mandates and which is this server's replaceable contract.
 - `docs/architecture.md` is the package map and import graph.
 - `docs/adr/` records a surprising, hard-to-reverse choice; nothing else needs one.
+- `docs/design.md` is the design as written before the code: the audiences, the seams an importer attaches through, and the trade-offs. The documents above are current where they disagree with it.
 - `GLOSSARY.md` fixes the vocabulary. Use its terms in code, comments and docs.
 
 ## Conventions
