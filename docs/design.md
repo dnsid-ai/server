@@ -4,7 +4,7 @@ The design as it stood before the first line of code, in October 2026. It record
 
 ## Status
 
-The documents beside this one are current where they disagree with it. The decisions taken since this was written:
+The documents beside this one are current where they disagree with it. The body below is left as written on purpose; corrections go in this list, not in the sections. The decisions taken since this was written:
 
 - The module path is `github.com/dnsid-ai/server`, the binary `dnsid-server`, the image `ghcr.io/dnsid-ai/dnsid-server` (section 5.2 below was left open).
 - The server is built here first, as its own project; nothing is extracted from an existing codebase. Registration publishes the record before proof of key possession ([ADR 0001](adr/0001-publish-before-proof.md)).
@@ -33,6 +33,10 @@ The documents beside this one are current where they disagree with it. The decis
 | Protocol CLI | `dnsid`: registry operations, key management and record verification. What an agent operator installs on a production host. |
 | Developer-environment suite | `dnsid-devenv` (working name): the local harness, key generation, credential export and the conformance runner. |
 | Default tenant | The single internal tenant the server runs under. Organisations are not a concept in the server. |
+
+## Spec surface and reference contract
+
+The draft defines the operational key, entity key, status and log services by their semantics and required properties, and names them only by URL inside the `_dnsid` TXT record. Their paths and document shapes are this server's choice; a second implementation may use any path as long as its record points there. Everything under `/api/v1`, registration and lifecycle, is this server's own contract, which a second implementation may adopt for compatibility with the SDKs but which the specification does not require. The conformance runner mirrors the split: its spec suite reaches the server the way a relying party does, from the TXT record alone, and never touches `/api/v1`; the reference suites drive the API. Which surface each route belongs to is in [surface.md](surface.md); the runner, its suites, its statuses and the rule that it imports no server code are in [conformance.md](conformance.md).
 
 ## 1. Purpose and scope
 
