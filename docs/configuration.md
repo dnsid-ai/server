@@ -1,0 +1,83 @@
+# Configuration
+
+The configuration file: the server's own fields, the block that selects a plugin for each replaceable part, and environment references. [ADR 0003](adr/0003-configuration-file-per-plugin.md) records why the file has this shape. To add a plugin, see [Add a plugin](plugins.md).
+
+## The file
+
+The server reads one YAML file, named by the `--config` flag or the `DNSID_CONFIG` variable. The `serve` command has two flags, `--config` and `--listen`; every other setting is in the file. When `--listen` or `DNSID_LISTEN` is set, it overrides the file's `listen` field.
+
+```yaml
+listen: :8080
+data: /data
+store:
+  name: sqlite
+  config:
+    path: /data/registry.db
+```
+
+The top level is closed. A field that is not in the following table fails the start with the field named, so a misspelt key cannot fall back to a default unnoticed.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `listen` | `:8080` | The address the HTTP server binds. The default binds every interface, since the container does not terminate TLS and runs behind the operator's ingress. |
+| `data` | `/data` | The directory on the persistent volume for the store, the log and key material. The container has one volume, at `/data`. |
+| `store` | the sqlite plugin | The registry's store. See [Blocks](#blocks). |
+
+Later steps of the implementation plan add `zone`, `entity`, `dns`, `auth`, `signer` and `log`. Until a field lands, the loader refuses it.
+
+## Without a file
+
+With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults and the sqlite plugin at `:memory:`. Nothing is written to disk and nothing survives exit. The container image starts in this profile, and the conformance workflow's first run uses it.
+
+## Blocks
+
+Each replaceable part is one block with two fields.
+
+```yaml
+store:
+  name: sqlite        # which plugin
+  config:             # that plugin's settings, which only the plugin reads
+    path: /data/registry.db
+```
+
+- The `name` field selects the plugin. An unknown name fails the start and lists the names this binary knows: `unknown store.name "postgres" (known: sqlite)`. A block without a `name` selects the part's default plugin.
+- The `config` field is a map that the loader hands to the plugin without reading it. A key the plugin does not declare fails the start with the key named. A block can leave `config` out when the plugin's defaults are what the operator wants.
+
+### The `store` block
+
+| Plugin | `config` keys | Default |
+|---|---|---|
+| `sqlite` | `path`: the database file, or `:memory:` | `registry.db` under `data` |
+
+A file with no `store` block runs sqlite on `registry.db` under `data`. This differs from the no-file profile on purpose: a file means a deployment, and a deployment keeps its store.
+
+## Environment references
+
+A string value can contain `${NAME}`. The loader replaces it with the value of the environment variable `NAME` before anything reads the file, so a secret stays in the environment and the file can be committed.
+
+```yaml
+store:
+  name: postgres
+  config:
+    dsn: postgres://dnsid:${PGPASSWORD}@db/dnsid
+```
+
+- The loader expands references in every string value: the top-level fields, a block's `name`, and any value inside `config`, however deeply nested.
+- An unset variable fails the start with the variable named. An empty variable expands to the empty string.
+- Only `${NAME}` is a reference, where `NAME` is a shell identifier. The loader leaves a bare `$NAME` as it is.
+- The parser types a value before the loader expands it, so a reference is always a string. `port: ${PGPORT}` reaches the plugin as the string `"5432"` and fails to decode into an integer field. Give a numeric field a literal, or have the plugin declare the field as a string.
+- A client library with its own credential chain, such as the AWS SDK, is given nothing in the file. It finds its credentials the way it always does.
+
+## Run the container with a file
+
+The image contains no file. Mount one and name it with `DNSID_CONFIG`:
+
+```bash
+docker run --rm -p 8080:8080 \
+  -v "$PWD/dnsid.yaml:/etc/dnsid/config.yaml:ro" \
+  -e DNSID_CONFIG=/etc/dnsid/config.yaml \
+  -v dnsid-data:/data \
+  dnsid-server:dev
+```
+
+CI mounts [.github/conformance/sqlite.yaml](../.github/conformance/sqlite.yaml) this way to run the conformance suites against the sqlite plugin on the `/data` volume. The script `scripts/conformance-image.sh` does the mounting when `DNSID_CONFORMANCE_CONFIG` names a file.

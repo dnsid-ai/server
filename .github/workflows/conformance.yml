@@ -25,8 +25,17 @@ jobs:
       - name: Build image
         run: docker build -t dnsid-server:ci .
 
-      - name: Run every suite against the image
-        run: scripts/conformance-image.sh dnsid-server:ci bin/conformance-report.md
+      # Once per store profile: the local profile with no configuration
+      # file, SQLite at :memory:, and a file selecting the sqlite block on
+      # a path under the /data volume.
+      - name: Run every suite against the image, local profile
+        run: scripts/conformance-image.sh dnsid-server:ci bin/conformance-report-local.md
+
+      - name: Run every suite against the image, sqlite on a file
+        if: always()
+        env:
+          DNSID_CONFORMANCE_CONFIG: .github/conformance/sqlite.yaml
+        run: scripts/conformance-image.sh dnsid-server:ci bin/conformance-report-sqlite.md
 
       # The token is read-only for a pull request from a fork, so the
       # comment is posted only for branches of this repository. The job
@@ -46,12 +55,16 @@ jobs:
           {
             echo "$MARKER"
             echo "Conformance run of every suite against the image built from ${SHA} ([workflow run](${RUN_URL}))."
-            echo
-            if [ -f bin/conformance-report.md ]; then
-              cat bin/conformance-report.md
-            else
-              echo "The runner produced no report; the server did not start or the build failed. See the workflow run."
-            fi
+            for profile in local sqlite; do
+              echo
+              echo "### Store profile: ${profile}"
+              echo
+              if [ -f "bin/conformance-report-${profile}.md" ]; then
+                cat "bin/conformance-report-${profile}.md"
+              else
+                echo "The runner produced no report; the server did not start or the build failed. See the workflow run."
+              fi
+            done
           } > comment.md
           id="$(gh api "repos/${REPO}/issues/${PR}/comments" --paginate \
             --jq "[.[] | select(.body | startswith(\"${MARKER}\"))][0].id // empty")"

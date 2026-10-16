@@ -1,0 +1,8 @@
+# The sqlite store profile the conformance workflow runs against: the
+# store on a file under the /data volume of the container, as a
+# persistent deployment runs it. Without a file the server runs the local
+# profile, the same store at :memory:.
+store:
+  name: sqlite
+  config:
+    path: /data/registry.db

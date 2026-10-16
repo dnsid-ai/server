@@ -10,7 +10,7 @@ docker run --rm -p 8080:8080 dnsid-server:dev
 curl -s localhost:8080/health
 ```
 
-Or from source: `make build && bin/dnsid-server serve`. Run `bin/dnsid-server serve --help` for the flags.
+Or from source: `make build && bin/dnsid-server serve`. With no configuration file the server runs the local profile, SQLite at `:memory:`. With `serve --config FILE` (or `DNSID_CONFIG`) it reads one YAML file with a `name` and `config` block per replaceable part; see [docs/configuration.md](docs/configuration.md). Run `bin/dnsid-server serve --help` for the flags.
 
 ## Develop
 

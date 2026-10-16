@@ -21,6 +21,14 @@ import (
 // Close. It is the local profile's store.
 const Memory = ":memory:"
 
+// Config is the sqlite block of the configuration file (ADR 0003). The
+// composition root decodes the block into it and passes Path to Open.
+type Config struct {
+	// Path is the database file, or Memory. Empty means a file named by
+	// the composition root under the data directory.
+	Path string `yaml:"path"`
+}
+
 // migrations is the schema as a sequence of steps. Open applies the steps
 // past the database's user_version, so a step is appended, never edited.
 var migrations = []string{
