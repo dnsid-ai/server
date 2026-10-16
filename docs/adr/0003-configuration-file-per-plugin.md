@@ -10,4 +10,6 @@ From step 1.7 the server reads one YAML file, named by `--config` or `DNSID_CONF
 
 The shape is the one [Conduit](https://github.com/algorand/conduit) uses for its importer, processors and exporter, with three departures that follow from this repository's rules. Implementations are listed in an explicit table in `main` rather than registering themselves from `init`, because `main` is the only package that knows every implementation. `main` decodes each block, so an implementation package exports a struct with YAML tags and never imports the YAML library, because a package exists to isolate one dependency. Secrets stay in the environment: the loader expands `${VAR}` references in the file, and a client library with its own credential chain, as the AWS SDK has, is given nothing in the file.
 
+The operator's reference is [configuration.md](../configuration.md) and the implementer's how-to is [plugins.md](../plugins.md).
+
 A selector flag with namespaced flags per implementation was the alternative. It keeps the command line as the one configuration surface, but every implementation adds flags that `main` must declare, and nothing outside the repository can add any. A connection string per part reads well for databases and has no natural form for a DNS provider or an authenticator, and it puts secrets in a value that reaches logs and process lists.

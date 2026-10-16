@@ -18,6 +18,14 @@ The behaviour the IETF draft and the C2SP log extension require of a registry: t
 
 The HTTP API this server defines beyond the spec surface, such as agent registration and lifecycle under `/api/v1`. A second implementation may adopt it for compatibility but the specification does not require it.
 
+## Replaceable part
+
+An interface the server consumes with a working default, so the server runs with nothing configured: `Store`, `DNSProvider`, `Authenticator`, the signer, the log storage. Defined in the package that consumes it. Each is one block in the configuration file. _Avoid_: seam, extension point.
+
+## Plugin
+
+One implementation of a replaceable part, selected by `name` in that part's block of the configuration file and configured by the block's `config` map, which only the plugin reads. A plugin is a package implementing the interface, an exported `Config` struct with YAML tags, and one entry in the table for that part in `main`. The sqlite store is the first.
+
 ## Memory store
 
 The `sqlite` store opened at `:memory:`: the local profile's store, the same code as the durable store under `/data` with nothing kept past exit. Not a test double.
