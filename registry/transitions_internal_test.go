@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/stretchr/testify/assert"
 )
 
 // TestTransitionTableCoversEveryState checks that the table is keyed by
@@ -15,7 +16,5 @@ func TestTransitionTableCoversEveryState(t *testing.T) {
 	want := dnsidlog.AgentStates()
 	slices.Sort(want)
 	got := slices.Sorted(maps.Keys(transitions))
-	if !slices.Equal(got, want) {
-		t.Errorf("transition table states = %v, want %v", got, want)
-	}
+	assert.Equal(t, want, got, "transition table states")
 }

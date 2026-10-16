@@ -5,6 +5,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/dnsid-ai/server/conformance"
 	"github.com/dnsid-ai/server/conformance/scenarios"
 )
@@ -38,33 +41,27 @@ func runCore(t *testing.T, target conformance.Target) (*conformance.Report, conf
 		Suites:    []conformance.Suite{conformance.SuiteCore},
 		Scenarios: scenarios.All(),
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for _, sc := range r.Suites[0].Scenarios {
 		if sc.ID == "server-health" {
 			return r, sc
 		}
 	}
-	t.Fatal("server-health not in report")
+	require.FailNow(t, "server-health not in report")
 	return nil, conformance.Result{}
 }
 
 func TestServerHealthPasses(t *testing.T) {
 	target := stubRegistry(t, jsonHandler(`{"status":"ok","checks":{}}`), jsonHandler(`{"version":"dev","commit":"unknown"}`))
 	r, got := runCore(t, target)
-	if got.Status != conformance.Pass {
-		t.Fatalf("status = %s, want PASS: %+v", got.Status, got.Steps)
-	}
-	if len(got.Steps) != 2 || got.Steps[0].Name != "health-ok" || got.Steps[1].Name != "version-reported" {
-		t.Fatalf("steps = %+v", got.Steps)
-	}
-	if !got.Required() {
-		t.Fatal("server-health is not tagged required")
-	}
-	if r.Failed() || r.Unreachable() || len(r.RequiredNotPassed()) != 0 {
-		t.Fatalf("report flags wrong: failed=%v unreachable=%v required=%v", r.Failed(), r.Unreachable(), r.RequiredNotPassed())
-	}
+	require.Equalf(t, conformance.Pass, got.Status, "steps: %+v", got.Steps)
+	require.Len(t, got.Steps, 2)
+	assert.Equal(t, "health-ok", got.Steps[0].Name)
+	assert.Equal(t, "version-reported", got.Steps[1].Name)
+	assert.True(t, got.Required(), "server-health is not tagged required")
+	assert.False(t, r.Failed())
+	assert.False(t, r.Unreachable())
+	assert.Empty(t, r.RequiredNotPassed())
 }
 
 func TestServerHealthFails(t *testing.T) {
@@ -81,19 +78,16 @@ func TestServerHealthFails(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			r, got := runCore(t, stubRegistry(t, tc.health, tc.version))
-			if got.Status != conformance.Fail {
-				t.Fatalf("status = %s, want FAIL: %+v", got.Status, got.Steps)
-			}
+			require.Equalf(t, conformance.Fail, got.Status, "steps: %+v", got.Steps)
+			require.NotEmpty(t, got.Steps)
 			last := got.Steps[len(got.Steps)-1]
-			if last.Name != tc.step || last.Status != conformance.Fail || last.Detail == "" {
-				t.Fatalf("failing step = %+v, want %s", last, tc.step)
-			}
-			if !r.Failed() {
-				t.Fatal("report.Failed() = false")
-			}
-			if missing := r.RequiredNotPassed(); len(missing) != 1 || missing[0].ID != "server-health" {
-				t.Fatalf("RequiredNotPassed = %+v", missing)
-			}
+			assert.Equal(t, tc.step, last.Name)
+			assert.Equal(t, conformance.Fail, last.Status)
+			assert.NotEmpty(t, last.Detail)
+			assert.True(t, r.Failed())
+			missing := r.RequiredNotPassed()
+			require.Len(t, missing, 1)
+			assert.Equal(t, "server-health", missing[0].ID)
 		})
 	}
 }
@@ -103,22 +97,17 @@ func TestUnreachableTargetIsPrecondition(t *testing.T) {
 	url := srv.URL
 	srv.Close()
 	r, got := runCore(t, conformance.Target{BaseURL: url})
-	if got.Status != conformance.Precondition || got.PreconditionCode != conformance.CodeTargetUnreachable {
-		t.Fatalf("status = %s code = %q, want PRECONDITION %s", got.Status, got.PreconditionCode, conformance.CodeTargetUnreachable)
-	}
-	if !r.Unreachable() || r.Failed() {
-		t.Fatalf("unreachable=%v failed=%v", r.Unreachable(), r.Failed())
-	}
+	assert.Equal(t, conformance.Precondition, got.Status)
+	assert.Equal(t, conformance.CodeTargetUnreachable, got.PreconditionCode)
+	assert.True(t, r.Unreachable())
+	assert.False(t, r.Failed())
 }
 
 func TestMissingBaseURLIsPrecondition(t *testing.T) {
 	r, got := runCore(t, conformance.Target{})
-	if got.Status != conformance.Precondition || got.PreconditionCode != conformance.CodeMissingBaseURL {
-		t.Fatalf("status = %s code = %q", got.Status, got.PreconditionCode)
-	}
-	if r.Unreachable() {
-		t.Fatal("a missing base URL is not an unreachable target")
-	}
+	assert.Equal(t, conformance.Precondition, got.Status)
+	assert.Equal(t, conformance.CodeMissingBaseURL, got.PreconditionCode)
+	assert.False(t, r.Unreachable(), "a missing base URL is not an unreachable target")
 }
 
 // TestCatalogue checks the properties every scenario must have: a unique
@@ -127,28 +116,20 @@ func TestMissingBaseURLIsPrecondition(t *testing.T) {
 func TestCatalogue(t *testing.T) {
 	seen := map[string]bool{}
 	for _, sc := range scenarios.All() {
-		if sc.ID == "" || len(sc.Steps) == 0 {
-			t.Fatalf("scenario %+v lacks an ID or steps", sc)
-		}
-		if seen[sc.ID] {
-			t.Fatalf("duplicate scenario ID %s", sc.ID)
-		}
+		require.NotEmptyf(t, sc.ID, "scenario %+v lacks an ID", sc)
+		require.NotEmptyf(t, sc.Steps, "scenario %s lacks steps", sc.ID)
+		require.Falsef(t, seen[sc.ID], "duplicate scenario ID %s", sc.ID)
 		seen[sc.ID] = true
-		if _, err := conformance.ParseSuite(string(sc.Suite)); err != nil {
-			t.Fatalf("scenario %s: %v", sc.ID, err)
-		}
-		if (sc.Suite == conformance.SuiteSpec) != (sc.SpecRef != "") {
-			t.Fatalf("scenario %s: spec scenarios carry a SpecRef and only they do", sc.ID)
-		}
+		_, err := conformance.ParseSuite(string(sc.Suite))
+		require.NoErrorf(t, err, "scenario %s", sc.ID)
+		require.Equalf(t, sc.Suite == conformance.SuiteSpec, sc.SpecRef != "", "scenario %s: spec scenarios carry a SpecRef and only they do", sc.ID)
 		names := map[string]bool{}
 		for _, st := range sc.Steps {
-			if st.Name == "" || st.Run == nil || names[st.Name] {
-				t.Fatalf("scenario %s: step %q is unnamed, has no Run or repeats a name", sc.ID, st.Name)
-			}
+			require.NotEmptyf(t, st.Name, "scenario %s: a step is unnamed", sc.ID)
+			require.NotNilf(t, st.Run, "scenario %s: step %q has no Run", sc.ID, st.Name)
+			require.Falsef(t, names[st.Name], "scenario %s: step %q repeats a name", sc.ID, st.Name)
 			names[st.Name] = true
 		}
 	}
-	if !seen["server-health"] {
-		t.Fatal("server-health is not in the catalogue")
-	}
+	assert.True(t, seen["server-health"], "server-health is not in the catalogue")
 }

@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"syscall"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 type timeoutErr struct{}
@@ -36,9 +38,7 @@ func TestIsUnreachable(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := isUnreachable(tc.err); got != tc.want {
-				t.Fatalf("isUnreachable(%v) = %v, want %v", tc.err, got, tc.want)
-			}
+			assert.Equalf(t, tc.want, isUnreachable(tc.err), "isUnreachable(%v)", tc.err)
 		})
 	}
 }
