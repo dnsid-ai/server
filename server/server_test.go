@@ -7,6 +7,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/dnsid-ai/server/api"
 )
 
@@ -16,70 +19,40 @@ func TestHealthAndVersion(t *testing.T) {
 
 	t.Run("health", func(t *testing.T) {
 		resp, err := http.Get(srv.URL + "/health")
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("status = %d, want 200", resp.StatusCode)
-		}
-		if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
-			t.Fatalf("Content-Type = %q, want application/json", ct)
-		}
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
 		var body api.HealthResponse
-		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-			t.Fatal(err)
-		}
-		if body.Status != api.HealthResponseStatusOk {
-			t.Fatalf("status = %q, want ok", body.Status)
-		}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+		assert.Equal(t, api.HealthResponseStatusOk, body.Status)
 	})
 
 	t.Run("version", func(t *testing.T) {
 		resp, err := http.Get(srv.URL + "/version")
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("status = %d, want 200", resp.StatusCode)
-		}
+		require.Equal(t, http.StatusOK, resp.StatusCode)
 		var body api.VersionResponse
-		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-			t.Fatal(err)
-		}
-		if body.Version == "" {
-			t.Fatal("version is empty")
-		}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+		assert.NotEmpty(t, body.Version)
 	})
 
 	t.Run("contract route not implemented yet", func(t *testing.T) {
 		resp, err := http.Get(srv.URL + "/api/v1/agent/agent.example.com/status")
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusNotImplemented {
-			t.Fatalf("status = %d, want 501", resp.StatusCode)
-		}
+		require.Equal(t, http.StatusNotImplemented, resp.StatusCode)
 		var body api.ErrorResponse
-		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-			t.Fatal(err)
-		}
-		if body.Error != "not_implemented" {
-			t.Fatalf("error = %q, want not_implemented", body.Error)
-		}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+		assert.Equal(t, "not_implemented", body.Error)
 	})
 
 	t.Run("unknown route", func(t *testing.T) {
 		resp, err := http.Get(srv.URL + "/nope")
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound {
-			t.Fatalf("status = %d, want 404", resp.StatusCode)
-		}
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
 }
 
@@ -91,18 +64,10 @@ func TestWithHandler(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	resp, err := http.Get(srv.URL + "/extra")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200", resp.StatusCode)
-	}
+	require.Equal(t, http.StatusOK, resp.StatusCode)
 	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(body) != "extra" {
-		t.Fatalf("body = %q, want extra", body)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, "extra", string(body))
 }

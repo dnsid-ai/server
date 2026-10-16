@@ -10,6 +10,8 @@ import (
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/dnsid-ai/server/registry"
 )
@@ -58,18 +60,14 @@ func agent(fqdn string) *registry.Agent {
 func mustCreate(t *testing.T, s registry.Store, fqdns ...string) {
 	t.Helper()
 	for _, fqdn := range fqdns {
-		if err := s.CreateAgent(context.Background(), agent(fqdn)); err != nil {
-			t.Fatalf("CreateAgent(%s): %v", fqdn, err)
-		}
+		require.NoErrorf(t, s.CreateAgent(context.Background(), agent(fqdn)), "CreateAgent(%s)", fqdn)
 	}
 }
 
 func mustGet(t *testing.T, s registry.Store, fqdn string) *registry.Agent {
 	t.Helper()
 	a, err := s.GetAgent(context.Background(), fqdn)
-	if err != nil {
-		t.Fatalf("GetAgent(%s): %v", fqdn, err)
-	}
+	require.NoErrorf(t, err, "GetAgent(%s)", fqdn)
 	return a
 }
 
@@ -84,9 +82,7 @@ func equal(a, b *registry.Agent) bool {
 
 func wantEqual(t *testing.T, got, want *registry.Agent) {
 	t.Helper()
-	if !equal(got, want) {
-		t.Errorf("agent = %+v, want %+v", got, want)
-	}
+	assert.Truef(t, equal(got, want), "agent = %+v, want %+v", got, want)
 }
 
 func testCreateThenGet(t *testing.T, s registry.Store) {
@@ -99,12 +95,8 @@ func testGetUnknown(t *testing.T, s registry.Store) {
 	mustCreate(t, s, "a.example.test")
 	for _, fqdn := range []string{"", "b.example.test", "A.example.test"} {
 		a, err := s.GetAgent(context.Background(), fqdn)
-		if !errors.Is(err, registry.ErrAgentNotFound) {
-			t.Errorf("GetAgent(%q): %v, want ErrAgentNotFound", fqdn, err)
-		}
-		if a != nil {
-			t.Errorf("GetAgent(%q) = %+v, want nil", fqdn, a)
-		}
+		assert.ErrorIsf(t, err, registry.ErrAgentNotFound, "GetAgent(%q)", fqdn)
+		assert.Nilf(t, a, "GetAgent(%q)", fqdn)
 	}
 }
 
@@ -114,9 +106,7 @@ func testCreateDuplicate(t *testing.T, s registry.Store) {
 	second := agent(first.FQDN)
 	second.State = dnsidlog.AgentStateActive
 	second.LastTransitionAt = t1
-	if err := s.CreateAgent(context.Background(), second); !errors.Is(err, registry.ErrAgentExists) {
-		t.Fatalf("CreateAgent again: %v, want ErrAgentExists", err)
-	}
+	require.ErrorIs(t, s.CreateAgent(context.Background(), second), registry.ErrAgentExists, "CreateAgent again")
 	wantEqual(t, mustGet(t, s, first.FQDN), first)
 }
 
@@ -139,57 +129,37 @@ func testGetCopies(t *testing.T, s registry.Store) {
 func testUpdate(t *testing.T, s registry.Store) {
 	mustCreate(t, s, "a.example.test", "b.example.test")
 	want := mustGet(t, s, "a.example.test")
-	if err := want.Revoke("keyCompromise", t1); err != nil {
-		t.Fatalf("Revoke: %v", err)
-	}
-	if err := s.UpdateAgent(context.Background(), want); err != nil {
-		t.Fatalf("UpdateAgent: %v", err)
-	}
+	require.NoError(t, want.Revoke("keyCompromise", t1))
+	require.NoError(t, s.UpdateAgent(context.Background(), want))
 	wantEqual(t, mustGet(t, s, "a.example.test"), want)
 	wantEqual(t, mustGet(t, s, "b.example.test"), agent("b.example.test"))
 
 	// The store copied want on the way in.
 	want.State = dnsidlog.AgentStateActive
 	got := mustGet(t, s, "a.example.test")
-	if got.State != dnsidlog.AgentStateRevoked {
-		t.Errorf("State = %s after changing the updated value, want REVOKED", got.State)
-	}
+	assert.Equal(t, dnsidlog.AgentStateRevoked, got.State, "State after changing the updated value")
 }
 
 func testUpdateUnknown(t *testing.T, s registry.Store) {
 	mustCreate(t, s, "a.example.test")
-	if err := s.UpdateAgent(context.Background(), agent("b.example.test")); !errors.Is(err, registry.ErrAgentNotFound) {
-		t.Fatalf("UpdateAgent(unknown): %v, want ErrAgentNotFound", err)
-	}
+	require.ErrorIs(t, s.UpdateAgent(context.Background(), agent("b.example.test")), registry.ErrAgentNotFound, "UpdateAgent(unknown)")
 	all, err := s.ListAgents(context.Background())
-	if err != nil {
-		t.Fatalf("ListAgents: %v", err)
-	}
-	if len(all) != 1 {
-		t.Errorf("ListAgents returned %d agents after a refused update, want 1", len(all))
-	}
+	require.NoError(t, err)
+	assert.Len(t, all, 1, "ListAgents after a refused update")
 }
 
 func testListEmpty(t *testing.T, s registry.Store) {
 	all, err := s.ListAgents(context.Background())
-	if err != nil {
-		t.Fatalf("ListAgents: %v", err)
-	}
-	if len(all) != 0 {
-		t.Errorf("ListAgents = %+v, want none", all)
-	}
+	require.NoError(t, err)
+	assert.Empty(t, all)
 }
 
 func testListOrdered(t *testing.T, s registry.Store) {
 	mustCreate(t, s, "c.example.test", "a.example.test", "b.example.test")
 	all, err := s.ListAgents(context.Background())
-	if err != nil {
-		t.Fatalf("ListAgents: %v", err)
-	}
+	require.NoError(t, err)
 	want := []string{"a.example.test", "b.example.test", "c.example.test"}
-	if len(all) != len(want) {
-		t.Fatalf("ListAgents returned %d agents, want %d", len(all), len(want))
-	}
+	require.Len(t, all, len(want))
 	for i, fqdn := range want {
 		wantEqual(t, all[i], agent(fqdn))
 	}
@@ -198,9 +168,7 @@ func testListOrdered(t *testing.T, s registry.Store) {
 func testListCopies(t *testing.T, s registry.Store) {
 	mustCreate(t, s, "a.example.test")
 	all, err := s.ListAgents(context.Background())
-	if err != nil {
-		t.Fatalf("ListAgents: %v", err)
-	}
+	require.NoError(t, err)
 	all[0].State = dnsidlog.AgentStateActive
 	wantEqual(t, mustGet(t, s, "a.example.test"), agent("a.example.test"))
 }
@@ -220,9 +188,7 @@ func testTransactionCommits(t *testing.T, s registry.Store) {
 		}
 		return tx.UpdateAgent(context.Background(), a)
 	})
-	if err != nil {
-		t.Fatalf("InTransaction: %v", err)
-	}
+	require.NoError(t, err, "InTransaction")
 	wantA := agent("a.example.test")
 	wantA.State = dnsidlog.AgentStateProvisioning
 	wantA.LastTransitionAt = t1
@@ -249,13 +215,10 @@ func testTransactionRollsBack(t *testing.T, s registry.Store) {
 		}
 		return boom
 	})
-	if !errors.Is(err, boom) {
-		t.Fatalf("InTransaction: %v, want the error fn returned", err)
-	}
+	require.ErrorIs(t, err, boom, "InTransaction should return the error fn returned")
 	wantEqual(t, mustGet(t, s, "a.example.test"), agent("a.example.test"))
-	if _, err := s.GetAgent(context.Background(), "b.example.test"); !errors.Is(err, registry.ErrAgentNotFound) {
-		t.Errorf("GetAgent(b) after rollback: %v, want ErrAgentNotFound", err)
-	}
+	_, err = s.GetAgent(context.Background(), "b.example.test")
+	assert.ErrorIs(t, err, registry.ErrAgentNotFound, "GetAgent(b) after rollback")
 }
 
 func testTransactionSeesOwnWrites(t *testing.T, s registry.Store) {
@@ -272,17 +235,11 @@ func testTransactionSeesOwnWrites(t *testing.T, s registry.Store) {
 		if err != nil {
 			return err
 		}
-		if len(all) != 1 {
-			t.Errorf("ListAgents inside the transaction returned %d agents, want 1", len(all))
-		}
-		if err := tx.CreateAgent(context.Background(), agent("a.example.test")); !errors.Is(err, registry.ErrAgentExists) {
-			t.Errorf("CreateAgent again inside the transaction: %v, want ErrAgentExists", err)
-		}
+		assert.Len(t, all, 1, "ListAgents inside the transaction")
+		assert.ErrorIs(t, tx.CreateAgent(context.Background(), agent("a.example.test")), registry.ErrAgentExists, "CreateAgent again inside the transaction")
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("InTransaction: %v", err)
-	}
+	require.NoError(t, err, "InTransaction")
 }
 
 func testTransactionRollsBackOnCancel(t *testing.T, s registry.Store) {
@@ -295,12 +252,9 @@ func testTransactionRollsBackOnCancel(t *testing.T, s registry.Store) {
 		cancel()
 		return nil
 	})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("InTransaction with the context cancelled before commit: %v, want context.Canceled", err)
-	}
-	if _, err := s.GetAgent(context.Background(), "a.example.test"); !errors.Is(err, registry.ErrAgentNotFound) {
-		t.Errorf("GetAgent after rollback: %v, want ErrAgentNotFound", err)
-	}
+	require.ErrorIs(t, err, context.Canceled, "InTransaction with the context cancelled before commit")
+	_, err = s.GetAgent(context.Background(), "a.example.test")
+	assert.ErrorIs(t, err, registry.ErrAgentNotFound, "GetAgent after rollback")
 }
 
 func testNestedTransactionJoins(t *testing.T, s registry.Store) {
@@ -315,9 +269,7 @@ func testNestedTransactionJoins(t *testing.T, s registry.Store) {
 			return inner.CreateAgent(context.Background(), agent("b.example.test"))
 		})
 	})
-	if err != nil {
-		t.Fatalf("InTransaction: %v", err)
-	}
+	require.NoError(t, err, "InTransaction")
 	mustGet(t, s, "a.example.test")
 	mustGet(t, s, "b.example.test")
 
@@ -331,12 +283,9 @@ func testNestedTransactionJoins(t *testing.T, s registry.Store) {
 			return boom
 		})
 	})
-	if !errors.Is(err, boom) {
-		t.Fatalf("InTransaction with a failing inner call: %v, want the inner error", err)
-	}
-	if _, err := s.GetAgent(context.Background(), "c.example.test"); !errors.Is(err, registry.ErrAgentNotFound) {
-		t.Errorf("GetAgent(c) after rollback: %v, want ErrAgentNotFound", err)
-	}
+	require.ErrorIs(t, err, boom, "InTransaction with a failing inner call should return the inner error")
+	_, err = s.GetAgent(context.Background(), "c.example.test")
+	assert.ErrorIs(t, err, registry.ErrAgentNotFound, "GetAgent(c) after rollback")
 }
 
 func testEndedContext(t *testing.T, s registry.Store) {
@@ -344,35 +293,24 @@ func testEndedContext(t *testing.T, s registry.Store) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if err := s.CreateAgent(ctx, agent("b.example.test")); !errors.Is(err, context.Canceled) {
-		t.Errorf("CreateAgent: %v, want context.Canceled", err)
-	}
-	if _, err := s.GetAgent(ctx, "a.example.test"); !errors.Is(err, context.Canceled) {
-		t.Errorf("GetAgent: %v, want context.Canceled", err)
-	}
+	assert.ErrorIs(t, s.CreateAgent(ctx, agent("b.example.test")), context.Canceled, "CreateAgent")
+	_, err := s.GetAgent(ctx, "a.example.test")
+	assert.ErrorIs(t, err, context.Canceled, "GetAgent")
 	changed := agent("a.example.test")
 	changed.State = dnsidlog.AgentStateActive
-	if err := s.UpdateAgent(ctx, changed); !errors.Is(err, context.Canceled) {
-		t.Errorf("UpdateAgent: %v, want context.Canceled", err)
-	}
-	if _, err := s.ListAgents(ctx); !errors.Is(err, context.Canceled) {
-		t.Errorf("ListAgents: %v, want context.Canceled", err)
-	}
+	assert.ErrorIs(t, s.UpdateAgent(ctx, changed), context.Canceled, "UpdateAgent")
+	_, err = s.ListAgents(ctx)
+	assert.ErrorIs(t, err, context.Canceled, "ListAgents")
 	ran := false
-	err := s.InTransaction(ctx, func(tx registry.Store) error {
+	err = s.InTransaction(ctx, func(tx registry.Store) error {
 		ran = true
 		return nil
 	})
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("InTransaction: %v, want context.Canceled", err)
-	}
-	if ran {
-		t.Error("InTransaction ran fn with an ended context")
-	}
+	assert.ErrorIs(t, err, context.Canceled, "InTransaction")
+	assert.False(t, ran, "InTransaction ran fn with an ended context")
 
 	// Nothing changed.
 	wantEqual(t, mustGet(t, s, "a.example.test"), agent("a.example.test"))
-	if _, err := s.GetAgent(context.Background(), "b.example.test"); !errors.Is(err, registry.ErrAgentNotFound) {
-		t.Errorf("GetAgent(b): %v, want ErrAgentNotFound", err)
-	}
+	_, err = s.GetAgent(context.Background(), "b.example.test")
+	assert.ErrorIs(t, err, registry.ErrAgentNotFound, "GetAgent(b)")
 }

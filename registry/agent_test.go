@@ -1,12 +1,13 @@
 package registry_test
 
 import (
-	"errors"
 	"slices"
 	"testing"
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/dnsid-ai/server/registry"
 )
@@ -53,18 +54,10 @@ func agentIn(s dnsidlog.AgentState) *registry.Agent {
 
 func TestNewAgent(t *testing.T) {
 	a := registry.NewAgent("agent.example.test", t0)
-	if a.FQDN != "agent.example.test" {
-		t.Errorf("FQDN = %q, want agent.example.test", a.FQDN)
-	}
-	if a.State != dnsidlog.AgentStatePending {
-		t.Errorf("State = %s, want PENDING", a.State)
-	}
-	if !a.LastTransitionAt.Equal(t0) {
-		t.Errorf("LastTransitionAt = %v, want %v", a.LastTransitionAt, t0)
-	}
-	if a.RevocationReason != "" {
-		t.Errorf("RevocationReason = %q, want empty", a.RevocationReason)
-	}
+	assert.Equal(t, "agent.example.test", a.FQDN)
+	assert.Equal(t, dnsidlog.AgentStatePending, a.State)
+	assert.WithinDuration(t, t0, a.LastTransitionAt, 0)
+	assert.Empty(t, a.RevocationReason)
 }
 
 // TestAgentTransition walks every pair of states and expects exactly the
@@ -82,48 +75,29 @@ func TestAgentTransition(t *testing.T) {
 				a := agentIn(from)
 				err := a.Transition(to, t1)
 				if isAllowed(from, to) {
-					if err != nil {
-						t.Fatalf("Transition(%s) from %s: %v, want nil", to, from, err)
-					}
-					if a.State != to {
-						t.Errorf("State = %s, want %s", a.State, to)
-					}
-					if !a.LastTransitionAt.Equal(t1) {
-						t.Errorf("LastTransitionAt = %v, want %v", a.LastTransitionAt, t1)
-					}
+					require.NoErrorf(t, err, "Transition(%s) from %s", to, from)
+					assert.Equal(t, to, a.State)
+					assert.WithinDuration(t, t1, a.LastTransitionAt, 0)
 					return
 				}
 				var te *registry.TransitionError
-				if !errors.As(err, &te) {
-					t.Fatalf("Transition(%s) from %s: %v, want *TransitionError", to, from, err)
-				}
-				if te.From != from || te.To != to {
-					t.Errorf("TransitionError = {%s %s}, want {%s %s}", te.From, te.To, from, to)
-				}
-				if a.State != from {
-					t.Errorf("State = %s after refusal, want %s unchanged", a.State, from)
-				}
-				if !a.LastTransitionAt.Equal(t0) {
-					t.Errorf("LastTransitionAt = %v after refusal, want %v unchanged", a.LastTransitionAt, t0)
-				}
+				require.ErrorAsf(t, err, &te, "Transition(%s) from %s", to, from)
+				assert.Equal(t, from, te.From)
+				assert.Equal(t, to, te.To)
+				assert.Equal(t, from, a.State, "State after refusal")
+				assert.WithinDuration(t, t0, a.LastTransitionAt, 0, "LastTransitionAt after refusal")
 			})
 		}
 	}
-	if want := 6 * 5; checked != want {
-		t.Errorf("checked %d pairs, want %d", checked, want)
-	}
+	assert.Equal(t, 6*5, checked, "pairs checked")
 }
 
 func TestAgentTransitionToRevokedNeedsReason(t *testing.T) {
 	for _, from := range dnsidlog.AgentStates() {
 		t.Run(string(from), func(t *testing.T) {
 			a := agentIn(from)
-			if err := a.Transition(dnsidlog.AgentStateRevoked, t1); !errors.Is(err, registry.ErrRevocationNeedsReason) {
-				t.Fatalf("Transition(REVOKED) from %s: %v, want ErrRevocationNeedsReason", from, err)
-			}
-			if a.State != from {
-				t.Errorf("State = %s after refusal, want %s unchanged", a.State, from)
-			}
+			require.ErrorIsf(t, a.Transition(dnsidlog.AgentStateRevoked, t1), registry.ErrRevocationNeedsReason, "Transition(REVOKED) from %s", from)
+			assert.Equal(t, from, a.State, "State after refusal")
 		})
 	}
 }
@@ -135,30 +109,16 @@ func TestAgentRevoke(t *testing.T) {
 				a := agentIn(from)
 				err := a.Revoke(reason, t1)
 				if isAllowed(from, dnsidlog.AgentStateRevoked) {
-					if err != nil {
-						t.Fatalf("Revoke from %s: %v, want nil", from, err)
-					}
-					if a.State != dnsidlog.AgentStateRevoked {
-						t.Errorf("State = %s, want REVOKED", a.State)
-					}
-					if a.RevocationReason != reason {
-						t.Errorf("RevocationReason = %q, want %q", a.RevocationReason, reason)
-					}
-					if !a.LastTransitionAt.Equal(t1) {
-						t.Errorf("LastTransitionAt = %v, want %v", a.LastTransitionAt, t1)
-					}
+					require.NoErrorf(t, err, "Revoke from %s", from)
+					assert.Equal(t, dnsidlog.AgentStateRevoked, a.State)
+					assert.Equal(t, reason, a.RevocationReason)
+					assert.WithinDuration(t, t1, a.LastTransitionAt, 0)
 					return
 				}
 				var te *registry.TransitionError
-				if !errors.As(err, &te) {
-					t.Fatalf("Revoke from %s: %v, want *TransitionError", from, err)
-				}
-				if a.State != from {
-					t.Errorf("State = %s after refusal, want %s unchanged", a.State, from)
-				}
-				if a.RevocationReason != "" {
-					t.Errorf("RevocationReason = %q after refusal, want empty", a.RevocationReason)
-				}
+				require.ErrorAsf(t, err, &te, "Revoke from %s", from)
+				assert.Equal(t, from, a.State, "State after refusal")
+				assert.Empty(t, a.RevocationReason, "RevocationReason after refusal")
 			})
 		}
 	}
@@ -168,15 +128,9 @@ func TestAgentRevokeInvalidReason(t *testing.T) {
 	for _, reason := range []string{"", "owner_request", "key_compromise", "KEYCOMPROMISE"} {
 		t.Run(reason, func(t *testing.T) {
 			a := agentIn(dnsidlog.AgentStateActive)
-			if err := a.Revoke(reason, t1); !errors.Is(err, registry.ErrInvalidRevocationReason) {
-				t.Fatalf("Revoke(%q): %v, want ErrInvalidRevocationReason", reason, err)
-			}
-			if a.State != dnsidlog.AgentStateActive {
-				t.Errorf("State = %s after refusal, want ACTIVE unchanged", a.State)
-			}
-			if a.RevocationReason != "" {
-				t.Errorf("RevocationReason = %q after refusal, want empty", a.RevocationReason)
-			}
+			require.ErrorIsf(t, a.Revoke(reason, t1), registry.ErrInvalidRevocationReason, "Revoke(%q)", reason)
+			assert.Equal(t, dnsidlog.AgentStateActive, a.State, "State after refusal")
+			assert.Empty(t, a.RevocationReason, "RevocationReason after refusal")
 		})
 	}
 }
@@ -190,19 +144,13 @@ func TestAgentLifecycleWalk(t *testing.T) {
 		dnsidlog.AgentStateRetired,
 	}
 	for i, to := range steps {
-		if err := a.Transition(to, t0.Add(time.Duration(i+1)*time.Minute)); err != nil {
-			t.Fatalf("step %d to %s: %v", i, to, err)
-		}
+		require.NoErrorf(t, a.Transition(to, t0.Add(time.Duration(i+1)*time.Minute)), "step %d to %s", i, to)
 	}
 	var te *registry.TransitionError
-	if err := a.Revoke("keyCompromise", t1); !errors.As(err, &te) {
-		t.Errorf("Revoke after RETIRED: %v, want *TransitionError", err)
-	}
+	assert.ErrorAs(t, a.Revoke("keyCompromise", t1), &te, "Revoke after RETIRED")
 }
 
 func TestTransitionErrorMessage(t *testing.T) {
 	err := &registry.TransitionError{From: dnsidlog.AgentStateRetired, To: dnsidlog.AgentStateActive}
-	if got, want := err.Error(), "registry: transition RETIRED to ACTIVE refused"; got != want {
-		t.Errorf("Error() = %q, want %q", got, want)
-	}
+	assert.EqualError(t, err, "registry: transition RETIRED to ACTIVE refused")
 }

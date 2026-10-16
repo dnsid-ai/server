@@ -6,6 +6,9 @@ import (
 	"go/token"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestEverySchemaIsAnAlias fails when the generated file defines a schema
@@ -15,9 +18,7 @@ import (
 // module is the leak the overlay exists to prevent.
 func TestEverySchemaIsAnAlias(t *testing.T) {
 	f, err := parser.ParseFile(token.NewFileSet(), "openapi.gen.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for _, decl := range f.Decls {
 		gd, ok := decl.(*ast.GenDecl)
 		if !ok || gd.Tok != token.TYPE {
@@ -28,7 +29,7 @@ func TestEverySchemaIsAnAlias(t *testing.T) {
 			if ts.Assign.IsValid() || isPlumbing(ts.Name.Name) {
 				continue
 			}
-			t.Errorf("%s is generated as its own type; bind it in overlay.yaml or with x-go-type", ts.Name.Name)
+			assert.Failf(t, "schema generated as its own type", "%s is generated as its own type; bind it in overlay.yaml or with x-go-type", ts.Name.Name)
 		}
 	}
 }

@@ -8,10 +8,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/dnsid-ai/server/conformance"
 )
@@ -53,16 +55,14 @@ func result(t *testing.T, r *conformance.Report, id string) conformance.Result {
 			}
 		}
 	}
-	t.Fatalf("scenario %s not in report", id)
+	require.FailNowf(t, "scenario not in report", "scenario %s not in report", id)
 	return conformance.Result{}
 }
 
 func mustRun(t *testing.T, opts conformance.Options) *conformance.Report {
 	t.Helper()
 	r, err := conformance.Run(t.Context(), opts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return r
 }
 
@@ -73,18 +73,16 @@ func core(scs ...*conformance.Scenario) conformance.Options {
 func TestRunStopsAtFirstFailure(t *testing.T) {
 	r := mustRun(t, core(failing("demo", conformance.SuiteCore, conformance.TagRequired), passing("ok", conformance.SuiteCore)))
 	got := result(t, r, "demo")
-	if got.Status != conformance.Fail || len(got.Steps) != 2 || got.Steps[1].Name != "check" || got.Steps[1].Detail != "the target answered 404" {
-		t.Fatalf("failing scenario = %+v", got)
-	}
-	if result(t, r, "ok").Status != conformance.Pass {
-		t.Fatal("a failure in one scenario stopped the next")
-	}
-	if !r.Failed() || r.Unreachable() {
-		t.Fatalf("failed=%v unreachable=%v", r.Failed(), r.Unreachable())
-	}
-	if missing := r.RequiredNotPassed(); len(missing) != 1 || missing[0].ID != "demo" {
-		t.Fatalf("RequiredNotPassed = %+v", missing)
-	}
+	assert.Equal(t, conformance.Fail, got.Status)
+	require.Len(t, got.Steps, 2)
+	assert.Equal(t, "check", got.Steps[1].Name)
+	assert.Equal(t, "the target answered 404", got.Steps[1].Detail)
+	assert.Equal(t, conformance.Pass, result(t, r, "ok").Status, "a failure in one scenario stopped the next")
+	assert.True(t, r.Failed())
+	assert.False(t, r.Unreachable())
+	missing := r.RequiredNotPassed()
+	require.Len(t, missing, 1)
+	assert.Equal(t, "demo", missing[0].ID)
 }
 
 func TestSuitesAndSkip(t *testing.T) {
@@ -93,46 +91,35 @@ func TestSuitesAndSkip(t *testing.T) {
 	t.Run("skip is reported with empty steps", func(t *testing.T) {
 		r := mustRun(t, conformance.Options{Suites: []conformance.Suite{conformance.SuiteCore}, Skip: []string{"demo"}, Scenarios: catalog})
 		got := result(t, r, "demo")
-		if got.Status != conformance.Skipped || got.Steps == nil || len(got.Steps) != 0 {
-			t.Fatalf("skipped scenario = %+v", got)
-		}
-		if missing := r.RequiredNotPassed(); len(missing) != 1 {
-			t.Fatalf("a skipped required scenario must be listed, got %+v", missing)
-		}
+		assert.Equal(t, conformance.Skipped, got.Status)
+		assert.NotNil(t, got.Steps)
+		assert.Empty(t, got.Steps)
+		assert.Len(t, r.RequiredNotPassed(), 1, "a skipped required scenario must be listed")
 		var js bytes.Buffer
-		if err := r.WriteJSON(&js); err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(js.String(), `"steps": []`) {
-			t.Fatalf("skipped scenario should serialise empty steps:\n%s", js.String())
-		}
+		require.NoError(t, r.WriteJSON(&js))
+		assert.Contains(t, js.String(), `"steps": []`, "skipped scenario should serialise empty steps")
 	})
 
 	t.Run("unknown skip is an error", func(t *testing.T) {
 		_, err := conformance.Run(t.Context(), conformance.Options{Skip: []string{"dem"}, Scenarios: catalog})
-		if err == nil || !strings.Contains(err.Error(), `"dem"`) {
-			t.Fatalf("err = %v", err)
-		}
+		assert.ErrorContains(t, err, `"dem"`)
 	})
 
 	t.Run("only the chosen suite runs", func(t *testing.T) {
 		r := mustRun(t, conformance.Options{Suites: []conformance.Suite{conformance.SuiteCore}, Scenarios: catalog})
-		if len(r.Suites) != 1 || len(r.Suites[0].Scenarios) != 1 {
-			t.Fatalf("a scenario from another suite ran: %+v", r.Suites)
-		}
+		require.Len(t, r.Suites, 1)
+		assert.Len(t, r.Suites[0].Scenarios, 1, "a scenario from another suite ran")
 	})
 
 	t.Run("unknown suite is an error", func(t *testing.T) {
-		if _, err := conformance.Run(t.Context(), conformance.Options{Suites: []conformance.Suite{"nope"}}); err == nil {
-			t.Fatal("unknown suite accepted")
-		}
+		_, err := conformance.Run(t.Context(), conformance.Options{Suites: []conformance.Suite{"nope"}})
+		assert.Error(t, err, "unknown suite accepted")
 	})
 
 	t.Run("default is every suite in table order", func(t *testing.T) {
 		r := mustRun(t, conformance.Options{Scenarios: catalog})
-		if len(r.Suites) != len(conformance.Suites) || r.Suites[0].Name != conformance.SuiteSpec {
-			t.Fatalf("got %d suites starting with %s", len(r.Suites), r.Suites[0].Name)
-		}
+		require.Len(t, r.Suites, len(conformance.Suites))
+		assert.Equal(t, conformance.SuiteSpec, r.Suites[0].Name)
 	})
 
 	t.Run("a suite named twice runs once", func(t *testing.T) {
@@ -141,16 +128,17 @@ func TestSuitesAndSkip(t *testing.T) {
 			{Name: "count", Run: func(context.Context, *conformance.Target) error { runs++; return nil }},
 		}}
 		r := mustRun(t, conformance.Options{Suites: []conformance.Suite{conformance.SuiteCore, conformance.SuiteAuth, conformance.SuiteCore}, Scenarios: []*conformance.Scenario{counting}})
-		if runs != 1 || len(r.Suites) != 2 || r.Suites[0].Name != conformance.SuiteCore || r.Suites[1].Name != conformance.SuiteAuth {
-			t.Fatalf("runs=%d suites=%+v", runs, r.Suites)
-		}
+		assert.Equal(t, 1, runs)
+		require.Len(t, r.Suites, 2)
+		assert.Equal(t, conformance.SuiteCore, r.Suites[0].Name)
+		assert.Equal(t, conformance.SuiteAuth, r.Suites[1].Name)
 	})
 
 	t.Run("an empty catalogue reports an empty suite", func(t *testing.T) {
 		r := mustRun(t, conformance.Options{Suites: []conformance.Suite{conformance.SuiteCore}})
-		if len(r.Suites) != 1 || len(r.Suites[0].Scenarios) != 0 || r.Failed() {
-			t.Fatalf("got %+v", r.Suites)
-		}
+		require.Len(t, r.Suites, 1)
+		assert.Empty(t, r.Suites[0].Scenarios)
+		assert.False(t, r.Failed())
 	})
 }
 
@@ -161,12 +149,10 @@ func TestCancelledContextEndsTheRun(t *testing.T) {
 		{Name: "cancel", Run: func(context.Context, *conformance.Target) error { ran++; cancel(); return nil }},
 	}}
 	r, err := conformance.Run(ctx, core(stopper, passing("after", conformance.SuiteCore)))
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v, want context.Canceled", err)
-	}
-	if ran != 1 || r == nil || len(r.Suites[0].Scenarios) != 1 {
-		t.Fatalf("ran=%d report=%+v", ran, r)
-	}
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 1, ran)
+	require.NotNil(t, r)
+	assert.Len(t, r.Suites[0].Scenarios, 1)
 }
 
 func TestStepOutcomes(t *testing.T) {
@@ -182,21 +168,21 @@ func TestStepOutcomes(t *testing.T) {
 			Cleanup: func(context.Context, *conformance.Target) error { cleaned = true; return nil },
 		}
 		got := result(t, mustRun(t, core(sc)), "panics")
-		if got.Status != conformance.Fail || len(got.Steps) != 2 || got.Steps[0].Name != "boom" || !strings.Contains(got.Steps[0].Detail, "kaboom") || got.Steps[1].Name != "cleanup" {
-			t.Fatalf("got %+v", got)
-		}
-		if !cleaned {
-			t.Fatal("cleanup did not run after a failed step")
-		}
+		assert.Equal(t, conformance.Fail, got.Status)
+		require.Len(t, got.Steps, 2)
+		assert.Equal(t, "boom", got.Steps[0].Name)
+		assert.Contains(t, got.Steps[0].Detail, "kaboom")
+		assert.Equal(t, "cleanup", got.Steps[1].Name)
+		assert.True(t, cleaned, "cleanup did not run after a failed step")
 	})
 
 	t.Run("a failed cleanup fails the scenario", func(t *testing.T) {
 		sc := passing("cleanup-fails", conformance.SuiteCore)
 		sc.Cleanup = func(context.Context, *conformance.Target) error { return errors.New("could not delete the agent") }
 		got := result(t, mustRun(t, core(sc)), "cleanup-fails")
-		if got.Status != conformance.Fail || got.Steps[len(got.Steps)-1].Name != "cleanup" {
-			t.Fatalf("got %+v", got)
-		}
+		assert.Equal(t, conformance.Fail, got.Status)
+		require.NotEmpty(t, got.Steps)
+		assert.Equal(t, "cleanup", got.Steps[len(got.Steps)-1].Name)
 	})
 
 	t.Run("a precondition in cleanup is the outcome when the steps passed", func(t *testing.T) {
@@ -206,18 +192,17 @@ func TestStepOutcomes(t *testing.T) {
 		}
 		r := mustRun(t, core(sc))
 		got := result(t, r, "cleanup-gone")
-		if got.Status != conformance.Precondition || got.PreconditionCode != conformance.CodeTargetUnreachable || !r.Unreachable() {
-			t.Fatalf("got %+v unreachable=%v", got, r.Unreachable())
-		}
+		assert.Equal(t, conformance.Precondition, got.Status)
+		assert.Equal(t, conformance.CodeTargetUnreachable, got.PreconditionCode)
+		assert.True(t, r.Unreachable())
 	})
 
 	t.Run("a precondition in cleanup does not hide a failed step", func(t *testing.T) {
 		sc := failing("fails-then-gone", conformance.SuiteCore)
 		sc.Cleanup = func(context.Context, *conformance.Target) error { return conformance.Preconditionf("gone", "x") }
 		got := result(t, mustRun(t, core(sc)), "fails-then-gone")
-		if got.Status != conformance.Fail || got.PreconditionCode != "" {
-			t.Fatalf("got %+v", got)
-		}
+		assert.Equal(t, conformance.Fail, got.Status)
+		assert.Empty(t, got.PreconditionCode)
 	})
 
 	t.Run("a feature precondition", func(t *testing.T) {
@@ -228,9 +213,9 @@ func TestStepOutcomes(t *testing.T) {
 		}}
 		r := mustRun(t, core(sc))
 		got := result(t, r, "needs-feature")
-		if got.Status != conformance.Precondition || got.PreconditionCode != "self_managed_disabled" || r.Unreachable() {
-			t.Fatalf("got %+v unreachable=%v", got, r.Unreachable())
-		}
+		assert.Equal(t, conformance.Precondition, got.Status)
+		assert.Equal(t, "self_managed_disabled", got.PreconditionCode)
+		assert.False(t, r.Unreachable())
 	})
 }
 
@@ -238,9 +223,9 @@ func TestTransportClassification(t *testing.T) {
 	t.Run("no base URL is a precondition", func(t *testing.T) {
 		r := mustRun(t, core(fetching("no-target")))
 		got := result(t, r, "no-target")
-		if got.Status != conformance.Precondition || got.PreconditionCode != conformance.CodeMissingBaseURL || r.Unreachable() {
-			t.Fatalf("got %+v unreachable=%v", got, r.Unreachable())
-		}
+		assert.Equal(t, conformance.Precondition, got.Status)
+		assert.Equal(t, conformance.CodeMissingBaseURL, got.PreconditionCode)
+		assert.False(t, r.Unreachable())
 	})
 
 	t.Run("connection refused is unreachable", func(t *testing.T) {
@@ -251,16 +236,14 @@ func TestTransportClassification(t *testing.T) {
 		opts.Target = conformance.Target{BaseURL: url}
 		r := mustRun(t, opts)
 		got := result(t, r, "refused")
-		if got.Status != conformance.Precondition || got.PreconditionCode != conformance.CodeTargetUnreachable || !r.Unreachable() {
-			t.Fatalf("got %+v unreachable=%v", got, r.Unreachable())
-		}
+		assert.Equal(t, conformance.Precondition, got.Status)
+		assert.Equal(t, conformance.CodeTargetUnreachable, got.PreconditionCode)
+		assert.True(t, r.Unreachable())
 	})
 
 	t.Run("a malformed response is a failure", func(t *testing.T) {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		t.Cleanup(func() { ln.Close() })
 		go func() {
 			for {
@@ -276,9 +259,8 @@ func TestTransportClassification(t *testing.T) {
 		opts.Target = conformance.Target{BaseURL: "http://" + ln.Addr().String()}
 		r := mustRun(t, opts)
 		got := result(t, r, "garbage")
-		if got.Status != conformance.Fail || r.Unreachable() {
-			t.Fatalf("got %+v unreachable=%v", got, r.Unreachable())
-		}
+		assert.Equal(t, conformance.Fail, got.Status)
+		assert.False(t, r.Unreachable())
 	})
 }
 
@@ -293,9 +275,7 @@ func TestReportWriters(t *testing.T) {
 
 	t.Run("json", func(t *testing.T) {
 		var js bytes.Buffer
-		if err := r.Write(&js, conformance.FormatJSON, false); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, r.Write(&js, conformance.FormatJSON, false))
 		var decoded struct {
 			GeneratedAt time.Time `json:"generated_at"`
 			Target      string    `json:"target"`
@@ -310,29 +290,24 @@ func TestReportWriters(t *testing.T) {
 				} `json:"scenarios"`
 			} `json:"suites"`
 		}
-		if err := json.Unmarshal(js.Bytes(), &decoded); err != nil {
-			t.Fatal(err)
-		}
-		if !decoded.GeneratedAt.Equal(fixed) || decoded.Target != "http://registry.test" {
-			t.Fatalf("header = %+v", decoded)
-		}
-		if len(decoded.Suites) != 2 || decoded.Suites[0].Name != "core" || decoded.Suites[1].Name != "auth" {
-			t.Fatalf("suites = %+v", decoded.Suites)
-		}
+		require.NoError(t, json.Unmarshal(js.Bytes(), &decoded))
+		assert.WithinDuration(t, fixed, decoded.GeneratedAt, 0)
+		assert.Equal(t, "http://registry.test", decoded.Target)
+		require.Len(t, decoded.Suites, 2)
+		assert.Equal(t, "core", decoded.Suites[0].Name)
+		assert.Equal(t, "auth", decoded.Suites[1].Name)
+		require.Len(t, decoded.Suites[0].Scenarios, 1)
 		sc := decoded.Suites[0].Scenarios[0]
-		if sc.ID != "demo" || sc.Status != "FAIL" || len(sc.Steps) != 2 || sc.Steps[1].Name != "check" {
-			t.Fatalf("scenario = %+v", sc)
-		}
-		if len(decoded.Suites[1].Scenarios) != 0 {
-			t.Fatalf("auth suite has scenarios: %+v", decoded.Suites[1].Scenarios)
-		}
+		assert.Equal(t, "demo", sc.ID)
+		assert.Equal(t, "FAIL", sc.Status)
+		require.Len(t, sc.Steps, 2)
+		assert.Equal(t, "check", sc.Steps[1].Name)
+		assert.Empty(t, decoded.Suites[1].Scenarios, "auth suite has scenarios")
 	})
 
 	t.Run("markdown", func(t *testing.T) {
 		var md bytes.Buffer
-		if err := r.Write(&md, conformance.FormatMarkdown, false); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, r.Write(&md, conformance.FormatMarkdown, false))
 		for _, want := range []string{
 			"## Required scenarios that did not pass",
 			"## Suite `core`",
@@ -340,17 +315,13 @@ func TestReportWriters(t *testing.T) {
 			"## Suite `auth`",
 			"No scenarios.",
 		} {
-			if !strings.Contains(md.String(), want) {
-				t.Fatalf("markdown lacks %q:\n%s", want, md.String())
-			}
+			assert.Contains(t, md.String(), want)
 		}
 	})
 
 	t.Run("pretty", func(t *testing.T) {
 		var plain bytes.Buffer
-		if err := r.Write(&plain, conformance.FormatPretty, false); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, r.Write(&plain, conformance.FormatPretty, false))
 		for _, want := range []string{
 			"dnsid-conformance target http://registry.test",
 			"\ncore\n  demo  FAIL  check: the target answered 404\n",
@@ -358,32 +329,21 @@ func TestReportWriters(t *testing.T) {
 			"\nrequired scenarios that did not pass\n  demo  FAIL",
 			"\n0 passed, 1 failed, 0 precondition, 0 skipped\n",
 		} {
-			if !strings.Contains(plain.String(), want) {
-				t.Fatalf("pretty report lacks %q:\n%s", want, plain.String())
-			}
+			assert.Contains(t, plain.String(), want)
 		}
-		if strings.Contains(plain.String(), "\x1b[") {
-			t.Fatal("plain report contains escape sequences")
-		}
+		assert.NotContains(t, plain.String(), "\x1b[", "plain report contains escape sequences")
 	})
 
 	t.Run("pretty with colour", func(t *testing.T) {
 		var colored bytes.Buffer
-		if err := r.Write(&colored, conformance.FormatPretty, true); err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(colored.String(), "\x1b[31mFAIL\x1b[0m") {
-			t.Fatalf("coloured report does not paint FAIL red:\n%q", colored.String())
-		}
+		require.NoError(t, r.Write(&colored, conformance.FormatPretty, true))
+		assert.Contains(t, colored.String(), "\x1b[31mFAIL\x1b[0m", "coloured report does not paint FAIL red")
 	})
 
 	t.Run("unknown format", func(t *testing.T) {
-		if _, err := conformance.ParseFormat("yaml"); err == nil {
-			t.Fatal("ParseFormat accepted yaml")
-		}
-		if err := r.Write(&bytes.Buffer{}, conformance.Format("yaml"), false); err == nil {
-			t.Fatal("Write accepted an unknown format")
-		}
+		_, err := conformance.ParseFormat("yaml")
+		assert.Error(t, err, "ParseFormat accepted yaml")
+		assert.Error(t, r.Write(&bytes.Buffer{}, conformance.Format("yaml"), false), "Write accepted an unknown format")
 	})
 }
 
@@ -396,82 +356,54 @@ func TestList(t *testing.T) {
 
 	t.Run("table order and metadata", func(t *testing.T) {
 		list, err := conformance.List(nil, catalog)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(list) != 3 || list[0].ID != "record-published" || list[1].ID != "demo" || list[2].ID != "no-steps" {
-			t.Fatalf("list = %+v", list)
-		}
-		if !slices.Equal(list[0].Steps, []string{"resolve", "parse"}) || list[0].SpecRef != "4.1" || !slices.Equal(list[1].Tags, []string{conformance.TagRequired}) {
-			t.Fatalf("list = %+v", list)
-		}
-		if list[2].Steps == nil {
-			t.Fatal("a scenario without steps should list empty steps, not nil")
-		}
+		require.NoError(t, err)
+		require.Len(t, list, 3)
+		assert.Equal(t, "record-published", list[0].ID)
+		assert.Equal(t, "demo", list[1].ID)
+		assert.Equal(t, "no-steps", list[2].ID)
+		assert.Equal(t, []string{"resolve", "parse"}, list[0].Steps)
+		assert.Equal(t, "4.1", list[0].SpecRef)
+		assert.Equal(t, []string{conformance.TagRequired}, list[1].Tags)
+		assert.NotNil(t, list[2].Steps, "a scenario without steps should list empty steps, not nil")
 	})
 
 	t.Run("a suite named twice is listed once", func(t *testing.T) {
 		list, err := conformance.List([]conformance.Suite{conformance.SuiteCore, conformance.SuiteCore}, catalog)
-		if err != nil || len(list) != 1 {
-			t.Fatalf("list = %+v, %v", list, err)
-		}
+		require.NoError(t, err)
+		assert.Len(t, list, 1)
 	})
 
 	t.Run("pretty", func(t *testing.T) {
 		list, err := conformance.List([]conformance.Suite{conformance.SuiteSpec, conformance.SuiteCore}, catalog)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		var pretty bytes.Buffer
-		if err := conformance.WriteList(&pretty, list, conformance.FormatPretty, false); err != nil {
-			t.Fatal(err)
-		}
-		if want := "spec\n  record-published  §4.1\n    resolve, parse\n\ncore\n  demo  required\n    check\n"; pretty.String() != want {
-			t.Fatalf("pretty list = %q, want %q", pretty.String(), want)
-		}
+		require.NoError(t, conformance.WriteList(&pretty, list, conformance.FormatPretty, false))
+		assert.Equal(t, "spec\n  record-published  §4.1\n    resolve, parse\n\ncore\n  demo  required\n    check\n", pretty.String())
 	})
 
 	t.Run("markdown", func(t *testing.T) {
 		list, err := conformance.List(nil, catalog)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		var md bytes.Buffer
-		if err := conformance.WriteList(&md, list, conformance.FormatMarkdown, false); err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(md.String(), "| core | `demo` | - | required | check |") {
-			t.Fatalf("markdown list:\n%s", md.String())
-		}
+		require.NoError(t, conformance.WriteList(&md, list, conformance.FormatMarkdown, false))
+		assert.Contains(t, md.String(), "| core | `demo` | - | required | check |")
 	})
 
 	t.Run("empty", func(t *testing.T) {
 		list, err := conformance.List([]conformance.Suite{conformance.SuiteOIDC}, catalog)
-		if err != nil || len(list) != 0 {
-			t.Fatalf("list = %+v, %v", list, err)
-		}
+		require.NoError(t, err)
+		assert.Empty(t, list)
 		var js bytes.Buffer
-		if err := conformance.WriteList(&js, list, conformance.FormatJSON, false); err != nil {
-			t.Fatal(err)
-		}
-		if strings.TrimSpace(js.String()) != "[]" {
-			t.Fatalf("empty json list = %q", js.String())
-		}
+		require.NoError(t, conformance.WriteList(&js, list, conformance.FormatJSON, false))
+		assert.Equal(t, "[]", strings.TrimSpace(js.String()))
 		var pretty bytes.Buffer
-		if err := conformance.WriteList(&pretty, list, conformance.FormatPretty, false); err != nil {
-			t.Fatal(err)
-		}
-		if pretty.String() != "no scenarios\n" {
-			t.Fatalf("empty pretty list = %q", pretty.String())
-		}
+		require.NoError(t, conformance.WriteList(&pretty, list, conformance.FormatPretty, false))
+		assert.Equal(t, "no scenarios\n", pretty.String())
 	})
 
 	t.Run("errors", func(t *testing.T) {
-		if _, err := conformance.List([]conformance.Suite{"nope"}, catalog); err == nil {
-			t.Fatal("unknown suite accepted")
-		}
-		if err := conformance.WriteList(&bytes.Buffer{}, nil, conformance.Format("yaml"), false); err == nil {
-			t.Fatal("unknown format accepted")
-		}
+		_, err := conformance.List([]conformance.Suite{"nope"}, catalog)
+		assert.Error(t, err, "unknown suite accepted")
+		assert.Error(t, conformance.WriteList(&bytes.Buffer{}, nil, conformance.Format("yaml"), false), "unknown format accepted")
 	})
 }

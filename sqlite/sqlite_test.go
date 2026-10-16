@@ -2,7 +2,6 @@ package sqlite_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -10,6 +9,8 @@ import (
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/sqlite"
@@ -21,13 +22,9 @@ var t0 = time.Date(2026, time.October, 14, 12, 0, 0, 123456789, time.UTC)
 func open(t *testing.T, path string) *sqlite.Store {
 	t.Helper()
 	s, err := sqlite.Open(path)
-	if err != nil {
-		t.Fatalf("Open(%s): %v", path, err)
-	}
+	require.NoErrorf(t, err, "Open(%s)", path)
 	t.Cleanup(func() {
-		if err := s.Close(); err != nil {
-			t.Errorf("Close: %v", err)
-		}
+		assert.NoError(t, s.Close(), "Close")
 	})
 	return s
 }
@@ -48,46 +45,28 @@ func TestFileStore(t *testing.T) {
 func TestFileStoreSurvivesReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "registry.db")
 	first, err := sqlite.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	want := registry.NewAgent("a.example.test", t0.In(time.FixedZone("plus-two", 2*60*60)))
-	if err := want.Revoke("keyCompromise", t0.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if err := first.CreateAgent(context.Background(), want); err != nil {
-		t.Fatal(err)
-	}
-	if err := first.Close(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, want.Revoke("keyCompromise", t0.Add(time.Second)))
+	require.NoError(t, first.CreateAgent(context.Background(), want))
+	require.NoError(t, first.Close())
 
 	second := open(t, path)
 	got, err := second.GetAgent(context.Background(), "a.example.test")
-	if err != nil {
-		t.Fatalf("GetAgent after reopen: %v", err)
-	}
-	if got.State != dnsidlog.AgentStateRevoked || got.RevocationReason != "keyCompromise" {
-		t.Errorf("agent after reopen = %+v, want REVOKED for keyCompromise", got)
-	}
-	if !got.LastTransitionAt.Equal(want.LastTransitionAt) {
-		t.Errorf("LastTransitionAt = %v, want %v", got.LastTransitionAt, want.LastTransitionAt)
-	}
-	if got.LastTransitionAt.Location() != time.UTC {
-		t.Errorf("LastTransitionAt location = %v, want UTC", got.LastTransitionAt.Location())
-	}
+	require.NoError(t, err, "GetAgent after reopen")
+	assert.Equal(t, dnsidlog.AgentStateRevoked, got.State, "agent after reopen")
+	assert.Equal(t, "keyCompromise", got.RevocationReason, "agent after reopen")
+	assert.WithinDuration(t, want.LastTransitionAt, got.LastTransitionAt, 0)
+	assert.Same(t, time.UTC, got.LastTransitionAt.Location())
 }
 
 // TestMemoryStoresAreSeparate checks that two Memory stores do not share a
 // database.
 func TestMemoryStoresAreSeparate(t *testing.T) {
 	a, b := open(t, sqlite.Memory), open(t, sqlite.Memory)
-	if err := a.CreateAgent(context.Background(), registry.NewAgent("a.example.test", t0)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := b.GetAgent(context.Background(), "a.example.test"); !errors.Is(err, registry.ErrAgentNotFound) {
-		t.Errorf("GetAgent on the other store: %v, want ErrAgentNotFound", err)
-	}
+	require.NoError(t, a.CreateAgent(context.Background(), registry.NewAgent("a.example.test", t0)))
+	_, err := b.GetAgent(context.Background(), "a.example.test")
+	assert.ErrorIs(t, err, registry.ErrAgentNotFound, "GetAgent on the other store")
 }
 
 // TestConcurrent hammers one store from many goroutines under the race
@@ -95,9 +74,7 @@ func TestMemoryStoresAreSeparate(t *testing.T) {
 // reads a shared one outside it.
 func TestConcurrent(t *testing.T) {
 	s := open(t, sqlite.Memory)
-	if err := s.CreateAgent(context.Background(), registry.NewAgent("shared.example.test", t0)); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, s.CreateAgent(context.Background(), registry.NewAgent("shared.example.test", t0)))
 	const n = 32
 	var wg sync.WaitGroup
 	errs := make(chan error, 2*n)
@@ -120,37 +97,25 @@ func TestConcurrent(t *testing.T) {
 	wg.Wait()
 	close(errs)
 	for err := range errs {
-		if err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, err)
 	}
 	all, err := s.ListAgents(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(all) != n+1 {
-		t.Errorf("ListAgents returned %d agents, want %d", len(all), n+1)
-	}
+	require.NoError(t, err)
+	assert.Len(t, all, n+1)
 }
 
 // TestPanicRollsBack checks that a transaction whose fn panics leaves the
 // store as it was and releases the connection.
 func TestPanicRollsBack(t *testing.T) {
 	s := open(t, sqlite.Memory)
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Error("InTransaction swallowed the panic")
-			}
-		}()
+	assert.Panics(t, func() {
 		_ = s.InTransaction(context.Background(), func(tx registry.Store) error {
 			if err := tx.CreateAgent(context.Background(), registry.NewAgent("a.example.test", t0)); err != nil {
 				return err
 			}
 			panic("boom")
 		})
-	}()
-	if _, err := s.GetAgent(context.Background(), "a.example.test"); !errors.Is(err, registry.ErrAgentNotFound) {
-		t.Errorf("GetAgent after a panicking transaction: %v, want ErrAgentNotFound", err)
-	}
+	}, "InTransaction swallowed the panic")
+	_, err := s.GetAgent(context.Background(), "a.example.test")
+	assert.ErrorIs(t, err, registry.ErrAgentNotFound, "GetAgent after a panicking transaction")
 }
