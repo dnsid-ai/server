@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"io"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -22,10 +23,13 @@ import (
 // own entries and uses the same loader.
 
 // store is what a store constructor returns: the registry's Store plus
-// Close, so serve can release it on shutdown.
+// Close, so serve can release it on shutdown. Close is required here and
+// not on registry.Store because the registry never owns the store's
+// lifecycle and a transaction handle must not carry a Close. A plugin
+// with nothing to release returns nil from a one-line Close.
 type store interface {
 	registry.Store
-	Close() error
+	io.Closer
 }
 
 // storeConstructor opens the store a plugin block selects. dataDir is the data

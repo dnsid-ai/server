@@ -62,6 +62,12 @@ func openSQLite(plugin config.Plugin, dataDir string) (store, error) {
 
 `Plugin.Decode` refuses a key the struct does not declare, so a misspelt setting fails the start with the key named. The error an unknown name produces lists the table's keys, so the entry is all a new name needs.
 
+The constructor returns the part's interface plus `io.Closer`: `serve` closes the plugin on shutdown, and the compiler refuses an entry whose store cannot be closed, so a connection pool or file handle is never leaked by omission. `Close` is required by the table and not by `registry.Store` because the registry never owns the store's lifecycle and a transaction handle must not carry a `Close`. A plugin with nothing to release satisfies it with one line:
+
+```go
+func (s *Store) Close() error { return nil }
+```
+
 The name is the operator's contract with the plugin. It is lowercase, short and stable: `sqlite`, `postgres`, `route53`, `namecom`. Renaming one is a breaking change, a minor bump before 1.0 with no shim.
 
 ## 4. Prove it and document it
