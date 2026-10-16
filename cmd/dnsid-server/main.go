@@ -1,8 +1,9 @@
 // Command dnsid-server runs the Open DNSid Server.
 //
 // It is the default command of the published container image. The serve
-// subcommand takes its configuration from flags and environment variables
-// only; the memory profile needs no secrets to start.
+// subcommand reads one configuration file, named by --config or
+// DNSID_CONFIG (ADR 0003); without one it runs the local profile, which
+// needs no secrets to start.
 package main
 
 import (

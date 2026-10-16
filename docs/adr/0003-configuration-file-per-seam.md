@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # Configure the server from one file with an opaque block per replaceable part

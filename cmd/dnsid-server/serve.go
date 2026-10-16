@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"time"
@@ -11,75 +9,79 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/dnsid-ai/server/buildinfo"
+	"github.com/dnsid-ai/server/config"
 	"github.com/dnsid-ai/server/server"
+	"github.com/dnsid-ai/server/sqlite"
 )
-
-// Store profiles. The local profile is in-memory with a state.json
-// projection; the self-hosted profile is SQLite on the data volume.
-const (
-	storeMemory = "memory"
-	storeSQLite = "sqlite"
-)
-
-// defaultListen binds every interface because the container does not
-// terminate TLS and sits behind the operator's ingress or the local harness.
-const defaultListen = ":8080"
-
-// defaultDataDir is the one persistent volume: store, log and key material.
-const defaultDataDir = "/data"
-
-type serveConfig struct {
-	listen  string
-	store   string
-	dataDir string
-}
 
 func serveCommand() *cli.Command {
-	var cfg serveConfig
+	var (
+		configPath string
+		listen     string
+	)
 	return &cli.Command{
 		Name:  "serve",
 		Usage: "serve the registry API",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
+				Name:        "config",
+				Usage:       "configuration file; without one the local profile runs",
+				Sources:     cli.EnvVars("DNSID_CONFIG"),
+				Destination: &configPath,
+			},
+			&cli.StringFlag{
 				Name:        "listen",
-				Usage:       "listen address",
-				Value:       defaultListen,
+				Usage:       "listen address, over the file's listen",
+				DefaultText: config.DefaultListen,
 				Sources:     cli.EnvVars("DNSID_LISTEN"),
-				Destination: &cfg.listen,
-			},
-			&cli.StringFlag{
-				Name:        "store",
-				Usage:       "store profile: memory (local) or sqlite (self-hosted)",
-				Value:       storeMemory,
-				Sources:     cli.EnvVars("DNSID_STORE"),
-				Destination: &cfg.store,
-			},
-			&cli.StringFlag{
-				Name:        "data",
-				Usage:       "data directory on the persistent volume",
-				Value:       defaultDataDir,
-				Sources:     cli.EnvVars("DNSID_DATA"),
-				Destination: &cfg.dataDir,
+				Destination: &listen,
 			},
 		},
-		Action: func(ctx context.Context, _ *cli.Command) error {
-			return serve(ctx, cfg)
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			file, err := loadConfig(configPath)
+			if err != nil {
+				return err
+			}
+			if cmd.IsSet("listen") {
+				file.Listen = listen
+			}
+			return serve(ctx, file)
 		},
 	}
 }
 
-func serve(ctx context.Context, cfg serveConfig) error {
-	switch cfg.store {
-	case storeMemory:
-	case storeSQLite:
-		return errors.New("--store=sqlite is not implemented yet; use --store=memory")
-	default:
-		return fmt.Errorf("unknown --store %q (want %s or %s)", cfg.store, storeMemory, storeSQLite)
+// loadConfig reads the file at path, or builds the local profile when
+// there is none.
+func loadConfig(path string) (*config.File, error) {
+	if path == "" {
+		return localProfile(), nil
 	}
+	return config.Load(path)
+}
 
-	log.Printf("dnsid-server %s listening on %s (store=%s)", buildinfo.Version, cfg.listen, cfg.store)
+// localProfile is what runs with no configuration file: the memory store,
+// so nothing is written and nothing survives exit.
+func localProfile() *config.File {
+	return &config.File{
+		Listen: config.DefaultListen,
+		Data:   config.DefaultData,
+		Store: config.Seam{
+			Name:   "sqlite",
+			Config: map[string]any{"path": sqlite.Memory},
+		},
+	}
+}
+
+func serve(ctx context.Context, file *config.File) error {
+	st, err := openStore(file)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	log.Printf("dnsid-server %s listening on %s (store=%s)", buildinfo.Version, file.Listen, file.Store.Name)
 	httpSrv := &http.Server{
-		Addr:              cfg.listen,
+		Addr:              file.Listen,
 		Handler:           server.New(server.Deps{}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,

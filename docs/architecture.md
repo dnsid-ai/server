@@ -1,15 +1,19 @@
 # Package map
 
-Fourteen packages, three binaries, one direction of imports. Everything points at `registry`, and `registry` points at nothing of ours. The conformance runner and the generated `api` package stand apart: nothing of ours points at the runner, `api` points at nothing of ours, and only `server` and its internal `routes` package point at `api`.
+Fifteen packages, three binaries, one direction of imports. Everything points at `registry`, and `registry` points at nothing of ours. The conformance runner, the generated `api` package and `config` stand apart: nothing of ours points at the runner, `api` and `config` point at nothing of ours, and only `server` and its internal `routes` package point at `api`.
 
 ```
 server/
 ├── api/                     openapi.yaml, the reference contract (ADR 0002), and
 │                            the Go form of it: its types and a client, generated
 ├── cmd/
-│   ├── dnsid-server/        main: flags, wiring, serve
+│   ├── dnsid-server/        main: the configuration file, a table per seam
+│   │                        from name to constructor, wiring, serve
 │   ├── dnsid-conformance/   main: the runner CLI
 │   └── dnsid-devenv/        main: up, down, env, reset
+├── config/                  the configuration file (ADR 0003): the server's
+│                            own settings, and a name plus an uninterpreted
+│                            config block per seam; the only YAML import
 ├── registry/                the domain: Agent, states, transitions, challenge,
 │                            record build and sign, events, executor,
 │                            Store and DNSProvider interfaces,
@@ -42,7 +46,8 @@ server/
 Arrows mean "imports".
 
 ```
-cmd/dnsid-server ──► server, registry, tlog, sqlite, dnsserver, dnsprovider/*, buildinfo
+cmd/dnsid-server ──► config, server, registry, tlog, sqlite, dnsserver, dnsprovider/*, buildinfo
+config ──► yaml                                    (nothing of ours)
 
 server ──► registry, tlog, dnsid-go, api, server/internal/routes
 server/internal/routes ──► api, dnsid-go, oapi-codegen/runtime
@@ -65,8 +70,8 @@ conformance ──► nothing of ours                    (standard library only)
 - **`registry` is the only package with domain logic.** It defines the two interfaces it consumes, `Store` and `DNSProvider`, and ships the memory `DNSProvider`, so a `registry` test needs no other package. `Store` has one implementation, `sqlite`: the local profile opens it at `:memory:` and a persistent deployment at a file under the data directory, so the memory store is the same code as the durable one and not a test double. `storetest.Run` is the one suite every `Store` passes; only test files import it, so it sits beside `registry` without joining the runtime graph.
 - **`server` is HTTP only.** It translates requests to `registry` calls and back, and serves the log's read surface from `tlog`. `Authenticator` lives here because `server` is its only consumer. API keys stay here until they outgrow it. The reference contract's `ServerInterface` and route registration are generated from `api/openapi.yaml` into `server/internal/routes`, the one package nested under another: internal, so that the generator's plumbing is not part of `server`'s API and `New` stays the only entry point. The handlers are the methods of the struct `New` builds, and the spec surface is hand-written (ADR 0002).
 - **`api` is for importers.** The contract's types and client, generated from the document beside them. It depends on nothing else of ours (its shared shapes are dnsid-go's types), and is what `cmd/dnsid-devenv` and programs that import the module call. `server` uses its types too, so every wire shape has one definition. The conformance runner never uses it.
-- **A package exists only to isolate a dependency or to implement an interface.** `tlog` isolates tessera, `sqlite` the driver, `dnsserver` the DNS library, each provider its client. None of them know about `server`.
+- **A package exists only to isolate a dependency or to implement an interface.** `tlog` isolates tessera, `sqlite` the driver, `dnsserver` the DNS library, each provider its client, `config` the YAML library. None of them know about `server`.
 - **`conformance` is a client.** The harness in `conformance` needs only the standard library; the scenarios in `conformance/scenarios` add dnsid-go, which is how a relying party reads a registry. Neither imports server code, so the runner stays a black-box test: a scenario declares its own view of the wire even when the server has an identical type. `cmd/dnsid-conformance` is the one place that joins the catalogue to the harness. The depguard rule in `.golangci.yml` exists to enforce that black-box nature: it refuses an import of any other package of ours from under `conformance`, so the runner can only ever know what a client knows.
-- **`main` is the only place that knows all of them.** Flags choose a store and a provider, and `main` hands the concrete values to `server.New`.
+- **`main` is the only place that knows all of them.** The configuration file (ADR 0003) names an implementation per seam; `main` holds a table per seam from name to constructor, decodes the block through `config.Seam.Decode` into the `Config` struct the implementation's package exports, and hands the concrete values to `server.New`. An implementation package therefore declares its settings with YAML tags and never imports the YAML library. `--listen` and `--config` are the only flags; with no file `main` builds the local profile itself.
 
 Left out on purpose: no `model`, `auth`, `keys` or `verify` packages. Types live where they are used; `api` is not a types package but the generated contract, document and Go form together. If OIDC or API keys grow enough to need their own names, they split out of `server` with the same rule: they import `registry`, and only `server` and `main` import them.
