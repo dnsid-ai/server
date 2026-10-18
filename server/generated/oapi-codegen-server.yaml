@@ -1,7 +1,6 @@
 package: generated
-output: openapi.gen.go
+output: server.gen.go
 generate:
-  models: true
   std-http-server: true
   strict-server: true
 compatibility:
