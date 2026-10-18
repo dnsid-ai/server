@@ -9,10 +9,8 @@ info:
     registry role may adopt it for compatibility; the DNSid specification
     does not require it.
 
-    This document is the source of truth for the contract. The handler
-    interface, the route registration and the client are generated from it.
-    Schemas marked `x-go-type` are bound to the dnsid-go type of the same
-    wire shape, and dnsid-go is authoritative for those.
+    This document is the source of truth for the contract. The types, the
+    handler interface and the route registration are generated from it.
     Pre-1.0, a breaking change to the contract is a minor bump of `version`.
 
     The spec surface (the operational key, entity key and status documents
@@ -729,11 +727,6 @@ components:
             $ref: "#/components/schemas/ErrorResponse"
 
   schemas:
-    # Schemas with x-go-type are bound to the dnsid-go type of the same wire
-    # shape (the dnsid import comes from the generator's configuration), so
-    # the server, the client and the SDK share one definition and the
-    # generator emits no struct for them. Their property lists below
-    # document the Go type; dnsid-go is authoritative for the shape.
 
     HealthResponse:
       type: object
@@ -790,7 +783,6 @@ components:
     ProtocolStatus:
       type: string
       description: The specification's lifecycle state.
-      x-go-type: dnsid.AgentState
       enum:
         - PENDING
         - PROVISIONING
@@ -811,7 +803,6 @@ components:
     AgentProtocolStatus:
       type: object
       description: The specification's state together with its transition metadata.
-      x-go-type: dnsid.AgentStatus
       properties:
         state:
           $ref: "#/components/schemas/ProtocolStatus"
@@ -832,7 +823,6 @@ components:
     PublicationConfig:
       type: object
       description: The values the registry uses when it builds the agent's `_dnsid` record.
-      x-go-type: dnsid.PublicationConfig
       properties:
         publish_profile:
           type: string
@@ -858,7 +848,6 @@ components:
 
     AgentError:
       type: object
-      x-go-type: dnsid.AgentError
       properties:
         code:
           type: string
@@ -876,7 +865,6 @@ components:
         The SDK's registration request. This server reads `domain`, `managed`,
         `name`, `public_key` and `capabilities_url`; the other fields exist
         for SDK compatibility and are ignored.
-      x-go-type: dnsid.CreateAgentRequest
       properties:
         domain:
           type: string
@@ -922,7 +910,6 @@ components:
 
     CreatedAgent:
       type: object
-      x-go-type: dnsid.CreateAgentResponse
       properties:
         id:
           type: string
@@ -948,7 +935,6 @@ components:
     Agent:
       type: object
       description: One agent as the list route returns it.
-      x-go-type: dnsid.AgentListItem
       properties:
         id:
           type: string
@@ -971,7 +957,6 @@ components:
 
     AgentListResponse:
       type: object
-      x-go-type: dnsid.AgentListResponse
       properties:
         agents:
           type: array
@@ -984,7 +969,6 @@ components:
 
     AgentDetail:
       type: object
-      x-go-type: dnsid.AgentDetail
       properties:
         id:
           type: string
@@ -1074,7 +1058,6 @@ components:
 
     ChallengeRequest:
       type: object
-      x-go-type: dnsid.ChallengeRequest
       properties:
         nonce:
           type: string
@@ -1086,7 +1069,6 @@ components:
 
     IdentityRecordRequest:
       type: object
-      x-go-type: dnsid.IdentityRecordRequest
       properties:
         signingKid:
           type: string
@@ -1095,7 +1077,6 @@ components:
 
     IdentityRecordResponse:
       type: object
-      x-go-type: dnsid.IdentityRecordResponse
       properties:
         fqdn:
           type: string
@@ -1116,7 +1097,6 @@ components:
 
     SignatureRequest:
       type: object
-      x-go-type: dnsid.SignatureRequest
       properties:
         signature:
           type: string
@@ -1129,7 +1109,6 @@ components:
 
     DNSRecord:
       type: object
-      x-go-type: dnsid.DNSRecord
       properties:
         name:
           type: string
@@ -1147,7 +1126,6 @@ components:
         The records the signature produced. For a managed agent the registry
         publishes them and `message` says so; for a self-managed agent
         `zoneFile` carries them in zone-file syntax, ready to paste.
-      x-go-type: dnsid.SignatureResponse
       properties:
         fqdn:
           type: string
@@ -1184,7 +1162,6 @@ components:
 
     AgentEvent:
       type: object
-      x-go-type: dnsid.AgentEvent
       properties:
         id:
           type: string
@@ -1206,7 +1183,6 @@ components:
 
     EventListResponse:
       type: object
-      x-go-type: dnsid.EventListResponse
       properties:
         events:
           type: array
@@ -1219,7 +1195,6 @@ components:
 
     LifecycleResponse:
       type: object
-      x-go-type: dnsid.LifecycleResponse
       properties:
         id:
           type: string
@@ -1232,12 +1207,10 @@ components:
     RevocationReason:
       type: string
       description: The reasons a revoke request may give. The status document maps them to the specification's codes.
-      x-go-type: dnsid.RegistryRevocationReason
       enum: [owner_request, key_compromise]
 
     RevokeRequest:
       type: object
-      x-go-type: dnsid.RevokeAgentRequest
       properties:
         agent_id:
           type: string
@@ -1247,7 +1220,6 @@ components:
 
     RetireRequest:
       type: object
-      x-go-type: dnsid.RetireAgentRequest
       properties:
         agent_id:
           type: string
@@ -1255,7 +1227,6 @@ components:
 
     PrepareKeyRotationRequest:
       type: object
-      x-go-type: dnsid.KeyRotationPreparationRequest
       properties:
         previous_key_id:
           type: string
@@ -1267,12 +1238,10 @@ components:
 
     SubmissionState:
       type: string
-      x-go-type: dnsid.SubmissionState
       enum: [pending, prepared, submitting, accepted, rejected, indeterminate]
 
     SubmissionResult:
       type: object
-      x-go-type: dnsid.SubmissionResult
       properties:
         state:
           $ref: "#/components/schemas/SubmissionState"
