@@ -25,7 +25,8 @@ server/
 │   │                        Authenticator interface, anonymous and key authenticators
 │   └── generated/           the Go form of the contract, generated from
 │                            api/openapi.yaml: types, StrictServerInterface,
-│                            adapter and route registration; server implements it
+│                            adapter, route registration and the embedded
+│                            document; server implements it
 ├── tlog/                    tessera wrapper: append, checkpoint, tiles
 ├── storetest/               the Store contract: Run drives any Store through
 │                            what registry relies on
@@ -51,8 +52,8 @@ Arrows mean "imports".
 cmd/dnsid-server ──► config, server, registry, tlog, sqlite, dnsserver, dnsprovider/*, buildinfo
 config ──► yaml                                    (nothing of ours)
 
-server ──► registry, tlog, dnsid-go, server/generated
-server/generated ──► oapi-codegen/runtime            (nothing of ours)
+server ──► registry, tlog, dnsid-go, server/generated, nethttp-middleware, kin-openapi
+server/generated ──► oapi-codegen/runtime, kin-openapi (nothing of ours)
 registry ──► tlog, dnsid-go
 tlog ──► tessera
 
@@ -69,7 +70,7 @@ conformance ──► nothing of ours                    (standard library only)
 ## Rules
 
 - **`registry` is the only package with domain logic.** It defines the two interfaces it consumes, `Store` and `DNSProvider`, and ships the memory `DNSProvider`, so a `registry` test needs no other package. `Store` has one implementation, `sqlite`: the local profile opens it at `:memory:` and a persistent deployment at a file under the data directory, so the memory store is the same code as the durable one and not a test double. `storetest.Run` is the one suite every `Store` passes; only test files import it, so it sits beside `registry` without joining the runtime graph.
-- **`server` is HTTP only.** It translates requests to `registry` calls and back, and serves the log's read surface from `tlog`. `Authenticator` lives here because `server` is its only consumer. API keys stay here until they outgrow it. The reference contract's types, `StrictServerInterface` and route registration are generated from `api/openapi.yaml` into `server/generated`, the one package nested under another. The handlers are the methods of the struct `New` builds, and the spec surface is hand-written (ADR 0002).
+- **`server` is HTTP only.** It translates requests to `registry` calls and back, and serves the log's read surface from `tlog`. `Authenticator` lives here because `server` is its only consumer. API keys stay here until they outgrow it. The reference contract's types, `StrictServerInterface` and route registration are generated from `api/openapi.yaml` into `server/generated`, the one package nested under another. The handlers are the methods of the struct `New` builds; each contract route validates its request against the document before its handler runs; the spec surface is hand-written (ADR 0002).
 - **`server/generated` is exported for importers.** Nothing in it is written by hand. It depends on nothing else of ours and not on dnsid-go, so a program that imports the module can implement the contract with its own handlers and register them on its own mux, or add routes beside the server's. No client is generated. The conformance runner never uses it.
 - **A package exists only to isolate a dependency or to implement an interface.** `tlog` isolates tessera, `sqlite` the driver, `dnsserver` the DNS library, each provider its client, `config` the YAML library. None of them know about `server`.
 - **`conformance` is a client.** The harness in `conformance` needs only the standard library; the scenarios in `conformance/scenarios` add dnsid-go, which is how a relying party reads a registry. Neither imports server code, so the runner stays a black-box test: a scenario declares its own view of the wire even when the server has an identical type. `cmd/dnsid-conformance` is the one place that joins the catalogue to the harness. The depguard rule in `.golangci.yml` exists to enforce that black-box nature: it refuses an import of any other package of ours from under `conformance`, so the runner can only ever know what a client knows.

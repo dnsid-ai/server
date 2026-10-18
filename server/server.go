@@ -34,7 +34,9 @@ type server struct {
 var _ generated.StrictServerInterface = (*server)(nil)
 
 // New returns the server's handler: a standard-library ServeMux with every
-// route of the reference contract, plus whatever the options mount.
+// route of the reference contract, plus whatever the options mount. Each
+// contract route validates its request against the document before the
+// handler runs; the routes the options mount are not touched.
 func New(deps Deps, opts ...Option) http.Handler {
 	s := &server{deps: deps, mux: http.NewServeMux()}
 	strict := generated.NewStrictHandlerWithOptions(s, nil, generated.StrictHTTPServerOptions{
@@ -43,6 +45,7 @@ func New(deps Deps, opts ...Option) http.Handler {
 	})
 	generated.HandlerWithOptions(strict, generated.StdHTTPServerOptions{
 		BaseRouter:       s.mux,
+		Middlewares:      []generated.MiddlewareFunc{requestValidator()},
 		ErrorHandlerFunc: requestError,
 	})
 	for _, opt := range opts {

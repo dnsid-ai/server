@@ -1,0 +1,4 @@
+package: generated
+output: spec.gen.go
+generate:
+  embedded-spec: true
