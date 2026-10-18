@@ -1,0 +1,11 @@
+package: generated
+output: openapi.gen.go
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+compatibility:
+  always-prefix-enum-values: true
+additional-imports:
+  - alias: dnsid
+    package: github.com/dnsid-ai/dnsid-go

@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dnsid-ai/server/api"
+	"github.com/dnsid-ai/server/server/generated"
 )
 
 func TestHealthAndVersion(t *testing.T) {
@@ -23,9 +23,9 @@ func TestHealthAndVersion(t *testing.T) {
 		defer resp.Body.Close()
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
-		var body api.HealthResponse
+		var body generated.HealthResponse
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-		assert.Equal(t, api.HealthResponseStatusOk, body.Status)
+		assert.Equal(t, generated.HealthResponseStatusOk, body.Status)
 	})
 
 	t.Run("version", func(t *testing.T) {
@@ -33,7 +33,7 @@ func TestHealthAndVersion(t *testing.T) {
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		require.Equal(t, http.StatusOK, resp.StatusCode)
-		var body api.VersionResponse
+		var body generated.VersionResponse
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 		assert.NotEmpty(t, body.Version)
 	})
@@ -43,7 +43,7 @@ func TestHealthAndVersion(t *testing.T) {
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		require.Equal(t, http.StatusNotImplemented, resp.StatusCode)
-		var body api.ErrorResponse
+		var body generated.ErrorResponse
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 		assert.Equal(t, "not_implemented", body.Error)
 	})
