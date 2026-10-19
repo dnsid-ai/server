@@ -61,7 +61,9 @@ func requestError(w http.ResponseWriter, _ *http.Request, err error) {
 }
 
 // responseError answers a request whose handler returned an error or
-// whose response could not be written.
+// whose response could not be written. The error is dropped: the server
+// has no logger yet, and this is where it must be logged once the logging
+// seam lands.
 func responseError(w http.ResponseWriter, _ *http.Request, _ error) {
 	writeJSON(w, http.StatusInternalServerError, generated.ErrorResponse{Error: "internal", Message: "internal error"})
 }

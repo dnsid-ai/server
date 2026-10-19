@@ -54,39 +54,41 @@ func TestHealthAndVersion(t *testing.T) {
 
 func TestRequestValidation(t *testing.T) {
 	h := New(Deps{})
-	post := func(path, body string) *http.Request {
-		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		return req
+	tests := []struct {
+		name        string
+		method      string
+		path        string
+		contentType string
+		body        string
+		wantStatus  int
+		wantMessage string
+	}{
+		{"body that matches reaches the handler", http.MethodPost, "/api/v1/api-keys", "application/json", `{"name":"ci"}`, http.StatusNotImplemented, ""},
+		{"body with no Content-Type is taken as JSON", http.MethodPost, "/api/v1/api-keys", "", `{"name":"ci"}`, http.StatusNotImplemented, ""},
+		{"unknown field is allowed", http.MethodPost, "/api/v1/api-keys", "application/json", `{"name":"ci","bogus":1}`, http.StatusNotImplemented, ""},
+		{"wrong field type", http.MethodPost, "/api/v1/api-keys", "application/json", `{"name":123}`, http.StatusBadRequest, "name"},
+		{"missing required field", http.MethodPost, "/api/v1/api-keys", "application/json", `{}`, http.StatusBadRequest, "name"},
+		{"empty body", http.MethodPost, "/api/v1/api-keys", "application/json", ``, http.StatusBadRequest, "required"},
+		{"body of another type", http.MethodPost, "/api/v1/api-keys", "text/plain", `{"name":"ci"}`, http.StatusBadRequest, "Content-Type"},
+		{"query parameter outside the document", http.MethodGet, "/api/v1/agent?limit=abc", "", ``, http.StatusBadRequest, "limit"},
 	}
-
-	t.Run("body that matches the document reaches the handler", func(t *testing.T) {
-		resp := serve(t, h, post("/api/v1/api-keys", `{"name":"ci"}`))
-		defer resp.Body.Close()
-		assert.Equal(t, http.StatusNotImplemented, resp.StatusCode)
-	})
-
-	t.Run("body that does not match the document is refused", func(t *testing.T) {
-		resp := serve(t, h, post("/api/v1/api-keys", `{"name":123}`))
-		defer resp.Body.Close()
-		require.Equal(t, http.StatusBadRequest, resp.StatusCode)
-		var body generated.ErrorResponse
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-		assert.Equal(t, "bad_request", body.Error)
-		assert.Contains(t, body.Message, "name")
-	})
-
-	t.Run("missing required field is refused", func(t *testing.T) {
-		resp := serve(t, h, post("/api/v1/api-keys", `{}`))
-		defer resp.Body.Close()
-		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
-	})
-
-	t.Run("query parameter outside the document is refused", func(t *testing.T) {
-		resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/api/v1/agent?limit=abc", nil))
-		defer resp.Body.Close()
-		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body))
+			if tt.contentType != "" {
+				req.Header.Set("Content-Type", tt.contentType)
+			}
+			resp := serve(t, h, req)
+			defer resp.Body.Close()
+			require.Equal(t, tt.wantStatus, resp.StatusCode)
+			var body generated.ErrorResponse
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+			if tt.wantStatus == http.StatusBadRequest {
+				assert.Equal(t, "bad_request", body.Error)
+			}
+			assert.Contains(t, body.Message, tt.wantMessage)
+		})
+	}
 }
 
 func TestWithHandler(t *testing.T) {

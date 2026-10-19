@@ -10,7 +10,8 @@
 // The package is exported so that a program which imports the module can
 // implement the interface with its own handlers and register them on its
 // own mux, or add routes beside the ones registered here. It depends on
-// the oapi-codegen runtime and on nothing of this module.
+// the oapi-codegen runtime, on kin-openapi for the parsed document, and on
+// nothing of this module.
 //
 // The conformance runner does not use it: a scenario declares its own view
 // of the wire, so that the runner cannot agree with the server by

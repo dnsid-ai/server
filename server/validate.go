@@ -15,9 +15,12 @@ import (
 // requestValidator returns the middleware that checks every request on a
 // contract route against api/openapi.yaml before the generated code binds
 // it: parameters, body and the schema constraints the generated types do
-// not carry, such as enums, lengths and formats. Authentication is not its
-// job; the document's security requirements are satisfied by nothing so
-// that the server's own middleware decides who may call what.
+// not carry, such as enums, lengths and formats. The validator is
+// nethttp-middleware's; this configures it. Authentication is not its
+// job: the document's security requirements are satisfied by nothing so
+// that the server's own middleware decides who may call what. A request
+// with a body and no Content-Type is taken as JSON, since the contract has
+// no other body type; a body declared as something else is refused.
 //
 // It panics when the embedded document does not parse, which only a broken
 // generated file can cause.
@@ -26,11 +29,25 @@ func requestValidator() generated.MiddlewareFunc {
 	if err != nil {
 		panic(fmt.Sprintf("server: embedded OpenAPI document: %v", err))
 	}
-	return nethttpmiddleware.OapiRequestValidatorWithOptions(spec, &nethttpmiddleware.Options{
+	validate := nethttpmiddleware.OapiRequestValidatorWithOptions(spec, &nethttpmiddleware.Options{
 		Options: openapi3filter.Options{
 			AuthenticationFunc: openapi3filter.NoopAuthenticationFunc,
 		},
 		ErrorHandlerWithOpts: validationError,
+	})
+	return func(next http.Handler) http.Handler {
+		return assumeJSON(validate(next))
+	}
+}
+
+// assumeJSON sets Content-Type to application/json on a request that has a
+// body and does not say what it is.
+func assumeJSON(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength != 0 && r.Header.Get("Content-Type") == "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
