@@ -3,8 +3,7 @@ package server
 import (
 	"net/http"
 
-	"github.com/dnsid-ai/server/api"
-	"github.com/dnsid-ai/server/server/internal/routes"
+	"github.com/dnsid-ai/server/server/generated"
 )
 
 // Deps are the concrete values the handlers call. Each later slice adds a
@@ -32,14 +31,21 @@ type server struct {
 	mux  *http.ServeMux
 }
 
-var _ routes.ServerInterface = (*server)(nil)
+var _ generated.StrictServerInterface = (*server)(nil)
 
 // New returns the server's handler: a standard-library ServeMux with every
-// route of the reference contract, plus whatever the options mount.
+// route of the reference contract, plus whatever the options mount. Each
+// contract route validates its request against the document before the
+// handler runs; the routes the options mount are not touched.
 func New(deps Deps, opts ...Option) http.Handler {
 	s := &server{deps: deps, mux: http.NewServeMux()}
-	routes.HandlerWithOptions(s, routes.StdHTTPServerOptions{
+	strict := generated.NewStrictHandlerWithOptions(s, nil, generated.StrictHTTPServerOptions{
+		RequestErrorHandlerFunc:  requestError,
+		ResponseErrorHandlerFunc: responseError,
+	})
+	generated.HandlerWithOptions(strict, generated.StdHTTPServerOptions{
 		BaseRouter:       s.mux,
+		Middlewares:      []generated.MiddlewareFunc{requestValidator()},
 		ErrorHandlerFunc: requestError,
 	})
 	for _, opt := range opts {
@@ -49,7 +55,15 @@ func New(deps Deps, opts ...Option) http.Handler {
 }
 
 // requestError answers a request whose parameters the generated wrapper
-// could not bind.
+// could not bind or whose body the generated adapter could not decode.
 func requestError(w http.ResponseWriter, _ *http.Request, err error) {
-	writeJSON(w, http.StatusBadRequest, api.ErrorResponse{Error: "bad_request", Message: err.Error()})
+	writeJSON(w, http.StatusBadRequest, generated.ErrorResponse{Error: "bad_request", Message: err.Error()})
+}
+
+// responseError answers a request whose handler returned an error or
+// whose response could not be written. The error is dropped: the server
+// has no logger yet, and this is where it must be logged once the logging
+// seam lands.
+func responseError(w http.ResponseWriter, _ *http.Request, _ error) {
+	writeJSON(w, http.StatusInternalServerError, generated.ErrorResponse{Error: "internal", Message: "internal error"})
 }

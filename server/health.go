@@ -1,19 +1,19 @@
 package server
 
 import (
-	"net/http"
+	"context"
 
-	"github.com/dnsid-ai/server/api"
 	"github.com/dnsid-ai/server/buildinfo"
+	"github.com/dnsid-ai/server/server/generated"
 )
 
 // GetHealth answers GET /health. Readiness is the same endpoint until a
 // readiness seam is wired.
-func (s *server) GetHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, api.HealthResponse{Status: api.HealthResponseStatusOk, Checks: map[string]string{}})
+func (s *server) GetHealth(context.Context, generated.GetHealthRequestObject) (generated.GetHealthResponseObject, error) {
+	return generated.GetHealth200JSONResponse{Status: generated.HealthResponseStatusOk, Checks: map[string]string{}}, nil
 }
 
 // GetVersion answers GET /version.
-func (s *server) GetVersion(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, api.VersionResponse{Version: buildinfo.Version, Commit: buildinfo.Commit})
+func (s *server) GetVersion(context.Context, generated.GetVersionRequestObject) (generated.GetVersionResponseObject, error) {
+	return generated.GetVersion200JSONResponse{Version: buildinfo.Version, Commit: buildinfo.Commit}, nil
 }

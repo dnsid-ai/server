@@ -5,66 +5,99 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dnsid-ai/server/api"
+	"github.com/dnsid-ai/server/server/generated"
 )
 
 func TestHealthAndVersion(t *testing.T) {
-	srv := httptest.NewServer(New(Deps{}))
-	t.Cleanup(srv.Close)
+	h := New(Deps{})
 
 	t.Run("health", func(t *testing.T) {
-		resp, err := http.Get(srv.URL + "/health")
-		require.NoError(t, err)
+		resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/health", nil))
 		defer resp.Body.Close()
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
-		var body api.HealthResponse
+		var body generated.HealthResponse
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-		assert.Equal(t, api.HealthResponseStatusOk, body.Status)
+		assert.Equal(t, generated.HealthResponseStatusOk, body.Status)
 	})
 
 	t.Run("version", func(t *testing.T) {
-		resp, err := http.Get(srv.URL + "/version")
-		require.NoError(t, err)
+		resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/version", nil))
 		defer resp.Body.Close()
 		require.Equal(t, http.StatusOK, resp.StatusCode)
-		var body api.VersionResponse
+		var body generated.VersionResponse
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 		assert.NotEmpty(t, body.Version)
 	})
 
 	t.Run("contract route not implemented yet", func(t *testing.T) {
-		resp, err := http.Get(srv.URL + "/api/v1/agent/agent.example.com/status")
-		require.NoError(t, err)
+		resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/api/v1/agent/agent.example.com/status", nil))
 		defer resp.Body.Close()
 		require.Equal(t, http.StatusNotImplemented, resp.StatusCode)
-		var body api.ErrorResponse
+		var body generated.ErrorResponse
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 		assert.Equal(t, "not_implemented", body.Error)
 	})
 
 	t.Run("unknown route", func(t *testing.T) {
-		resp, err := http.Get(srv.URL + "/nope")
-		require.NoError(t, err)
+		resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/nope", nil))
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
+}
+
+func TestRequestValidation(t *testing.T) {
+	h := New(Deps{})
+	tests := []struct {
+		name        string
+		method      string
+		path        string
+		contentType string
+		body        string
+		wantStatus  int
+		wantMessage string
+	}{
+		{"body that matches reaches the handler", http.MethodPost, "/api/v1/api-keys", "application/json", `{"name":"ci"}`, http.StatusNotImplemented, ""},
+		{"body with no Content-Type is taken as JSON", http.MethodPost, "/api/v1/api-keys", "", `{"name":"ci"}`, http.StatusNotImplemented, ""},
+		{"unknown field is allowed", http.MethodPost, "/api/v1/api-keys", "application/json", `{"name":"ci","bogus":1}`, http.StatusNotImplemented, ""},
+		{"wrong field type", http.MethodPost, "/api/v1/api-keys", "application/json", `{"name":123}`, http.StatusBadRequest, "name"},
+		{"missing required field", http.MethodPost, "/api/v1/api-keys", "application/json", `{}`, http.StatusBadRequest, "name"},
+		{"empty body", http.MethodPost, "/api/v1/api-keys", "application/json", ``, http.StatusBadRequest, "required"},
+		{"body of another type", http.MethodPost, "/api/v1/api-keys", "text/plain", `{"name":"ci"}`, http.StatusBadRequest, "Content-Type"},
+		{"query parameter outside the document", http.MethodGet, "/api/v1/agent?limit=abc", "", ``, http.StatusBadRequest, "limit"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body))
+			if tt.contentType != "" {
+				req.Header.Set("Content-Type", tt.contentType)
+			}
+			resp := serve(t, h, req)
+			defer resp.Body.Close()
+			require.Equal(t, tt.wantStatus, resp.StatusCode)
+			var body generated.ErrorResponse
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+			if tt.wantStatus == http.StatusBadRequest {
+				assert.Equal(t, "bad_request", body.Error)
+			}
+			assert.Contains(t, body.Message, tt.wantMessage)
+		})
+	}
 }
 
 func TestWithHandler(t *testing.T) {
 	extra := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "extra")
 	})
-	srv := httptest.NewServer(New(Deps{}, WithHandler("GET /extra", extra)))
-	t.Cleanup(srv.Close)
+	h := New(Deps{}, WithHandler("GET /extra", extra))
 
-	resp, err := http.Get(srv.URL + "/extra")
-	require.NoError(t, err)
+	resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/extra", nil))
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	body, err := io.ReadAll(resp.Body)

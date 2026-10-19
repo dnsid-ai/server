@@ -22,8 +22,8 @@ fmt:
 tidy:
 	go mod tidy
 
-# Regenerate the reference contract's types, handler interface, route
-# registration and client from api/openapi.yaml (ADR 0002). The output is
+# Regenerate the reference contract's types, handler interface and route
+# registration from api/openapi.yaml into server/generated (ADR 0002). The output is
 # committed; the repo-hygiene workflow fails when it is stale.
 generate:
 	go generate ./...
