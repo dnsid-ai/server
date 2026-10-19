@@ -142,10 +142,23 @@ func createAgent(t *testing.T, addr string) (int, generated.CreatedAgent) {
 	return resp.StatusCode, created
 }
 
+// getStatus fetches the status of the agent at fqdn through the running
+// server and returns the status code and the decoded answer.
+func getStatus(t *testing.T, addr, fqdn string) (int, generated.AgentDetail) {
+	t.Helper()
+	resp, err := http.Get("http://" + addr + "/api/v1/agent/" + fqdn + "/status")
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	var detail generated.AgentDetail
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&detail))
+	return resp.StatusCode, detail
+}
+
 // TestServeWithoutFile runs the command with no file: the local profile
 // answers health, its anonymous authenticator lets a request reach the
 // contract's stub, with the warning logged at start, and an agent can be
-// registered under the local zone without choosing one.
+// registered under the local zone without choosing one and read back with
+// its challenge.
 func TestServeWithoutFile(t *testing.T) {
 	logs := captureLog(t)
 	addr := freeAddr(t)
@@ -155,8 +168,9 @@ func TestServeWithoutFile(t *testing.T) {
 		done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--listen", addr})
 	}()
 	waitHealthy(t, addr)
-	status, body := getAPI(t, addr, "/api/v1/agent/agent.example.com/status")
+	status, body := getAPI(t, addr, "/api/v1/agent/agent.example.com/events")
 	createStatus, created := createAgent(t, addr)
+	detailStatus, detail := getStatus(t, addr, created.Domain)
 	cancel()
 	require.NoError(t, <-done)
 	assert.Equal(t, http.StatusNotImplemented, status)
@@ -165,6 +179,12 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.True(t, strings.HasSuffix(created.Domain, "."+localZone), "domain %q is not under the local zone", created.Domain)
 	assert.Equal(t, generated.RegistryStatusVERIFICATION, created.Status)
 	assert.Equal(t, "http://"+addr+"/api/v1/agent/"+created.Domain+"/status", created.StatusUrl)
+	assert.Equal(t, http.StatusOK, detailStatus)
+	assert.Equal(t, created.Id, detail.Id)
+	assert.Equal(t, generated.RegistryStatusVERIFICATION, detail.Status)
+	require.NotNil(t, detail.ProtocolStatus)
+	assert.Equal(t, generated.ProtocolStatusPROVISIONING, detail.ProtocolStatus.State)
+	assert.NotNil(t, detail.Challenge)
 	assert.Contains(t, logs.String(), "WARNING")
 	assert.Contains(t, logs.String(), "anonymous")
 	assert.Contains(t, logs.String(), "zone=test entity=test")
@@ -202,7 +222,7 @@ func TestServeWithFileRefusesAPIWithoutAuth(t *testing.T) {
 		done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--config", path})
 	}()
 	waitHealthy(t, addr)
-	status, body := getAPI(t, addr, "/api/v1/agent/agent.example.com/status")
+	status, body := getAPI(t, addr, "/api/v1/agent/agent.example.com/events")
 	cancel()
 	require.NoError(t, <-done)
 	assert.Equal(t, http.StatusUnauthorized, status)
@@ -224,7 +244,7 @@ func TestServeWithAnonymousFile(t *testing.T) {
 		done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--config", path})
 	}()
 	waitHealthy(t, addr)
-	status, body := getAPI(t, addr, "/api/v1/agent/agent.example.com/status")
+	status, body := getAPI(t, addr, "/api/v1/agent/agent.example.com/events")
 	createStatus, created := createAgent(t, addr)
 	cancel()
 	require.NoError(t, <-done)

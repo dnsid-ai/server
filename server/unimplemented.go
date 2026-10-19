@@ -53,10 +53,6 @@ func (unimplemented) SubmitSignature(context.Context, generated.SubmitSignatureR
 	return generated.SubmitSignaturedefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
 }
 
-func (unimplemented) GetAgentStatus(context.Context, generated.GetAgentStatusRequestObject) (generated.GetAgentStatusResponseObject, error) {
-	return generated.GetAgentStatusdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
-}
-
 func (unimplemented) SubmitPreparedEvent(context.Context, generated.SubmitPreparedEventRequestObject) (generated.SubmitPreparedEventResponseObject, error) {
 	return generated.SubmitPreparedEventdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
 }

@@ -56,6 +56,7 @@ func TestNewAgent(t *testing.T) {
 	a := registry.NewAgent("agent.example.test", t0)
 	assert.Equal(t, "agent.example.test", a.FQDN)
 	assert.Equal(t, dnsidlog.AgentStatePending, a.State)
+	assert.WithinDuration(t, t0, a.CreatedAt, 0)
 	assert.WithinDuration(t, t0, a.LastTransitionAt, 0)
 	assert.Empty(t, a.RevocationReason)
 }

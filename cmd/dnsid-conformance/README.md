@@ -77,7 +77,7 @@ func agentRegister() *conformance.Scenario {
 }
 ```
 
-`agent-register` is the real version of this sketch; its `agent` type holds the operational key the runner generates with dnsid-go and the name the registry assigned, which later scenarios in the same run take from it.
+`agent-register` is the real version of this sketch; its `agent` type holds the operational key the runner generates with dnsid-go, the name the registry assigned and the challenge the status route handed out, which later scenarios in the same run take from it.
 
 Then:
 
