@@ -4,7 +4,7 @@ How to add an implementation of one of the server's replaceable parts. When you 
 
 ## What a plugin is
 
-A replaceable part is an interface defined in the package that consumes it, with a working default, so the server runs with nothing configured. [Surface](surface.md) lists the parts. The `Store` is wired through the file; `DNSProvider`, `Authenticator`, the signer and the log are wired the same way as their steps in the [implementation plan](implementation-plan.md) land.
+A replaceable part is an interface defined in the package that consumes it, with a working default, so the server runs with nothing configured. [Surface](surface.md) lists the parts. The `Store` and the `Authenticator` are wired through the file; `DNSProvider`, the signer and the log are wired the same way as their steps in the [implementation plan](implementation-plan.md) land.
 
 A plugin is one implementation of a part. It consists of:
 
@@ -17,6 +17,8 @@ A plugin does not register itself from `init`, satisfies no interface beyond the
 ## Implement the part
 
 Make a package named for what it is, one level deep. It imports the package that defines the interface and the plugin's own dependency, and nothing else of ours. The `sqlite` package imports `registry` and the driver; `dnsprovider/route53` imports `registry` and the AWS SDK and is the only package that does. The package knows nothing about `server`, `config` or `main`.
+
+A plugin with no dependency of its own needs no package: the anonymous authenticator is one type in `server`, beside the interface it implements, and its `Config` struct is `server.AnonymousConfig`, named for the plugin because the package holds more than one.
 
 Pass the part's contract test. For a `Store` that is `storetest.Run`, which drives any `Store` through what `registry` relies on. A store's test file calls it once for each way the store can be opened. The plan adds a part's contract test before its second implementation.
 
@@ -34,6 +36,7 @@ type Config struct {
 }
 ```
 
+- A plugin with no settings still exports the struct, empty, so that a key under its block is refused like any other.
 - Use lowercase keys with underscores: `path`, `hosted_zone_id`, `busy_timeout`.
 - Make the zero value mean the default, and state the default in the field's comment. Add the block to [Configuration](configuration.md) in the same pull request.
 - A secret is a plain string field. The operator writes `${NAME}`, and the loader has replaced it by the time the struct is filled. A client library with its own credential chain, such as the AWS SDK, gets no field at all.
@@ -62,18 +65,20 @@ func openSQLite(plugin config.Plugin, dataDir string) (store, error) {
 
 The `Decode` method refuses a key the struct does not declare, so a misspelt setting fails the start with the key named. The error for an unknown name lists the table's keys, so the entry is all a new name needs.
 
-The constructor returns the part's interface plus `io.Closer`. The `serve` command closes the plugin on shutdown, and the compiler refuses an entry whose store cannot be closed, so a connection pool or file handle is never leaked by omission. The table requires `Close` and `registry.Store` does not, because the registry never owns the store's lifecycle and a transaction handle must not carry a `Close`. A plugin with nothing to release satisfies it with one line:
+A store constructor returns the part's interface plus `io.Closer`. The `serve` command closes the plugin on shutdown, and the compiler refuses an entry whose store cannot be closed, so a connection pool or file handle is never leaked by omission. The table requires `Close` and `registry.Store` does not, because the registry never owns the store's lifecycle and a transaction handle must not carry a `Close`. A plugin with nothing to release satisfies it with one line:
 
 ```go
 func (s *Store) Close() error { return nil }
 ```
+
+An authenticator constructor takes only the block and returns `server.Authenticator`, since no authenticator has anything to close yet. A file with no `auth` block selects no authenticator rather than a default one, and the server refuses every `/api/v1` request.
 
 The name is the operator's contract with the plugin. Keep it lowercase, short and stable: `sqlite`, `postgres`, `route53`, `namecom`. Renaming one is a breaking change, which before 1.0 is a minor bump with no shim.
 
 ## Test and document the plugin
 
 - The plugin's package passes the part's contract test for each way it can be opened.
-- A `cmd/dnsid-server` test selects the plugin from a file and reaches health, as `TestServeWithSQLiteFile` does for sqlite.
+- A `cmd/dnsid-server` test selects the plugin from a file and reaches health, as `TestServeWithSQLiteFile` does for sqlite and `TestServeWithAnonymousFile` for the anonymous authenticator.
 - For a store, CI runs every conformance suite once per store profile. Add a file under `.github/conformance/` that selects the plugin, and a step in `.github/workflows/conformance.yml` that passes it as `DNSID_CONFORMANCE_CONFIG`. A part that needs a service, as a DNS provider does, gets a fake and the contract test instead.
 - Add the plugin to the part's row in [Surface](surface.md), its block to [Configuration](configuration.md), and its package to the map in [Package map](architecture.md).
 - Run `make notices` after adding the dependency. CI fails when `NOTICE.txt` is stale.

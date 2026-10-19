@@ -42,6 +42,8 @@ store:
   config:
     path: /srv/dnsid/registry.db
     busy_timeout: 5
+auth:
+  name: anonymous
 `,
 			want: config.File{
 				Listen: "127.0.0.1:9090",
@@ -50,7 +52,13 @@ store:
 					Name:   "sqlite",
 					Config: map[string]any{"path": "/srv/dnsid/registry.db", "busy_timeout": 5},
 				},
+				Auth: config.Plugin{Name: "anonymous"},
 			},
+		},
+		{
+			name: "no auth block leaves the part unselected",
+			doc:  "store:\n  name: sqlite\n",
+			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Store: config.Plugin{Name: "sqlite"}},
 		},
 		{
 			name: "a block with a name only",
@@ -69,8 +77,12 @@ store:
     nested:
       dsn: user=${USER} password=${PASSWORD}
     list: ["${USER}", plain, 3]
+auth:
+  name: ${AUTH}
+  config:
+    bootstrap_key: ${PASSWORD}
 `,
-			env: map[string]string{"HOST": "10.0.0.1", "DIR": "/data", "STORE": "sqlite", "USER": "u", "PASSWORD": "p w"},
+			env: map[string]string{"HOST": "10.0.0.1", "DIR": "/data", "STORE": "sqlite", "USER": "u", "PASSWORD": "p w", "AUTH": "anonymous"},
 			want: config.File{
 				Listen: "10.0.0.1:8080",
 				Data:   "/data",
@@ -82,7 +94,16 @@ store:
 						"list":   []any{"u", "plain", 3},
 					},
 				},
+				Auth: config.Plugin{
+					Name:   "anonymous",
+					Config: map[string]any{"bootstrap_key": "p w"},
+				},
 			},
+		},
+		{
+			name:    "an unset variable in the auth block is an error",
+			doc:     "auth:\n  name: ${DNSID_TEST_UNSET}\n",
+			wantErr: "environment variable DNSID_TEST_UNSET is not set",
 		},
 		{
 			name: "a bare $NAME is not a reference",
@@ -98,6 +119,11 @@ store:
 			name:    "an unknown top-level field is refused",
 			doc:     "listen: :8080\nstor:\n  name: sqlite\n",
 			wantErr: "field stor not found",
+		},
+		{
+			name:    "an unknown key under a block is refused",
+			doc:     "auth:\n  plugin: anonymous\n",
+			wantErr: "field plugin not found",
 		},
 		{
 			name:    "malformed YAML is refused",

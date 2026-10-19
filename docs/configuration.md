@@ -13,6 +13,8 @@ store:
   name: sqlite
   config:
     path: /data/registry.db
+auth:
+  name: anonymous
 ```
 
 The top level is closed. A field that is not in the following table fails the start with the field named, so a misspelt key cannot fall back to a default unnoticed.
@@ -22,12 +24,13 @@ The top level is closed. A field that is not in the following table fails the st
 | `listen` | `:8080` | The address the HTTP server binds. The default binds every interface, since the container does not terminate TLS and runs behind the operator's ingress. |
 | `data` | `/data` | The directory on the persistent volume for the store, the log and key material. The container has one volume, at `/data`. |
 | `store` | the sqlite plugin | The registry's store. See [Blocks](#blocks). |
+| `auth` | none: every `/api/v1` request is refused | The server's authenticator, which establishes who a `/api/v1` request comes from. See [Blocks](#blocks). |
 
-Later steps of the implementation plan add `zone`, `entity`, `dns`, `auth`, `signer` and `log`. Until a field lands, the loader refuses it.
+Later steps of the implementation plan add `zone`, `entity`, `dns`, `signer` and `log`. Until a field lands, the loader refuses it.
 
 ## Without a file
 
-With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults and the sqlite plugin at `:memory:`. Nothing is written to disk and nothing survives exit. The container image starts in this profile, and the conformance workflow's first run uses it.
+With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the sqlite plugin at `:memory:` and the anonymous authenticator. Nothing is written to disk, nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
 
 ## Blocks
 
@@ -40,7 +43,7 @@ store:
     path: /data/registry.db
 ```
 
-- The `name` field selects the plugin. An unknown name fails the start and lists the names this binary knows: `unknown store.name "postgres" (known: sqlite)`. A block without a `name` selects the part's default plugin.
+- The `name` field selects the plugin. An unknown name fails the start and lists the names this binary knows: `unknown store.name "postgres" (known: sqlite)`. A block without a `name` selects the part's default plugin, where the part has one; the `auth` part has none.
 - The `config` field is a map that the loader hands to the plugin without reading it. A key the plugin does not declare fails the start with the key named. A block can leave `config` out when the plugin's defaults are what the operator wants.
 
 ### The `store` block
@@ -50,6 +53,18 @@ store:
 | `sqlite` | `path`: the database file, or `:memory:` | `registry.db` under `data` |
 
 A file with no `store` block runs sqlite on `registry.db` under `data`. This differs from the no-file profile on purpose: a file means a deployment, and a deployment keeps its store.
+
+### The `auth` block
+
+| Plugin | `config` keys | Default |
+|---|---|---|
+| `anonymous` | none | |
+
+The authenticator establishes the principal of every request under `/api/v1`; `/health` and `/version` need none. A request without a principal is answered `401` with the error code `unauthorized`.
+
+A file with no `auth` block configures no authenticator, and the server refuses every `/api/v1` request. This is the deployment default, for the same reason the `store` block's default is a file: a file means a deployment, and a deployment does not accept anonymous callers by omission. A block with `config` but no `name` fails the start.
+
+The `anonymous` plugin accepts every request as the principal named `anonymous`, so anyone who can reach the server has the whole of the API. It is what the no-file profile runs, and `serve` logs a warning at start whenever it is selected. Select it in a file only behind something that has already decided who can reach the server, such as the conformance workflow's [sqlite profile](../.github/conformance/sqlite.yaml). The API key authenticator lands with slice 6 of the implementation plan.
 
 ## Environment references
 

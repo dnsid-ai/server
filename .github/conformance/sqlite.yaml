@@ -2,7 +2,14 @@
 # store on a file under the /data volume of the container, as a
 # persistent deployment runs it. Without a file the server runs the local
 # profile, the same store at :memory:.
+#
+# A file with no auth block refuses every /api/v1 request, so the
+# anonymous authenticator is selected here for the runner to reach the
+# API. A deployment selects it only behind something that has already
+# decided who can reach the server.
 store:
   name: sqlite
   config:
     path: /data/registry.db
+auth:
+  name: anonymous

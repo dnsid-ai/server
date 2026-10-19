@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"log"
 	"net/http"
@@ -60,7 +61,8 @@ func loadConfig(path string) (*config.File, error) {
 }
 
 // localProfile is what runs with no configuration file: the memory store,
-// so nothing is written and nothing survives exit.
+// so nothing is written and nothing survives exit, and the anonymous
+// authenticator, so a client needs no credential.
 func localProfile() *config.File {
 	return &config.File{
 		Listen: config.DefaultListen,
@@ -69,6 +71,7 @@ func localProfile() *config.File {
 			Name:   "sqlite",
 			Config: map[string]any{"path": sqlite.Memory},
 		},
+		Auth: config.Plugin{Name: authenticatorAnonymous},
 	}
 }
 
@@ -78,11 +81,18 @@ func serve(ctx context.Context, file *config.File) error {
 		return err
 	}
 	defer st.Close()
+	auth, err := openAuthenticator(file)
+	if err != nil {
+		return err
+	}
+	if file.Auth.Name == authenticatorAnonymous {
+		log.Printf("WARNING: auth is anonymous: every request under /api/v1 is accepted without a credential")
+	}
 
-	log.Printf("dnsid-server %s listening on %s (store=%s)", buildinfo.Version, file.Listen, file.Store.Name)
+	log.Printf("dnsid-server %s listening on %s (store=%s auth=%s)", buildinfo.Version, file.Listen, cmp.Or(file.Store.Name, defaultStore), cmp.Or(file.Auth.Name, "none"))
 	httpSrv := &http.Server{
 		Addr:              file.Listen,
-		Handler:           server.New(server.Deps{}),
+		Handler:           server.New(server.Deps{Authenticator: auth}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

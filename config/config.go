@@ -14,6 +14,8 @@
 //	  name: sqlite
 //	  config:
 //	    path: /data/registry.db
+//	auth:
+//	  name: anonymous
 //
 // Every string value can reference an environment variable as ${NAME}.
 // The loader replaces the reference and refuses an unset variable, so a
@@ -53,6 +55,9 @@ type File struct {
 	Data string `yaml:"data"`
 	// Store selects and configures the registry's Store.
 	Store Plugin `yaml:"store"`
+	// Auth selects and configures the server's Authenticator. No block
+	// means no authenticator: the server refuses every /api/v1 request.
+	Auth Plugin `yaml:"auth"`
 }
 
 // Plugin is one block of the file: the implementation of a replaceable
@@ -135,19 +140,33 @@ var reference = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 // expand replaces every ${NAME} in the file's string values, at the top
 // level and anywhere inside a plugin's settings.
 func expand(file File, lookup func(string) (string, bool)) (File, error) {
-	for _, s := range []*string{&file.Listen, &file.Data, &file.Store.Name} {
+	for _, s := range []*string{&file.Listen, &file.Data} {
 		v, err := expandString(*s, lookup)
 		if err != nil {
 			return File{}, err
 		}
 		*s = v
 	}
-	cfg, err := expandMap(file.Store.Config, lookup)
-	if err != nil {
-		return File{}, err
+	for _, p := range []*Plugin{&file.Store, &file.Auth} {
+		if err := expandPlugin(p, lookup); err != nil {
+			return File{}, err
+		}
 	}
-	file.Store.Config = cfg
 	return file, nil
+}
+
+// expandPlugin replaces references in a block's name and settings.
+func expandPlugin(p *Plugin, lookup func(string) (string, bool)) error {
+	name, err := expandString(p.Name, lookup)
+	if err != nil {
+		return err
+	}
+	cfg, err := expandMap(p.Config, lookup)
+	if err != nil {
+		return err
+	}
+	p.Name, p.Config = name, cfg
+	return nil
 }
 
 func expandMap(m map[string]any, lookup func(string) (string, bool)) (map[string]any, error) {
