@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	dnsid "github.com/dnsid-ai/dnsid-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -125,9 +127,25 @@ func TestServeStopsOnContextCancel(t *testing.T) {
 	assert.NoError(t, <-done, "serve after cancel")
 }
 
+// createAgent registers a managed agent through the running server and
+// returns the status and the decoded answer.
+func createAgent(t *testing.T, addr string) (int, generated.CreatedAgent) {
+	t.Helper()
+	key, err := json.Marshal(dnsid.GenerateEd25519KeyProvider().JWK())
+	require.NoError(t, err)
+	resp, err := http.Post("http://"+addr+"/api/v1/agent", "application/json",
+		strings.NewReader(`{"managed":true,"public_key":`+string(key)+`}`))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	var created generated.CreatedAgent
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&created))
+	return resp.StatusCode, created
+}
+
 // TestServeWithoutFile runs the command with no file: the local profile
-// answers health, and its anonymous authenticator lets a request reach
-// the contract's stub, with the warning logged at start.
+// answers health, its anonymous authenticator lets a request reach the
+// contract's stub, with the warning logged at start, and an agent can be
+// registered under the local zone without choosing one.
 func TestServeWithoutFile(t *testing.T) {
 	logs := captureLog(t)
 	addr := freeAddr(t)
@@ -138,12 +156,37 @@ func TestServeWithoutFile(t *testing.T) {
 	}()
 	waitHealthy(t, addr)
 	status, body := getAPI(t, addr, "/api/v1/agent/agent.example.com/status")
+	createStatus, created := createAgent(t, addr)
 	cancel()
 	require.NoError(t, <-done)
 	assert.Equal(t, http.StatusNotImplemented, status)
 	assert.Equal(t, "not_implemented", body.Error)
+	assert.Equal(t, http.StatusCreated, createStatus)
+	assert.True(t, strings.HasSuffix(created.Domain, "."+localZone), "domain %q is not under the local zone", created.Domain)
+	assert.Equal(t, generated.RegistryStatusVERIFICATION, created.Status)
+	assert.Equal(t, "http://"+addr+"/api/v1/agent/"+created.Domain+"/status", created.StatusUrl)
 	assert.Contains(t, logs.String(), "WARNING")
 	assert.Contains(t, logs.String(), "anonymous")
+	assert.Contains(t, logs.String(), "zone=test entity=test")
+}
+
+// TestServeRejectsFileWithoutZone is the deployment half: a file with no
+// zone fails the start naming the field.
+func TestServeRejectsFileWithoutZone(t *testing.T) {
+	path := writeConfig(t, "data: "+t.TempDir()+"\n")
+	err := newApp().Run(context.Background(), []string{"dnsid-server", "serve", "--config", path})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "zone is required")
+}
+
+// TestServeRejectsInvalidZone checks that a zone that is not a DNS name
+// fails the start.
+func TestServeRejectsInvalidZone(t *testing.T) {
+	file := localProfile()
+	file.Zone = "not a zone"
+	err := serve(context.Background(), file)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "zone")
 }
 
 // TestServeWithFileRefusesAPIWithoutAuth is the done-when check of step
@@ -152,7 +195,7 @@ func TestServeWithoutFile(t *testing.T) {
 func TestServeWithFileRefusesAPIWithoutAuth(t *testing.T) {
 	logs := captureLog(t)
 	addr := freeAddr(t)
-	path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\n")
+	path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nzone: agents.example.test\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
@@ -169,11 +212,12 @@ func TestServeWithFileRefusesAPIWithoutAuth(t *testing.T) {
 }
 
 // TestServeWithAnonymousFile is the other half: a file selecting the
-// anonymous authenticator lets the request reach the stub and warns.
+// anonymous authenticator lets the request reach the stub and warns, and
+// an agent registers under the file's zone with the file's entity.
 func TestServeWithAnonymousFile(t *testing.T) {
 	logs := captureLog(t)
 	addr := freeAddr(t)
-	path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nauth:\n  name: anonymous\n")
+	path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nzone: Agents.Example.Test\nentity: example.test\nauth:\n  name: anonymous\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
@@ -181,11 +225,16 @@ func TestServeWithAnonymousFile(t *testing.T) {
 	}()
 	waitHealthy(t, addr)
 	status, body := getAPI(t, addr, "/api/v1/agent/agent.example.com/status")
+	createStatus, created := createAgent(t, addr)
 	cancel()
 	require.NoError(t, <-done)
 	assert.Equal(t, http.StatusNotImplemented, status)
 	assert.Equal(t, "not_implemented", body.Error)
+	assert.Equal(t, http.StatusCreated, createStatus)
+	assert.True(t, strings.HasSuffix(created.Domain, ".agents.example.test"), "domain %q is not under the file's zone", created.Domain)
+	assert.Equal(t, "example.test", created.PublicationConfig.GovernanceId)
 	assert.Contains(t, logs.String(), "WARNING")
+	assert.Contains(t, logs.String(), "zone=agents.example.test entity=example.test")
 }
 
 // TestServeWithSQLiteFile runs the command with a file selecting the
@@ -198,6 +247,7 @@ func TestServeWithSQLiteFile(t *testing.T) {
 	path := writeConfig(t, `
 listen: `+addr+`
 data: ${DNSID_TEST_DATA}
+zone: agents.example.test
 store:
   name: sqlite
   config:
@@ -220,7 +270,7 @@ store:
 func TestSQLitePathDefaultsUnderData(t *testing.T) {
 	data := t.TempDir()
 	addr := freeAddr(t)
-	path := writeConfig(t, "listen: 127.0.0.1:1\ndata: "+data+"\nstore:\n  name: sqlite\n")
+	path := writeConfig(t, "listen: 127.0.0.1:1\ndata: "+data+"\nzone: agents.example.test\nstore:\n  name: sqlite\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
@@ -235,7 +285,7 @@ func TestSQLitePathDefaultsUnderData(t *testing.T) {
 // TestUnknownStoreNameFromFile is the done-when check: an unknown
 // store.name in the file fails the command with the known names listed.
 func TestUnknownStoreNameFromFile(t *testing.T) {
-	path := writeConfig(t, "store:\n  name: postgres\n")
+	path := writeConfig(t, "zone: agents.example.test\nstore:\n  name: postgres\n")
 	err := newApp().Run(context.Background(), []string{"dnsid-server", "serve", "--config", path})
 	require.Error(t, err)
 	assert.Equal(t, `unknown store.name "postgres" (known: sqlite)`, err.Error())
@@ -244,14 +294,14 @@ func TestUnknownStoreNameFromFile(t *testing.T) {
 // TestUnknownAuthNameFromFile checks that an unknown auth.name in the
 // file fails the command with the known names listed.
 func TestUnknownAuthNameFromFile(t *testing.T) {
-	path := writeConfig(t, "data: "+t.TempDir()+"\nauth:\n  name: oidc\n")
+	path := writeConfig(t, "data: "+t.TempDir()+"\nzone: agents.example.test\nauth:\n  name: oidc\n")
 	err := newApp().Run(context.Background(), []string{"dnsid-server", "serve", "--config", path})
 	require.Error(t, err)
 	assert.Equal(t, `unknown auth.name "oidc" (known: anonymous)`, err.Error())
 }
 
 func TestUnknownTopLevelFieldFromFile(t *testing.T) {
-	path := writeConfig(t, "listen: :8080\nstore_name: sqlite\n")
+	path := writeConfig(t, "listen: :8080\nzone: agents.example.test\nstore_name: sqlite\n")
 	err := newApp().Run(context.Background(), []string{"dnsid-server", "serve", "--config", path})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "field store_name not found")

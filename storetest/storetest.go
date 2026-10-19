@@ -4,7 +4,9 @@
 package storetest
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -45,6 +47,16 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"transaction rolls back on cancel", testTransactionRollsBackOnCancel},
 		{"nested transaction joins", testNestedTransactionJoins},
 		{"ended context", testEndedContext},
+		{"agent keeps its name, capabilities URL and key", testAgentFields},
+		{"challenge create then get", testChallengeCreateThenGet},
+		{"challenge get unknown", testChallengeGetUnknown},
+		{"challenge create duplicate", testChallengeCreateDuplicate},
+		{"challenge copies", testChallengeCopies},
+		{"challenge consume", testChallengeConsume},
+		{"challenge consume once", testChallengeConsumeOnce},
+		{"challenge consume wrong nonce", testChallengeConsumeWrongNonce},
+		{"challenge in transaction", testChallengeInTransaction},
+		{"challenge ended context", testChallengeEndedContext},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -72,12 +84,16 @@ func mustGet(t *testing.T, s registry.Store, fqdn string) *registry.Agent {
 }
 
 // equal compares agents field by field, with times by Equal so a store that
-// drops the monotonic reading or the location still matches.
+// drops the monotonic reading or the location still matches, and the key
+// by bytes, with nil and empty the same.
 func equal(a, b *registry.Agent) bool {
 	return a.FQDN == b.FQDN &&
 		a.State == b.State &&
 		a.LastTransitionAt.Equal(b.LastTransitionAt) &&
-		a.RevocationReason == b.RevocationReason
+		a.RevocationReason == b.RevocationReason &&
+		a.Name == b.Name &&
+		a.CapabilitiesURL == b.CapabilitiesURL &&
+		bytes.Equal(a.OperationalKey, b.OperationalKey)
 }
 
 func wantEqual(t *testing.T, got, want *registry.Agent) {
@@ -313,4 +329,188 @@ func testEndedContext(t *testing.T, s registry.Store) {
 	wantEqual(t, mustGet(t, s, "a.example.test"), agent("a.example.test"))
 	_, err = s.GetAgent(context.Background(), "b.example.test")
 	assert.ErrorIs(t, err, registry.ErrAgentNotFound, "GetAgent(b)")
+}
+
+// operationalKey is a public Ed25519 JWK as a caller sends it, fresh on
+// every call so a case may change its copy. The store keeps the bytes; it
+// does not read them.
+func operationalKey() json.RawMessage {
+	return json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","kid":"k1","alg":"EdDSA","use":"sig"}`)
+}
+
+func testAgentFields(t *testing.T, s registry.Store) {
+	want := agent("a.example.test")
+	want.Name = "Alice's agent"
+	want.CapabilitiesURL = "https://alice.example.test/capabilities"
+	want.OperationalKey = operationalKey()
+	require.NoError(t, s.CreateAgent(context.Background(), want))
+	wantEqual(t, mustGet(t, s, want.FQDN), want)
+
+	// The key is copied on the way in and on the way out.
+	want.OperationalKey[2] = 'X'
+	got := mustGet(t, s, want.FQDN)
+	assert.Equal(t, string(operationalKey()), string(got.OperationalKey), "key after changing the created value")
+	got.OperationalKey[2] = 'Y'
+	assert.Equal(t, string(operationalKey()), string(mustGet(t, s, want.FQDN).OperationalKey), "key after changing the fetched value")
+	want.OperationalKey = operationalKey()
+
+	// Update replaces every field.
+	changed := mustGet(t, s, want.FQDN)
+	changed.Name = "renamed"
+	changed.CapabilitiesURL = ""
+	changed.OperationalKey = json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"rotated"}`)
+	require.NoError(t, s.UpdateAgent(context.Background(), changed))
+	wantEqual(t, mustGet(t, s, want.FQDN), changed)
+
+	// An agent with none of them round-trips too, and lists with the rest.
+	mustCreate(t, s, "b.example.test")
+	wantEqual(t, mustGet(t, s, "b.example.test"), agent("b.example.test"))
+	all, err := s.ListAgents(context.Background())
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	wantEqual(t, all[0], changed)
+}
+
+func challenge(fqdn string) *registry.Challenge {
+	return &registry.Challenge{FQDN: fqdn, Nonce: "nonce-for-" + fqdn, ExpiresAt: t1}
+}
+
+func mustCreateChallenge(t *testing.T, s registry.Store, fqdns ...string) {
+	t.Helper()
+	for _, fqdn := range fqdns {
+		require.NoErrorf(t, s.CreateChallenge(context.Background(), challenge(fqdn)), "CreateChallenge(%s)", fqdn)
+	}
+}
+
+func mustGetChallenge(t *testing.T, s registry.Store, fqdn string) *registry.Challenge {
+	t.Helper()
+	c, err := s.GetChallenge(context.Background(), fqdn)
+	require.NoErrorf(t, err, "GetChallenge(%s)", fqdn)
+	return c
+}
+
+func wantChallengeEqual(t *testing.T, got, want *registry.Challenge, msgAndArgs ...any) {
+	t.Helper()
+	if !assert.True(t, got.FQDN == want.FQDN && got.Nonce == want.Nonce && got.ExpiresAt.Equal(want.ExpiresAt), msgAndArgs...) {
+		t.Logf("challenge = %+v, want %+v", got, want)
+	}
+}
+
+func wantNoChallenge(t *testing.T, s registry.Store, fqdn string) {
+	t.Helper()
+	c, err := s.GetChallenge(context.Background(), fqdn)
+	assert.ErrorIsf(t, err, registry.ErrChallengeNotFound, "GetChallenge(%s)", fqdn)
+	assert.Nilf(t, c, "GetChallenge(%s)", fqdn)
+}
+
+func testChallengeCreateThenGet(t *testing.T, s registry.Store) {
+	mustCreate(t, s, "a.example.test")
+	mustCreateChallenge(t, s, "a.example.test")
+	wantChallengeEqual(t, mustGetChallenge(t, s, "a.example.test"), challenge("a.example.test"))
+}
+
+func testChallengeGetUnknown(t *testing.T, s registry.Store) {
+	mustCreate(t, s, "a.example.test", "b.example.test")
+	mustCreateChallenge(t, s, "a.example.test")
+	for _, fqdn := range []string{"", "b.example.test", "A.example.test", "c.example.test"} {
+		wantNoChallenge(t, s, fqdn)
+	}
+}
+
+func testChallengeCreateDuplicate(t *testing.T, s registry.Store) {
+	mustCreateChallenge(t, s, "a.example.test")
+	second := challenge("a.example.test")
+	second.Nonce = "another"
+	require.ErrorIs(t, s.CreateChallenge(context.Background(), second), registry.ErrChallengeExists, "CreateChallenge again")
+	wantChallengeEqual(t, mustGetChallenge(t, s, "a.example.test"), challenge("a.example.test"))
+}
+
+func testChallengeCopies(t *testing.T, s registry.Store) {
+	c := challenge("a.example.test")
+	require.NoError(t, s.CreateChallenge(context.Background(), c))
+	c.Nonce = "changed"
+	got := mustGetChallenge(t, s, "a.example.test")
+	wantChallengeEqual(t, got, challenge("a.example.test"))
+	got.Nonce = "changed again"
+	wantChallengeEqual(t, mustGetChallenge(t, s, "a.example.test"), challenge("a.example.test"))
+}
+
+func testChallengeConsume(t *testing.T, s registry.Store) {
+	mustCreateChallenge(t, s, "a.example.test", "b.example.test")
+	require.NoError(t, s.ConsumeChallenge(context.Background(), "a.example.test", challenge("a.example.test").Nonce))
+	wantNoChallenge(t, s, "a.example.test")
+	wantChallengeEqual(t, mustGetChallenge(t, s, "b.example.test"), challenge("b.example.test"), "the other agent's challenge is untouched")
+
+	// A consumed agent can be issued a new one.
+	mustCreateChallenge(t, s, "a.example.test")
+	wantChallengeEqual(t, mustGetChallenge(t, s, "a.example.test"), challenge("a.example.test"))
+}
+
+func testChallengeConsumeOnce(t *testing.T, s registry.Store) {
+	mustCreateChallenge(t, s, "a.example.test")
+	nonce := challenge("a.example.test").Nonce
+	require.NoError(t, s.ConsumeChallenge(context.Background(), "a.example.test", nonce))
+	assert.ErrorIs(t, s.ConsumeChallenge(context.Background(), "a.example.test", nonce), registry.ErrChallengeNotFound, "ConsumeChallenge twice")
+	assert.ErrorIs(t, s.ConsumeChallenge(context.Background(), "b.example.test", nonce), registry.ErrChallengeNotFound, "ConsumeChallenge with no challenge")
+}
+
+func testChallengeConsumeWrongNonce(t *testing.T, s registry.Store) {
+	mustCreateChallenge(t, s, "a.example.test")
+	assert.ErrorIs(t, s.ConsumeChallenge(context.Background(), "a.example.test", "another"), registry.ErrChallengeNotFound, "ConsumeChallenge with another nonce")
+	assert.ErrorIs(t, s.ConsumeChallenge(context.Background(), "a.example.test", ""), registry.ErrChallengeNotFound, "ConsumeChallenge with an empty nonce")
+	wantChallengeEqual(t, mustGetChallenge(t, s, "a.example.test"), challenge("a.example.test"))
+}
+
+func testChallengeInTransaction(t *testing.T, s registry.Store) {
+	// The registry's create path: agent and challenge land together.
+	err := s.InTransaction(context.Background(), func(tx registry.Store) error {
+		if err := tx.CreateAgent(context.Background(), agent("a.example.test")); err != nil {
+			return err
+		}
+		if err := tx.CreateChallenge(context.Background(), challenge("a.example.test")); err != nil {
+			return err
+		}
+		c, err := tx.GetChallenge(context.Background(), "a.example.test")
+		if err != nil {
+			return err
+		}
+		wantChallengeEqual(t, c, challenge("a.example.test"))
+		return nil
+	})
+	require.NoError(t, err, "InTransaction")
+	wantChallengeEqual(t, mustGetChallenge(t, s, "a.example.test"), challenge("a.example.test"))
+
+	// And roll back together.
+	boom := errors.New("boom")
+	err = s.InTransaction(context.Background(), func(tx registry.Store) error {
+		if err := tx.CreateAgent(context.Background(), agent("b.example.test")); err != nil {
+			return err
+		}
+		if err := tx.CreateChallenge(context.Background(), challenge("b.example.test")); err != nil {
+			return err
+		}
+		if err := tx.ConsumeChallenge(context.Background(), "a.example.test", challenge("a.example.test").Nonce); err != nil {
+			return err
+		}
+		return boom
+	})
+	require.ErrorIs(t, err, boom)
+	wantNoChallenge(t, s, "b.example.test")
+	_, err = s.GetAgent(context.Background(), "b.example.test")
+	assert.ErrorIs(t, err, registry.ErrAgentNotFound, "GetAgent(b) after rollback")
+	wantChallengeEqual(t, mustGetChallenge(t, s, "a.example.test"), challenge("a.example.test"), "the consume rolled back")
+}
+
+func testChallengeEndedContext(t *testing.T, s registry.Store) {
+	mustCreateChallenge(t, s, "a.example.test")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	assert.ErrorIs(t, s.CreateChallenge(ctx, challenge("b.example.test")), context.Canceled, "CreateChallenge")
+	_, err := s.GetChallenge(ctx, "a.example.test")
+	assert.ErrorIs(t, err, context.Canceled, "GetChallenge")
+	assert.ErrorIs(t, s.ConsumeChallenge(ctx, "a.example.test", challenge("a.example.test").Nonce), context.Canceled, "ConsumeChallenge")
+
+	// Nothing changed.
+	wantChallengeEqual(t, mustGetChallenge(t, s, "a.example.test"), challenge("a.example.test"))
+	wantNoChallenge(t, s, "b.example.test")
 }

@@ -57,18 +57,15 @@ Scenarios live in `conformance/scenarios`, one per file named after the scenario
 ```go
 // agent_register.go
 func agentRegister() *conformance.Scenario {
-	var agent struct{ ID, Domain string } // the scenario's own view of the wire
+	a := newAgent() // the runner playing the agent: its key, and the name it is given
 	return &conformance.Scenario{
 		ID:    "agent-register",
 		Suite: conformance.SuiteCore,
 		Tags:  []string{conformance.TagRequired},
 		Steps: []conformance.Step{
-			{Name: "create", Run: func(ctx context.Context, t *conformance.Target) error {
-				// POST /api/v1/agent through t, decode into agent, assert 201.
-				return nil
-			}},
+			{Name: "register", Run: a.register}, // POST /api/v1/agent through t.Post, assert 201 and the body
 			{Name: "status-provisioning", Run: func(ctx context.Context, t *conformance.Target) error {
-				// GET the status by agent.Domain and assert the state.
+				// GET the status by a.domain and assert the state.
 				return nil
 			}},
 		},
@@ -80,6 +77,8 @@ func agentRegister() *conformance.Scenario {
 }
 ```
 
+`agent-register` is the real version of this sketch; its `agent` type holds the operational key the runner generates with dnsid-go and the name the registry assigned, which later scenarios in the same run take from it.
+
 Then:
 
 1. Add the constructor to the list in `conformance/scenarios/scenarios.go`. That is the whole registration; `--list` and the runner pick it up from there.
@@ -89,4 +88,4 @@ Then:
 5. Return `Preconditionf(code, ...)` with a stable code, such as `self_managed_disabled`, when the target reports it lacks the feature. Reserve FAIL for behaviour the target got wrong.
 6. Test it next to the scenario against an `httptest` stub of the target: a passing shape, each failing shape, and the precondition. Then run it against `dnsid-server serve` and watch it fail before implementing the server side, as `docs/implementation-plan.md` asks.
 
-`Target` offers `Get`, `GetJSON` and `Do`. Add a helper there when a second scenario needs the same request shape; transport errors must keep turning into the `target_unreachable` precondition. Anything that plays the agent, such as key generation, challenge signing or record parsing with dnsid-go, belongs in `scenarios`, not in the harness, so the harness stays standard library only.
+`Target` offers `Get`, `GetJSON`, `Post` and `Do`. Add a helper there when a second scenario needs the same request shape; transport errors must keep turning into the `target_unreachable` precondition. Anything that plays the agent, such as key generation, challenge signing or record parsing with dnsid-go, belongs in `scenarios`, not in the harness, so the harness stays standard library only.

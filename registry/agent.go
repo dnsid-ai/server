@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -55,6 +56,20 @@ type Agent struct {
 	// RevocationReason is the specification's reason code. It is set when
 	// the agent is REVOKED and empty otherwise.
 	RevocationReason string
+
+	// Name is the display name the caller gave at registration, if any.
+	// It is metadata: nothing is published under it.
+	Name string
+
+	// CapabilitiesURL is the HTTPS URL of the agent's capabilities
+	// document, if the caller gave one.
+	CapabilitiesURL string
+
+	// OperationalKey is the agent's current operational public key as a
+	// JWK, the JSON exactly as the registry accepted it. Nil until the
+	// agent registers one; ParseOperationalKey turns it back into a key
+	// to verify with.
+	OperationalKey json.RawMessage
 }
 
 // NewAgent returns an agent at fqdn in PENDING, with now as its last

@@ -11,6 +11,7 @@ import (
 
 	"github.com/dnsid-ai/server/buildinfo"
 	"github.com/dnsid-ai/server/config"
+	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server"
 	"github.com/dnsid-ai/server/sqlite"
 )
@@ -60,13 +61,23 @@ func loadConfig(path string) (*config.File, error) {
 	return config.Load(path)
 }
 
+// localZone is the managed zone of the local profile. The test top-level
+// domain is reserved for exactly this (RFC 6761): nothing under it
+// resolves on the public Internet, so an agent registered on a laptop
+// cannot be mistaken for a real one, and the design document's local
+// environment names its agents directly under it.
+const localZone = "test"
+
 // localProfile is what runs with no configuration file: the memory store,
-// so nothing is written and nothing survives exit, and the anonymous
-// authenticator, so a client needs no credential.
+// so nothing is written and nothing survives exit, the anonymous
+// authenticator, so a client needs no credential, and the test zone, so
+// an agent can be registered without choosing one.
 func localProfile() *config.File {
 	return &config.File{
 		Listen: config.DefaultListen,
 		Data:   config.DefaultData,
+		Zone:   localZone,
+		Entity: localZone,
 		Store: config.Plugin{
 			Name:   "sqlite",
 			Config: map[string]any{"path": sqlite.Memory},
@@ -88,11 +99,15 @@ func serve(ctx context.Context, file *config.File) error {
 	if file.Auth.Name == authenticatorAnonymous {
 		log.Printf("WARNING: auth is anonymous: every request under /api/v1 is accepted without a credential")
 	}
+	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity})
+	if err != nil {
+		return err
+	}
 
-	log.Printf("dnsid-server %s listening on %s (store=%s auth=%s)", buildinfo.Version, file.Listen, cmp.Or(file.Store.Name, defaultStore), cmp.Or(file.Auth.Name, "none"))
+	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s store=%s auth=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), cmp.Or(file.Store.Name, defaultStore), cmp.Or(file.Auth.Name, "none"))
 	httpSrv := &http.Server{
 		Addr:              file.Listen,
-		Handler:           server.New(server.Deps{Authenticator: auth}),
+		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

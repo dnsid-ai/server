@@ -39,16 +39,11 @@ func runCore(t *testing.T, target conformance.Target) (*conformance.Report, conf
 	r, err := conformance.Run(t.Context(), conformance.Options{
 		Target:    target,
 		Suites:    []conformance.Suite{conformance.SuiteCore},
-		Scenarios: scenarios.All(),
+		Scenarios: only(t, "server-health"),
 	})
 	require.NoError(t, err)
-	for _, sc := range r.Suites[0].Scenarios {
-		if sc.ID == "server-health" {
-			return r, sc
-		}
-	}
-	require.FailNow(t, "server-health not in report")
-	return nil, conformance.Result{}
+	require.Len(t, r.Suites[0].Scenarios, 1)
+	return r, r.Suites[0].Scenarios[0]
 }
 
 func TestServerHealthPasses(t *testing.T) {

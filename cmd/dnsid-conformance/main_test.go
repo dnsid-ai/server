@@ -28,6 +28,10 @@ func stub(t *testing.T, healthy bool) string {
 	mux.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"version":"test"}`))
 	})
+	mux.HandleFunc("POST /api/v1/agent", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"a.agents.test","domain":"a.agents.test","status":"VERIFICATION","status_url":"u"}`))
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -87,7 +91,7 @@ func TestDuplicateSuiteRunsOnce(t *testing.T) {
 	code, stdout, _ := runArgs(t, "--base-url", stub(t, true), "--suite", "core", "--suite", "core")
 	assert.Equal(t, exitOK, code)
 	assert.Equalf(t, 1, strings.Count(stdout, "server-health"), "times server-health appears in stdout:\n%s", stdout)
-	assert.Contains(t, stdout, "1 passed,")
+	assert.Contains(t, stdout, "2 passed,")
 }
 
 func TestInterruptedRunExits130(t *testing.T) {
@@ -107,8 +111,9 @@ func TestFormatsAndOutput(t *testing.T) {
 		assert.Equal(t, exitOK, code)
 		assert.Truef(t, strings.HasPrefix(stdout, "dnsid-conformance target "), "stdout %q", stdout)
 		assert.NotContains(t, stdout, "\x1b[")
-		assert.Contains(t, stdout, "server-health  PASS")
-		assert.Contains(t, stdout, "1 passed, 0 failed, 0 precondition, 0 skipped")
+		assert.Contains(t, stdout, "server-health   PASS")
+		assert.Contains(t, stdout, "agent-register  PASS")
+		assert.Contains(t, stdout, "2 passed, 0 failed, 0 precondition, 0 skipped")
 	})
 
 	t.Run("json", func(t *testing.T) {
@@ -169,10 +174,12 @@ func TestList(t *testing.T) {
 			Steps []string `json:"steps"`
 		}
 		require.NoErrorf(t, json.Unmarshal([]byte(stdout), &list), "stdout:\n%s", stdout)
-		require.Len(t, list, 1)
+		require.Len(t, list, 2)
 		assert.Equal(t, "server-health", list[0].ID)
 		assert.Equal(t, "core", list[0].Suite)
 		assert.Len(t, list[0].Steps, 2)
+		assert.Equal(t, "agent-register", list[1].ID)
+		assert.Equal(t, []string{"register"}, list[1].Steps)
 	})
 
 	t.Run("markdown", func(t *testing.T) {

@@ -9,6 +9,8 @@ The server reads one YAML file, named by the `--config` flag or the `DNSID_CONFI
 ```yaml
 listen: :8080
 data: /data
+zone: agents.example.com
+entity: example.com
 store:
   name: sqlite
   config:
@@ -23,14 +25,24 @@ The top level is closed. A field that is not in the following table fails the st
 |---|---|---|
 | `listen` | `:8080` | The address the HTTP server binds. The default binds every interface, since the container does not terminate TLS and runs behind the operator's ingress. |
 | `data` | `/data` | The directory on the persistent volume for the store, the log and key material. The container has one volume, at `/data`. |
+| `zone` | required | The managed zone: the DNS zone every managed agent is named under. See [The managed zone](#the-managed-zone). |
+| `entity` | the zone | The accountable entity, the `gi` of every record this registry publishes and the host of the entity key. |
 | `store` | the sqlite plugin | The registry's store. See [Blocks](#blocks). |
 | `auth` | none: every `/api/v1` request is refused | The server's authenticator, which establishes who a `/api/v1` request comes from. See [Blocks](#blocks). |
 
-Later steps of the implementation plan add `zone`, `entity`, `dns`, `signer` and `log`. Until a field lands, the loader refuses it.
+Later steps of the implementation plan add `dns`, `signer` and `log`. Until a field lands, the loader refuses it.
 
 ## Without a file
 
-With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the sqlite plugin at `:memory:` and the anonymous authenticator. Nothing is written to disk, nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
+With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the zone `test` with itself as the entity, the sqlite plugin at `:memory:` and the anonymous authenticator. Nothing is written to disk, nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
+
+## The managed zone
+
+A managed agent is named under the zone: `POST /api/v1/agent` assigns `<label>.<zone>` when the request names no `domain`, and accepts a `domain` under the zone when it does. A `domain` anywhere else is refused with `domain_outside_zone`. The zone and the entity are DNS names; the loader does not check them, the server normalises them at start and fails on one that is not a name.
+
+A file must name its zone. There is no default, for the same reason the `store` block's default is a file: a file means a deployment, and a deployment does not register agents under a zone it never chose. The local profile uses `test`, the top-level domain reserved for testing (RFC 6761), under which nothing resolves on the public Internet.
+
+The entity is who answers for the agents: the `gi` tag of their records, and the host of the entity key. It defaults to the zone, so one name serves both; an operator whose organisation's name differs from the zone it hands out agents under, such as `example.com` over `agents.example.com`, sets it.
 
 ## Blocks
 
