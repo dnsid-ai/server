@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/dnsid-ai/server/config"
 	"github.com/dnsid-ai/server/registry"
+	"github.com/dnsid-ai/server/server"
 	"github.com/dnsid-ai/server/sqlite"
 )
 
@@ -67,6 +69,51 @@ func openStore(file *config.File) (store, error) {
 		return nil, fmt.Errorf("store: %w", err)
 	}
 	return s, nil
+}
+
+// authenticatorConstructor builds the authenticator an auth block
+// selects. Nothing here needs closing, so unlike a store the table
+// returns the interface alone.
+type authenticatorConstructor func(plugin config.Plugin) (server.Authenticator, error)
+
+// authenticatorAnonymous is the name of the one authenticator plugin.
+// serve warns at start when it is selected.
+const authenticatorAnonymous = "anonymous"
+
+var authenticators = map[string]authenticatorConstructor{
+	authenticatorAnonymous: newAnonymous,
+}
+
+func newAnonymous(plugin config.Plugin) (server.Authenticator, error) {
+	var c server.AnonymousConfig
+	if err := plugin.Decode(&c); err != nil {
+		return nil, err
+	}
+	return server.Anonymous{}, nil
+}
+
+// openAuthenticator builds the authenticator the file selects. A file
+// with no auth block selects none, and the server then refuses every
+// /api/v1 request: a file means a deployment, and a deployment does not
+// accept anonymous callers by omission. A block with settings but no
+// name is refused rather than silently running with no authenticator.
+func openAuthenticator(file *config.File) (server.Authenticator, error) {
+	plugin := file.Auth
+	if plugin.Name == "" {
+		if len(plugin.Config) != 0 {
+			return nil, errors.New("auth.name is required when auth.config is set")
+		}
+		return nil, nil
+	}
+	build, err := pick("auth", plugin.Name, authenticators)
+	if err != nil {
+		return nil, err
+	}
+	a, err := build(plugin)
+	if err != nil {
+		return nil, fmt.Errorf("auth: %w", err)
+	}
+	return a, nil
 }
 
 // pick returns table's entry for the plugin name, or an error naming the

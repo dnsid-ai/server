@@ -15,7 +15,7 @@ import (
 )
 
 func TestHealthAndVersion(t *testing.T) {
-	h := New(Deps{})
+	h := New(Deps{Authenticator: Anonymous{}})
 
 	t.Run("health", func(t *testing.T) {
 		resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/health", nil))
@@ -53,7 +53,7 @@ func TestHealthAndVersion(t *testing.T) {
 }
 
 func TestRequestValidation(t *testing.T) {
-	h := New(Deps{})
+	h := New(Deps{Authenticator: Anonymous{}})
 	tests := []struct {
 		name        string
 		method      string

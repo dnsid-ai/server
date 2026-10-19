@@ -39,7 +39,7 @@ Each replaceable part is an interface defined in the package that consumes it, w
 |---|---|---|---|
 | `Store` | `registry` | SQLite at `:memory:` | SQLite on a file under `/data` |
 | `DNSProvider` | `registry` | memory | CoreDNS zone files, Route 53, Name.com |
-| `Authenticator` | `server` | anonymous (flagged) | API keys |
+| `Authenticator` | `server` | none: every `/api/v1` request is refused; the local profile selects anonymous | API keys |
 | `Signer` for the entity key and the log key | `registry`, `tlog` | Ed25519 keys as files in the data directory | |
 | Log storage | `tlog` | tessera posix driver under the data directory | |
 | `Observer` of lifecycle events | `registry` | no-op; the event store records every transition regardless | |
