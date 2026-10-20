@@ -14,6 +14,8 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
+
+	"github.com/dnsid-ai/server/crypto"
 )
 
 // ErrInvalidDomain reports a requested domain that is not a valid DNS
@@ -26,8 +28,8 @@ var ErrInvalidDomain = errors.New("registry: invalid domain")
 var ErrDomainOutsideZone = errors.New("registry: domain is not under the managed zone")
 
 // ErrInvalidOperationalKey reports an operational key the registry cannot
-// use: not a JWK, not a public key, or not Ed25519. The error wraps the
-// reason.
+// use: not a JWK, not a public key, not Ed25519, or a point no honest
+// signer holds (crypto.CheckPoint). The error wraps the reason.
 var ErrInvalidOperationalKey = errors.New("registry: invalid operational key")
 
 // CreateRequest is what a caller gives to register a managed agent.
@@ -179,6 +181,9 @@ func parseOperationalKey(raw json.RawMessage) (jwk.Key, ed25519.PublicKey, error
 	}
 	if len(pub) != ed25519.PublicKeySize {
 		return nil, nil, fmt.Errorf("%w: %d-byte key", ErrInvalidOperationalKey, len(pub))
+	}
+	if err := crypto.CheckPoint(pub); err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
 	}
 	return key, pub, nil
 }

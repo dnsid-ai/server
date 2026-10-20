@@ -3,6 +3,7 @@ module github.com/dnsid-ai/server
 go 1.26.6
 
 require (
+	filippo.io/edwards25519 v1.2.0
 	github.com/dnsid-ai/dnsid-go v0.40.0
 	github.com/getkin/kin-openapi v0.151.0
 	github.com/lestrrat-go/jwx/v3 v3.2.0

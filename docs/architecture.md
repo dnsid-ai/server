@@ -1,6 +1,6 @@
 # Package map
 
-Fourteen packages, three binaries, one direction of imports. Everything points at `registry`, and `registry` points at nothing of ours. The conformance runner, the generated `server/generated` package and `config` stand apart: nothing of ours points at the runner, and `server/generated` and `config` point at nothing of ours.
+Fifteen packages, three binaries, one direction of imports. Everything points at `registry`, and `registry` points at nothing of ours but `crypto`. The conformance runner, the generated `server/generated` package, `config` and `crypto` stand apart: nothing of ours points at the runner, and `server/generated`, `config` and `crypto` point at nothing of ours.
 
 ```
 server/
@@ -15,6 +15,9 @@ server/
 │                            own settings, and a name plus an uninterpreted
 │                            config block per plugin, one for each
 │                            replaceable part; the only YAML import
+├── crypto/                  the check on an Ed25519 public key or signature
+│                            point that the standard library leaves to the
+│                            caller; the only edwards25519 import
 ├── registry/                the domain: Agent, states, transitions, challenge,
 │                            record build and sign, events, executor,
 │                            Store and DNSProvider interfaces,
@@ -54,7 +57,8 @@ config ──► yaml                                    (nothing of ours)
 
 server ──► registry, tlog, dnsid-go, server/generated, nethttp-middleware, kin-openapi
 server/generated ──► oapi-codegen/runtime, kin-openapi (nothing of ours)
-registry ──► tlog, dnsid-go
+registry ──► crypto, tlog, dnsid-go
+crypto ──► edwards25519                            (nothing of ours)
 tlog ──► tessera
 
 storetest ──► registry        (the contract every Store passes)
