@@ -7,8 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
@@ -285,4 +287,24 @@ func TestCreateUsesSystemDefaults(t *testing.T) {
 	assert.True(t, strings.HasSuffix(a.FQDN, ".agents.example.test"))
 	assert.False(t, a.LastTransitionAt.Before(before))
 	assert.WithinDuration(t, a.LastTransitionAt.Add(registry.DefaultChallengeTTL), c.ExpiresAt, 0)
+}
+
+// TestCreateReadsRandomnessInFull gives the registry a reader that hands
+// out one byte per Read, as io.Reader allows. The name and the nonce
+// must still be drawn whole; a short read would leave the rest of the
+// bytes zero.
+func TestCreateReadsRandomnessInFull(t *testing.T) {
+	r := newRegistry(t, memoryStore(t), registry.Options{Rand: iotest.OneByteReader(fixedRand(0xab))})
+	key, _ := publicJWK(t)
+
+	agent, challenge, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	require.NoError(t, err)
+	assert.Equal(t, "abababababababab.agents.example.test", agent.FQDN)
+	assert.Equal(t, base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0xab}, 32)), challenge.Nonce)
+
+	// A reader that runs dry fails the registration rather than
+	// shortening the nonce.
+	r = newRegistry(t, memoryStore(t), registry.Options{Rand: strings.NewReader("short")})
+	_, _, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 }

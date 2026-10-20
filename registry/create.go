@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
@@ -106,7 +107,7 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, *Chal
 func (r *Registry) domain(requested string) (string, error) {
 	if requested == "" {
 		var b [labelBytes]byte
-		if _, err := r.rand.Read(b[:]); err != nil {
+		if _, err := io.ReadFull(r.rand, b[:]); err != nil {
 			return "", fmt.Errorf("registry: assigning a name: %w", err)
 		}
 		return hex.EncodeToString(b[:]) + "." + r.zone, nil
@@ -125,7 +126,7 @@ func (r *Registry) domain(requested string) (string, error) {
 // padding, which is also the form the agent signs.
 func (r *Registry) nonce() (string, error) {
 	var b [nonceBytes]byte
-	if _, err := r.rand.Read(b[:]); err != nil {
+	if _, err := io.ReadFull(r.rand, b[:]); err != nil {
 		return "", fmt.Errorf("registry: issuing a challenge: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(b[:]), nil
