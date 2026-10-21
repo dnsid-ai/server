@@ -21,7 +21,7 @@ This server's own API. The wire shapes and the `/api/v1` prefix follow the dnsid
 
 | Surface | Suite | Notes |
 |---|---|---|
-| `POST /api/v1/agent`, `GET .../status`, `POST .../challenge` | `core` | Registration issues a challenge and publishes in PROVISIONING; answering it makes the agent ACTIVE (ADR 0001). `status` keeps the SDK names, `protocolStatus` carries the spec state. |
+| `POST /api/v1/agent`, `GET .../status`, `POST .../challenge` | `core` | Registration issues a challenge and publishes in PROVISIONING; answering it makes the agent ACTIVE (ADR 0001). `status` keeps the SDK names, `protocolStatus` carries the spec state. Registration takes no `Idempotency-Key`: the domain and the public key already identify the agent, and a retry of a taken name answers `agent_exists`. |
 | `POST .../record`, `POST .../signature` | `core` | Canonical record and entity signature on demand. |
 | `GET .../events`, `POST .../revoke`, `POST .../cancel`, `GET /api/v1/agent` | `core` | |
 | `POST .../retire`, key rotation | `lifecycle` | |

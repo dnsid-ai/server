@@ -23,7 +23,7 @@ type ServerInterface interface {
 	ListAgents(w http.ResponseWriter, r *http.Request, params ListAgentsParams)
 	// CreateAgent Register an agent
 	// (POST /api/v1/agent)
-	CreateAgent(w http.ResponseWriter, r *http.Request, params CreateAgentParams)
+	CreateAgent(w http.ResponseWriter, r *http.Request)
 	// CancelAgent Cancel a registration in progress
 	// (POST /api/v1/agent/{fqdn}/cancel)
 	CancelAgent(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
@@ -135,35 +135,8 @@ func (siw *ServerInterfaceWrapper) ListAgents(w http.ResponseWriter, r *http.Req
 // CreateAgent operation middleware
 func (siw *ServerInterfaceWrapper) CreateAgent(w http.ResponseWriter, r *http.Request) {
 
-	var err error
-	_ = err
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params CreateAgentParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "Idempotency-Key" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
-		var IdempotencyKey string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
-			return
-		}
-
-		params.IdempotencyKey = &IdempotencyKey
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CreateAgent(w, r, params)
+		siw.Handler.CreateAgent(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -903,8 +876,7 @@ func (response ListAgentsdefaultJSONResponse) VisitListAgentsResponse(w http.Res
 }
 
 type CreateAgentRequestObject struct {
-	Params CreateAgentParams
-	Body   *CreateAgentJSONRequestBody
+	Body *CreateAgentJSONRequestBody
 }
 
 type CreateAgentResponseObject interface {
@@ -2748,10 +2720,8 @@ func (sh *strictHandler) ListAgents(w http.ResponseWriter, r *http.Request, para
 }
 
 // CreateAgent operation middleware
-func (sh *strictHandler) CreateAgent(w http.ResponseWriter, r *http.Request, params CreateAgentParams) {
+func (sh *strictHandler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 	var request CreateAgentRequestObject
-
-	request.Params = params
 
 	var body CreateAgentJSONRequestBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {

@@ -690,12 +690,6 @@ type ListAgentsParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
-// CreateAgentParams defines parameters for CreateAgent.
-type CreateAgentParams struct {
-	// IdempotencyKey Reuse the same value when retrying a registration.
-	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
-}
-
 // GetAgentEventsParams defines parameters for GetAgentEvents.
 type GetAgentEventsParams struct {
 	// Limit Page size (1–500, default 100).

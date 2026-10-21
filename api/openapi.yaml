@@ -106,13 +106,6 @@ paths:
         (`managed: false`) is refused with `self_managed_disabled` unless the
         operator has enabled it.
       tags: [agents]
-      parameters:
-        - name: Idempotency-Key
-          in: header
-          required: false
-          schema:
-            type: string
-          description: Reuse the same value when retrying a registration.
       requestBody:
         required: true
         content:
