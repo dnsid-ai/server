@@ -222,6 +222,51 @@ func TestCreateRefusesBadKeys(t *testing.T) {
 	assert.Empty(t, all, "nothing was stored for a refused key")
 }
 
+// TestCreateChecksCapabilitiesURL: the URL goes into the signed record,
+// so it is refused at registration when the record could not carry it
+// or a verifier would not fetch it. Empty is fine.
+func TestCreateChecksCapabilitiesURL(t *testing.T) {
+	store := memoryStore(t)
+	r := newRegistry(t, store, registry.Options{})
+	key, _ := publicJWK(t)
+
+	for i, ok := range []string{
+		"",
+		"https://alice.example.test/caps",
+		"https://alice.example.test/caps?v=2&format=json",
+		"https://alice.example.test:8443/.well-known/agent.json",
+		"https://xn--bcher-kva.example/caps",
+	} {
+		// Each under its own name: the fixed randomness assigns one name.
+		domain := strings.Repeat("a", i+1) + ".agents.example.test"
+		agent, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: domain, OperationalKey: key, CapabilitiesURL: ok})
+		if assert.NoErrorf(t, err, "CapabilitiesURL %q", ok) {
+			assert.Equal(t, ok, agent.CapabilitiesURL, "stored as sent")
+		}
+	}
+	for name, bad := range map[string]string{
+		"http":         "http://alice.example.test/caps",
+		"relative":     "/caps",
+		"no host":      "https:///caps",
+		"scheme only":  "https:",
+		"userinfo":     "https://user:pw@alice.example.test/caps",
+		"fragment":     "https://alice.example.test/caps#section",
+		"space":        "https://alice.example.test/my caps",
+		"semicolon":    "https://alice.example.test/caps;v=2",
+		"non-ascii":    "https://alice.example.test/bücher",
+		"control byte": "https://alice.example.test/caps\n",
+		"not a url":    "https://alice.example.test/%zz",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key, CapabilitiesURL: bad})
+			assert.ErrorIs(t, err, registry.ErrInvalidCapabilitiesURL)
+		})
+	}
+	all, err := store.ListAgents(context.Background())
+	require.NoError(t, err)
+	assert.Len(t, all, 5, "only the accepted URLs were stored")
+}
+
 // withMember returns the JWK with the given member replacing any use and
 // key_ops it carries.
 func withMember(key json.RawMessage, member string) string {

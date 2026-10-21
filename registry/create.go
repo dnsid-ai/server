@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
@@ -22,6 +23,11 @@ var ErrInvalidDomain = errors.New("registry: invalid domain")
 // nowhere else.
 var ErrDomainOutsideZone = errors.New("registry: domain is not under the managed zone")
 
+// ErrInvalidCapabilitiesURL reports a capabilities URL the record cannot
+// carry: not an absolute https URL, with userinfo or a fragment, or with
+// a byte a TXT tag value cannot hold. The error wraps the reason.
+var ErrInvalidCapabilitiesURL = errors.New("registry: invalid capabilities URL")
+
 // CreateRequest is what a caller gives to register a managed agent.
 type CreateRequest struct {
 	// Domain is the name the caller asks for, which must be under the
@@ -30,7 +36,7 @@ type CreateRequest struct {
 	// Name is an optional display name. Metadata only.
 	Name string
 	// CapabilitiesURL is an optional HTTPS URL to the agent's capabilities
-	// document. Metadata only.
+	// document, published in the record's cu tag.
 	CapabilitiesURL string
 	// OperationalKey is the agent's operational public key, parsed and
 	// checked by ParseOperationalKey. Required: the challenge is verified
@@ -50,11 +56,15 @@ const (
 // PROVISIONING, all in one transaction, so an agent is never visible
 // without a challenge to answer. It returns the agent as stored and the
 // challenge. It returns ErrAgentExists when the name is taken,
-// ErrInvalidDomain or ErrDomainOutsideZone for the domain, and
-// ErrInvalidOperationalKey when the request carries no key.
+// ErrInvalidDomain or ErrDomainOutsideZone for the domain,
+// ErrInvalidCapabilitiesURL for the URL, and ErrInvalidOperationalKey
+// when the request carries no key.
 func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, *Challenge, error) {
 	fqdn, err := r.domain(req.Domain)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := checkCapabilitiesURL(req.CapabilitiesURL); err != nil {
 		return nil, nil, err
 	}
 	if req.OperationalKey.IsZero() {
@@ -117,6 +127,37 @@ func (r *Registry) domain(requested string) (string, error) {
 		return "", fmt.Errorf("%w: %s is not under %s", ErrDomainOutsideZone, fqdn, r.zone)
 	}
 	return fqdn, nil
+}
+
+// checkCapabilitiesURL returns ErrInvalidCapabilitiesURL unless raw is
+// empty or a URL the signed record can carry and a verifier will fetch:
+// absolute https with a host, no userinfo, no fragment, and only the
+// bytes a TXT tag value allows (printable ASCII, no ';'). The URL is
+// stored as sent; it is a pointer, not something to normalise. Whether
+// it answers is the reader's concern, not the registry's.
+func checkCapabilitiesURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidCapabilitiesURL, err)
+	}
+	if u.Scheme != "https" || u.Hostname() == "" {
+		return fmt.Errorf("%w: must be an absolute https URL", ErrInvalidCapabilitiesURL)
+	}
+	if u.User != nil {
+		return fmt.Errorf("%w: must not carry userinfo", ErrInvalidCapabilitiesURL)
+	}
+	if u.Fragment != "" || strings.Contains(raw, "#") {
+		return fmt.Errorf("%w: must not carry a fragment", ErrInvalidCapabilitiesURL)
+	}
+	for i := 0; i < len(raw); i++ {
+		if c := raw[i]; c <= ' ' || c > '~' || c == ';' {
+			return fmt.Errorf("%w: byte %#x at %d cannot go in a TXT record", ErrInvalidCapabilitiesURL, c, i)
+		}
+	}
+	return nil
 }
 
 // nonce draws a challenge nonce: 256 bits as base64url text without

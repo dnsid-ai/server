@@ -24,6 +24,7 @@ const (
 	codeInvalidDomain       = "invalid_domain"
 	codeDomainOutsideZone   = "domain_outside_zone"
 	codeInvalidPublicKey    = "invalid_public_key"
+	codeInvalidCapabilities = "invalid_capabilities_url"
 	codeAgentExists         = "agent_exists"
 )
 
@@ -73,6 +74,8 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 			fmt.Sprintf("domain must be under the managed zone %s", s.deps.Registry.Zone())), nil
 	case errors.Is(err, registry.ErrInvalidDomain):
 		return refuseCreate(http.StatusBadRequest, codeInvalidDomain, err.Error()), nil
+	case errors.Is(err, registry.ErrInvalidCapabilitiesURL):
+		return refuseCreate(http.StatusBadRequest, codeInvalidCapabilities, err.Error()), nil
 	default:
 		return nil, err
 	}

@@ -154,6 +154,8 @@ func TestCreateAgentRefusals(t *testing.T) {
 		{"domain outside the zone", `{"domain":"alice.example.test","public_key":` + key + `}`, http.StatusBadRequest, "domain_outside_zone", "agents.example.test"},
 		{"domain is the zone", `{"domain":"agents.example.test","public_key":` + key + `}`, http.StatusBadRequest, "domain_outside_zone", "agents.example.test"},
 		{"domain is not a name", `{"domain":"not a name.agents.example.test","public_key":` + key + `}`, http.StatusBadRequest, "invalid_domain", "invalid"},
+		{"capabilities not https", `{"capabilities_url":"http://alice.example.test/caps","public_key":` + key + `}`, http.StatusBadRequest, "invalid_capabilities_url", "https"},
+		{"capabilities with fragment", `{"capabilities_url":"https://alice.example.test/caps#x","public_key":` + key + `}`, http.StatusBadRequest, "invalid_capabilities_url", "fragment"},
 		{"name taken", `{"domain":"Taken.agents.example.test","public_key":` + key + `}`, http.StatusConflict, "agent_exists", "already exists"},
 	}
 	for _, tt := range tests {
