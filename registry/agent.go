@@ -1,7 +1,6 @@
 package registry
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -65,11 +64,10 @@ type Agent struct {
 	// document, if the caller gave one.
 	CapabilitiesURL string
 
-	// OperationalKey is the agent's current operational public key as a
-	// JWK, the JSON exactly as the registry accepted it. Nil until the
-	// agent registers one; ParseOperationalKey turns it back into a key
-	// to verify with.
-	OperationalKey json.RawMessage
+	// OperationalKey is the agent's current operational public key, the
+	// checked JWK the registry accepted. Zero until the agent registers
+	// one; Public is the key a challenge answer is verified with.
+	OperationalKey OperationalKey
 }
 
 // NewAgent returns an agent at fqdn in PENDING, with now as its last

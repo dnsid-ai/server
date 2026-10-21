@@ -2,10 +2,8 @@ package registry
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,10 +11,6 @@ import (
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
-	"github.com/lestrrat-go/jwx/v3/jwa"
-	"github.com/lestrrat-go/jwx/v3/jwk"
-
-	"github.com/dnsid-ai/server/crypto"
 )
 
 // ErrInvalidDomain reports a requested domain that is not a valid DNS
@@ -28,11 +22,6 @@ var ErrInvalidDomain = errors.New("registry: invalid domain")
 // nowhere else.
 var ErrDomainOutsideZone = errors.New("registry: domain is not under the managed zone")
 
-// ErrInvalidOperationalKey reports an operational key the registry cannot
-// use: not a JWK, not a public key, not Ed25519, or a point no honest
-// signer holds (crypto.CheckPoint). The error wraps the reason.
-var ErrInvalidOperationalKey = errors.New("registry: invalid operational key")
-
 // CreateRequest is what a caller gives to register a managed agent.
 type CreateRequest struct {
 	// Domain is the name the caller asks for, which must be under the
@@ -43,9 +32,10 @@ type CreateRequest struct {
 	// CapabilitiesURL is an optional HTTPS URL to the agent's capabilities
 	// document. Metadata only.
 	CapabilitiesURL string
-	// OperationalKey is the agent's operational public key as a JWK.
-	// Required: the challenge is verified against it.
-	OperationalKey json.RawMessage
+	// OperationalKey is the agent's operational public key, parsed and
+	// checked by ParseOperationalKey. Required: the challenge is verified
+	// against it.
+	OperationalKey OperationalKey
 }
 
 // Sizes of the random values Create draws: the nonce an agent signs, and
@@ -61,15 +51,14 @@ const (
 // without a challenge to answer. It returns the agent as stored and the
 // challenge. It returns ErrAgentExists when the name is taken,
 // ErrInvalidDomain or ErrDomainOutsideZone for the domain, and
-// ErrInvalidOperationalKey for the key.
+// ErrInvalidOperationalKey when the request carries no key.
 func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, *Challenge, error) {
 	fqdn, err := r.domain(req.Domain)
 	if err != nil {
 		return nil, nil, err
 	}
-	key, err := normalizeOperationalKey(req.OperationalKey)
-	if err != nil {
-		return nil, nil, err
+	if req.OperationalKey.IsZero() {
+		return nil, nil, fmt.Errorf("%w: no key", ErrInvalidOperationalKey)
 	}
 	nonce, err := r.nonce()
 	if err != nil {
@@ -80,7 +69,7 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, *Chal
 	agent := NewAgent(fqdn, now)
 	agent.Name = req.Name
 	agent.CapabilitiesURL = req.CapabilitiesURL
-	agent.OperationalKey = key
+	agent.OperationalKey = req.OperationalKey
 	challenge := &Challenge{FQDN: fqdn, Nonce: nonce, ExpiresAt: now.Add(r.challengeTTL)}
 
 	err = r.store.InTransaction(ctx, func(tx Store) error {
@@ -130,61 +119,4 @@ func (r *Registry) nonce() (string, error) {
 		return "", fmt.Errorf("registry: issuing a challenge: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(b[:]), nil
-}
-
-// ParseOperationalKey returns the Ed25519 public key an agent's
-// OperationalKey holds. It is how the challenge answer is verified. It
-// returns ErrInvalidOperationalKey when raw is not a public Ed25519 JWK.
-func ParseOperationalKey(raw json.RawMessage) (ed25519.PublicKey, error) {
-	_, pub, err := parseOperationalKey(raw)
-	return pub, err
-}
-
-// normalizeOperationalKey checks raw the way ParseOperationalKey does and
-// returns the JWK as the registry stores it: re-encoded from the parsed
-// key, so what is stored is exactly what was accepted and nothing else.
-func normalizeOperationalKey(raw json.RawMessage) (json.RawMessage, error) {
-	key, _, err := parseOperationalKey(raw)
-	if err != nil {
-		return nil, err
-	}
-	out, err := json.Marshal(key)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
-	}
-	return out, nil
-}
-
-func parseOperationalKey(raw json.RawMessage) (jwk.Key, ed25519.PublicKey, error) {
-	if len(raw) == 0 {
-		return nil, nil, fmt.Errorf("%w: no key", ErrInvalidOperationalKey)
-	}
-	key, err := jwk.ParseKey(raw)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
-	}
-	if _, private := key.(jwk.OKPPrivateKey); private {
-		return nil, nil, fmt.Errorf("%w: the key is private; send the public half", ErrInvalidOperationalKey)
-	}
-	okp, ok := key.(jwk.OKPPublicKey)
-	if !ok || key.KeyType() != jwa.OKP() {
-		return nil, nil, fmt.Errorf("%w: key type %s is not OKP", ErrInvalidOperationalKey, key.KeyType())
-	}
-	if crv, ok := okp.Crv(); !ok || crv != jwa.Ed25519() {
-		return nil, nil, fmt.Errorf("%w: curve %s is not Ed25519", ErrInvalidOperationalKey, crv)
-	}
-	if alg, ok := key.Algorithm(); ok && alg.String() != jwa.EdDSA().String() {
-		return nil, nil, fmt.Errorf("%w: alg %s is not EdDSA", ErrInvalidOperationalKey, alg)
-	}
-	var pub ed25519.PublicKey
-	if err := jwk.Export(key, &pub); err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
-	}
-	if len(pub) != ed25519.PublicKeySize {
-		return nil, nil, fmt.Errorf("%w: %d-byte key", ErrInvalidOperationalKey, len(pub))
-	}
-	if err := crypto.CheckPoint(pub); err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
-	}
-	return key, pub, nil
 }

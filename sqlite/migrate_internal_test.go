@@ -37,7 +37,7 @@ func TestMigrateFromEarlierVersion(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, a.Name)
 	assert.Empty(t, a.CapabilitiesURL)
-	assert.Nil(t, a.OperationalKey)
+	assert.True(t, a.OperationalKey.IsZero())
 
 	_, err = s.GetChallenge(context.Background(), "a.example.test")
 	assert.ErrorIs(t, err, registry.ErrChallengeNotFound)

@@ -245,7 +245,7 @@ const agentColumns = `fqdn, state, last_transition_at, revocation_reason, name, 
 func (t agents) create(ctx context.Context, a *registry.Agent) error {
 	res, err := t.q.ExecContext(ctx,
 		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		a.FQDN, string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, string(a.OperationalKey))
+		a.FQDN, string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey))
 	if err != nil {
 		return fmt.Errorf("sqlite: create agent: %w", err)
 	}
@@ -267,7 +267,7 @@ func (t agents) get(ctx context.Context, fqdn string) (*registry.Agent, error) {
 func (t agents) update(ctx context.Context, a *registry.Agent) error {
 	res, err := t.q.ExecContext(ctx,
 		`UPDATE agents SET state = ?, last_transition_at = ?, revocation_reason = ?, name = ?, capabilities_url = ?, operational_key = ? WHERE fqdn = ?`,
-		string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, string(a.OperationalKey), a.FQDN)
+		string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.FQDN)
 	if err != nil {
 		return fmt.Errorf("sqlite: update agent: %w", err)
 	}
@@ -331,9 +331,20 @@ func scanAgent(s scanner) (*registry.Agent, error) {
 		return nil, fmt.Errorf("agent %s: last_transition_at: %w", a.FQDN, err)
 	}
 	if key != "" {
-		a.OperationalKey = []byte(key)
+		if err := a.OperationalKey.UnmarshalJSON([]byte(key)); err != nil {
+			return nil, fmt.Errorf("agent %s: operational_key: %w", a.FQDN, err)
+		}
 	}
 	return &a, nil
+}
+
+// keyText is the operational_key column: the JWK, or "" for no key.
+func keyText(k registry.OperationalKey) string {
+	if k.IsZero() {
+		return ""
+	}
+	b, _ := k.MarshalJSON() // never fails for a non-zero key
+	return string(b)
 }
 
 // challenges is the challenges table over a database or a transaction.

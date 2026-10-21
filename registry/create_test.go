@@ -22,9 +22,9 @@ import (
 	"github.com/dnsid-ai/server/sqlite"
 )
 
-// publicJWK is a fresh Ed25519 operational key as dnsid-go sends it, and
+// rawJWK is a fresh Ed25519 operational key as dnsid-go sends it, and
 // the raw public key it holds.
-func publicJWK(t *testing.T) (json.RawMessage, ed25519.PublicKey) {
+func rawJWK(t *testing.T) (json.RawMessage, ed25519.PublicKey) {
 	t.Helper()
 	kp := dnsid.GenerateEd25519KeyProvider()
 	raw, err := json.Marshal(kp.JWK())
@@ -36,6 +36,15 @@ func publicJWK(t *testing.T) (json.RawMessage, ed25519.PublicKey) {
 	pub, err := base64.RawURLEncoding.DecodeString(decoded.X)
 	require.NoError(t, err)
 	return raw, pub
+}
+
+// publicJWK is rawJWK parsed, as a CreateRequest carries it.
+func publicJWK(t *testing.T) (registry.OperationalKey, ed25519.PublicKey) {
+	t.Helper()
+	raw, pub := rawJWK(t)
+	key, err := registry.ParseOperationalKey(raw)
+	require.NoError(t, err)
+	return key, pub
 }
 
 func memoryStore(t *testing.T) *sqlite.Store {
@@ -108,9 +117,7 @@ func TestCreate(t *testing.T) {
 	assert.WithinDuration(t, t0, agent.LastTransitionAt, 0)
 	assert.Equal(t, "Alice's agent", agent.Name)
 	assert.Equal(t, "https://alice.example.test/capabilities", agent.CapabilitiesURL)
-	gotPub, err := registry.ParseOperationalKey(agent.OperationalKey)
-	require.NoError(t, err)
-	assert.Equal(t, pub, gotPub, "the stored key is the one sent")
+	assert.Equal(t, pub, agent.OperationalKey.Public(), "the stored key is the one sent")
 
 	require.NotNil(t, challenge)
 	assert.Equal(t, agent.FQDN, challenge.FQDN)
@@ -122,7 +129,7 @@ func TestCreate(t *testing.T) {
 	stored, err := store.GetAgent(context.Background(), agent.FQDN)
 	require.NoError(t, err)
 	assert.Equal(t, dnsidlog.AgentStateProvisioning, stored.State, "the store holds the agent in PROVISIONING")
-	assert.JSONEq(t, string(key), string(stored.OperationalKey))
+	assert.True(t, stored.OperationalKey.Equal(key), "the store holds the key as accepted")
 	storedChallenge, err := store.GetChallenge(context.Background(), agent.FQDN)
 	require.NoError(t, err)
 	assert.Equal(t, challenge.Nonce, storedChallenge.Nonce)
@@ -171,7 +178,7 @@ func TestCreateRefusesBadKeys(t *testing.T) {
 		`","d":"` + base64.RawURLEncoding.EncodeToString(priv.Seed()) + `"}`
 	es256, err := json.Marshal(dnsid.GenerateES256KeyProvider().JWK())
 	require.NoError(t, err)
-	okp, _ := publicJWK(t)
+	okp, _ := rawJWK(t)
 	wrongAlg := strings.Replace(string(okp), `"alg":"EdDSA"`, `"alg":"ES256"`, 1)
 	require.NotEqual(t, string(okp), wrongAlg, "the fixture carries alg")
 
@@ -196,12 +203,14 @@ func TestCreateRefusesBadKeys(t *testing.T) {
 	}
 	for name, key := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+			parsed, err := registry.ParseOperationalKey(key)
 			assert.ErrorIs(t, err, registry.ErrInvalidOperationalKey)
-			_, err = registry.ParseOperationalKey(key)
-			assert.ErrorIs(t, err, registry.ErrInvalidOperationalKey)
+			assert.True(t, parsed.IsZero(), "a refused key is the zero value")
 		})
 	}
+	// The zero value, which is all a refused key leaves, is no key.
+	_, _, err = r.Create(context.Background(), registry.CreateRequest{})
+	assert.ErrorIs(t, err, registry.ErrInvalidOperationalKey)
 	all, err := store.ListAgents(context.Background())
 	require.NoError(t, err)
 	assert.Empty(t, all, "nothing was stored for a refused key")
@@ -213,12 +222,12 @@ func TestCreateAcceptsMinimalKey(t *testing.T) {
 	r := newRegistry(t, memoryStore(t), registry.Options{})
 	pub, _, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
-	minimal := json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"` + base64.RawURLEncoding.EncodeToString(pub) + `"}`)
+	minimal, err := registry.ParseOperationalKey(json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"` + base64.RawURLEncoding.EncodeToString(pub) + `"}`))
+	require.NoError(t, err)
+	assert.Empty(t, minimal.KID(), "no kid was sent")
 	agent, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: minimal})
 	require.NoError(t, err)
-	got, err := registry.ParseOperationalKey(agent.OperationalKey)
-	require.NoError(t, err)
-	assert.Equal(t, pub, got)
+	assert.Equal(t, pub, agent.OperationalKey.Public())
 }
 
 // failingChallenges is a Store whose CreateChallenge fails, inside and

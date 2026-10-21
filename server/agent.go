@@ -50,9 +50,13 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 		return refuseCreate(http.StatusBadRequest, codeInvalidPublicKey,
 			"public_key is required for a managed agent: its operational public key as a JWK"), nil
 	}
-	key, err := json.Marshal(body.PublicKey)
+	raw, err := json.Marshal(body.PublicKey)
 	if err != nil {
 		return nil, fmt.Errorf("encoding public_key: %w", err)
+	}
+	key, err := registry.ParseOperationalKey(raw)
+	if err != nil {
+		return refuseCreate(http.StatusBadRequest, codeInvalidPublicKey, err.Error()), nil
 	}
 	agent, _, err := s.deps.Registry.Create(ctx, registry.CreateRequest{
 		Domain:          deref(body.Domain),
@@ -69,8 +73,6 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 			fmt.Sprintf("domain must be under the managed zone %s", s.deps.Registry.Zone())), nil
 	case errors.Is(err, registry.ErrInvalidDomain):
 		return refuseCreate(http.StatusBadRequest, codeInvalidDomain, err.Error()), nil
-	case errors.Is(err, registry.ErrInvalidOperationalKey):
-		return refuseCreate(http.StatusBadRequest, codeInvalidPublicKey, err.Error()), nil
 	default:
 		return nil, err
 	}

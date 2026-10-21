@@ -4,8 +4,9 @@
 package storetest
 
 import (
-	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -84,8 +85,7 @@ func mustGet(t *testing.T, s registry.Store, fqdn string) *registry.Agent {
 }
 
 // equal compares agents field by field, with times by Equal so a store that
-// drops the monotonic reading or the location still matches, and the key
-// by bytes, with nil and empty the same.
+// drops the monotonic reading or the location still matches.
 func equal(a, b *registry.Agent) bool {
 	return a.FQDN == b.FQDN &&
 		a.State == b.State &&
@@ -93,7 +93,7 @@ func equal(a, b *registry.Agent) bool {
 		a.RevocationReason == b.RevocationReason &&
 		a.Name == b.Name &&
 		a.CapabilitiesURL == b.CapabilitiesURL &&
-		bytes.Equal(a.OperationalKey, b.OperationalKey)
+		a.OperationalKey.Equal(b.OperationalKey)
 }
 
 func wantEqual(t *testing.T, got, want *registry.Agent) {
@@ -331,34 +331,35 @@ func testEndedContext(t *testing.T, s registry.Store) {
 	assert.ErrorIs(t, err, registry.ErrAgentNotFound, "GetAgent(b)")
 }
 
-// operationalKey is a public Ed25519 JWK as a caller sends it, fresh on
-// every call so a case may change its copy. The store keeps the bytes; it
-// does not read them.
-func operationalKey() json.RawMessage {
-	return json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","kid":"k1","alg":"EdDSA","use":"sig"}`)
+// operationalKey is a fresh public Ed25519 key as the registry holds it.
+// The store keeps its JSON; it does not read it.
+func operationalKey(t *testing.T) registry.OperationalKey {
+	t.Helper()
+	pub, _, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	raw := `{"kty":"OKP","crv":"Ed25519","x":"` + base64.RawURLEncoding.EncodeToString(pub) + `","kid":"k1","alg":"EdDSA","use":"sig"}`
+	key, err := registry.ParseOperationalKey(json.RawMessage(raw))
+	require.NoError(t, err)
+	return key
 }
 
 func testAgentFields(t *testing.T, s registry.Store) {
 	want := agent("a.example.test")
 	want.Name = "Alice's agent"
 	want.CapabilitiesURL = "https://alice.example.test/capabilities"
-	want.OperationalKey = operationalKey()
+	want.OperationalKey = operationalKey(t)
 	require.NoError(t, s.CreateAgent(context.Background(), want))
-	wantEqual(t, mustGet(t, s, want.FQDN), want)
-
-	// The key is copied on the way in and on the way out.
-	want.OperationalKey[2] = 'X'
 	got := mustGet(t, s, want.FQDN)
-	assert.Equal(t, string(operationalKey()), string(got.OperationalKey), "key after changing the created value")
-	got.OperationalKey[2] = 'Y'
-	assert.Equal(t, string(operationalKey()), string(mustGet(t, s, want.FQDN).OperationalKey), "key after changing the fetched value")
-	want.OperationalKey = operationalKey()
+	wantEqual(t, got, want)
+	assert.Equal(t, "k1", got.OperationalKey.KID(), "the key comes back with its kid")
+	assert.Equal(t, want.OperationalKey.Public(), got.OperationalKey.Public())
 
-	// Update replaces every field.
+	// Update replaces every field, the key with a rotated one.
 	changed := mustGet(t, s, want.FQDN)
 	changed.Name = "renamed"
 	changed.CapabilitiesURL = ""
-	changed.OperationalKey = json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"rotated"}`)
+	changed.OperationalKey = operationalKey(t)
+	require.False(t, changed.OperationalKey.Equal(want.OperationalKey), "a fresh key differs")
 	require.NoError(t, s.UpdateAgent(context.Background(), changed))
 	wantEqual(t, mustGet(t, s, want.FQDN), changed)
 
