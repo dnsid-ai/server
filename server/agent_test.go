@@ -113,9 +113,8 @@ func TestCreateAgent(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, string(key), string(storedKey))
 	assert.Equal(t, "Alice's agent", agent.Name)
-	challenge, err := store.GetChallenge(t.Context(), fqdn)
-	require.NoError(t, err)
-	assert.WithinDuration(t, t0.Add(registry.DefaultChallengeTTL), challenge.ExpiresAt, 0)
+	require.NotNil(t, agent.Challenge)
+	assert.WithinDuration(t, t0.Add(registry.DefaultChallengeTTL), agent.Challenge.ExpiresAt, 0)
 }
 
 // TestCreateAgentMinimal sends what dnsid-go sends at the least: managed
@@ -356,9 +355,9 @@ func TestGetAgentStatusExpiredChallenge(t *testing.T) {
 	registered := t0.Add(-2 * registry.DefaultChallengeTTL)
 	agent := registry.NewAgent(fqdn, registered)
 	require.NoError(t, agent.Transition(dnsidlog.AgentStateProvisioning, registered))
-	stale := &registry.Challenge{FQDN: fqdn, Nonce: "stale", ExpiresAt: registered.Add(registry.DefaultChallengeTTL)}
+	stale := &registry.Challenge{Nonce: "stale", ExpiresAt: registered.Add(registry.DefaultChallengeTTL)}
+	agent.Challenge = stale
 	require.NoError(t, store.CreateAgent(t.Context(), agent))
-	require.NoError(t, store.CreateChallenge(t.Context(), stale))
 
 	detail, _ := decodeDetail(t, getStatus(t, h, fqdn))
 	assert.Equal(t, generated.RegistryStatusVERIFICATION, detail.Status)
@@ -386,11 +385,9 @@ func TestGetAgentStatusAfterTransition(t *testing.T) {
 
 	agent, err := store.GetAgent(t.Context(), fqdn)
 	require.NoError(t, err)
-	challenge, err := store.GetChallenge(t.Context(), fqdn)
-	require.NoError(t, err)
-	require.NoError(t, store.ConsumeChallenge(t.Context(), fqdn, challenge.Nonce))
 	require.NoError(t, agent.Transition(dnsidlog.AgentStateVerifying, t1))
 	require.NoError(t, agent.Transition(dnsidlog.AgentStateActive, t1))
+	agent.Challenge = nil
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 
 	t.Run("active", func(t *testing.T) {

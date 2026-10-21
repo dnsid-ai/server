@@ -1,28 +1,12 @@
 package registry
 
-import (
-	"errors"
-	"time"
-)
-
-// ErrChallengeExists reports a CreateChallenge for an agent that already
-// has one outstanding.
-var ErrChallengeExists = errors.New("registry: challenge exists")
-
-// ErrChallengeNotFound reports a GetChallenge for an agent with no
-// outstanding challenge, or a ConsumeChallenge whose nonce is not the one
-// outstanding, which is also what a second consume of the same nonce
-// gets.
-var ErrChallengeNotFound = errors.New("registry: challenge not found")
+import "time"
 
 // Challenge is the nonce a registering agent signs with its operational
-// key to prove it holds the key. The registry issues one when the agent
-// enters PROVISIONING and consumes it when the agent answers, so a nonce
-// is answered at most once. An agent has at most one outstanding
-// challenge.
+// key to prove it holds the key. The registry issues one as the agent
+// enters PROVISIONING and clears it as the agent leaves, so it lives on
+// the agent (Agent.Challenge) and an agent has at most one.
 type Challenge struct {
-	// FQDN is the agent the challenge was issued to.
-	FQDN string
 	// Nonce is the value to sign, as the agent receives it: base64url text
 	// without padding. The signature covers exactly these bytes.
 	Nonce string

@@ -60,7 +60,7 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 	if err != nil {
 		return refuseCreate(http.StatusBadRequest, codeInvalidPublicKey, err.Error()), nil
 	}
-	agent, _, err := s.deps.Registry.Create(ctx, registry.CreateRequest{
+	agent, err := s.deps.Registry.Create(ctx, registry.CreateRequest{
 		Domain:          deref(body.Domain),
 		Name:            deref(body.Name),
 		CapabilitiesURL: deref(body.CapabilitiesUrl),
@@ -103,7 +103,7 @@ func (s *server) GetAgentStatus(ctx context.Context, req generated.GetAgentStatu
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
 	}
-	agent, challenge, err := s.deps.Registry.Get(ctx, req.Fqdn)
+	agent, err := s.deps.Registry.Get(ctx, req.Fqdn)
 	switch {
 	case err == nil:
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
@@ -113,20 +113,20 @@ func (s *server) GetAgentStatus(ctx context.Context, req generated.GetAgentStatu
 	default:
 		return nil, err
 	}
-	return generated.GetAgentStatus200JSONResponse(s.agentDetail(ctx, agent, challenge)), nil
+	return generated.GetAgentStatus200JSONResponse(s.agentDetail(ctx, agent)), nil
 }
 
 // agentDetail is the agent in the SDK's AgentDetail shape, with the fields
 // this server has. status keeps the SDK's names and protocolStatus the
 // spec state with its transition time (the plan's "Status names" rule).
 // challenge and challenge_expires_at are present only while the agent is
-// PROVISIONING, which is when Get hands a challenge over; the revocation
-// fields only when it is REVOKED. updated_at is the last transition, since
+// PROVISIONING with a challenge to answer, which is the only time the
+// contract shows them; the revocation fields only when it is REVOKED. updated_at is the last transition, since
 // a transition is the only thing that changes a stored agent today.
 // managed is dnsid until slice 13 admits a self-managed agent, and
 // dns_published stays false until slice 4 publishes the record; the fields
 // the contract marks absent are left absent.
-func (s *server) agentDetail(ctx context.Context, agent *registry.Agent, challenge *registry.Challenge) generated.AgentDetail {
+func (s *server) agentDetail(ctx context.Context, agent *registry.Agent) generated.AgentDetail {
 	detail := generated.AgentDetail{
 		Id:            agent.FQDN,
 		Domain:        agent.FQDN,
@@ -145,9 +145,9 @@ func (s *server) agentDetail(ctx context.Context, agent *registry.Agent, challen
 	if agent.Name != "" {
 		detail.Name = &agent.Name
 	}
-	if challenge != nil {
-		detail.Challenge = &challenge.Nonce
-		detail.ChallengeExpiresAt = &challenge.ExpiresAt
+	if c := agent.Challenge; c != nil && agent.State == dnsidlog.AgentStateProvisioning {
+		detail.Challenge = &c.Nonce
+		detail.ChallengeExpiresAt = &c.ExpiresAt
 	}
 	if agent.State == dnsidlog.AgentStateRevoked {
 		reason := generated.ProtocolRevocationReason(agent.RevocationReason)
