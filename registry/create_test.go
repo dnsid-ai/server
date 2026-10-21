@@ -339,6 +339,18 @@ func TestCreateUsesSystemDefaults(t *testing.T) {
 	assert.WithinDuration(t, a.LastTransitionAt.Add(registry.DefaultChallengeTTL), c.ExpiresAt, 0)
 }
 
+// TestCreateAssignedNameTooLong: a zone that is a valid name on its own
+// may leave no room for the assigned label. The registration fails as a
+// server fault, not as the caller's domain, since none was sent.
+func TestCreateAssignedNameTooLong(t *testing.T) {
+	long := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 40) + ".test"
+	r := newRegistry(t, memoryStore(t), registry.Options{Zone: long})
+	key, _ := publicJWK(t)
+	_, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	require.ErrorContains(t, err, "assigning a name")
+	assert.NotErrorIs(t, err, registry.ErrInvalidDomain)
+}
+
 // TestCreateReadsRandomnessInFull gives the registry a reader that hands
 // out one byte per Read, as io.Reader allows. The name and the nonce
 // must still be drawn whole; a short read would leave the rest of the

@@ -99,7 +99,15 @@ func (r *Registry) domain(requested string) (string, error) {
 		if _, err := io.ReadFull(r.rand, b[:]); err != nil {
 			return "", fmt.Errorf("registry: assigning a name: %w", err)
 		}
-		return hex.EncodeToString(b[:]) + "." + r.zone, nil
+		// The zone was normalised at construction; the name built on it
+		// is checked again, since the label may push it past the limit.
+		// That is the operator's zone at fault, not the request, so the
+		// error is not ErrInvalidDomain.
+		fqdn, err := dnsid.NormalizeFQDN(hex.EncodeToString(b[:]) + "." + r.zone)
+		if err != nil {
+			return "", fmt.Errorf("registry: assigning a name under %s: %w", r.zone, err)
+		}
+		return fqdn, nil
 	}
 	fqdn, err := dnsid.NormalizeFQDN(requested)
 	if err != nil {
