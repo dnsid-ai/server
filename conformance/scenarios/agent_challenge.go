@@ -216,11 +216,16 @@ func (a *agent) replay(ctx context.Context, t *conformance.Target) error {
 	return expectRefusal(what, status, raw, http.StatusConflict, codeWrongState)
 }
 
-// challengeUnknown answers for an agent no registry holds and expects 404
-// with the not_found code.
-func challengeUnknown(ctx context.Context, t *conformance.Target) error {
+// challengeUnknown answers for an agent the registry does not hold, with
+// a well-formed signature so the step tests the lookup alone: a registry
+// may check the signature's shape before or after it looks the agent up.
+func (a *agent) challengeUnknown(ctx context.Context, t *conformance.Target) error {
+	signature, err := a.sign("nonce")
+	if err != nil {
+		return err
+	}
 	what := "POST " + challengePath(unknownAgent)
-	status, raw, err := t.Post(ctx, challengePath(unknownAgent), map[string]any{"nonce": "nonce", "signature": "c2lnbmF0dXJl"})
+	status, raw, err := t.Post(ctx, challengePath(unknownAgent), map[string]any{"nonce": "nonce", "signature": signature})
 	if err != nil {
 		return err
 	}
@@ -249,7 +254,7 @@ func agentChallenge() *conformance.Scenario {
 			{Name: "answer", Run: a.answerChallenge},
 			{Name: "status-active", Run: a.statusActive},
 			{Name: "replay", Run: a.replay},
-			{Name: "challenge-unknown", Run: challengeUnknown},
+			{Name: "challenge-unknown", Run: a.challengeUnknown},
 		},
 	}
 }

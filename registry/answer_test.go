@@ -16,13 +16,15 @@ import (
 	"github.com/dnsid-ai/server/registry"
 )
 
-// sign is the signature the challenge route takes: base64url without
-// padding over the nonce's bytes, by the key provider's active key.
-func sign(t *testing.T, keys *dnsid.LocalKeyProvider, nonce string) string {
+// sign is the signature over the nonce's bytes by the key provider's
+// active key, parsed the way the route parses it.
+func sign(t *testing.T, keys *dnsid.LocalKeyProvider, nonce string) registry.Signature {
 	t.Helper()
 	sig, err := keys.Sign([]byte(nonce))
 	require.NoError(t, err)
-	return base64.RawURLEncoding.EncodeToString(sig.Signature)
+	parsed, err := registry.ParseSignature(base64.RawURLEncoding.EncodeToString(sig.Signature))
+	require.NoError(t, err)
+	return parsed
 }
 
 // provisioned registers an agent with a fresh key and returns the key
@@ -78,23 +80,10 @@ func TestAnswerChallenge(t *testing.T) {
 	assert.True(t, stored.OperationalKey.Equal(created.OperationalKey), "the key is kept")
 }
 
-// TestAnswerChallengeAcceptsPadding takes the signature with base64
-// padding too: the contract says base64url and does not say which.
-func TestAnswerChallengeAcceptsPadding(t *testing.T) {
-	r := newRegistry(t, memoryStore(t), registry.Options{})
-	keys, _, challenge := provisioned(t, r, "alice.agents.example.test")
-	sig, err := keys.Sign([]byte(challenge.Nonce))
-	require.NoError(t, err)
-	padded := base64.URLEncoding.EncodeToString(sig.Signature)
-	require.Contains(t, padded, "=", "the fixture is padded")
-	agent, err := r.AnswerChallenge(context.Background(), "alice.agents.example.test", challenge.Nonce, padded)
-	require.NoError(t, err)
-	assert.Equal(t, dnsidlog.AgentStateActive, agent.State)
-}
-
 // TestAnswerChallengeRefusals is every refusal of an answer for an agent
 // that is PROVISIONING: each has its own error and none moves the agent
-// or touches the challenge.
+// or touches the challenge. A signature that is not the shape of one
+// never reaches here; ParseSignature refuses it (TestParseSignature).
 func TestAnswerChallengeRefusals(t *testing.T) {
 	store := memoryStore(t)
 	now := t0
@@ -106,7 +95,7 @@ func TestAnswerChallengeRefusals(t *testing.T) {
 	cases := map[string]struct {
 		at        time.Time
 		nonce     string
-		signature string
+		signature registry.Signature
 		want      error
 	}{
 		"wrong nonce":            {t0, "bm90LXRoZS1ub25jZQ", sign(t, keys, "bm90LXRoZS1ub25jZQ"), registry.ErrNonceMismatch},
@@ -116,10 +105,7 @@ func TestAnswerChallengeRefusals(t *testing.T) {
 		"long expired":           {t0.Add(time.Hour), challenge.Nonce, right, registry.ErrChallengeExpired},
 		"wrong key":              {t0, challenge.Nonce, sign(t, other, challenge.Nonce), registry.ErrInvalidSignature},
 		"signature over another": {t0, challenge.Nonce, sign(t, keys, "another"), registry.ErrInvalidSignature},
-		"empty signature":        {t0, challenge.Nonce, "", registry.ErrInvalidSignature},
-		"signature not base64":   {t0, challenge.Nonce, "!!!", registry.ErrInvalidSignature},
-		"signature too short":    {t0, challenge.Nonce, "AAAA", registry.ErrInvalidSignature},
-		"signature truncated":    {t0, challenge.Nonce, right[:len(right)-4], registry.ErrInvalidSignature},
+		"no signature":           {t0, challenge.Nonce, registry.Signature{}, registry.ErrInvalidSignature},
 		"wrong nonce and key":    {t0, "bm90LXRoZS1ub25jZQ", sign(t, other, "bm90LXRoZS1ub25jZQ"), registry.ErrNonceMismatch},
 		"expired and wrong key":  {t0.Add(time.Hour), challenge.Nonce, sign(t, other, challenge.Nonce), registry.ErrChallengeExpired},
 	}
@@ -155,7 +141,7 @@ func TestAnswerChallengeWrongState(t *testing.T) {
 	require.ErrorAs(t, err, &refused, "replaying the accepted answer")
 	assert.Equal(t, dnsidlog.AgentStateActive, refused.From)
 	assert.Equal(t, dnsidlog.AgentStateVerifying, refused.To)
-	_, err = r.AnswerChallenge(context.Background(), agent.FQDN, "another", "")
+	_, err = r.AnswerChallenge(context.Background(), agent.FQDN, "another", registry.Signature{})
 	assert.ErrorAs(t, err, &refused, "the state is checked before the nonce")
 	stored, err := store.GetAgent(context.Background(), agent.FQDN)
 	require.NoError(t, err)
@@ -171,16 +157,17 @@ func TestAnswerChallengeWrongState(t *testing.T) {
 
 func TestAnswerChallengeUnknownAgent(t *testing.T) {
 	r := newRegistry(t, memoryStore(t), registry.Options{})
-	_, err := r.AnswerChallenge(context.Background(), "nobody.agents.example.test", "nonce", "sig")
+	var sig registry.Signature
+	_, err := r.AnswerChallenge(context.Background(), "nobody.agents.example.test", "nonce", sig)
 	assert.ErrorIs(t, err, registry.ErrAgentNotFound)
-	_, err = r.AnswerChallenge(context.Background(), "not a name", "nonce", "sig")
+	_, err = r.AnswerChallenge(context.Background(), "not a name", "nonce", sig)
 	assert.ErrorIs(t, err, registry.ErrInvalidDomain)
-	_, err = r.AnswerChallenge(context.Background(), "", "nonce", "sig")
+	_, err = r.AnswerChallenge(context.Background(), "", "nonce", sig)
 	assert.ErrorIs(t, err, registry.ErrInvalidDomain)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err = r.AnswerChallenge(ctx, "nobody.agents.example.test", "nonce", "sig")
+	_, err = r.AnswerChallenge(ctx, "nobody.agents.example.test", "nonce", sig)
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
@@ -202,26 +189,6 @@ func TestAnswerChallengeProvisioningWithoutChallenge(t *testing.T) {
 	stored, err := store.GetAgent(context.Background(), agent.FQDN)
 	require.NoError(t, err)
 	assert.Equal(t, dnsidlog.AgentStateProvisioning, stored.State)
-}
-
-// TestAnswerChallengeRefusesBadR covers a signature whose R half is not
-// a usable curve point, which crypto/ed25519 would not refuse on its
-// own: the identity point as R with S = 0 is the shape that verifies
-// over anything for a small-order key.
-func TestAnswerChallengeRefusesBadR(t *testing.T) {
-	store := memoryStore(t)
-	r := newRegistry(t, store, registry.Options{})
-	_, agent, challenge := provisioned(t, r, "alice.agents.example.test")
-	for name, sig := range map[string][]byte{
-		"identity R, zero S": append([]byte{1}, make([]byte, 63)...),
-		"all zero":           make([]byte, 64),
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := r.AnswerChallenge(context.Background(), agent.FQDN, challenge.Nonce, base64.RawURLEncoding.EncodeToString(sig))
-			assert.ErrorIs(t, err, registry.ErrInvalidSignature)
-			wantUnchanged(t, store, agent, challenge)
-		})
-	}
 }
 
 // failingUpdate is a Store whose UpdateAgent fails, inside and outside a

@@ -127,12 +127,17 @@ func (s *server) GetAgentStatus(ctx context.Context, req generated.GetAgentStatu
 // accepted answer, 400 nonce_mismatch when the nonce is not the one
 // outstanding, which the caller fixes by reading the status route again,
 // and 403 for a proof the registry will not accept as sent: a signature
-// the operational key did not make, or a challenge that has expired.
+// the operational key did not make, or a challenge that has expired. A
+// signature that is not even the shape of one is refused the same way,
+// before the agent is looked up.
 func (s *server) SubmitChallenge(ctx context.Context, req generated.SubmitChallengeRequestObject) (generated.SubmitChallengeResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
 	}
-	_, err := s.deps.Registry.AnswerChallenge(ctx, req.Fqdn, req.Body.Nonce, req.Body.Signature)
+	signature, err := registry.ParseSignature(req.Body.Signature)
+	if err == nil {
+		_, err = s.deps.Registry.AnswerChallenge(ctx, req.Fqdn, req.Body.Nonce, signature)
+	}
 	var refused *registry.TransitionError
 	switch {
 	case err == nil:

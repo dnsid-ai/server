@@ -133,6 +133,8 @@ func TestSubmitChallengeRefusals(t *testing.T) {
 		"signature garbage": {fqdn, challengeBody(nonce, "!!!"), http.StatusForbidden, "invalid_signature"},
 		"signature short":   {fqdn, challengeBody(nonce, "AAAA"), http.StatusForbidden, "invalid_signature"},
 		"empty signature":   {fqdn, challengeBody(nonce, ""), http.StatusForbidden, "invalid_signature"},
+		// The signature's shape is checked before the agent is looked up.
+		"unknown agent, signature garbage": {"nobody.agents.example.test", challengeBody(nonce, "!!!"), http.StatusForbidden, "invalid_signature"},
 		// The document refuses these before the handler runs.
 		"missing nonce":      {fqdn, `{"signature":"` + right + `"}`, http.StatusBadRequest, "bad_request"},
 		"missing signature":  {fqdn, `{"nonce":"` + nonce + `"}`, http.StatusBadRequest, "bad_request"},
