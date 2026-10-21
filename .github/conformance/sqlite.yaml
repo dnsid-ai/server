@@ -7,6 +7,10 @@
 # anonymous authenticator is selected here for the runner to reach the
 # API. A deployment selects it only behind something that has already
 # decided who can reach the server.
+#
+# A file must name its managed zone; the runner registers agents under
+# it. The entity defaults to the zone.
+zone: agents.example.test
 store:
   name: sqlite
   config:

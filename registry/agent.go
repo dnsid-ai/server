@@ -55,6 +55,20 @@ type Agent struct {
 	// RevocationReason is the specification's reason code. It is set when
 	// the agent is REVOKED and empty otherwise.
 	RevocationReason string
+
+	// Name is the display name the caller gave at registration, if any.
+	// It is metadata: nothing is published under it.
+	Name string
+
+	// CapabilitiesURL is the HTTPS URL of the agent's capabilities
+	// document, if the caller gave one. The record carries it as its cu
+	// tag.
+	CapabilitiesURL string
+
+	// OperationalKey is the agent's current operational public key, the
+	// checked JWK the registry accepted. Zero until the agent registers
+	// one; Public is the key a challenge answer is verified with.
+	OperationalKey OperationalKey
 }
 
 // NewAgent returns an agent at fqdn in PENDING, with now as its last

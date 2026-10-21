@@ -28,15 +28,27 @@ func TestParse(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name: "empty document takes the defaults",
-			doc:  "",
-			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData},
+			name: "a zone alone takes the defaults",
+			doc:  "zone: agents.example.test\n",
+			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Zone: "agents.example.test", Entity: "agents.example.test"},
+		},
+		{
+			name:    "empty document lacks a zone",
+			doc:     "",
+			wantErr: "zone is required",
+		},
+		{
+			name:    "a file without a zone is refused",
+			doc:     "listen: :8080\nstore:\n  name: sqlite\n",
+			wantErr: "zone is required",
 		},
 		{
 			name: "every field",
 			doc: `
 listen: 127.0.0.1:9090
 data: /srv/dnsid
+zone: agents.example.test
+entity: example.test
 store:
   name: sqlite
   config:
@@ -48,6 +60,8 @@ auth:
 			want: config.File{
 				Listen: "127.0.0.1:9090",
 				Data:   "/srv/dnsid",
+				Zone:   "agents.example.test",
+				Entity: "example.test",
 				Store: config.Plugin{
 					Name:   "sqlite",
 					Config: map[string]any{"path": "/srv/dnsid/registry.db", "busy_timeout": 5},
@@ -57,19 +71,21 @@ auth:
 		},
 		{
 			name: "no auth block leaves the part unselected",
-			doc:  "store:\n  name: sqlite\n",
-			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Store: config.Plugin{Name: "sqlite"}},
+			doc:  "zone: agents.example.test\nstore:\n  name: sqlite\n",
+			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Name: "sqlite"}},
 		},
 		{
 			name: "a block with a name only",
-			doc:  "store:\n  name: sqlite\n",
-			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Store: config.Plugin{Name: "sqlite"}},
+			doc:  "zone: agents.example.test\nstore:\n  name: sqlite\n",
+			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Name: "sqlite"}},
 		},
 		{
 			name: "references are expanded everywhere",
 			doc: `
 listen: ${HOST}:8080
 data: ${DIR}
+zone: agents.${TLD}
+entity: ${TLD}
 store:
   name: ${STORE}
   config:
@@ -82,10 +98,12 @@ auth:
   config:
     bootstrap_key: ${PASSWORD}
 `,
-			env: map[string]string{"HOST": "10.0.0.1", "DIR": "/data", "STORE": "sqlite", "USER": "u", "PASSWORD": "p w", "AUTH": "anonymous"},
+			env: map[string]string{"HOST": "10.0.0.1", "DIR": "/data", "TLD": "example.test", "STORE": "sqlite", "USER": "u", "PASSWORD": "p w", "AUTH": "anonymous"},
 			want: config.File{
 				Listen: "10.0.0.1:8080",
 				Data:   "/data",
+				Zone:   "agents.example.test",
+				Entity: "example.test",
 				Store: config.Plugin{
 					Name: "sqlite",
 					Config: map[string]any{
@@ -102,17 +120,22 @@ auth:
 		},
 		{
 			name:    "an unset variable in the auth block is an error",
-			doc:     "auth:\n  name: ${DNSID_TEST_UNSET}\n",
+			doc:     "zone: agents.example.test\nauth:\n  name: ${DNSID_TEST_UNSET}\n",
+			wantErr: "environment variable DNSID_TEST_UNSET is not set",
+		},
+		{
+			name:    "an unset variable in the zone is an error",
+			doc:     "zone: ${DNSID_TEST_UNSET}\n",
 			wantErr: "environment variable DNSID_TEST_UNSET is not set",
 		},
 		{
 			name: "a bare $NAME is not a reference",
-			doc:  "store:\n  config:\n    path: $HOME/x\n",
-			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Store: config.Plugin{Config: map[string]any{"path": "$HOME/x"}}},
+			doc:  "zone: agents.example.test\nstore:\n  config:\n    path: $HOME/x\n",
+			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Config: map[string]any{"path": "$HOME/x"}}},
 		},
 		{
 			name:    "an unset variable is an error",
-			doc:     "store:\n  config:\n    token: ${DNSID_TEST_UNSET}\n",
+			doc:     "zone: agents.example.test\nstore:\n  config:\n    token: ${DNSID_TEST_UNSET}\n",
 			wantErr: "environment variable DNSID_TEST_UNSET is not set",
 		},
 		{
@@ -148,11 +171,11 @@ auth:
 func TestLoad(t *testing.T) {
 	t.Setenv("DNSID_TEST_DIR", "/var/dnsid")
 	path := filepath.Join(t.TempDir(), "dnsid.yaml")
-	require.NoError(t, os.WriteFile(path, []byte("data: ${DNSID_TEST_DIR}\nstore:\n  name: sqlite\n"), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte("data: ${DNSID_TEST_DIR}\nzone: agents.example.test\nstore:\n  name: sqlite\n"), 0o600))
 
 	got, err := config.Load(path)
 	require.NoError(t, err)
-	assert.Equal(t, config.File{Listen: config.DefaultListen, Data: "/var/dnsid", Store: config.Plugin{Name: "sqlite"}}, *got)
+	assert.Equal(t, config.File{Listen: config.DefaultListen, Data: "/var/dnsid", Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Name: "sqlite"}}, *got)
 
 	_, err = config.Load(filepath.Join(t.TempDir(), "missing.yaml"))
 	require.Error(t, err)

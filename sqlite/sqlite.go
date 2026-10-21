@@ -31,12 +31,23 @@ type Config struct {
 
 // migrations is the schema as a sequence of steps. Open applies the steps
 // past the database's user_version, so a step is appended, never edited.
+// A step can hold several statements; the driver runs them in order.
 var migrations = []string{
 	`CREATE TABLE agents (
 		fqdn               TEXT PRIMARY KEY NOT NULL,
 		state              TEXT NOT NULL,
 		last_transition_at TEXT NOT NULL,
 		revocation_reason  TEXT NOT NULL DEFAULT ''
+	)`,
+	// Step 2.2: what registration records about an agent, and its
+	// outstanding challenge. The operational key is the JWK's JSON.
+	`ALTER TABLE agents ADD COLUMN name TEXT NOT NULL DEFAULT '';
+	ALTER TABLE agents ADD COLUMN capabilities_url TEXT NOT NULL DEFAULT '';
+	ALTER TABLE agents ADD COLUMN operational_key TEXT NOT NULL DEFAULT '';
+	CREATE TABLE challenges (
+		fqdn       TEXT PRIMARY KEY NOT NULL,
+		nonce      TEXT NOT NULL,
+		expires_at TEXT NOT NULL
 	)`,
 }
 
@@ -129,6 +140,23 @@ func (s *Store) ListAgents(ctx context.Context) ([]*registry.Agent, error) {
 	return agents{s.db}.list(ctx)
 }
 
+// CreateChallenge implements registry.Store.
+func (s *Store) CreateChallenge(ctx context.Context, c *registry.Challenge) error {
+	return challenges{s.db}.create(ctx, c)
+}
+
+// GetChallenge implements registry.Store.
+func (s *Store) GetChallenge(ctx context.Context, fqdn string) (*registry.Challenge, error) {
+	return challenges{s.db}.get(ctx, fqdn)
+}
+
+// ConsumeChallenge implements registry.Store. One DELETE keyed by both
+// the agent and the nonce is what makes a nonce answerable once: the
+// database removes the row for exactly one caller.
+func (s *Store) ConsumeChallenge(ctx context.Context, fqdn, nonce string) error {
+	return challenges{s.db}.consume(ctx, fqdn, nonce)
+}
+
 // InTransaction implements registry.Store. The transaction rolls back when
 // fn returns an error or panics, and when ctx ends before the commit.
 func (s *Store) InTransaction(ctx context.Context, fn func(tx registry.Store) error) (err error) {
@@ -142,7 +170,7 @@ func (s *Store) InTransaction(ctx context.Context, fn func(tx registry.Store) er
 			_ = sqlTx.Rollback()
 		}
 	}()
-	if err := fn(&tx{agents{sqlTx}}); err != nil {
+	if err := fn(&tx{agents{sqlTx}, challenges{sqlTx}}); err != nil {
 		return err
 	}
 	// database/sql rolls the transaction back on its own once ctx ends;
@@ -160,14 +188,15 @@ func (s *Store) InTransaction(ctx context.Context, fn func(tx registry.Store) er
 // tx is the registry.Store that fn sees inside InTransaction.
 type tx struct {
 	agents
+	challenges
 }
 
 func (t *tx) CreateAgent(ctx context.Context, a *registry.Agent) error {
-	return t.create(ctx, a)
+	return t.agents.create(ctx, a)
 }
 
 func (t *tx) GetAgent(ctx context.Context, fqdn string) (*registry.Agent, error) {
-	return t.get(ctx, fqdn)
+	return t.agents.get(ctx, fqdn)
 }
 
 func (t *tx) UpdateAgent(ctx context.Context, a *registry.Agent) error {
@@ -176,6 +205,18 @@ func (t *tx) UpdateAgent(ctx context.Context, a *registry.Agent) error {
 
 func (t *tx) ListAgents(ctx context.Context) ([]*registry.Agent, error) {
 	return t.list(ctx)
+}
+
+func (t *tx) CreateChallenge(ctx context.Context, c *registry.Challenge) error {
+	return t.challenges.create(ctx, c)
+}
+
+func (t *tx) GetChallenge(ctx context.Context, fqdn string) (*registry.Challenge, error) {
+	return t.challenges.get(ctx, fqdn)
+}
+
+func (t *tx) ConsumeChallenge(ctx context.Context, fqdn, nonce string) error {
+	return t.consume(ctx, fqdn, nonce)
 }
 
 // InTransaction joins the enclosing transaction.
@@ -199,12 +240,12 @@ type agents struct {
 	q querier
 }
 
-const agentColumns = `fqdn, state, last_transition_at, revocation_reason`
+const agentColumns = `fqdn, state, last_transition_at, revocation_reason, name, capabilities_url, operational_key`
 
 func (t agents) create(ctx context.Context, a *registry.Agent) error {
 	res, err := t.q.ExecContext(ctx,
-		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?)`,
-		a.FQDN, string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason)
+		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		a.FQDN, string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey))
 	if err != nil {
 		return fmt.Errorf("sqlite: create agent: %w", err)
 	}
@@ -225,8 +266,8 @@ func (t agents) get(ctx context.Context, fqdn string) (*registry.Agent, error) {
 
 func (t agents) update(ctx context.Context, a *registry.Agent) error {
 	res, err := t.q.ExecContext(ctx,
-		`UPDATE agents SET state = ?, last_transition_at = ?, revocation_reason = ? WHERE fqdn = ?`,
-		string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.FQDN)
+		`UPDATE agents SET state = ?, last_transition_at = ?, revocation_reason = ?, name = ?, capabilities_url = ?, operational_key = ? WHERE fqdn = ?`,
+		string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.FQDN)
 	if err != nil {
 		return fmt.Errorf("sqlite: update agent: %w", err)
 	}
@@ -279,8 +320,9 @@ func scanAgent(s scanner) (*registry.Agent, error) {
 		a     registry.Agent
 		state string
 		at    string
+		key   string
 	)
-	if err := s.Scan(&a.FQDN, &state, &at, &a.RevocationReason); err != nil {
+	if err := s.Scan(&a.FQDN, &state, &at, &a.RevocationReason, &a.Name, &a.CapabilitiesURL, &key); err != nil {
 		return nil, err
 	}
 	a.State = dnsidlog.AgentState(state)
@@ -288,7 +330,62 @@ func scanAgent(s scanner) (*registry.Agent, error) {
 	if a.LastTransitionAt, err = parseTime(at); err != nil {
 		return nil, fmt.Errorf("agent %s: last_transition_at: %w", a.FQDN, err)
 	}
+	if key != "" {
+		if err := a.OperationalKey.UnmarshalJSON([]byte(key)); err != nil {
+			return nil, fmt.Errorf("agent %s: operational_key: %w", a.FQDN, err)
+		}
+	}
 	return &a, nil
+}
+
+// keyText is the operational_key column: the JWK, or "" for no key.
+func keyText(k registry.OperationalKey) string {
+	if k.IsZero() {
+		return ""
+	}
+	b, _ := k.MarshalJSON() // never fails for a non-zero key
+	return string(b)
+}
+
+// challenges is the challenges table over a database or a transaction.
+type challenges struct {
+	q querier
+}
+
+func (t challenges) create(ctx context.Context, c *registry.Challenge) error {
+	res, err := t.q.ExecContext(ctx,
+		`INSERT OR IGNORE INTO challenges (fqdn, nonce, expires_at) VALUES (?, ?, ?)`,
+		c.FQDN, c.Nonce, formatTime(c.ExpiresAt))
+	if err != nil {
+		return fmt.Errorf("sqlite: create challenge: %w", err)
+	}
+	return oneRow(res, registry.ErrChallengeExists)
+}
+
+func (t challenges) get(ctx context.Context, fqdn string) (*registry.Challenge, error) {
+	var (
+		c  registry.Challenge
+		at string
+	)
+	err := t.q.QueryRowContext(ctx, `SELECT fqdn, nonce, expires_at FROM challenges WHERE fqdn = ?`, fqdn).Scan(&c.FQDN, &c.Nonce, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, registry.ErrChallengeNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: get challenge: %w", err)
+	}
+	if c.ExpiresAt, err = parseTime(at); err != nil {
+		return nil, fmt.Errorf("sqlite: get challenge: %s: expires_at: %w", fqdn, err)
+	}
+	return &c, nil
+}
+
+func (t challenges) consume(ctx context.Context, fqdn, nonce string) error {
+	res, err := t.q.ExecContext(ctx, `DELETE FROM challenges WHERE fqdn = ? AND nonce = ?`, fqdn, nonce)
+	if err != nil {
+		return fmt.Errorf("sqlite: consume challenge: %w", err)
+	}
+	return oneRow(res, registry.ErrChallengeNotFound)
 }
 
 func formatTime(t time.Time) string {

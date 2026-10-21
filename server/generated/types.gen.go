@@ -422,7 +422,10 @@ type ChallengeRequest struct {
 // `name`, `public_key` and `capabilities_url`; the other fields exist
 // for SDK compatibility and are ignored.
 type CreateAgentRequest struct {
-	// CapabilitiesUrl An optional HTTPS URL to the agent's capabilities document.
+	// CapabilitiesUrl An optional HTTPS URL to the agent's capabilities document,
+	// published in the record's `cu` tag. It must be absolute, with no
+	// userinfo and no fragment, in printable ASCII without `;`. It is
+	// stored as sent and never fetched.
 	CapabilitiesUrl *string `json:"capabilities_url,omitempty"`
 
 	// Domain Required for a self-managed agent. Optional for a managed agent,
@@ -448,6 +451,13 @@ type CreateAgentRequest struct {
 	// PublicKey The operational public key as a JWK. Required for a managed agent;
 	// optional for a self-managed agent, whose key is fetched from its
 	// JWKS during verification.
+	//
+	// This server accepts a public Ed25519 key (`kty` OKP, `crv`
+	// Ed25519) whose point is canonical and not of small order. The
+	// `alg`, `use` and `key_ops` members are optional. When present,
+	// `alg` must be `EdDSA`, `use` must be `sig`, and `key_ops` must
+	// include `verify`. The key is stored and served as sent, with `kid`
+	// and the rest of its members.
 	PublicKey *map[string]interface{} `json:"public_key,omitempty"`
 
 	// RootDomain Ignored.
@@ -688,12 +698,6 @@ type ListAgentsParams struct {
 
 	// Cursor Pagination cursor from a previous page.
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
-}
-
-// CreateAgentParams defines parameters for CreateAgent.
-type CreateAgentParams struct {
-	// IdempotencyKey Reuse the same value when retrying a registration.
-	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
 }
 
 // GetAgentEventsParams defines parameters for GetAgentEvents.

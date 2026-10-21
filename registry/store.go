@@ -13,14 +13,15 @@ var ErrAgentExists = errors.New("registry: agent exists")
 var ErrAgentNotFound = errors.New("registry: agent not found")
 
 // Store is the registry's persistence, defined here because the registry
-// is its consumer. It holds agents by FQDN and groups writes into
-// transactions. The sqlite package implements it, and storetest.Run is the
-// contract any implementation must pass.
+// is its consumer. It holds agents and their challenges by FQDN and groups
+// writes into transactions. The sqlite package implements it, and
+// storetest.Run is the contract any implementation must pass.
 //
 // An FQDN is compared exactly: the registry normalises a name before it
-// reaches the store. A store never keeps or hands out a caller's *Agent:
-// what goes in is copied and what comes out is a copy, so a caller may
-// change an agent it created or fetched without touching the store.
+// reaches the store. A store never keeps or hands out a caller's *Agent or
+// *Challenge: what goes in is copied and what comes out is a copy, so a
+// caller can change a value it created or fetched without touching the
+// store.
 //
 // Every method honours its context. A method called with a context that
 // has already ended returns the context's error and changes nothing.
@@ -38,6 +39,24 @@ type Store interface {
 
 	// ListAgents returns every agent, ordered by FQDN.
 	ListAgents(ctx context.Context) ([]*Agent, error)
+
+	// CreateChallenge adds c as the outstanding challenge of the agent at
+	// c.FQDN. It returns ErrChallengeExists, and changes nothing, if that
+	// agent already has one. The store does not check that the agent
+	// exists; the registry issues a challenge in the transaction that
+	// creates the agent.
+	CreateChallenge(ctx context.Context, c *Challenge) error
+
+	// GetChallenge returns the outstanding challenge of the agent at fqdn,
+	// or ErrChallengeNotFound.
+	GetChallenge(ctx context.Context, fqdn string) (*Challenge, error)
+
+	// ConsumeChallenge removes the outstanding challenge of the agent at
+	// fqdn if its nonce is nonce, so that a nonce is answered at most once:
+	// of two callers presenting the same nonce, exactly one succeeds and
+	// the other gets ErrChallengeNotFound, which is also the answer when
+	// the agent has no challenge or the nonce is another one.
+	ConsumeChallenge(ctx context.Context, fqdn, nonce string) error
 
 	// InTransaction runs fn against a Store whose writes land together or
 	// not at all. The transaction commits when fn returns nil and rolls

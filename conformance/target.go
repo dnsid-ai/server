@@ -1,6 +1,7 @@
 package conformance
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,24 +54,49 @@ func (t *Target) Do(req *http.Request) (*http.Response, error) {
 // Get fetches path under BaseURL and returns the status and the whole
 // body.
 func (t *Target) Get(ctx context.Context, path string) (int, []byte, error) {
+	return t.request(ctx, http.MethodGet, path, nil)
+}
+
+// Post sends body, encoded as JSON, to path under BaseURL and returns the
+// status and the whole response body, whatever the status. A scenario
+// decodes the body itself, since what it expects depends on the status.
+func (t *Target) Post(ctx context.Context, path string, body any) (int, []byte, error) {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return 0, nil, fmt.Errorf("encoding POST %s body: %w", path, err)
+	}
+	return t.request(ctx, http.MethodPost, path, data)
+}
+
+// request sends one request under BaseURL, with body as JSON when it is
+// not nil, and returns the status and the whole response body.
+func (t *Target) request(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
 	if t.BaseURL == "" {
 		return 0, nil, Preconditionf(CodeMissingBaseURL, "the scenario needs --base-url")
 	}
 	u := strings.TrimRight(t.BaseURL, "/") + "/" + strings.TrimLeft(path, "/")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, reader)
 	if err != nil {
 		return 0, nil, err
 	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Accept", "application/json")
 	resp, err := t.Do(req)
 	if err != nil {
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	out, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return resp.StatusCode, nil, fmt.Errorf("reading GET %s body: %w", path, err)
+		return resp.StatusCode, nil, fmt.Errorf("reading %s %s body: %w", method, path, err)
 	}
-	return resp.StatusCode, body, nil
+	return resp.StatusCode, out, nil
 }
 
 // GetJSON fetches path, asserts the status is wantStatus and decodes the

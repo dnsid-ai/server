@@ -105,14 +105,12 @@ paths:
         and publishes its record in PROVISIONING. A self-managed registration
         (`managed: false`) is refused with `self_managed_disabled` unless the
         operator has enabled it.
+
+        A refused request returns 400 with one of the codes `invalid_domain`,
+        `domain_outside_zone`, `invalid_public_key` or
+        `invalid_capabilities_url`, or 409 with `agent_exists` when the name is
+        taken.
       tags: [agents]
-      parameters:
-        - name: Idempotency-Key
-          in: header
-          required: false
-          schema:
-            type: string
-          description: Reuse the same value when retrying a registration.
       requestBody:
         required: true
         content:
@@ -885,9 +883,20 @@ components:
             The operational public key as a JWK. Required for a managed agent;
             optional for a self-managed agent, whose key is fetched from its
             JWKS during verification.
+
+            This server accepts a public Ed25519 key (`kty` OKP, `crv`
+            Ed25519) whose point is canonical and not of small order. The
+            `alg`, `use` and `key_ops` members are optional. When present,
+            `alg` must be `EdDSA`, `use` must be `sig`, and `key_ops` must
+            include `verify`. The key is stored and served as sent, with `kid`
+            and the rest of its members.
         capabilities_url:
           type: string
-          description: An optional HTTPS URL to the agent's capabilities document.
+          description: |
+            An optional HTTPS URL to the agent's capabilities document,
+            published in the record's `cu` tag. It must be absolute, with no
+            userinfo and no fragment, in printable ASCII without `;`. It is
+            stored as sent and never fetched.
         governance_domain:
           type: string
           description: Ignored; the accountable entity comes from configuration.

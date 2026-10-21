@@ -21,10 +21,6 @@ func (unimplemented) ListAgents(context.Context, generated.ListAgentsRequestObje
 	return generated.ListAgentsdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
 }
 
-func (unimplemented) CreateAgent(context.Context, generated.CreateAgentRequestObject) (generated.CreateAgentResponseObject, error) {
-	return generated.CreateAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
-}
-
 func (unimplemented) CancelAgent(context.Context, generated.CancelAgentRequestObject) (generated.CancelAgentResponseObject, error) {
 	return generated.CancelAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
 }

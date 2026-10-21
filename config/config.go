@@ -10,6 +10,8 @@
 //
 //	listen: :8080
 //	data: /data
+//	zone: agents.example.com
+//	entity: example.com
 //	store:
 //	  name: sqlite
 //	  config:
@@ -53,6 +55,12 @@ type File struct {
 	// Data is the directory on the persistent volume for the store, the
 	// log and key material.
 	Data string `yaml:"data"`
+	// Zone is the managed zone: the DNS zone every managed agent is named
+	// under and the registry publishes into. Required.
+	Zone string `yaml:"zone"`
+	// Entity is the accountable entity, the gi of every record this
+	// registry publishes. Empty means the zone.
+	Entity string `yaml:"entity"`
 	// Store selects and configures the registry's Store.
 	Store Plugin `yaml:"store"`
 	// Auth selects and configures the server's Authenticator. No block
@@ -102,8 +110,10 @@ func Load(path string) (*File, error) {
 }
 
 // Parse reads a document from r, expands ${NAME} references through
-// lookup, which reports whether NAME is set, and applies the defaults.
-// Load is Parse over a file and the process environment.
+// lookup, which reports whether NAME is set, and applies the defaults. A
+// file must name its zone: a file means a deployment, and a deployment
+// does not register agents under a zone it never chose. Load is Parse
+// over a file and the process environment.
 func Parse(r io.Reader, lookup func(name string) (string, bool)) (*File, error) {
 	var file File
 	if err := decodeStrict(r, &file); err != nil {
@@ -113,11 +123,17 @@ func Parse(r io.Reader, lookup func(name string) (string, bool)) (*File, error) 
 	if err != nil {
 		return nil, err
 	}
+	if expanded.Zone == "" {
+		return nil, errors.New("zone is required: the managed zone agents are named under")
+	}
 	if expanded.Listen == "" {
 		expanded.Listen = DefaultListen
 	}
 	if expanded.Data == "" {
 		expanded.Data = DefaultData
+	}
+	if expanded.Entity == "" {
+		expanded.Entity = expanded.Zone
 	}
 	return &expanded, nil
 }
@@ -140,7 +156,7 @@ var reference = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 // expand replaces every ${NAME} in the file's string values, at the top
 // level and anywhere inside a plugin's settings.
 func expand(file File, lookup func(string) (string, bool)) (File, error) {
-	for _, s := range []*string{&file.Listen, &file.Data} {
+	for _, s := range []*string{&file.Listen, &file.Data, &file.Zone, &file.Entity} {
 		v, err := expandString(*s, lookup)
 		if err != nil {
 			return File{}, err
