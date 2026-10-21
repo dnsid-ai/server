@@ -49,6 +49,7 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"nested transaction joins", testNestedTransactionJoins},
 		{"ended context", testEndedContext},
 		{"agent keeps its name, capabilities URL and key", testAgentFields},
+		{"agent keeps its creation time", testAgentCreatedAt},
 		{"challenge create then get", testChallengeCreateThenGet},
 		{"challenge get unknown", testChallengeGetUnknown},
 		{"challenge create duplicate", testChallengeCreateDuplicate},
@@ -88,6 +89,7 @@ func mustGet(t *testing.T, s registry.Store, fqdn string) *registry.Agent {
 // drops the monotonic reading or the location still matches.
 func equal(a, b *registry.Agent) bool {
 	return a.FQDN == b.FQDN &&
+		a.CreatedAt.Equal(b.CreatedAt) &&
 		a.State == b.State &&
 		a.LastTransitionAt.Equal(b.LastTransitionAt) &&
 		a.RevocationReason == b.RevocationReason &&
@@ -370,6 +372,28 @@ func testAgentFields(t *testing.T, s registry.Store) {
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 	wantEqual(t, all[0], changed)
+}
+
+// testAgentCreatedAt checks that the creation time is its own column: it
+// round-trips apart from the transition time and survives an update that
+// moves the agent on.
+func testAgentCreatedAt(t *testing.T, s registry.Store) {
+	want := agent("a.example.test")
+	want.CreatedAt = t0.Add(-time.Hour)
+	require.NoError(t, s.CreateAgent(context.Background(), want))
+	wantEqual(t, mustGet(t, s, want.FQDN), want)
+
+	// An update keeps the stored creation time, whatever the caller's
+	// copy says.
+	moved := mustGet(t, s, want.FQDN)
+	require.NoError(t, moved.Transition(dnsidlog.AgentStateProvisioning, t1))
+	moved.CreatedAt = t1
+	require.NoError(t, s.UpdateAgent(context.Background(), moved))
+	got := mustGet(t, s, want.FQDN)
+	assert.WithinDuration(t, want.CreatedAt, got.CreatedAt, 0, "CreatedAt after an update that tried to move it")
+	assert.WithinDuration(t, t1, got.LastTransitionAt, 0, "LastTransitionAt after a transition")
+	moved.CreatedAt = want.CreatedAt
+	wantEqual(t, got, moved)
 }
 
 func challenge(fqdn string) *registry.Challenge {

@@ -49,6 +49,10 @@ var migrations = []string{
 		nonce      TEXT NOT NULL,
 		expires_at TEXT NOT NULL
 	)`,
+	// Step 2.3: when the agent was registered. An agent from before this
+	// step takes its last transition time, the nearest thing recorded.
+	`ALTER TABLE agents ADD COLUMN created_at TEXT NOT NULL DEFAULT '';
+	UPDATE agents SET created_at = last_transition_at WHERE created_at = ''`,
 }
 
 // Store is a registry.Store on one SQLite database.
@@ -240,12 +244,12 @@ type agents struct {
 	q querier
 }
 
-const agentColumns = `fqdn, state, last_transition_at, revocation_reason, name, capabilities_url, operational_key`
+const agentColumns = `fqdn, created_at, state, last_transition_at, revocation_reason, name, capabilities_url, operational_key`
 
 func (t agents) create(ctx context.Context, a *registry.Agent) error {
 	res, err := t.q.ExecContext(ctx,
-		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		a.FQDN, string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey))
+		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.FQDN, formatTime(a.CreatedAt), string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey))
 	if err != nil {
 		return fmt.Errorf("sqlite: create agent: %w", err)
 	}
@@ -317,16 +321,20 @@ type scanner interface {
 
 func scanAgent(s scanner) (*registry.Agent, error) {
 	var (
-		a     registry.Agent
-		state string
-		at    string
-		key   string
+		a       registry.Agent
+		created string
+		state   string
+		at      string
+		key     string
 	)
-	if err := s.Scan(&a.FQDN, &state, &at, &a.RevocationReason, &a.Name, &a.CapabilitiesURL, &key); err != nil {
+	if err := s.Scan(&a.FQDN, &created, &state, &at, &a.RevocationReason, &a.Name, &a.CapabilitiesURL, &key); err != nil {
 		return nil, err
 	}
 	a.State = dnsidlog.AgentState(state)
 	var err error
+	if a.CreatedAt, err = parseTime(created); err != nil {
+		return nil, fmt.Errorf("agent %s: created_at: %w", a.FQDN, err)
+	}
 	if a.LastTransitionAt, err = parseTime(at); err != nil {
 		return nil, fmt.Errorf("agent %s: last_transition_at: %w", a.FQDN, err)
 	}

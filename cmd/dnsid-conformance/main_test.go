@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,6 +32,15 @@ func stub(t *testing.T, healthy bool) string {
 	mux.HandleFunc("POST /api/v1/agent", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":"a.agents.test","domain":"a.agents.test","status":"VERIFICATION","status_url":"u"}`))
+	})
+	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("fqdn") != "a.agents.test" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not_found","message":"no such agent"}`))
+			return
+		}
+		expires := time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339)
+		_, _ = fmt.Fprintf(w, `{"id":"a.agents.test","domain":"a.agents.test","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING"},"challenge":"nonce","challenge_expires_at":%q}`, expires)
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -179,7 +189,7 @@ func TestList(t *testing.T) {
 		assert.Equal(t, "core", list[0].Suite)
 		assert.Len(t, list[0].Steps, 2)
 		assert.Equal(t, "agent-register", list[1].ID)
-		assert.Equal(t, []string{"register"}, list[1].Steps)
+		assert.Equal(t, []string{"register", "status-provisioning", "status-unknown"}, list[1].Steps)
 	})
 
 	t.Run("markdown", func(t *testing.T) {

@@ -26,6 +26,7 @@ const (
 	codeInvalidPublicKey    = "invalid_public_key"
 	codeInvalidCapabilities = "invalid_capabilities_url"
 	codeAgentExists         = "agent_exists"
+	codeNotFound            = "not_found"
 )
 
 // errNoRegistry is what the agent routes return from a server built with
@@ -92,6 +93,69 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 		created.Name = &agent.Name
 	}
 	return created, nil
+}
+
+// GetAgentStatus answers GET /api/v1/agent/{fqdn}/status with the agent in
+// the contract's AgentDetail shape. A name the registry does not hold, or
+// that is not a name at all, is 404 not_found, since the route exists and
+// the agent does not.
+func (s *server) GetAgentStatus(ctx context.Context, req generated.GetAgentStatusRequestObject) (generated.GetAgentStatusResponseObject, error) {
+	if s.deps.Registry == nil {
+		return nil, errNoRegistry
+	}
+	agent, challenge, err := s.deps.Registry.Get(ctx, req.Fqdn)
+	switch {
+	case err == nil:
+	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
+		return generated.GetAgentStatus404JSONResponse{NotFoundJSONResponse: generated.NotFoundJSONResponse{
+			Error: codeNotFound, Message: fmt.Sprintf("no agent is registered as %q", req.Fqdn),
+		}}, nil
+	default:
+		return nil, err
+	}
+	return generated.GetAgentStatus200JSONResponse(s.agentDetail(ctx, agent, challenge)), nil
+}
+
+// agentDetail is the agent in the SDK's AgentDetail shape, with the fields
+// this server has. status keeps the SDK's names and protocolStatus the
+// spec state with its transition time (the plan's "Status names" rule).
+// challenge and challenge_expires_at are present only while the agent is
+// PROVISIONING, which is when Get hands a challenge over; the revocation
+// fields only when it is REVOKED. updated_at is the last transition, since
+// a transition is the only thing that changes a stored agent today.
+// managed is dnsid until slice 13 admits a self-managed agent, and
+// dns_published stays false until slice 4 publishes the record; the fields
+// the contract marks absent are left absent.
+func (s *server) agentDetail(ctx context.Context, agent *registry.Agent, challenge *registry.Challenge) generated.AgentDetail {
+	detail := generated.AgentDetail{
+		Id:            agent.FQDN,
+		Domain:        agent.FQDN,
+		DomainDisplay: displayName(agent.FQDN),
+		Status:        registryStatus(agent.State),
+		ProtocolStatus: &generated.AgentProtocolStatus{
+			State:            generated.ProtocolStatus(agent.State),
+			LastTransitionAt: agent.LastTransitionAt,
+		},
+		StatusUrl:         requestOrigin(ctx) + statusPath(agent.FQDN),
+		Managed:           generated.ManagedModeDnsid,
+		PublicationConfig: s.publicationConfig(agent),
+		CreatedAt:         agent.CreatedAt,
+		UpdatedAt:         agent.LastTransitionAt,
+	}
+	if agent.Name != "" {
+		detail.Name = &agent.Name
+	}
+	if challenge != nil {
+		detail.Challenge = &challenge.Nonce
+		detail.ChallengeExpiresAt = &challenge.ExpiresAt
+	}
+	if agent.State == dnsidlog.AgentStateRevoked {
+		reason := generated.ProtocolRevocationReason(agent.RevocationReason)
+		detail.ProtocolStatus.RevocationReason = &reason
+		detail.RevocationReason = &agent.RevocationReason
+		detail.RevokedAt = &agent.LastTransitionAt
+	}
+	return detail
 }
 
 // refuseCreate is a refused registration in the contract's error shape.

@@ -14,8 +14,9 @@ import (
 
 // TestMigrateFromEarlierVersion writes a database at the first schema
 // version with an agent in it, then opens it: the later steps apply, the
-// agent survives with the new columns at their defaults, and the
-// challenges table is there.
+// agent survives with the new columns at their defaults, its creation
+// time is taken from its last transition, and the challenges table is
+// there.
 func TestMigrateFromEarlierVersion(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "registry.db")
 	db, err := sql.Open("sqlite", path)
@@ -38,6 +39,7 @@ func TestMigrateFromEarlierVersion(t *testing.T) {
 	assert.Empty(t, a.Name)
 	assert.Empty(t, a.CapabilitiesURL)
 	assert.True(t, a.OperationalKey.IsZero())
+	assert.WithinDuration(t, a.LastTransitionAt, a.CreatedAt, 0, "an agent from before created_at takes its last transition time")
 
 	_, err = s.GetChallenge(context.Background(), "a.example.test")
 	assert.ErrorIs(t, err, registry.ErrChallengeNotFound)

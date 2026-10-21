@@ -24,7 +24,7 @@ func (f authenticatorFunc) Authenticate(r *http.Request) (*Principal, error) { r
 // shape, with the anonymous one it reaches the stub, and health and
 // version answer either way.
 func TestRequireAuth(t *testing.T) {
-	contract := httptest.NewRequest(http.MethodGet, "/api/v1/agent/agent.example.com/status", nil)
+	contract := httptest.NewRequest(http.MethodGet, "/api/v1/agent/agent.example.com/events", nil)
 	tests := []struct {
 		name       string
 		deps       Deps

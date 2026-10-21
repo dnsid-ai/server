@@ -45,6 +45,11 @@ type Agent struct {
 	// key live.
 	FQDN string
 
+	// CreatedAt is when the agent was registered. A store keeps the value
+	// it was created with and ignores it on update; the reference API
+	// reports it as created_at.
+	CreatedAt time.Time
+
 	// State is the agent's current spec state.
 	State dnsidlog.AgentState
 
@@ -71,11 +76,12 @@ type Agent struct {
 	OperationalKey OperationalKey
 }
 
-// NewAgent returns an agent at fqdn in PENDING, with now as its last
-// transition time.
+// NewAgent returns an agent at fqdn in PENDING, created and last
+// transitioned at now.
 func NewAgent(fqdn string, now time.Time) *Agent {
 	return &Agent{
 		FQDN:             fqdn,
+		CreatedAt:        now,
 		State:            dnsidlog.AgentStatePending,
 		LastTransitionAt: now,
 	}
