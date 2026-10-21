@@ -63,16 +63,17 @@ func refusal(what string, status int, body []byte) error {
 }
 
 // agent is the runner playing one agent: the operational key it holds
-// through dnsid-go, what the registry called it once it is registered, and
-// the challenge it has to answer. Nothing reads the challenge yet; the
-// agent-challenge scenario of step 2.4 answers it. The spec suite takes
-// the registered name from here when it runs in the same invocation, as
-// conformance.md describes.
+// through dnsid-go, what the registry called it once it is registered,
+// the challenge it has to answer and, once it has answered, the accepted
+// signature. The agent-challenge scenario reads the challenge and answers
+// it. The spec suite takes the registered name from here when it runs in
+// the same invocation, as conformance.md describes.
 type agent struct {
 	keys      *dnsid.LocalKeyProvider
 	id        string
 	domain    string
 	challenge string
+	signature string
 }
 
 // newAgent generates a fresh operational key. Every run registers a new
@@ -211,17 +212,7 @@ func statusUnknown(ctx context.Context, t *conformance.Target) error {
 	if err != nil {
 		return err
 	}
-	if status != http.StatusNotFound {
-		return fmt.Errorf("%s returned HTTP %d, want 404 for an agent the registry does not hold", what, status)
-	}
-	apiErr := &apiError{Status: status}
-	if err := json.Unmarshal(raw, apiErr); err != nil {
-		return fmt.Errorf("%s body is not the expected JSON: %w", what, err)
-	}
-	if apiErr.Code != codeNotFound {
-		return fmt.Errorf("%s returned error code %q, want %q", what, apiErr.Code, codeNotFound)
-	}
-	return nil
+	return expectRefusal(what, status, raw, http.StatusNotFound, codeNotFound)
 }
 
 // agentRegister registers a managed agent the way dnsid-go does and reads

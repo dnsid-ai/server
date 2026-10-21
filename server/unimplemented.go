@@ -25,10 +25,6 @@ func (unimplemented) CancelAgent(context.Context, generated.CancelAgentRequestOb
 	return generated.CancelAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
 }
 
-func (unimplemented) SubmitChallenge(context.Context, generated.SubmitChallengeRequestObject) (generated.SubmitChallengeResponseObject, error) {
-	return generated.SubmitChallengedefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
-}
-
 func (unimplemented) GetAgentEvents(context.Context, generated.GetAgentEventsRequestObject) (generated.GetAgentEventsResponseObject, error) {
 	return generated.GetAgentEventsdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
 }

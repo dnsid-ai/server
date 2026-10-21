@@ -27,13 +27,20 @@ var t0 = time.Date(2026, time.October, 14, 12, 0, 0, 0, time.UTC)
 // fixed clock and randomness so names and nonces are known.
 func newRegistry(t *testing.T, zone, entity string) (*registry.Registry, *sqlite.Store) {
 	t.Helper()
+	return newRegistryWithClock(t, zone, entity, func() time.Time { return t0 })
+}
+
+// newRegistryWithClock is newRegistry with the clock the test chooses, for
+// a test that moves time on.
+func newRegistryWithClock(t *testing.T, zone, entity string, now func() time.Time) (*registry.Registry, *sqlite.Store) {
+	t.Helper()
 	store, err := sqlite.Open(sqlite.Memory)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	r, err := registry.New(store, registry.Options{
 		Zone:   zone,
 		Entity: entity,
-		Now:    func() time.Time { return t0 },
+		Now:    now,
 		Rand:   strings.NewReader(strings.Repeat("\xab", 1024)),
 	})
 	require.NoError(t, err)

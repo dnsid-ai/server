@@ -27,6 +27,10 @@ const (
 	codeInvalidCapabilities = "invalid_capabilities_url"
 	codeAgentExists         = "agent_exists"
 	codeNotFound            = "not_found"
+	codeWrongState          = "wrong_state"
+	codeNonceMismatch       = "nonce_mismatch"
+	codeChallengeExpired    = "challenge_expired"
+	codeInvalidSignature    = "invalid_signature"
 )
 
 // errNoRegistry is what the agent routes return from a server built with
@@ -107,13 +111,70 @@ func (s *server) GetAgentStatus(ctx context.Context, req generated.GetAgentStatu
 	switch {
 	case err == nil:
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
-		return generated.GetAgentStatus404JSONResponse{NotFoundJSONResponse: generated.NotFoundJSONResponse{
-			Error: codeNotFound, Message: fmt.Sprintf("no agent is registered as %q", req.Fqdn),
-		}}, nil
+		return generated.GetAgentStatus404JSONResponse{NotFoundJSONResponse: noAgent(req.Fqdn)}, nil
 	default:
 		return nil, err
 	}
 	return generated.GetAgentStatus200JSONResponse(s.agentDetail(ctx, agent)), nil
+}
+
+// SubmitChallenge answers POST /api/v1/agent/{fqdn}/challenge: the proof
+// of key possession that makes the agent ACTIVE (ADR 0001). The body has
+// passed the document's checks, so both fields are present; the registry
+// decides whether they are the right answer. Each refusal has its own
+// code: 404 not_found for an agent the registry does not hold, 409
+// wrong_state for one past PROVISIONING, which includes a replay of an
+// accepted answer, 400 nonce_mismatch when the nonce is not the one
+// outstanding, which the caller fixes by reading the status route again,
+// and 403 for a proof the registry will not accept as sent: a signature
+// the operational key did not make, or a challenge that has expired.
+func (s *server) SubmitChallenge(ctx context.Context, req generated.SubmitChallengeRequestObject) (generated.SubmitChallengeResponseObject, error) {
+	if s.deps.Registry == nil {
+		return nil, errNoRegistry
+	}
+	_, err := s.deps.Registry.AnswerChallenge(ctx, req.Fqdn, req.Body.Nonce, req.Body.Signature)
+	var refused *registry.TransitionError
+	switch {
+	case err == nil:
+		return generated.SubmitChallenge202Response{}, nil
+	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
+		return generated.SubmitChallenge404JSONResponse{NotFoundJSONResponse: noAgent(req.Fqdn)}, nil
+	case errors.As(err, &refused):
+		return refuseChallenge(http.StatusConflict, codeWrongState,
+			fmt.Sprintf("the agent is %s; only an agent in %s has a challenge to answer", refused.From, dnsidlog.AgentStateProvisioning)), nil
+	case errors.Is(err, registry.ErrNonceMismatch):
+		return refuseChallenge(http.StatusBadRequest, codeNonceMismatch,
+			"nonce is not the agent's outstanding challenge; the status route reports the current one"), nil
+	case errors.Is(err, registry.ErrChallengeExpired):
+		return refuseChallenge(http.StatusForbidden, codeChallengeExpired, "the challenge has expired"), nil
+	case errors.Is(err, registry.ErrInvalidSignature):
+		return refuseChallenge(http.StatusForbidden, codeInvalidSignature,
+			"signature is not a base64url Ed25519 signature over the nonce by the agent's operational key"), nil
+	default:
+		return nil, err
+	}
+}
+
+// noAgent is the 404 body of the agent routes: the route exists, the
+// agent does not.
+func noAgent(fqdn string) generated.NotFoundJSONResponse {
+	return generated.NotFoundJSONResponse{Error: codeNotFound, Message: fmt.Sprintf("no agent is registered as %q", fqdn)}
+}
+
+// refuseChallenge is a refused answer in the contract's error shape, the
+// status picking the generated type as refuseCreate does.
+func refuseChallenge(status int, code, message string) generated.SubmitChallengeResponseObject {
+	body := generated.ErrorResponse{Error: code, Message: message}
+	switch status {
+	case http.StatusBadRequest:
+		return generated.SubmitChallenge400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(body)}
+	case http.StatusForbidden:
+		return generated.SubmitChallenge403JSONResponse{ForbiddenJSONResponse: generated.ForbiddenJSONResponse(body)}
+	case http.StatusConflict:
+		return generated.SubmitChallenge409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(body)}
+	default:
+		return generated.SubmitChallengedefaultJSONResponse{StatusCode: status, Body: body}
+	}
 }
 
 // agentDetail is the agent in the SDK's AgentDetail shape, with the fields

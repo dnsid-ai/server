@@ -16,5 +16,6 @@ func All() []*conformance.Scenario {
 	return []*conformance.Scenario{
 		serverHealth(),
 		agentRegister(),
+		agentChallenge(),
 	}
 }
