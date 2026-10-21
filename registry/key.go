@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
@@ -14,8 +15,9 @@ import (
 )
 
 // ErrInvalidOperationalKey reports an operational key the registry cannot
-// use: not a JWK, not a public key, not Ed25519, or a point no honest
-// signer holds (crypto.CheckPoint). The error wraps the reason.
+// use: not a JWK, not a public key, not Ed25519, declared for something
+// other than verifying signatures, or a point no honest signer holds
+// (crypto.CheckPoint). The error wraps the reason.
 var ErrInvalidOperationalKey = errors.New("registry: invalid operational key")
 
 // OperationalKey is an agent's operational public key as a checked JWK.
@@ -53,6 +55,15 @@ func ParseOperationalKey(raw json.RawMessage) (OperationalKey, error) {
 	}
 	if alg, ok := key.Algorithm(); ok && alg.String() != jwa.EdDSA().String() {
 		return OperationalKey{}, fmt.Errorf("%w: alg %s is not EdDSA", ErrInvalidOperationalKey, alg)
+	}
+	// use and key_ops are optional (RFC 7517), but a key that says it is
+	// for something other than verifying signatures is not an operational
+	// key. Other operations beside verify are the sender's business.
+	if use, ok := key.KeyUsage(); ok && use != string(jwk.ForSignature) {
+		return OperationalKey{}, fmt.Errorf("%w: use %q is not %q", ErrInvalidOperationalKey, use, jwk.ForSignature)
+	}
+	if ops, ok := key.KeyOps(); ok && !slices.Contains(ops, jwk.KeyOpVerify) {
+		return OperationalKey{}, fmt.Errorf("%w: key_ops %v does not include %q", ErrInvalidOperationalKey, ops, jwk.KeyOpVerify)
 	}
 	var pub ed25519.PublicKey
 	if err := jwk.Export(key, &pub); err != nil {

@@ -200,6 +200,12 @@ func TestCreateRefusesBadKeys(t *testing.T) {
 		"small order": json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`),
 		// y = p, an encoding of the point y = 0 that is not its canonical one.
 		"non-canonical": json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"7f_______________________________________38"}`),
+		// A key declared for something other than verifying signatures.
+		"use enc":           json.RawMessage(withMember(okp, `"use":"enc"`)),
+		"use unknown":       json.RawMessage(withMember(okp, `"use":"whatever"`)),
+		"key_ops sign only": json.RawMessage(withMember(okp, `"key_ops":["sign"]`)),
+		"key_ops encrypt":   json.RawMessage(withMember(okp, `"key_ops":["encrypt","decrypt"]`)),
+		"key_ops empty":     json.RawMessage(withMember(okp, `"key_ops":[]`)),
 	}
 	for name, key := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -214,6 +220,41 @@ func TestCreateRefusesBadKeys(t *testing.T) {
 	all, err := store.ListAgents(context.Background())
 	require.NoError(t, err)
 	assert.Empty(t, all, "nothing was stored for a refused key")
+}
+
+// withMember returns the JWK with the given member replacing any use and
+// key_ops it carries.
+func withMember(key json.RawMessage, member string) string {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(key, &m); err != nil {
+		panic(err)
+	}
+	delete(m, "use")
+	delete(m, "key_ops")
+	out, err := json.Marshal(m)
+	if err != nil {
+		panic(err)
+	}
+	return string(out[:len(out)-1]) + "," + member + "}"
+}
+
+// TestParseOperationalKeyUsage: use and key_ops may be absent, and when
+// present must name signature verification.
+func TestParseOperationalKeyUsage(t *testing.T) {
+	okp, pub := rawJWK(t)
+	for name, member := range map[string]string{
+		"use sig":             `"use":"sig"`,
+		"key_ops verify":      `"key_ops":["verify"]`,
+		"key_ops verify+sign": `"key_ops":["sign","verify"]`,
+		"key_ops unknown op":  `"key_ops":["verify","launch"]`,
+		"both":                `"use":"sig","key_ops":["verify"]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			key, err := registry.ParseOperationalKey(json.RawMessage(withMember(okp, member)))
+			require.NoError(t, err)
+			assert.Equal(t, pub, key.Public())
+		})
+	}
 }
 
 // TestCreateAcceptsMinimalKey checks that a bare public JWK, with no kid,
