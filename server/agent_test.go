@@ -291,13 +291,12 @@ func decodeDetail(t *testing.T, resp *http.Response) (generated.AgentDetail, map
 	t.Helper()
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	var buf strings.Builder
-	_, err := io.Copy(&buf, resp.Body)
+	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	var detail generated.AgentDetail
-	require.NoError(t, json.Unmarshal([]byte(buf.String()), &detail))
+	require.NoError(t, json.Unmarshal(body, &detail))
 	var raw map[string]any
-	require.NoError(t, json.Unmarshal([]byte(buf.String()), &raw))
+	require.NoError(t, json.Unmarshal(body, &raw))
 	return detail, raw
 }
 
@@ -343,6 +342,33 @@ func TestGetAgentStatus(t *testing.T) {
 		"revocation_reason", "revoked_at", "identity_record_expires_at", "identity_record_expiring", "error", "oidc_issuer_url"} {
 		assert.NotContains(t, raw, absent, "a field this server does not have is absent, not empty")
 	}
+}
+
+// TestGetAgentStatusExpiredChallenge: an agent nobody answered for stays
+// PROVISIONING with its challenge, and the status reports that challenge
+// with its past expiry unchanged. Nothing re-issues a challenge yet, so
+// the expiry is how a client finds out. The agent is written through the
+// store because the registry's clock is fixed.
+func TestGetAgentStatusExpiredChallenge(t *testing.T) {
+	r, store := newRegistry(t, "agents.example.test", "")
+	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	const fqdn = "late.agents.example.test"
+	registered := t0.Add(-2 * registry.DefaultChallengeTTL)
+	agent := registry.NewAgent(fqdn, registered)
+	require.NoError(t, agent.Transition(dnsidlog.AgentStateProvisioning, registered))
+	stale := &registry.Challenge{FQDN: fqdn, Nonce: "stale", ExpiresAt: registered.Add(registry.DefaultChallengeTTL)}
+	require.NoError(t, store.CreateAgent(t.Context(), agent))
+	require.NoError(t, store.CreateChallenge(t.Context(), stale))
+
+	detail, _ := decodeDetail(t, getStatus(t, h, fqdn))
+	assert.Equal(t, generated.RegistryStatusVERIFICATION, detail.Status)
+	require.NotNil(t, detail.ProtocolStatus)
+	assert.Equal(t, generated.ProtocolStatusPROVISIONING, detail.ProtocolStatus.State)
+	require.NotNil(t, detail.Challenge)
+	assert.Equal(t, "stale", *detail.Challenge)
+	require.NotNil(t, detail.ChallengeExpiresAt)
+	assert.WithinDuration(t, stale.ExpiresAt, *detail.ChallengeExpiresAt, 0)
+	assert.True(t, detail.ChallengeExpiresAt.Before(t0), "the expiry is reported as it is")
 }
 
 // TestGetAgentStatusAfterTransition drives the agent on through the store,

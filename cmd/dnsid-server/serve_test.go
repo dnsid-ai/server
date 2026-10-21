@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -146,10 +147,16 @@ func createAgent(t *testing.T, addr string) (int, generated.CreatedAgent) {
 // server and returns the status code and the decoded answer.
 func getStatus(t *testing.T, addr, fqdn string) (int, generated.AgentDetail) {
 	t.Helper()
-	resp, err := http.Get("http://" + addr + "/api/v1/agent/" + fqdn + "/status")
+	resp, err := http.Get("http://" + addr + "/api/v1/agent/" + url.PathEscape(fqdn) + "/status")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	var detail generated.AgentDetail
+	// An assert, not a require: the caller stops the server before it
+	// checks anything, like the other helpers here. Without this check an
+	// error body decodes into an empty detail and nothing says so.
+	if !assert.Equal(t, http.StatusOK, resp.StatusCode, "GET status of %s", fqdn) {
+		return resp.StatusCode, detail
+	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&detail))
 	return resp.StatusCode, detail
 }

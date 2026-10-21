@@ -45,8 +45,9 @@ type Agent struct {
 	// key live.
 	FQDN string
 
-	// CreatedAt is when the agent was registered. It never changes; the
-	// reference API reports it as created_at.
+	// CreatedAt is when the agent was registered. A store keeps the value
+	// it was created with and ignores it on update; the reference API
+	// reports it as created_at.
 	CreatedAt time.Time
 
 	// State is the agent's current spec state.

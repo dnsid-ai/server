@@ -33,7 +33,8 @@ type Store interface {
 	// GetAgent returns the agent at fqdn, or ErrAgentNotFound.
 	GetAgent(ctx context.Context, fqdn string) (*Agent, error)
 
-	// UpdateAgent replaces the agent at a.FQDN with a. It returns
+	// UpdateAgent replaces the agent at a.FQDN with a, except CreatedAt,
+	// which keeps the value CreateAgent stored. It returns
 	// ErrAgentNotFound, and changes nothing, if no agent is there.
 	UpdateAgent(ctx context.Context, a *Agent) error
 

@@ -383,13 +383,17 @@ func testAgentCreatedAt(t *testing.T, s registry.Store) {
 	require.NoError(t, s.CreateAgent(context.Background(), want))
 	wantEqual(t, mustGet(t, s, want.FQDN), want)
 
+	// An update keeps the stored creation time, whatever the caller's
+	// copy says.
 	moved := mustGet(t, s, want.FQDN)
 	require.NoError(t, moved.Transition(dnsidlog.AgentStateProvisioning, t1))
+	moved.CreatedAt = t1
 	require.NoError(t, s.UpdateAgent(context.Background(), moved))
 	got := mustGet(t, s, want.FQDN)
-	wantEqual(t, got, moved)
-	assert.WithinDuration(t, want.CreatedAt, got.CreatedAt, 0, "CreatedAt after a transition")
+	assert.WithinDuration(t, want.CreatedAt, got.CreatedAt, 0, "CreatedAt after an update that tried to move it")
 	assert.WithinDuration(t, t1, got.LastTransitionAt, 0, "LastTransitionAt after a transition")
+	moved.CreatedAt = want.CreatedAt
+	wantEqual(t, got, moved)
 }
 
 func challenge(fqdn string) *registry.Challenge {

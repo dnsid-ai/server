@@ -97,8 +97,8 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 
 // GetAgentStatus answers GET /api/v1/agent/{fqdn}/status with the agent in
 // the contract's AgentDetail shape. A name the registry does not hold, or
-// that is not a name at all, is 404 not_found: the route exists, the agent
-// does not.
+// that is not a name at all, is 404 not_found, since the route exists and
+// the agent does not.
 func (s *server) GetAgentStatus(ctx context.Context, req generated.GetAgentStatusRequestObject) (generated.GetAgentStatusResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -123,6 +123,7 @@ func (s *server) GetAgentStatus(ctx context.Context, req generated.GetAgentStatu
 // PROVISIONING, which is when Get hands a challenge over; the revocation
 // fields only when it is REVOKED. updated_at is the last transition, since
 // a transition is the only thing that changes a stored agent today.
+// managed is dnsid until slice 13 admits a self-managed agent, and
 // dns_published stays false until slice 4 publishes the record; the fields
 // the contract marks absent are left absent.
 func (s *server) agentDetail(ctx context.Context, agent *registry.Agent, challenge *registry.Challenge) generated.AgentDetail {

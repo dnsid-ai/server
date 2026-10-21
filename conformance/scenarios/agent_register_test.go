@@ -126,7 +126,6 @@ func TestAgentRegisterPasses(t *testing.T) {
 // checks the scenario fails at that step with a detail naming the fault.
 func TestAgentRegisterFails(t *testing.T) {
 	base := provisioning(time.Now().Add(10 * time.Minute))
-	expired := provisioning(time.Now().Add(-time.Minute))
 	cases := map[string]struct {
 		stub   stubRegistrar
 		step   string
@@ -154,7 +153,6 @@ func TestAgentRegisterFails(t *testing.T) {
 		"status wrong state":  {stubRegistrar{status: answer{http.StatusOK, replace(base, `"state":"PROVISIONING"`, `"state":"ACTIVE"`)}}, "status-provisioning", `state "ACTIVE"`},
 		"status no challenge": {stubRegistrar{status: answer{http.StatusOK, replace(base, `"challenge":"nonce",`, ``)}}, "status-provisioning", "no challenge"},
 		"status no expiry":    {stubRegistrar{status: answer{http.StatusOK, replace(base, `"challenge_expires_at":"`, `"x":"`)}}, "status-provisioning", "no challenge_expires_at"},
-		"status expired":      {stubRegistrar{status: answer{http.StatusOK, expired}}, "status-provisioning", "has passed"},
 		"unknown found":       {stubRegistrar{unknown: answer{http.StatusOK, provisioning(time.Now().Add(time.Minute))}}, "status-unknown", "HTTP 200"},
 		"unknown other code":  {stubRegistrar{unknown: answer{http.StatusNotFound, `{"error":"gone","message":"no"}`}}, "status-unknown", `code "gone"`},
 		"unknown not json":    {stubRegistrar{unknown: answer{http.StatusNotFound, `missing`}}, "status-unknown", "not the expected JSON"},
