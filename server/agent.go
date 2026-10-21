@@ -146,8 +146,7 @@ func registryStatus(state dnsidlog.AgentState) generated.RegistryStatus {
 // The paths of the spec surface on the hosts that serve them. They are
 // this server's choice, not the draft's, and provisional: slice 3 lands
 // the operational key document, slice 4 the entity key and status
-// documents and the record's hosts, slice 7 the log. Until then the
-// values describe where the documents will be.
+// documents and the record's hosts, slice 7 the log.
 const (
 	operationalKeyPath = "/.well-known/jwks.json"
 	entityKeyPath      = "/.well-known/dnsid/entity.jwks"

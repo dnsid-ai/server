@@ -453,10 +453,11 @@ type CreateAgentRequest struct {
 	// JWKS during verification.
 	//
 	// This server accepts a public Ed25519 key (`kty` OKP, `crv`
-	// Ed25519) whose point is canonical and not of small order. `alg`,
-	// `use` and `key_ops` are optional; when present they must be
-	// `EdDSA`, `sig` and a list including `verify`. The key is stored and
-	// served as sent, with `kid` and the rest of its members.
+	// Ed25519) whose point is canonical and not of small order. The
+	// `alg`, `use` and `key_ops` members are optional. When present,
+	// `alg` must be `EdDSA`, `use` must be `sig`, and `key_ops` must
+	// include `verify`. The key is stored and served as sent, with `kid`
+	// and the rest of its members.
 	PublicKey *map[string]interface{} `json:"public_key,omitempty"`
 
 	// RootDomain Ignored.

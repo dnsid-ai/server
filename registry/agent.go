@@ -61,7 +61,8 @@ type Agent struct {
 	Name string
 
 	// CapabilitiesURL is the HTTPS URL of the agent's capabilities
-	// document, if the caller gave one.
+	// document, if the caller gave one. The record carries it as its cu
+	// tag.
 	CapabilitiesURL string
 
 	// OperationalKey is the agent's current operational public key, the

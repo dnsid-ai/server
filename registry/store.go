@@ -20,7 +20,7 @@ var ErrAgentNotFound = errors.New("registry: agent not found")
 // An FQDN is compared exactly: the registry normalises a name before it
 // reaches the store. A store never keeps or hands out a caller's *Agent or
 // *Challenge: what goes in is copied and what comes out is a copy, so a
-// caller may change a value it created or fetched without touching the
+// caller can change a value it created or fetched without touching the
 // store.
 //
 // Every method honours its context. A method called with a context that

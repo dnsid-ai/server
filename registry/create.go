@@ -109,10 +109,9 @@ func (r *Registry) domain(requested string) (string, error) {
 		if _, err := io.ReadFull(r.rand, b[:]); err != nil {
 			return "", fmt.Errorf("registry: assigning a name: %w", err)
 		}
-		// The zone was normalised at construction; the name built on it
-		// is checked again, since the label may push it past the limit.
-		// That is the operator's zone at fault, not the request, so the
-		// error is not ErrInvalidDomain.
+		// The zone was normalised at construction, but the label can push
+		// the name past the limit. The fault is then the operator's zone,
+		// so the error is a plain one rather than ErrInvalidDomain.
 		fqdn, err := dnsid.NormalizeFQDN(hex.EncodeToString(b[:]) + "." + r.zone)
 		if err != nil {
 			return "", fmt.Errorf("registry: assigning a name under %s: %w", r.zone, err)
@@ -130,11 +129,10 @@ func (r *Registry) domain(requested string) (string, error) {
 }
 
 // checkCapabilitiesURL returns ErrInvalidCapabilitiesURL unless raw is
-// empty or a URL the signed record can carry and a verifier will fetch:
+// empty or a URL the signed record can carry and a verifier can fetch:
 // absolute https with a host, no userinfo, no fragment, and only the
-// bytes a TXT tag value allows (printable ASCII, no ';'). The URL is
-// stored as sent; it is a pointer, not something to normalise. Whether
-// it answers is the reader's concern, not the registry's.
+// bytes a TXT tag value allows (printable ASCII, no ';'). The registry
+// stores the URL as sent, without normalising it, and never fetches it.
 func checkCapabilitiesURL(raw string) error {
 	if raw == "" {
 		return nil

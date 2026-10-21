@@ -31,7 +31,7 @@ type Config struct {
 
 // migrations is the schema as a sequence of steps. Open applies the steps
 // past the database's user_version, so a step is appended, never edited.
-// A step may hold several statements; the driver runs them in order.
+// A step can hold several statements; the driver runs them in order.
 var migrations = []string{
 	`CREATE TABLE agents (
 		fqdn               TEXT PRIMARY KEY NOT NULL,

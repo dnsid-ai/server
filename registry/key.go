@@ -34,7 +34,7 @@ type OperationalKey struct {
 
 // ParseOperationalKey checks raw, a JWK as the agent sent it, and returns
 // the key. It returns ErrInvalidOperationalKey when raw is not a public
-// Ed25519 JWK with a usable point.
+// Ed25519 JWK with a usable point, or declares a use other than signing.
 func ParseOperationalKey(raw json.RawMessage) (OperationalKey, error) {
 	if len(raw) == 0 {
 		return OperationalKey{}, fmt.Errorf("%w: no key", ErrInvalidOperationalKey)
@@ -58,7 +58,7 @@ func ParseOperationalKey(raw json.RawMessage) (OperationalKey, error) {
 	}
 	// use and key_ops are optional (RFC 7517), but a key that says it is
 	// for something other than verifying signatures is not an operational
-	// key. Other operations beside verify are the sender's business.
+	// key. A key_ops list that also names other operations is accepted.
 	if use, ok := key.KeyUsage(); ok && use != string(jwk.ForSignature) {
 		return OperationalKey{}, fmt.Errorf("%w: use %q is not %q", ErrInvalidOperationalKey, use, jwk.ForSignature)
 	}

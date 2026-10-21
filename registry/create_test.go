@@ -283,7 +283,7 @@ func withMember(key json.RawMessage, member string) string {
 	return string(out[:len(out)-1]) + "," + member + "}"
 }
 
-// TestParseOperationalKeyUsage: use and key_ops may be absent, and when
+// TestParseOperationalKeyUsage: use and key_ops can be absent, and when
 // present must name signature verification.
 func TestParseOperationalKeyUsage(t *testing.T) {
 	okp, pub := rawJWK(t)
@@ -385,8 +385,9 @@ func TestCreateUsesSystemDefaults(t *testing.T) {
 }
 
 // TestCreateAssignedNameTooLong: a zone that is a valid name on its own
-// may leave no room for the assigned label. The registration fails as a
-// server fault, not as the caller's domain, since none was sent.
+// can leave no room for the assigned label. The registration fails with
+// a plain error rather than ErrInvalidDomain, since the caller sent no
+// domain.
 func TestCreateAssignedNameTooLong(t *testing.T) {
 	long := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 40) + ".test"
 	r := newRegistry(t, memoryStore(t), registry.Options{Zone: long})
