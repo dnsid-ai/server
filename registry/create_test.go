@@ -196,7 +196,7 @@ func TestCreateRefusesBadKeys(t *testing.T) {
 		"x not base64":   json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"!!!"}`),
 		"a set, not key": json.RawMessage(`{"keys":[` + string(okp) + `]}`),
 		// The identity point: a key for which a zero signature verifies
-		// over any message (crypto.CheckPoint).
+		// over any message (crypto.CheckEd25519Point).
 		"small order": json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`),
 		// y = p, an encoding of the point y = 0 that is not its canonical one.
 		"non-canonical": json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"7f_______________________________________38"}`),

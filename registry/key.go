@@ -17,13 +17,13 @@ import (
 // ErrInvalidOperationalKey reports an operational key the registry cannot
 // use: not a JWK, not a public key, not Ed25519, declared for something
 // other than verifying signatures, or a point no honest signer holds
-// (crypto.CheckPoint). The error wraps the reason.
+// (crypto.CheckEd25519Point). The error wraps the reason.
 var ErrInvalidOperationalKey = errors.New("registry: invalid operational key")
 
 // OperationalKey is an agent's operational public key as a checked JWK.
 // Only ParseOperationalKey and UnmarshalJSON build a non-zero value, so
 // holding one proves the checks ran: it is a public Ed25519 key, its
-// point passed crypto.CheckPoint, and the JSON it carries is the key
+// point passed crypto.CheckEd25519Point, and the JSON it carries is the key
 // re-encoded from the parsed form, so what is stored and served is
 // exactly what was accepted. The zero value is no key.
 type OperationalKey struct {
@@ -72,7 +72,7 @@ func ParseOperationalKey(raw json.RawMessage) (OperationalKey, error) {
 	if len(pub) != ed25519.PublicKeySize {
 		return OperationalKey{}, fmt.Errorf("%w: %d-byte key", ErrInvalidOperationalKey, len(pub))
 	}
-	if err := crypto.CheckPoint(pub); err != nil {
+	if err := crypto.CheckEd25519Point(pub); err != nil {
 		return OperationalKey{}, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
 	}
 	out, err := json.Marshal(key)

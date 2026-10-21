@@ -14,10 +14,10 @@ import (
 // public key, or the R half of a signature.
 const PointSize = 32
 
-// ErrInvalidPoint is what CheckPoint wraps for every refusal.
+// ErrInvalidPoint is what CheckEd25519Point wraps for every refusal.
 var ErrInvalidPoint = errors.New("invalid edwards25519 point")
 
-// CheckPoint returns nil when b is the canonical encoding of a point on
+// CheckEd25519Point returns nil when b is the canonical encoding of a point on
 // edwards25519 that is not of small order, which is what an Ed25519 public
 // key and the R of a signature must be.
 //
@@ -29,7 +29,7 @@ var ErrInvalidPoint = errors.New("invalid edwards25519 point")
 // would not be the key a verifier decodes. libsodium refuses both before
 // every verification; this is the same check, by multiplying the decoded
 // point by the cofactor rather than comparing against a table.
-func CheckPoint(b []byte) error {
+func CheckEd25519Point(b []byte) error {
 	if len(b) != PointSize {
 		return fmt.Errorf("%w: %d bytes, want %d", ErrInvalidPoint, len(b), PointSize)
 	}

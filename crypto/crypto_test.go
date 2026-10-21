@@ -63,16 +63,16 @@ func TestCheckPointAcceptsAKey(t *testing.T) {
 	for range 16 {
 		pub, _, err := ed25519.GenerateKey(nil)
 		require.NoError(t, err)
-		assert.NoError(t, crypto.CheckPoint(pub))
+		assert.NoError(t, crypto.CheckEd25519Point(pub))
 	}
-	assert.NoError(t, crypto.CheckPoint(point(0xe4, ff30, 0x7f)), "the largest canonical y")
-	assert.NoError(t, crypto.CheckPoint(point(0x58, [30]byte{0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66}, 0x66)), "the base point")
+	assert.NoError(t, crypto.CheckEd25519Point(point(0xe4, ff30, 0x7f)), "the largest canonical y")
+	assert.NoError(t, crypto.CheckEd25519Point(point(0x58, [30]byte{0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66}, 0x66)), "the base point")
 }
 
 func TestCheckPointRefusesSmallOrder(t *testing.T) {
 	for name, b := range smallOrder {
 		t.Run(name, func(t *testing.T) {
-			err := crypto.CheckPoint(b)
+			err := crypto.CheckEd25519Point(b)
 			require.ErrorIs(t, err, crypto.ErrInvalidPoint)
 			t.Log(err)
 		})
@@ -81,7 +81,7 @@ func TestCheckPointRefusesSmallOrder(t *testing.T) {
 		flipped := append([]byte(nil), b...)
 		flipped[31] ^= 0x80
 		t.Run(name+" sign flipped", func(t *testing.T) {
-			assert.ErrorIs(t, crypto.CheckPoint(flipped), crypto.ErrInvalidPoint)
+			assert.ErrorIs(t, crypto.CheckEd25519Point(flipped), crypto.ErrInvalidPoint)
 		})
 	}
 }
@@ -102,7 +102,7 @@ func TestCheckPointReasons(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			err := crypto.CheckPoint(tc.b)
+			err := crypto.CheckEd25519Point(tc.b)
 			require.ErrorIs(t, err, crypto.ErrInvalidPoint)
 			assert.Contains(t, err.Error(), tc.want)
 		})
@@ -117,6 +117,6 @@ func TestIdentityPointForgery(t *testing.T) {
 	sig := make([]byte, ed25519.SignatureSize)
 	sig[0] = 0x01 // R is the identity, S is zero
 	assert.True(t, ed25519.Verify(pub, []byte("any message at all"), sig), "the standard library accepts the forgery")
-	assert.ErrorIs(t, crypto.CheckPoint(pub), crypto.ErrInvalidPoint, "CheckPoint refuses the key")
-	assert.ErrorIs(t, crypto.CheckPoint(sig[:32]), crypto.ErrInvalidPoint, "and the signature's R")
+	assert.ErrorIs(t, crypto.CheckEd25519Point(pub), crypto.ErrInvalidPoint, "CheckEd25519Point refuses the key")
+	assert.ErrorIs(t, crypto.CheckEd25519Point(sig[:32]), crypto.ErrInvalidPoint, "and the signature's R")
 }
