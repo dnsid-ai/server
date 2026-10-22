@@ -62,9 +62,8 @@ var migrations = []string{
 		challenge_expires_at = (SELECT expires_at FROM challenges WHERE challenges.fqdn = agents.fqdn)
 	WHERE fqdn IN (SELECT fqdn FROM challenges);
 	DROP TABLE challenges`,
-	// #80: the challenge is gone; the ISSUANCE entry proves key
-	// possession instead. An agent left PROVISIONING with an unanswered
-	// challenge stays PROVISIONING and loses nothing it still needs.
+	// The challenge columns go: nothing reads them. An agent in
+	// PROVISIONING stays there for the ISSUANCE entry to activate.
 	`ALTER TABLE agents DROP COLUMN challenge_nonce;
 	ALTER TABLE agents DROP COLUMN challenge_expires_at`,
 }

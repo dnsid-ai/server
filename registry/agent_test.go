@@ -24,7 +24,7 @@ type transition struct {
 
 // allowed is every transition the table permits. Every other pair of states
 // must be refused, which includes every move into or out of VERIFYING, a
-// state this registry never enters (#80).
+// state this registry never enters.
 var allowed = []transition{
 	{"pending provisions", dnsidlog.AgentStatePending, dnsidlog.AgentStateProvisioning},
 	{"provisioning activates", dnsidlog.AgentStateProvisioning, dnsidlog.AgentStateActive},

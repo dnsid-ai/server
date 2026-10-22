@@ -446,7 +446,7 @@ func TestGetAgentStatusWithSDK(t *testing.T) {
 	require.NotNil(t, detail.ProtocolStatus)
 	assert.Equal(t, dnsidlog.AgentStateProvisioning, detail.ProtocolStatus.State)
 	assert.NoError(t, detail.ProtocolStatus.Validate(), "the SDK accepts the protocol status as a status document")
-	assert.Empty(t, detail.Challenge, "no challenge is issued (#80)")
+	assert.Empty(t, detail.Challenge, "this server issues no challenge")
 	assert.Nil(t, detail.ChallengeExpiresAt)
 	assert.WithinDuration(t, t0, detail.CreatedAt, 0)
 	assert.Equal(t, created.PublicationConfig, detail.PublicationConfig, "the status reports the same publication configuration as the registration")

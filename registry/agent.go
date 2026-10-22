@@ -12,8 +12,8 @@ import (
 // transitions is the transition table: the states each state can move to.
 // RETIRED and REVOKED are terminal. VERIFYING is in the specification's
 // vocabulary but this registry never enters it: the agent-countersigned
-// ISSUANCE entry moves an agent from PROVISIONING straight to ACTIVE
-// (#80), so nothing enters or leaves it.
+// ISSUANCE entry moves an agent from PROVISIONING straight to ACTIVE, so
+// nothing enters or leaves it.
 var transitions = map[dnsidlog.AgentState][]dnsidlog.AgentState{
 	dnsidlog.AgentStatePending:      {dnsidlog.AgentStateProvisioning, dnsidlog.AgentStateRevoked},
 	dnsidlog.AgentStateProvisioning: {dnsidlog.AgentStateActive, dnsidlog.AgentStateRevoked},
