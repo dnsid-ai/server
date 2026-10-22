@@ -75,9 +75,12 @@ type Agent struct {
 	// one; Public is the key a challenge answer is verified with.
 	OperationalKey OperationalKey
 
-	// Challenge is the challenge the agent has to answer, while it has
-	// one: Create issues it as the agent enters PROVISIONING and
-	// AnswerChallenge clears it as the agent leaves. Nil otherwise.
+	// Challenge is the challenge Create issued as the agent entered
+	// PROVISIONING. It is the answer to give while the agent is there,
+	// and once the agent is ACTIVE it is the answer that was accepted,
+	// kept so that the same answer sent again is accepted again. Nil for
+	// an agent that never had one, and for one that left PROVISIONING
+	// another way.
 	Challenge *Challenge
 }
 

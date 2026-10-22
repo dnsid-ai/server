@@ -54,9 +54,9 @@ func wantUnchanged(t *testing.T, store registry.Store, agent *registry.Agent, ch
 	assert.WithinDuration(t, challenge.ExpiresAt, stored.Challenge.ExpiresAt, 0)
 }
 
-// TestAnswerChallenge is the happy path: the right answer clears the
-// challenge and the agent is ACTIVE at the registry's clock, with its
-// creation time unmoved and no challenge left for Get to report.
+// TestAnswerChallenge is the happy path: the agent is ACTIVE at the
+// registry's clock, with its creation time unmoved and the challenge kept
+// as the answer that was accepted.
 func TestAnswerChallenge(t *testing.T) {
 	store := memoryStore(t)
 	now := t0
@@ -70,13 +70,15 @@ func TestAnswerChallenge(t *testing.T) {
 	assert.Equal(t, dnsidlog.AgentStateActive, agent.State)
 	assert.WithinDuration(t, t1, agent.LastTransitionAt, 0)
 	assert.WithinDuration(t, t0, agent.CreatedAt, 0, "the creation time does not move")
-	assert.Nil(t, agent.Challenge, "the returned agent has no challenge")
+	require.NotNil(t, agent.Challenge, "the returned agent keeps the challenge")
+	assert.Equal(t, challenge.Nonce, agent.Challenge.Nonce)
 
 	stored, err := r.Get(context.Background(), created.FQDN)
 	require.NoError(t, err)
 	assert.Equal(t, dnsidlog.AgentStateActive, stored.State, "the store holds the agent in ACTIVE")
 	assert.WithinDuration(t, t1, stored.LastTransitionAt, 0)
-	assert.Nil(t, stored.Challenge, "the challenge is cleared")
+	require.NotNil(t, stored.Challenge, "the challenge is kept as the accepted answer")
+	assert.Equal(t, challenge.Nonce, stored.Challenge.Nonce)
 	assert.True(t, stored.OperationalKey.Equal(created.OperationalKey), "the key is kept")
 }
 
@@ -125,33 +127,53 @@ func TestAnswerChallengeRefusals(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// TestAnswerChallengeWrongState covers an agent that is not PROVISIONING:
-// one that has answered already, so the same answer is a replay, and one
-// that was revoked. Both are a TransitionError, checked before the nonce.
+// TestAnswerChallengeWrongState covers an agent that is not PROVISIONING.
+// One that has answered already accepts the same answer again and nothing
+// else: the replay is idempotent and writes nothing, another nonce, the
+// right nonce by another key, and the zero signature are the
+// TransitionError, checked before the nonce. A revoked agent refuses even
+// the right answer.
 func TestAnswerChallengeWrongState(t *testing.T) {
 	store := memoryStore(t)
-	r := newRegistry(t, store, registry.Options{})
+	now := t0
+	r := newRegistry(t, store, registry.Options{Now: func() time.Time { return now }})
 	keys, agent, challenge := provisioned(t, r, "alice.agents.example.test")
 	right := sign(t, keys, challenge.Nonce)
+	now = t1
 	_, err := r.AnswerChallenge(context.Background(), agent.FQDN, challenge.Nonce, right)
 	require.NoError(t, err)
 
+	now = t1.Add(time.Hour)
+	replayed, err := r.AnswerChallenge(context.Background(), agent.FQDN, challenge.Nonce, right)
+	require.NoError(t, err, "replaying the accepted answer")
+	assert.Equal(t, dnsidlog.AgentStateActive, replayed.State)
+	assert.WithinDuration(t, t1, replayed.LastTransitionAt, 0, "the replay moved the transition time")
+
 	var refused *registry.TransitionError
-	_, err = r.AnswerChallenge(context.Background(), agent.FQDN, challenge.Nonce, right)
-	require.ErrorAs(t, err, &refused, "replaying the accepted answer")
-	assert.Equal(t, dnsidlog.AgentStateActive, refused.From)
-	assert.Equal(t, dnsidlog.AgentStateVerifying, refused.To)
-	_, err = r.AnswerChallenge(context.Background(), agent.FQDN, "another", registry.Signature{})
-	assert.ErrorAs(t, err, &refused, "the state is checked before the nonce")
+	other := dnsid.GenerateEd25519KeyProvider()
+	for name, tc := range map[string]struct {
+		nonce     string
+		signature registry.Signature
+	}{
+		"another nonce":   {"another", sign(t, keys, "another")},
+		"another key":     {challenge.Nonce, sign(t, other, challenge.Nonce)},
+		"empty signature": {challenge.Nonce, registry.Signature{}},
+	} {
+		_, err = r.AnswerChallenge(context.Background(), agent.FQDN, tc.nonce, tc.signature)
+		require.ErrorAs(t, err, &refused, name)
+		assert.Equal(t, dnsidlog.AgentStateActive, refused.From, name)
+		assert.Equal(t, dnsidlog.AgentStateVerifying, refused.To, name)
+	}
 	stored, err := store.GetAgent(context.Background(), agent.FQDN)
 	require.NoError(t, err)
 	assert.Equal(t, dnsidlog.AgentStateActive, stored.State)
+	assert.WithinDuration(t, t1, stored.LastTransitionAt, 0, "nothing was written after the activation")
 
-	_, bob, bobChallenge := provisioned(t, r, "bob.agents.example.test")
+	bobKeys, bob, bobChallenge := provisioned(t, r, "bob.agents.example.test")
 	require.NoError(t, bob.Revoke("keyCompromise", t1))
 	require.NoError(t, store.UpdateAgent(context.Background(), bob))
-	_, err = r.AnswerChallenge(context.Background(), bob.FQDN, bobChallenge.Nonce, right)
-	require.ErrorAs(t, err, &refused, "a revoked agent")
+	_, err = r.AnswerChallenge(context.Background(), bob.FQDN, bobChallenge.Nonce, sign(t, bobKeys, bobChallenge.Nonce))
+	require.ErrorAs(t, err, &refused, "a revoked agent refuses its own right answer")
 	assert.Equal(t, dnsidlog.AgentStateRevoked, refused.From)
 }
 

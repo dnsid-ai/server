@@ -36,7 +36,7 @@ func TestAgentChallengePasses(t *testing.T) {
 		names = append(names, st.Name)
 	}
 	assert.Equal(t, []string{"register", "answer-wrong-nonce", "answer-without-nonce", "answer-wrong-key", "still-provisioning",
-		"answer", "status-active", "replay", "challenge-unknown"}, names)
+		"answer", "status-active", "replay", "answer-after-active", "challenge-unknown"}, names)
 	assert.True(t, res.Required(), "agent-challenge is not tagged required")
 	assert.True(t, stub.answered, "the stub never accepted the answer")
 }
@@ -80,20 +80,20 @@ func TestAgentChallengeFails(t *testing.T) {
 		"register refused":         {stubRegistrar{create: answer{http.StatusBadRequest, `{"error":"invalid_public_key","message":"no"}`}}, "register", "invalid_public_key"},
 		"status without challenge": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning(tenMinutes()), `"challenge":"nonce",`, ``)}}, "register", "no challenge"},
 
-		"wrong nonce accepted":   {stubRegistrar{challenge: acceptWhen("nonce_mismatch")}, "answer-wrong-nonce", "HTTP 202"},
-		"wrong nonce other code": {stubRegistrar{challenge: codeWhen("nonce_mismatch", "bad_nonce", http.StatusBadRequest)}, "answer-wrong-nonce", `code "bad_nonce"`},
-		"wrong nonce as 404":     {stubRegistrar{challenge: codeWhen("nonce_mismatch", "not_found", http.StatusNotFound)}, "answer-wrong-nonce", "HTTP 404"},
-		"wrong nonce no body":    {stubRegistrar{challenge: codeWhen("nonce_mismatch", "", http.StatusBadRequest)}, "answer-wrong-nonce", "no error code"},
+		"wrong nonce accepted":   {stubRegistrar{challenge: acceptWhen("challenge_not_found")}, "answer-wrong-nonce", "HTTP 202"},
+		"wrong nonce other code": {stubRegistrar{challenge: codeWhen("challenge_not_found", "bad_nonce", http.StatusBadRequest)}, "answer-wrong-nonce", `code "bad_nonce"`},
+		"wrong nonce as 404":     {stubRegistrar{challenge: codeWhen("challenge_not_found", "not_found", http.StatusNotFound)}, "answer-wrong-nonce", "HTTP 404"},
+		"wrong nonce no body":    {stubRegistrar{challenge: codeWhen("challenge_not_found", "", http.StatusBadRequest)}, "answer-wrong-nonce", "no error code"},
 
 		"missing nonce accepted": {stubRegistrar{challenge: acceptWhen("bad_request")}, "answer-without-nonce", "HTTP 202"},
 		"missing nonce as 403":   {stubRegistrar{challenge: codeWhen("bad_request", "bad_request", http.StatusForbidden)}, "answer-without-nonce", "HTTP 403"},
 
-		"wrong key accepted":   {stubRegistrar{challenge: acceptWhen("invalid_signature")}, "answer-wrong-key", "HTTP 202"},
-		"wrong key as 400":     {stubRegistrar{challenge: codeWhen("invalid_signature", "invalid_signature", http.StatusBadRequest)}, "answer-wrong-key", "HTTP 400"},
-		"wrong key other code": {stubRegistrar{challenge: codeWhen("invalid_signature", "bad_signature", http.StatusForbidden)}, "answer-wrong-key", `code "bad_signature"`},
+		"wrong key accepted":   {stubRegistrar{challenge: acceptWhen("signature_verification_failed")}, "answer-wrong-key", "HTTP 202"},
+		"wrong key as 403":     {stubRegistrar{challenge: codeWhen("signature_verification_failed", "signature_verification_failed", http.StatusForbidden)}, "answer-wrong-key", "HTTP 403"},
+		"wrong key other code": {stubRegistrar{challenge: codeWhen("signature_verification_failed", "bad_signature", http.StatusBadRequest)}, "answer-wrong-key", `code "bad_signature"`},
 
 		"refusal moved the agent": {stubRegistrar{challenge: faithful(func(s *stubRegistrar, _ string, _ challengeRequest, got answer) answer {
-			if got.status == http.StatusForbidden {
+			if strings.Contains(got.body, `"signature_verification_failed"`) {
 				s.answered = true // the wrong key activated the agent
 			}
 			return got
@@ -105,10 +105,10 @@ func TestAgentChallengeFails(t *testing.T) {
 
 		"right answer refused": {stubRegistrar{challenge: faithful(func(_ *stubRegistrar, _ string, _ challengeRequest, got answer) answer {
 			if got.status == http.StatusAccepted {
-				return answer{http.StatusForbidden, invalidSignature}
+				return answer{http.StatusBadRequest, signatureFailed}
 			}
 			return got
-		})}, "answer", "HTTP 403 invalid_signature"},
+		})}, "answer", "HTTP 400 signature_verification_failed"},
 		"right answer 200": {stubRegistrar{challenge: faithful(func(_ *stubRegistrar, _ string, _ challengeRequest, got answer) answer {
 			if got.status == http.StatusAccepted {
 				return answer{http.StatusOK, ""}
@@ -125,9 +125,22 @@ func TestAgentChallengeFails(t *testing.T) {
 		"active not found":                {stubRegistrar{active: answer{http.StatusNotFound, notFound}}, "status-active", "HTTP 404 not_found"},
 		"active not json":                 {stubRegistrar{active: answer{http.StatusOK, `active`}}, "status-active", "not the expected JSON"},
 
-		"replay accepted":   {stubRegistrar{challenge: acceptWhen("wrong_state")}, "replay", "HTTP 202"},
-		"replay as 400":     {stubRegistrar{challenge: codeWhen("wrong_state", "nonce_mismatch", http.StatusBadRequest)}, "replay", "HTTP 400"},
-		"replay other code": {stubRegistrar{challenge: codeWhen("wrong_state", "conflict", http.StatusConflict)}, "replay", `code "conflict"`},
+		"replay refused": {stubRegistrar{challenge: faithful(func(s *stubRegistrar, _ string, req challengeRequest, got answer) answer {
+			if s.accepted == 2 {
+				return answer{http.StatusConflict, notInVerification} // a registry that consumed the nonce
+			}
+			return got
+		})}, "replay", "HTTP 409 agent_not_in_verification"},
+		"replay 200": {stubRegistrar{challenge: faithful(func(s *stubRegistrar, _ string, _ challengeRequest, got answer) answer {
+			if s.accepted == 2 {
+				return answer{http.StatusOK, ""}
+			}
+			return got
+		})}, "replay", "HTTP 200"},
+
+		"other answer after active accepted": {stubRegistrar{challenge: acceptWhen("agent_not_in_verification")}, "answer-after-active", "HTTP 202"},
+		"other answer after active as 400":   {stubRegistrar{challenge: codeWhen("agent_not_in_verification", "challenge_not_found", http.StatusBadRequest)}, "answer-after-active", "HTTP 400"},
+		"other answer after active code":     {stubRegistrar{challenge: codeWhen("agent_not_in_verification", "conflict", http.StatusConflict)}, "answer-after-active", `code "conflict"`},
 
 		"unknown accepted":   {stubRegistrar{challenge: acceptWhen("not_found")}, "challenge-unknown", "HTTP 202"},
 		"unknown other code": {stubRegistrar{challenge: codeWhen("not_found", "gone", http.StatusNotFound)}, "challenge-unknown", `code "gone"`},

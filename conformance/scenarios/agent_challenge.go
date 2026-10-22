@@ -21,14 +21,15 @@ const (
 	stateActive = "ACTIVE"
 )
 
-// The registry's stable codes for a refused answer. A wrong nonce is the
-// caller's to fix by reading the status route again; a signature the
-// operational key did not make is a failed proof; an agent past
-// PROVISIONING has no challenge to answer.
+// The registry's stable codes for a refused answer, the hosted registry's
+// names. A wrong nonce is the caller's to fix by reading the status route
+// again; a signature the operational key did not make is a failed proof;
+// an agent past PROVISIONING, VERIFICATION in the status route's names,
+// has no challenge to answer.
 const (
-	codeNonceMismatch    = "nonce_mismatch"
-	codeInvalidSignature = "invalid_signature"
-	codeWrongState       = "wrong_state"
+	codeChallengeNotFound           = "challenge_not_found"
+	codeSignatureVerificationFailed = "signature_verification_failed"
+	codeAgentNotInVerification      = "agent_not_in_verification"
 )
 
 // challengePath is the reference API's challenge route for an agent.
@@ -86,15 +87,24 @@ func (a *agent) registerAndReadChallenge(ctx context.Context, t *conformance.Tar
 	return a.statusProvisioning(ctx, t)
 }
 
-// answerWrongNonce signs a nonce the registry never issued, so the
-// signature is right and only the nonce is wrong: the registry refuses
-// with nonce_mismatch.
-func (a *agent) answerWrongNonce(ctx context.Context, t *conformance.Target) error {
+// otherNonce draws a nonce the registry never issued, in the shape of
+// one it does.
+func otherNonce() (string, error) {
 	var b [32]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return fmt.Errorf("drawing a nonce: %w", err)
+		return "", fmt.Errorf("drawing a nonce: %w", err)
 	}
-	nonce := base64.RawURLEncoding.EncodeToString(b[:])
+	return base64.RawURLEncoding.EncodeToString(b[:]), nil
+}
+
+// answerWrongNonce signs a nonce the registry never issued, so the
+// signature is right and only the nonce is wrong: the registry refuses
+// with challenge_not_found.
+func (a *agent) answerWrongNonce(ctx context.Context, t *conformance.Target) error {
+	nonce, err := otherNonce()
+	if err != nil {
+		return err
+	}
 	signature, err := a.sign(nonce)
 	if err != nil {
 		return err
@@ -104,7 +114,7 @@ func (a *agent) answerWrongNonce(ctx context.Context, t *conformance.Target) err
 	if err != nil {
 		return err
 	}
-	return expectRefusal(what, status, raw, http.StatusBadRequest, codeNonceMismatch)
+	return expectRefusal(what, status, raw, http.StatusBadRequest, codeChallengeNotFound)
 }
 
 // answerWithoutNonce sends a signature and no nonce. The contract makes
@@ -124,7 +134,7 @@ func (a *agent) answerWithoutNonce(ctx context.Context, t *conformance.Target) e
 
 // answerWrongKey sends the right nonce signed by a key that is not the
 // agent's operational key: the proof fails and the registry refuses with
-// invalid_signature.
+// signature_verification_failed.
 func (a *agent) answerWrongKey(ctx context.Context, t *conformance.Target) error {
 	signature, err := signWith(dnsid.GenerateEd25519KeyProvider(), a.challenge)
 	if err != nil {
@@ -135,7 +145,7 @@ func (a *agent) answerWrongKey(ctx context.Context, t *conformance.Target) error
 	if err != nil {
 		return err
 	}
-	return expectRefusal(what, status, raw, http.StatusForbidden, codeInvalidSignature)
+	return expectRefusal(what, status, raw, http.StatusBadRequest, codeSignatureVerificationFailed)
 }
 
 // stillProvisioning reads the status after the refusals: the agent is
@@ -205,15 +215,40 @@ func (a *agent) statusActive(ctx context.Context, t *conformance.Target) error {
 	return nil
 }
 
-// replay sends the accepted answer again. The nonce was consumed and the
-// agent is no longer PROVISIONING, so the registry refuses with 409.
+// replay sends the accepted answer again. The route is idempotent: the
+// same answer gets the same 202, so a client that lost the first can
+// retry, and the agent is ACTIVE either way.
 func (a *agent) replay(ctx context.Context, t *conformance.Target) error {
 	what := "POST " + challengePath(a.domain) + " replaying the accepted answer"
 	status, raw, err := a.answer(ctx, t, map[string]any{"nonce": a.challenge, "signature": a.signature})
 	if err != nil {
 		return err
 	}
-	return expectRefusal(what, status, raw, http.StatusConflict, codeWrongState)
+	if status != http.StatusAccepted {
+		return refusal(what, status, raw)
+	}
+	return nil
+}
+
+// answerAfterActive sends a different answer once the agent is ACTIVE: a
+// nonce the registry never issued, correctly signed. Only the accepted
+// answer is replayable; anything else is refused with 409, since the
+// agent is no longer in VERIFICATION.
+func (a *agent) answerAfterActive(ctx context.Context, t *conformance.Target) error {
+	nonce, err := otherNonce()
+	if err != nil {
+		return err
+	}
+	signature, err := a.sign(nonce)
+	if err != nil {
+		return err
+	}
+	what := "POST " + challengePath(a.domain) + " with another answer after activation"
+	status, raw, err := a.answer(ctx, t, map[string]any{"nonce": nonce, "signature": signature})
+	if err != nil {
+		return err
+	}
+	return expectRefusal(what, status, raw, http.StatusConflict, codeAgentNotInVerification)
 }
 
 // challengeUnknown answers for an agent the registry does not hold, with
@@ -237,8 +272,9 @@ func (a *agent) challengeUnknown(ctx context.Context, t *conformance.Target) err
 // and see the agent become READY. Before the right answer come the
 // answers a registry must refuse without moving the agent: a nonce it
 // did not issue, no nonce, and a signature by another key. After it come
-// a replay of the accepted answer, refused because the nonce is consumed
-// and the agent is ACTIVE, and an answer for an agent that does not exist.
+// a replay of the accepted answer, accepted again since the route is
+// idempotent, another answer, refused because the agent is no longer in
+// VERIFICATION, and an answer for an agent that does not exist.
 func agentChallenge() *conformance.Scenario {
 	a := newAgent()
 	return &conformance.Scenario{
@@ -254,6 +290,7 @@ func agentChallenge() *conformance.Scenario {
 			{Name: "answer", Run: a.answerChallenge},
 			{Name: "status-active", Run: a.statusActive},
 			{Name: "replay", Run: a.replay},
+			{Name: "answer-after-active", Run: a.answerAfterActive},
 			{Name: "challenge-unknown", Run: a.challengeUnknown},
 		},
 	}

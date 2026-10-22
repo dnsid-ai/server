@@ -52,7 +52,7 @@ The agent's own signing key, published as its JWKS and proven by answering the c
 
 ## Challenge
 
-A nonce the registry issues at registration that the agent signs with its operational key. Answering it moves the agent from PROVISIONING to ACTIVE; not answering leaves it published but unverified.
+A nonce the registry issues at registration that the agent signs with its operational key. Answering it moves the agent from PROVISIONING to ACTIVE; not answering leaves it published but unverified. The agent keeps the answered challenge, so the same answer is accepted again.
 
 ## Scenario
 

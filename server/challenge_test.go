@@ -94,7 +94,8 @@ func TestSubmitChallenge(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, dnsidlog.AgentStateActive, agent.State)
 	assert.WithinDuration(t, now, agent.LastTransitionAt, 0)
-	assert.Nil(t, agent.Challenge, "the challenge is cleared")
+	require.NotNil(t, agent.Challenge, "the challenge is kept as the accepted answer")
+	assert.Equal(t, nonce, agent.Challenge.Nonce)
 
 	detail, raw := decodeDetail(t, getStatus(t, h, fqdn))
 	assert.Equal(t, generated.RegistryStatusREADY, detail.Status)
@@ -127,14 +128,14 @@ func TestSubmitChallengeRefusals(t *testing.T) {
 	}{
 		"unknown agent":     {"nobody.agents.example.test", challengeBody(nonce, right), http.StatusNotFound, "not_found"},
 		"not a name":        {"not%20a%20name", challengeBody(nonce, right), http.StatusNotFound, "not_found"},
-		"wrong nonce":       {fqdn, challengeBody(wrongNonce, sign(t, keys, wrongNonce)), http.StatusBadRequest, "nonce_mismatch"},
-		"empty nonce":       {fqdn, challengeBody("", sign(t, keys, "")), http.StatusBadRequest, "nonce_mismatch"},
-		"wrong key":         {fqdn, challengeBody(nonce, sign(t, other, nonce)), http.StatusForbidden, "invalid_signature"},
-		"signature garbage": {fqdn, challengeBody(nonce, "!!!"), http.StatusForbidden, "invalid_signature"},
-		"signature short":   {fqdn, challengeBody(nonce, "AAAA"), http.StatusForbidden, "invalid_signature"},
-		"empty signature":   {fqdn, challengeBody(nonce, ""), http.StatusForbidden, "invalid_signature"},
+		"wrong nonce":       {fqdn, challengeBody(wrongNonce, sign(t, keys, wrongNonce)), http.StatusBadRequest, "challenge_not_found"},
+		"empty nonce":       {fqdn, challengeBody("", sign(t, keys, "")), http.StatusBadRequest, "challenge_not_found"},
+		"wrong key":         {fqdn, challengeBody(nonce, sign(t, other, nonce)), http.StatusBadRequest, "signature_verification_failed"},
+		"signature garbage": {fqdn, challengeBody(nonce, "!!!"), http.StatusBadRequest, "signature_verification_failed"},
+		"signature short":   {fqdn, challengeBody(nonce, "AAAA"), http.StatusBadRequest, "signature_verification_failed"},
+		"empty signature":   {fqdn, challengeBody(nonce, ""), http.StatusBadRequest, "signature_verification_failed"},
 		// The signature's shape is checked before the agent is looked up.
-		"unknown agent, signature garbage": {"nobody.agents.example.test", challengeBody(nonce, "!!!"), http.StatusForbidden, "invalid_signature"},
+		"unknown agent, signature garbage": {"nobody.agents.example.test", challengeBody(nonce, "!!!"), http.StatusBadRequest, "signature_verification_failed"},
 		// The document refuses these before the handler runs.
 		"missing nonce":      {fqdn, `{"signature":"` + right + `"}`, http.StatusBadRequest, "bad_request"},
 		"missing signature":  {fqdn, `{"nonce":"` + nonce + `"}`, http.StatusBadRequest, "bad_request"},
@@ -170,22 +171,26 @@ func TestSubmitChallengeRefusals(t *testing.T) {
 	accepted.Body.Close()
 	require.Equal(t, http.StatusAccepted, accepted.StatusCode, "the right answer after the refusals")
 
-	t.Run("replay", func(t *testing.T) {
+	t.Run("replay is accepted again", func(t *testing.T) {
 		resp := answer(t, h, fqdn, challengeBody(nonce, right))
 		defer resp.Body.Close()
-		require.Equal(t, http.StatusConflict, resp.StatusCode)
-		body := decodeError(t, resp)
-		assert.Equal(t, "wrong_state", body.Error)
-		assert.Contains(t, body.Message, "ACTIVE")
+		require.Equal(t, http.StatusAccepted, resp.StatusCode)
 		agent, err := store.GetAgent(t.Context(), fqdn)
 		require.NoError(t, err)
 		assert.Equal(t, dnsidlog.AgentStateActive, agent.State)
 	})
-	t.Run("wrong nonce after activation is still wrong_state", func(t *testing.T) {
-		resp := answer(t, h, fqdn, challengeBody(wrongNonce, sign(t, keys, wrongNonce)))
-		defer resp.Body.Close()
-		require.Equal(t, http.StatusConflict, resp.StatusCode)
-		assert.Equal(t, "wrong_state", decodeError(t, resp).Error)
+	t.Run("another answer after activation", func(t *testing.T) {
+		for name, body := range map[string]string{
+			"wrong nonce": challengeBody(wrongNonce, sign(t, keys, wrongNonce)),
+			"wrong key":   challengeBody(nonce, sign(t, other, nonce)),
+		} {
+			resp := answer(t, h, fqdn, body)
+			require.Equal(t, http.StatusConflict, resp.StatusCode, name)
+			got := decodeError(t, resp)
+			resp.Body.Close()
+			assert.Equal(t, "agent_not_in_verification", got.Error, name)
+			assert.Contains(t, got.Message, "READY", name)
+		}
 	})
 }
 
@@ -203,7 +208,7 @@ func TestSubmitChallengeExpired(t *testing.T) {
 	now = t0.Add(registry.DefaultChallengeTTL)
 	resp := answer(t, h, fqdn, challengeBody(nonce, right))
 	defer resp.Body.Close()
-	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	assert.Equal(t, "challenge_expired", decodeError(t, resp).Error)
 	wantProvisioning(t, store, fqdn, nonce)
 	detail, _ := decodeDetail(t, getStatus(t, h, fqdn))
@@ -219,7 +224,8 @@ func TestSubmitChallengeExpired(t *testing.T) {
 
 // TestSubmitChallengeWithSDK answers through dnsid-go's client, the way an
 // agent does: register, read the challenge from the status, sign it, send
-// it, and see READY. The replay surfaces as the SDK reports a refusal.
+// it, and see READY. The same answer again is accepted again, and a
+// refusal surfaces as the SDK reports one.
 func TestSubmitChallengeWithSDK(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
 	srv := httptest.NewServer(New(Deps{Authenticator: Anonymous{}, Registry: r}))
@@ -245,9 +251,11 @@ func TestSubmitChallengeWithSDK(t *testing.T) {
 	assert.Empty(t, detail.Challenge)
 	assert.Nil(t, detail.ChallengeExpiresAt)
 
-	err = client.SubmitChallenge(t.Context(), created.Domain, req)
+	require.NoError(t, client.SubmitChallenge(t.Context(), created.Domain, req), "the accepted answer again")
+
+	err = client.SubmitChallenge(t.Context(), created.Domain, &dnsid.ChallengeRequest{Nonce: "another", Signature: sign(t, keys, "another")})
 	var apiErr *dnsid.RegistryAPIError
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusConflict, apiErr.StatusCode)
-	assert.Equal(t, "wrong_state", apiErr.Code)
+	assert.Equal(t, "agent_not_in_verification", apiErr.Code)
 }

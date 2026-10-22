@@ -19,9 +19,11 @@ import (
 )
 
 // DefaultChallengeTTL is how long a challenge can be answered when
-// Options leaves it unset: long enough for an agent to fetch its status
-// and sign, short enough that an unanswered nonce does not linger.
-const DefaultChallengeTTL = 15 * time.Minute
+// Options leaves it unset. Two days is long enough for an answer made by
+// hand, with a key held somewhere slower than the registering process,
+// and nothing re-issues a challenge yet, so an expired one is a dead end
+// until step 5.2's cancel.
+const DefaultChallengeTTL = 48 * time.Hour
 
 // Options is what a Registry needs from its operator and, for tests, the
 // clock and the randomness it would otherwise take from the system.

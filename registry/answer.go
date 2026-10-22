@@ -27,21 +27,27 @@ var ErrNoChallenge = errors.New("registry: agent is PROVISIONING with no challen
 // named fqdn answers its challenge with the nonce and the Ed25519
 // signature over the nonce's bytes by its operational key, parsed from
 // the wire by ParseSignature. A right answer moves the agent
-// PROVISIONING to VERIFYING to ACTIVE and clears the challenge, all in
-// one transaction, so a failure anywhere leaves the agent as it was,
-// and returns the agent as stored.
+// PROVISIONING to VERIFYING to ACTIVE in one transaction, so a failure
+// anywhere leaves the agent as it was, and returns the agent as stored.
+// The challenge stays on the agent as the answer that was accepted.
+//
+// The call is idempotent: the accepted answer sent again to the ACTIVE
+// agent is accepted again, with nothing written, so a client that lost
+// the first 202 can retry. Any other answer to an agent that is not
+// PROVISIONING is the *TransitionError, since only a PROVISIONING agent
+// has a challenge to answer; that includes a right answer to an agent
+// that has since been revoked.
 //
 // The refusals, in the order they are checked: ErrInvalidDomain for a
 // name that is not a DNS name, ErrAgentNotFound for one the store does
-// not hold, a *TransitionError for an agent that is not PROVISIONING and
-// so has no challenge to answer, ErrNonceMismatch, ErrChallengeExpired
+// not hold, the *TransitionError, ErrNonceMismatch, ErrChallengeExpired
 // and ErrInvalidSignature for a signature the operational key did not
-// make, the zero Signature included. A nonce is answered at most once
-// with no consume step of its own: only a PROVISIONING agent accepts an
-// answer, a right answer leaves PROVISIONING, every challenge is a fresh
+// make, the zero Signature included. A nonce activates the agent at most
+// once with no consume step of its own: only a PROVISIONING agent is
+// moved, a right answer leaves PROVISIONING, every challenge is a fresh
 // nonce, and the Store serialises transactions on one agent, so of two
 // right answers at the same moment the second finds the agent ACTIVE
-// and gets the TransitionError.
+// and is the replay.
 func (r *Registry) AnswerChallenge(ctx context.Context, fqdn, nonce string, signature Signature) (*Agent, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {
@@ -58,6 +64,10 @@ func (r *Registry) AnswerChallenge(ctx context.Context, fqdn, nonce string, sign
 		// agent can move to VERIFYING, and only it has a challenge. The
 		// move is on this transaction's copy; a refusal below discards it.
 		if err := a.Transition(dnsidlog.AgentStateVerifying, now); err != nil {
+			if replays(a, nonce, signature) {
+				agent = a
+				return nil
+			}
 			return err
 		}
 		if a.Challenge == nil {
@@ -83,7 +93,6 @@ func (r *Registry) AnswerChallenge(ctx context.Context, fqdn, nonce string, sign
 		if err := a.Transition(dnsidlog.AgentStateActive, now); err != nil {
 			return err
 		}
-		a.Challenge = nil
 		if err := tx.UpdateAgent(ctx, a); err != nil {
 			return err
 		}
@@ -94,4 +103,12 @@ func (r *Registry) AnswerChallenge(ctx context.Context, fqdn, nonce string, sign
 		return nil, err
 	}
 	return agent, nil
+}
+
+// replays reports whether the answer is the one that made a ACTIVE: the
+// nonce of the challenge the agent keeps, signed by its operational key.
+// Expiry is not looked at; the answer was in time when it was accepted.
+func replays(a *Agent, nonce string, signature Signature) bool {
+	return a.State == dnsidlog.AgentStateActive && a.Challenge != nil &&
+		nonce == a.Challenge.Nonce && signature.Verify(a.OperationalKey, []byte(nonce))
 }

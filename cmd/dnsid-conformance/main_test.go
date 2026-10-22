@@ -101,12 +101,14 @@ func stub(t *testing.T, healthy bool) string {
 			refuse(w, http.StatusNotFound, "not_found")
 		case req.Nonce == nil:
 			refuse(w, http.StatusBadRequest, "bad_request")
+		case answered && *req.Nonce == "nonce" && len(key) == ed25519.PublicKeySize && ed25519.Verify(key, []byte(*req.Nonce), sig):
+			w.WriteHeader(http.StatusAccepted) // the accepted answer again
 		case answered:
-			refuse(w, http.StatusConflict, "wrong_state")
+			refuse(w, http.StatusConflict, "agent_not_in_verification")
 		case *req.Nonce != "nonce":
-			refuse(w, http.StatusBadRequest, "nonce_mismatch")
+			refuse(w, http.StatusBadRequest, "challenge_not_found")
 		case len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, []byte(*req.Nonce), sig):
-			refuse(w, http.StatusForbidden, "invalid_signature")
+			refuse(w, http.StatusBadRequest, "signature_verification_failed")
 		default:
 			answered = true
 			w.WriteHeader(http.StatusAccepted)
@@ -263,7 +265,7 @@ func TestList(t *testing.T) {
 		assert.Equal(t, []string{"register", "status-provisioning", "status-unknown"}, list[1].Steps)
 		assert.Equal(t, "agent-challenge", list[2].ID)
 		assert.Equal(t, []string{"register", "answer-wrong-nonce", "answer-without-nonce", "answer-wrong-key", "still-provisioning",
-			"answer", "status-active", "replay", "challenge-unknown"}, list[2].Steps)
+			"answer", "status-active", "replay", "answer-after-active", "challenge-unknown"}, list[2].Steps)
 	})
 
 	t.Run("markdown", func(t *testing.T) {

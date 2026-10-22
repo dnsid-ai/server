@@ -218,7 +218,7 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Equal(t, generated.ProtocolStatusPROVISIONING, detail.ProtocolStatus.State)
 	require.NotNil(t, detail.Challenge)
 	assert.Equal(t, http.StatusAccepted, answered, "the right answer")
-	assert.Equal(t, http.StatusConflict, replayed, "the same answer again")
+	assert.Equal(t, http.StatusAccepted, replayed, "the same answer again is accepted again")
 	assert.Equal(t, http.StatusOK, activeStatus)
 	assert.Equal(t, generated.RegistryStatusREADY, active.Status)
 	require.NotNil(t, active.ProtocolStatus)

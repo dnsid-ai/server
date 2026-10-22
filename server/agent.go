@@ -27,10 +27,12 @@ const (
 	codeInvalidCapabilities = "invalid_capabilities_url"
 	codeAgentExists         = "agent_exists"
 	codeNotFound            = "not_found"
-	codeWrongState          = "wrong_state"
-	codeNonceMismatch       = "nonce_mismatch"
-	codeChallengeExpired    = "challenge_expired"
-	codeInvalidSignature    = "invalid_signature"
+	// The challenge route's refusals, named as the hosted registry names
+	// them so one client reads both.
+	codeAgentNotInVerification      = "agent_not_in_verification"
+	codeChallengeNotFound           = "challenge_not_found"
+	codeChallengeExpired            = "challenge_expired"
+	codeSignatureVerificationFailed = "signature_verification_failed"
 )
 
 // errNoRegistry is what the agent routes return from a server built with
@@ -121,15 +123,17 @@ func (s *server) GetAgentStatus(ctx context.Context, req generated.GetAgentStatu
 // SubmitChallenge answers POST /api/v1/agent/{fqdn}/challenge: the proof
 // of key possession that makes the agent ACTIVE (ADR 0001). The body has
 // passed the document's checks, so both fields are present; the registry
-// decides whether they are the right answer. Each refusal has its own
-// code: 404 not_found for an agent the registry does not hold, 409
-// wrong_state for one past PROVISIONING, which includes a replay of an
-// accepted answer, 400 nonce_mismatch when the nonce is not the one
-// outstanding, which the caller fixes by reading the status route again,
-// and 403 for a proof the registry will not accept as sent: a signature
-// the operational key did not make, or a challenge that has expired. A
-// signature that is not even the shape of one is refused the same way,
-// before the agent is looked up.
+// decides whether they are the right answer. The codes and statuses are
+// the hosted registry's for this route: 404 not_found for an agent the
+// registry does not hold; 409 agent_not_in_verification for one that is
+// not PROVISIONING, VERIFICATION in the status route's names; and 400
+// for an answer the registry will not accept: challenge_not_found when
+// the nonce is not the one outstanding, which the caller fixes by
+// reading the status route again, challenge_expired, and
+// signature_verification_failed for a signature the operational key did
+// not make or that is not the shape of one, which is refused before the
+// agent is looked up. The accepted answer sent again is 202 again, so a
+// client that lost the first can retry.
 func (s *server) SubmitChallenge(ctx context.Context, req generated.SubmitChallengeRequestObject) (generated.SubmitChallengeResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -145,16 +149,16 @@ func (s *server) SubmitChallenge(ctx context.Context, req generated.SubmitChalle
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
 		return generated.SubmitChallenge404JSONResponse{NotFoundJSONResponse: noAgent(req.Fqdn)}, nil
 	case errors.As(err, &refused):
-		return refuseChallenge(http.StatusConflict, codeWrongState,
-			fmt.Sprintf("the agent is %s; only an agent in %s has a challenge to answer", refused.From, dnsidlog.AgentStateProvisioning)), nil
+		return refuseChallenge(http.StatusConflict, codeAgentNotInVerification,
+			fmt.Sprintf("agent must be in %s state, currently %s", generated.RegistryStatusVERIFICATION, registryStatus(refused.From))), nil
 	case errors.Is(err, registry.ErrNonceMismatch):
-		return refuseChallenge(http.StatusBadRequest, codeNonceMismatch,
-			"nonce is not the agent's outstanding challenge; the status route reports the current one"), nil
+		return refuseChallenge(http.StatusBadRequest, codeChallengeNotFound,
+			"nonce does not match any active challenge; the status route reports the current one"), nil
 	case errors.Is(err, registry.ErrChallengeExpired):
-		return refuseChallenge(http.StatusForbidden, codeChallengeExpired, "the challenge has expired"), nil
+		return refuseChallenge(http.StatusBadRequest, codeChallengeExpired, "challenge window has passed"), nil
 	case errors.Is(err, registry.ErrInvalidSignature):
-		return refuseChallenge(http.StatusForbidden, codeInvalidSignature,
-			"signature is not a base64url Ed25519 signature over the nonce by the agent's operational key"), nil
+		return refuseChallenge(http.StatusBadRequest, codeSignatureVerificationFailed,
+			"signature invalid: not a base64url Ed25519 signature over the nonce by the agent's operational key"), nil
 	default:
 		return nil, err
 	}
@@ -173,8 +177,6 @@ func refuseChallenge(status int, code, message string) generated.SubmitChallenge
 	switch status {
 	case http.StatusBadRequest:
 		return generated.SubmitChallenge400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(body)}
-	case http.StatusForbidden:
-		return generated.SubmitChallenge403JSONResponse{ForbiddenJSONResponse: generated.ForbiddenJSONResponse(body)}
 	case http.StatusConflict:
 		return generated.SubmitChallenge409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(body)}
 	default:

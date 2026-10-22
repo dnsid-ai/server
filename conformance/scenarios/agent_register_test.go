@@ -64,6 +64,7 @@ type stubRegistrar struct {
 	challenge func(s *stubRegistrar, fqdn string, req challengeRequest) answer
 	got       createRequest
 	answered  bool
+	accepted  int // answers accepted, the replay included
 }
 
 // challengeRequest is the challenge body as the stub sees it. The nonce is
@@ -75,27 +76,33 @@ type challengeRequest struct {
 
 // The stub's refusals, in the reference API's shape.
 const (
-	badRequest       = `{"error":"bad_request","message":"nonce is required"}`
-	nonceMismatch    = `{"error":"nonce_mismatch","message":"not the outstanding challenge"}`
-	invalidSignature = `{"error":"invalid_signature","message":"does not verify"}`
-	wrongState       = `{"error":"wrong_state","message":"the agent is ACTIVE"}`
+	badRequest        = `{"error":"bad_request","message":"nonce is required"}`
+	challengeNotFound = `{"error":"challenge_not_found","message":"nonce does not match any active challenge"}`
+	signatureFailed   = `{"error":"signature_verification_failed","message":"signature invalid"}`
+	notInVerification = `{"error":"agent_not_in_verification","message":"agent must be in VERIFICATION state, currently READY"}`
 )
 
-// answerChallenge is the challenge route as the reference contract has it.
+// answerChallenge is the challenge route as the reference contract has
+// it: the accepted answer again is accepted again, any other answer to
+// the activated agent is refused for its state.
 func (s *stubRegistrar) answerChallenge(fqdn string, req challengeRequest) answer {
 	switch {
 	case fqdn != stubFQDN:
 		return answer{http.StatusNotFound, notFound}
 	case req.Nonce == nil:
 		return answer{http.StatusBadRequest, badRequest}
+	case s.answered && *req.Nonce == "nonce" && s.verify(*req.Nonce, req.Signature):
+		s.accepted++
+		return answer{http.StatusAccepted, ""}
 	case s.answered:
-		return answer{http.StatusConflict, wrongState}
+		return answer{http.StatusConflict, notInVerification}
 	case *req.Nonce != "nonce":
-		return answer{http.StatusBadRequest, nonceMismatch}
+		return answer{http.StatusBadRequest, challengeNotFound}
 	case !s.verify(*req.Nonce, req.Signature):
-		return answer{http.StatusForbidden, invalidSignature}
+		return answer{http.StatusBadRequest, signatureFailed}
 	}
 	s.answered = true
+	s.accepted++
 	return answer{http.StatusAccepted, ""}
 }
 
