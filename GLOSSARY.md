@@ -50,10 +50,14 @@ The key of the accountable entity named by `gi`, which signs the `_dnsid` record
 
 The agent's own signing key, published as its JWKS and proven by countersigning the ISSUANCE entry. _Avoid_: agent key, public key (ambiguous).
 
+## Feature
+
+One feature file of the conformance catalogue, named for the behaviour its scenarios check, such as `agent-register`, in the directory of its suite. A Background brings the agent to the state the scenarios start from.
+
 ## Scenario
 
-One ordered sequence of conformance steps against a registry, with a stable ID and a single suite.
+One behaviour of a registry, written in Gherkin inside a feature, tagged with a name such as `@register`. Its steps run in order and the first that does not pass ends it.
 
 ## Suite
 
-A named group of scenarios a registry implementation adopts as a unit: `spec` for what the draft requires, the others for compatibility with this server's reference contract.
+A named group of scenarios a registry implementation adopts as a unit, one directory of feature files: `spec` for what the draft requires, the others for compatibility with this server's reference contract.

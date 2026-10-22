@@ -1,12 +1,7 @@
-# Gherkin form of the agent-register scenario, written for ADR 0004. One
-# scenario per behaviour, each independent, with the Background run before
-# it; the tag on a scenario is its stable name for reports and --skip.
-# This file is a document beside the ADR, not a test fixture.
-
-@core @required
 Feature: agent-register
-  A registry creates a managed agent from an operational key alone, names
-  it, and holds a challenge for it until the key's owner answers.
+  A registry creates a managed agent from an operational key alone and
+  names it under its zone. The agent stays provisioning until the ISSUANCE
+  entry it countersigns makes it active; the status route shows which.
 
   Background:
     Given the runner holds a fresh operational key
@@ -21,7 +16,7 @@ Feature: agent-register
       | status_url | <non-empty>  |
 
   @status-provisioning
-  Scenario: a registered agent is provisioning until its challenge is answered
+  Scenario: a registered agent is provisioning
     Given it has registered a managed agent with that key
     When it reads the status of that agent
     Then the registry answers 200 with:
@@ -29,8 +24,6 @@ Feature: agent-register
       | domain               | <as registered> |
       | status               | VERIFICATION    |
       | protocolStatus.state | PROVISIONING    |
-      | challenge            | <non-empty>     |
-      | challenge_expires_at | <non-empty>     |
 
   @status-unknown
   Scenario: an agent the registry does not hold has no status

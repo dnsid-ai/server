@@ -2,13 +2,10 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -67,7 +64,7 @@ func stub(t *testing.T, healthy bool) string {
 func runArgs(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	code = run(t.Context(), append([]string{"dnsid-conformance"}, args...), &out, &errb)
+	code = run(append([]string{"--no-colors"}, args...), &out, &errb)
 	return code, out.String(), errb.String()
 }
 
@@ -83,21 +80,20 @@ func TestExitCodes(t *testing.T) {
 		args []string
 		code int
 	}{
-		{"pass", []string{"--base-url", healthy, "--suite", "core"}, exitOK},
-		{"pass release", []string{"--base-url", healthy, "--suite", "core", "--release"}, exitOK},
-		{"fail", []string{"--base-url", broken, "--suite", "core"}, exitFail},
-		{"unreachable", []string{"--base-url", downURL, "--suite", "core"}, exitUnreachable},
-		{"unreachable with release", []string{"--base-url", downURL, "--suite", "core", "--release"}, exitUnreachable},
-		{"skip is fine without release", []string{"--base-url", healthy, "--suite", "core", "--skip", "server-health"}, exitOK},
-		{"skip fails release", []string{"--base-url", healthy, "--suite", "core", "--skip", "server-health", "--release"}, exitFail},
-		{"unknown skip", []string{"--base-url", healthy, "--suite", "core", "--skip", "server-healt"}, exitUsage},
-		{"no base url", []string{"--suite", "core"}, exitUsage},
+		{"pass", []string{"--base-url", healthy}, 0},
+		{"pass one suite", []string{"--base-url", healthy, "core"}, 0},
+		{"pass one scenario", []string{"--base-url", healthy, "--tags", "@health"}, 0},
+		{"fail", []string{"--base-url", broken}, 1},
+		{"unreachable", []string{"--base-url", downURL}, 1},
+		{"no base url", []string{"core"}, exitUsage},
 		{"base url without scheme", []string{"--base-url", "localhost:8080"}, exitUsage},
 		{"base url with wrong scheme", []string{"--base-url", "ftp://localhost:8080"}, exitUsage},
-		{"unknown suite", []string{"--base-url", healthy, "--suite", "nope"}, exitUsage},
+		{"unknown suite", []string{"--base-url", healthy, "nope"}, exitUsage},
+		{"suite without scenarios", []string{"--base-url", healthy, "auth"}, exitUsage},
 		{"unknown flag", []string{"--base-url", healthy, "--bogus"}, exitUsage},
-		{"stray argument", []string{"--base-url", healthy, "extra"}, exitUsage},
-		{"list needs no base url", []string{"--list"}, exitOK},
+		{"definitions need no base url", []string{"--definitions"}, 0},
+		{"version", []string{"--version"}, 0},
+		{"help", []string{"--help"}, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -107,155 +103,49 @@ func TestExitCodes(t *testing.T) {
 	}
 }
 
-func TestUsageErrorIsPrintedOnce(t *testing.T) {
-	_, stdout, stderr := runArgs(t, "--bogus")
-	assert.Equalf(t, 1, strings.Count(stderr, "bogus"), "times the usage error appears on stderr:\n%s", stderr)
-	assert.NotContains(t, stderr, "USAGE:", "a usage error should not dump the help text")
-	assert.Empty(t, stdout, "a usage error should not dump the help text")
-}
-
-func TestDuplicateSuiteRunsOnce(t *testing.T) {
-	code, stdout, _ := runArgs(t, "--base-url", stub(t, true), "--suite", "core", "--suite", "core")
-	assert.Equal(t, exitOK, code)
-	assert.Equalf(t, 1, strings.Count(stdout, "server-health"), "times server-health appears in stdout:\n%s", stdout)
-	assert.Contains(t, stdout, "2 passed,")
-}
-
-func TestInterruptedRunExits130(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	var out, errb bytes.Buffer
-	code := run(ctx, []string{"dnsid-conformance", "--base-url", stub(t, true), "--suite", "core"}, &out, &errb)
-	assert.Equal(t, exitInterrupted, code)
-	assert.Contains(t, errb.String(), "interrupted")
-}
-
-func TestFormatsAndOutput(t *testing.T) {
+func TestReport(t *testing.T) {
 	url := stub(t, true)
 
 	t.Run("pretty by default", func(t *testing.T) {
-		code, stdout, _ := runArgs(t, "--base-url", url, "--suite", "core")
-		assert.Equal(t, exitOK, code)
-		assert.Truef(t, strings.HasPrefix(stdout, "dnsid-conformance target "), "stdout %q", stdout)
+		code, stdout, _ := runArgs(t, "--base-url", url)
+		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "\x1b[")
-		assert.Contains(t, stdout, "server-health   PASS")
-		assert.Contains(t, stdout, "agent-register  PASS")
-		assert.Contains(t, stdout, "2 passed, 0 failed, 0 precondition, 0 skipped")
+		assert.Contains(t, stdout, "Feature: server-health")
+		assert.Contains(t, stdout, "Scenario: registering with a key and no domain creates a managed agent")
+		assert.Contains(t, stdout, "5 scenarios (5 passed)")
 	})
 
-	t.Run("json", func(t *testing.T) {
-		code, stdout, _ := runArgs(t, "--base-url", url, "--suite", "core", "--format", "json")
-		require.Equal(t, exitOK, code)
-		var report struct {
-			Target string `json:"target"`
-			Suites []struct {
-				Scenarios []struct{ ID, Status string } `json:"scenarios"`
-			} `json:"suites"`
+	t.Run("a failure names the step and the fault", func(t *testing.T) {
+		code, stdout, _ := runArgs(t, "--base-url", stub(t, false), "--tags", "@health")
+		require.Equal(t, 1, code)
+		assert.Contains(t, stdout, "GET /health returned HTTP 503")
+		assert.Contains(t, stdout, "1 scenarios (1 failed)")
+	})
+
+	t.Run("cucumber json", func(t *testing.T) {
+		code, stdout, _ := runArgs(t, "--base-url", url, "--format", "cucumber")
+		require.Equal(t, 0, code)
+		var features []struct {
+			Name     string `json:"name"`
+			Elements []struct {
+				Name string `json:"name"`
+			} `json:"elements"`
 		}
-		require.NoErrorf(t, json.Unmarshal([]byte(stdout), &report), "stdout:\n%s", stdout)
-		assert.Equal(t, url, report.Target)
-		assert.Equal(t, "PASS", report.Suites[0].Scenarios[0].Status)
+		require.NoErrorf(t, json.Unmarshal([]byte(stdout), &features), "stdout:\n%s", stdout)
+		require.Len(t, features, 2)
+		assert.Equal(t, "agent-register", features[0].Name)
+		assert.Len(t, features[0].Elements, 3)
 	})
 
-	t.Run("markdown to a file", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "report.md")
-		code, stdout, _ := runArgs(t, "--base-url", url, "--suite", "core", "--format", "markdown", "-o", path)
-		md, err := os.ReadFile(path)
-		require.NoError(t, err)
-		assert.Contains(t, string(md), "| `server-health` | PASS |")
-		assert.Equal(t, exitOK, code)
-		assert.Equal(t, fmt.Sprintf("report written to %q (%d B)\n", path, len(md)), stdout)
+	t.Run("definitions list the sentences", func(t *testing.T) {
+		code, stdout, _ := runArgs(t, "--definitions")
+		require.Equal(t, 0, code)
+		assert.Contains(t, stdout, "the registry answers (\\d+) with:")
 	})
 
-	t.Run("unknown format", func(t *testing.T) {
-		code, _, stderr := runArgs(t, "--base-url", url, "--suite", "core", "--format", "yaml")
-		assert.Equal(t, exitUsage, code)
-		assert.Contains(t, stderr, "unknown format")
+	t.Run("usage error is printed once", func(t *testing.T) {
+		_, stdout, stderr := runArgs(t, "--bogus")
+		assert.Equalf(t, 1, strings.Count(stderr, "bogus"), "stderr:\n%s", stderr)
+		assert.Empty(t, stdout)
 	})
-
-	t.Run("unwritable output", func(t *testing.T) {
-		code, _, _ := runArgs(t, "--base-url", url, "--suite", "core", "--output", filepath.Join(t.TempDir(), "missing", "r.txt"))
-		assert.Equal(t, exitFail, code)
-	})
-}
-
-func TestList(t *testing.T) {
-	t.Run("pretty", func(t *testing.T) {
-		code, stdout, _ := runArgs(t, "--list")
-		assert.Equal(t, exitOK, code)
-		assert.Contains(t, stdout, "core\n  server-health  required\n    health-ok, version-reported\n")
-	})
-
-	t.Run("filtered by suite", func(t *testing.T) {
-		code, stdout, _ := runArgs(t, "--list", "--suite", "auth")
-		assert.Equal(t, exitOK, code)
-		assert.NotContains(t, stdout, "server-health")
-	})
-
-	t.Run("json", func(t *testing.T) {
-		code, stdout, _ := runArgs(t, "--list", "--format", "json")
-		require.Equal(t, exitOK, code)
-		var list []struct {
-			ID    string   `json:"id"`
-			Suite string   `json:"suite"`
-			Steps []string `json:"steps"`
-		}
-		require.NoErrorf(t, json.Unmarshal([]byte(stdout), &list), "stdout:\n%s", stdout)
-		require.Len(t, list, 2)
-		assert.Equal(t, "server-health", list[0].ID)
-		assert.Equal(t, "core", list[0].Suite)
-		assert.Len(t, list[0].Steps, 2)
-		assert.Equal(t, "agent-register", list[1].ID)
-		assert.Equal(t, []string{"register", "status-provisioning", "status-unknown"}, list[1].Steps)
-	})
-
-	t.Run("markdown", func(t *testing.T) {
-		code, stdout, _ := runArgs(t, "--list", "--format", "markdown")
-		assert.Equal(t, exitOK, code)
-		assert.Contains(t, stdout, "| core | `server-health` | - | required | health-ok, version-reported |")
-	})
-
-	t.Run("to a file", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "list.txt")
-		code, stdout, _ := runArgs(t, "--list", "--output", path)
-		assert.Equal(t, exitOK, code)
-		assert.Truef(t, strings.HasPrefix(stdout, "scenario list written to "), "stdout %q", stdout)
-		assert.Contains(t, stdout, path)
-		listed, err := os.ReadFile(path)
-		require.NoError(t, err)
-		assert.Contains(t, string(listed), "server-health")
-	})
-
-	t.Run("unknown suite", func(t *testing.T) {
-		code, _, _ := runArgs(t, "--list", "--suite", "nope")
-		assert.Equal(t, exitUsage, code)
-	})
-}
-
-func TestHumanSize(t *testing.T) {
-	cases := []struct {
-		n    int64
-		want string
-	}{
-		{0, "0 B"},
-		{999, "999 B"},
-		{1000, "1.0 kB"},
-		{1536, "1.5 kB"},
-		{1_000_000, "1.0 MB"},
-		{5_250_000, "5.2 MB"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.want, func(t *testing.T) {
-			assert.Equalf(t, tc.want, humanSize(tc.n), "humanSize(%d)", tc.n)
-		})
-	}
-}
-
-func TestFlagsFromEnvironment(t *testing.T) {
-	t.Setenv("DNSID_CONFORMANCE_BASE_URL", stub(t, false))
-	t.Setenv("DNSID_CONFORMANCE_SUITE", "core")
-	t.Setenv("DNSID_CONFORMANCE_FORMAT", "json")
-	code, stdout, _ := runArgs(t)
-	assert.Equal(t, exitFail, code)
-	assert.Contains(t, stdout, `"status": "FAIL"`)
 }

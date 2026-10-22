@@ -1,14 +1,14 @@
 ---
-status: proposed
+status: accepted
 ---
 
-# Keep the conformance scenarios in Go, write them in Gherkin under godog, or run them under `go test`
+# Run the conformance scenarios as Gherkin feature files under godog
 
 The conformance runner is a hand-written harness: `Scenario`, `Step`, `Target`, `Run`, `Report` and `List` in `conformance`, the catalogue in `conformance/scenarios`, and `cmd/dnsid-conformance` around them ([conformance.md](../conformance.md)). Its scenario, step, tag and report layer overlaps with what Cucumber-style tools provide. Now that `agent-register` and `agent-challenge` have landed as the first scenarios with shared state, the question is whether to keep it. The end of slice 2 is the last cheap point to change course; after slice 7 the log scenarios move too.
 
-Under every option the code that plays the agent (key generation, signing, HTTP, DNS resolution, JWKS hosting) stays Go, and the scenario IDs, suites, release set and report shape carry over. Only the scenario layer and the reports differ. This ADR sets the three options against the harness on this branch and leaves the choice open.
+Under every option the code that plays the agent (key generation, signing, HTTP, DNS resolution, JWKS hosting) stays Go, and the scenario IDs, suites, release set and report shape carry over. Only the scenario layer and the reports differ. This ADR sets the three options against the harness as it was when the question was asked, and records the choice.
 
-The Gherkin forms of the two scenarios are in [0004/](0004/): a Background that brings an agent to a starting state, then one short independent scenario per behaviour, eleven in all, each tagged with its stable name. The Go chains thirteen steps through two scenarios. The feature files are documents, not fixtures. The numbers come from a throwaway godog spike that ran them, and a `go test -c` port in the same shape, both against `dnsid-server serve`.
+The measurement used Gherkin forms of the two scenarios of the time, `agent-register` and `agent-challenge`: a Background that brings an agent to a starting state, then one short independent scenario per behaviour, eleven in all, each tagged with its stable name. The Go chained thirteen steps through two scenarios. The numbers come from a throwaway godog spike that ran them, and a `go test -c` port in the same shape, both against `dnsid-server serve`. The challenge route was removed after the measurement (#80), so the catalogue the decision landed with is smaller: five scenarios in two features, under `conformance/features/core`.
 
 ## What the harness does today
 
@@ -61,3 +61,12 @@ Each behaviour is a test function, four helpers bring an agent to a state (fresh
 ## The question
 
 Who reads a scenario? Many small independent scenarios are available under every option, so the shape does not decide. If the readers are this repo's CI and whoever maintains the server, the custom runner already does everything in the list and `go test` does less for less code. If they include an SDK team or a second implementer who needs to see what the registry promises without reading Go, only Gherkin gives them that. Its price is rebuilding PRECONDITION codes, SKIPPED, `--release`, the Markdown report, `--list`, exit 2 and catalogue order around godog, and ten modules under a harness that is standard library only today, for scenarios whose Go does not get smaller. Is a feature file that an SDK team and a second implementer read worth that, or is `--list` enough for them?
+
+## Decision
+
+Option 2, with godog as the runner and nothing of ours around it. The feature files are what an SDK team and a second implementer read, and the items in the harness list that nothing exercised yet were not rebuilt.
+
+- `cmd/dnsid-conformance` is godog's flags beside `--base-url`, the embedded feature files, the step definitions and godog's exit code. Reports are godog's formatters; the PR comment carries the pretty output in a code block. Suites are directories under `features/`, named on the command line in the order to run.
+- A precondition is `godog.ErrSkip` wrapped with the registry's code, so a target that lacks a feature skips the scenario rather than failing it; the code is in the step's error, not in a status of its own. An unreachable target fails with `target_unreachable` in the step's error rather than a distinct exit code. PRECONDITION codes as a status, SKIPPED rows for `--skip`, `--release`, the Markdown report, `--list` and exit 2 for unreachable are gone; each can come back as a hook or a formatter when a slice needs it.
+- The `scenarios` package folded into `conformance`, since there is no harness for it to be separate from. The feature files written for this ADR moved there; `agent-challenge.feature` went with its route.
+- Seven modules shipped with the binary: godog, gherkin and messages (MIT), three hashicorp modules (MPL-2.0) and pflag (BSD-3-Clause). The black-box rule is unchanged: depguard still refuses any import of ours under `conformance`.
