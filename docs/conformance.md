@@ -33,7 +33,7 @@ Scenarios are independent. A Background brings the agent to the state the featur
 
 godog's: a scenario passes, fails at the first step that does not pass, or is skipped. A failed step's error names the request and what came back: `POST /api/v1/agent returned HTTP 200 with no error code in the body, want 201`. A target the runner could not reach at all fails with `target_unreachable` and the dial error, so a reader tells a target that is down from one that is wrong.
 
-A target that does not offer what a scenario needs, which it says with a stable error code such as `self_managed_disabled`, skips the rest of that scenario rather than failing it. godog's own summary counts such a scenario as passed and shows the skipped steps in the steps tally; the Markdown report lists it as SKIPPED.
+A target that does not offer what a scenario needs, which it says with a stable error code such as `self_managed_disabled`, skips the rest of that scenario rather than failing it. The `pretty` and `markdown` reports list it as SKIPPED; godog's own `verbose` summary counts it as passed and shows the skipped steps in the steps tally.
 
 Undefined, pending and ambiguous steps fail the run (`--strict` is on), since they are faults in the runner, not the target.
 
@@ -47,9 +47,9 @@ dnsid-conformance --base-url http://localhost:8080 --format pretty,markdown:repo
 dnsid-conformance --definitions                                    # the sentences the feature files may use
 ```
 
-Suites are positional, in the order to run them. The other flags are godog's: `--format` (`pretty`, the default, `progress`, `cucumber`, `events`, `junit`, and this repo's `markdown`; `name:file` sends one to a file and a comma runs several), `--tags`, `--no-colors`, `--stop-on-failure`, `--concurrency`, `--random`. Exit code 0 when every scenario passed, 1 when one failed, 2 when the flags or suites could not be used.
+Suites are positional, in the order to run them. The other flags are godog's: `--format`, `--tags`, `--no-colors`, `--stop-on-failure`, `--concurrency`, `--random`. `--format` is `pretty` (the default), `markdown`, `verbose`, or godog's `progress`, `cucumber`, `events` and `junit`; `name:file` sends one to a file and a comma runs several. Exit code 0 when every scenario passed, 1 when one failed, 2 when the flags or suites could not be used.
 
-The `markdown` format is a tally, the scenarios that did not pass, then one table per suite with a scenario per row and the step that stopped it. CI runs every suite against the built image once per store profile through `scripts/conformance-image.sh`, which waits for `/health` first, and posts that report on the pull request.
+`pretty` is one line per scenario under its suite and feature, the scenarios that did not pass, and a one-line tally, coloured unless `--no-colors`; `verbose` is godog's step-by-step report. `markdown` is a tally, the scenarios that did not pass, then one table per suite with a scenario per row and the step that stopped it. CI runs every suite against the built image once per store profile through `scripts/conformance-image.sh`, which waits for `/health` first, and posts the Markdown report on the pull request.
 
 ## The runner plays the agent
 

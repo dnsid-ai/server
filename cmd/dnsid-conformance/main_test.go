@@ -105,6 +105,13 @@ func TestExitCodes(t *testing.T) {
 	}
 }
 
+func TestFormats(t *testing.T) {
+	assert.Equal(t, "scenarios", formats("pretty"))
+	assert.Equal(t, "pretty", formats("verbose"))
+	assert.Equal(t, "scenarios,markdown:r.md", formats("pretty,markdown:r.md"))
+	assert.Equal(t, "cucumber:out.json", formats("cucumber:out.json"))
+}
+
 func TestReport(t *testing.T) {
 	url := stub(t, true)
 
@@ -112,16 +119,30 @@ func TestReport(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", url)
 		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "\x1b[")
-		assert.Contains(t, stdout, "Feature: server-health")
-		assert.Contains(t, stdout, "Scenario: registering with a key and no domain creates a managed agent")
-		assert.Contains(t, stdout, "5 scenarios (5 passed)")
+		assert.Contains(t, stdout, "core\n  agent-register\n    register             PASS\n")
+		assert.Contains(t, stdout, "  server-health\n    health               PASS\n    version              PASS\n")
+		assert.Contains(t, stdout, "\n5 passed, 0 failed, 0 skipped\n")
+	})
+
+	t.Run("colour unless --no-colors", func(t *testing.T) {
+		var out, errb bytes.Buffer
+		code := run([]string{"--base-url", url, "--tags", "@health"}, &out, &errb)
+		require.Equal(t, 0, code)
+		assert.Contains(t, out.String(), "\x1b[32mPASS")
 	})
 
 	t.Run("a failure names the step and the fault", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", stub(t, false), "--tags", "@health")
 		require.Equal(t, 1, code)
-		assert.Contains(t, stdout, "GET /health returned HTTP 503")
-		assert.Contains(t, stdout, "1 scenarios (1 failed)")
+		assert.Contains(t, stdout, "health  FAIL  the registry answers 200 with: GET /health returned HTTP 503")
+		assert.Contains(t, stdout, "\n0 passed, 1 failed, 0 skipped\n")
+	})
+
+	t.Run("verbose lists the steps", func(t *testing.T) {
+		code, stdout, _ := runArgs(t, "--base-url", url, "--format", "verbose", "--tags", "@health")
+		require.Equal(t, 0, code)
+		assert.Contains(t, stdout, "When the runner reads /health")
+		assert.Contains(t, stdout, "1 scenarios (1 passed)")
 	})
 
 	t.Run("cucumber json", func(t *testing.T) {
@@ -143,7 +164,7 @@ func TestReport(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
 		code, stdout, _ := runArgs(t, "--base-url", url, "--format", "pretty,markdown:"+path)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "5 scenarios (5 passed)")
+		assert.Contains(t, stdout, "5 passed, 0 failed, 0 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.Contains(t, string(md), "5 scenarios: 5 passed, 0 failed, 0 skipped")

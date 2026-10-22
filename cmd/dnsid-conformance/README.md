@@ -6,7 +6,7 @@ A black-box runner that checks whether a registry behaves as a DNSid registry. I
 
 The runner reaches the target the way a client does: over HTTP, with nothing shared with the server but dnsid-go. One package and this command make it up:
 
-- `conformance` holds the feature files under `features/<suite>/`, embedded as `Features`; `Steps`, which binds their sentences to the code that plays the agent; `Target`, the HTTP client the steps reach the registry with; and the `markdown` report format. It may use godog and dnsid-go, nothing else.
+- `conformance` holds the feature files under `features/<suite>/`, embedded as `Features`; `Steps`, which binds their sentences to the code that plays the agent; `Target`, the HTTP client the steps reach the registry with; and the `pretty` and `markdown` report formats. It may use godog and dnsid-go, nothing else.
 - `cmd/dnsid-conformance`, this directory, hands `Features` and `Steps` to [godog](https://github.com/cucumber/godog) with the target in the context, and exposes godog's flags as its own.
 
 A depguard rule in `.golangci.yml` refuses an import of any other package of ours from under `conformance`, so a step cannot borrow a type from the server. That is what makes the runner a black-box test.
@@ -38,7 +38,7 @@ dnsid-conformance --base-url http://localhost:8080 --format pretty,markdown:repo
 dnsid-conformance --definitions                                     # the sentences a feature file may use
 ```
 
-`--format` is `pretty` (the default, coloured unless `--no-colors`), `progress`, `cucumber`, `events`, `junit` or `markdown`, the tables CI posts on a pull request; `name:file` sends a format to a file and a comma runs several at once. Run `dnsid-conformance -h` for every flag.
+`--format` is `pretty` (the default: one line per scenario under its suite, coloured unless `--no-colors`), `markdown` (the tables CI posts on a pull request), `verbose` (godog's step-by-step report), or godog's `progress`, `cucumber`, `events` and `junit`; `name:file` sends a format to a file and a comma runs several at once. Run `dnsid-conformance -h` for every flag.
 
 ## Adding a scenario
 

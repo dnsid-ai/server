@@ -14,7 +14,7 @@ import (
 
 // runCore runs the core suite's scenarios selected by the tag expression
 // against the target, the way the command does, and returns godog's exit
-// status and its pretty report.
+// status and its step-by-step report.
 func runCore(t *testing.T, target conformance.Target, tags string) (int, string) {
 	t.Helper()
 	return runFormat(t, target, tags, "pretty")
