@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -135,6 +137,17 @@ func TestReport(t *testing.T) {
 		require.Len(t, features, 2)
 		assert.Equal(t, "agent-register", features[0].Name)
 		assert.Len(t, features[0].Elements, 3)
+	})
+
+	t.Run("markdown beside pretty", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "report.md")
+		code, stdout, _ := runArgs(t, "--base-url", url, "--format", "pretty,markdown:"+path)
+		require.Equal(t, 0, code)
+		assert.Contains(t, stdout, "5 scenarios (5 passed)")
+		md, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Contains(t, string(md), "5 scenarios: 5 passed, 0 failed, 0 skipped")
+		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 	})
 
 	t.Run("definitions list the sentences", func(t *testing.T) {

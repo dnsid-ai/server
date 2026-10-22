@@ -4,9 +4,9 @@
 # Usage: scripts/conformance-image.sh IMAGE [REPORT.md]
 #
 # Starts the image, waits for it to answer health, runs every suite,
-# prints godog's report and exits with the runner's code. CI calls this
-# instead of a curl smoke test and posts the report on the pull request
-# in a code block.
+# prints godog's pretty report, writes the Markdown one and exits with
+# the runner's code. CI calls this instead of a curl smoke test and
+# posts the Markdown report on the pull request.
 #
 # With DNSID_CONFORMANCE_CONFIG naming a configuration file, the file is
 # mounted into the container and the server runs with it; otherwise the
@@ -16,7 +16,7 @@
 set -euo pipefail
 
 IMAGE="${1:?usage: $0 IMAGE [REPORT.md]}"
-REPORT="${2:-bin/conformance-report.txt}"
+REPORT="${2:-bin/conformance-report.md}"
 NAME="dnsid-conformance-target-$$"
 PORT="${DNSID_CONFORMANCE_PORT:-8080}"
 
@@ -45,13 +45,12 @@ for _ in $(seq 1 40); do
 done
 
 set +e
-bin/dnsid-conformance --base-url "http://localhost:$PORT" --no-colors >"$REPORT"
+bin/dnsid-conformance --base-url "http://localhost:$PORT" --no-colors --format "pretty,markdown:$REPORT"
 rc=$?
 set -e
 
-cat "$REPORT"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-  { echo '```'; cat "$REPORT"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+  cat "$REPORT" >>"$GITHUB_STEP_SUMMARY"
 fi
 if [ "$rc" -ne 0 ]; then
   echo "--- server logs ---" >&2

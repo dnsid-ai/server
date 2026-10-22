@@ -17,12 +17,18 @@ import (
 // status and its pretty report.
 func runCore(t *testing.T, target conformance.Target, tags string) (int, string) {
 	t.Helper()
+	return runFormat(t, target, tags, "pretty")
+}
+
+// runFormat is runCore with the report in the named format.
+func runFormat(t *testing.T, target conformance.Target, tags, format string) (int, string) {
+	t.Helper()
 	var out bytes.Buffer
 	status := godog.TestSuite{
 		Name:                "test",
 		ScenarioInitializer: conformance.Steps,
 		Options: &godog.Options{
-			Format:         "pretty",
+			Format:         format,
 			Output:         &out,
 			NoColors:       true,
 			Strict:         true,
