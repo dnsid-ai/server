@@ -27,10 +27,8 @@ type answer struct {
 	body   string
 }
 
-// The name the stub registers every agent under, the zone it is under,
-// and the passing answers: the registration, the status of the
-// registered agent in PROVISIONING, the status of any other agent, and a
-// request on a host under the zone that names no agent.
+// The name the stub registers every agent under, its zone, and the
+// passing answers.
 const (
 	stubZone     = "agents.test"
 	stubFQDN     = "a1b2." + stubZone
@@ -42,12 +40,10 @@ const (
 	badRequest = `{"error":"bad_request","message":"the body is not the request shape"}`
 )
 
-// stubRegistrar answers the routes agent-register and agent-jwks use with
-// canned answers and records the last registration request and the last
-// host under its zone a request came in on. It routes on the Host header
-// the way a registry does: a host under the zone is an agent host, and
-// one that is not the registered agent's gets unknownHost; every other
-// host is the API. Zero fields take the passing answers.
+// stubRegistrar answers the routes agent-register and agent-jwks use
+// with canned answers, routing a host under its zone the way a registry
+// does, and records the last registration and the last agent host asked
+// for. Zero fields take the passing answers.
 type stubRegistrar struct {
 	create      answer
 	status      answer // the registered agent's status

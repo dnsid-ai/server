@@ -74,13 +74,17 @@ func (t *Target) Get(ctx context.Context, path string) (int, []byte, error) {
 	return t.request(ctx, http.MethodGet, "", path, nil)
 }
 
-// GetOnHost fetches path on host, an agent's name or another name the
-// registry serves documents on, and returns the status and the whole
+// Fetch gets a document by the URL the registry published it at, such as
+// an agent's operational key URL, and returns the status and the whole
 // body. The runner has no resolver yet, so the request goes to BaseURL
-// with host in the Host header, which is what the registry routes on; a
-// step reads as if the runner had fetched the host.
-func (t *Target) GetOnHost(ctx context.Context, host, path string) (int, []byte, error) {
-	return t.request(ctx, http.MethodGet, host, path, nil)
+// with the URL's host in the Host header; this is the one place that
+// changes when it gains one.
+func (t *Target) Fetch(ctx context.Context, rawURL string) (int, []byte, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		return 0, nil, fmt.Errorf("%q is not a URL the runner can fetch", rawURL)
+	}
+	return t.request(ctx, http.MethodGet, u.Host, u.RequestURI(), nil)
 }
 
 // Post sends body, encoded as JSON, to path under BaseURL and returns the

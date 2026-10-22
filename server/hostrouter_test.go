@@ -14,10 +14,8 @@ import (
 )
 
 // serveOn runs a request for path on host through handler and returns
-// the response. It does not check the response against the contract the
-// way serve does: the document describes the API's hosts, and a request
-// on an agent's host is answered by the agent handler, which the document
-// does not know.
+// the response. Unlike serve it skips the contract check, since the
+// document describes the API's hosts only.
 func serveOn(t *testing.T, handler http.Handler, host, path string) *http.Response {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -37,11 +35,9 @@ func registerAgent(t *testing.T, h http.Handler) string {
 	return "abababababababab.agents.example.test"
 }
 
-// TestHostRoutingAgentHost is the done-when check of step 3.1 on the
-// registered side: a request on a registered agent's host reaches the
-// agent handler, observable in this step as the agent handler's 404 on
-// every path rather than the API's answer, and the agent handler needs no
-// principal.
+// TestHostRoutingAgentHost checks that a registered host reaches the
+// agent handler, seen in this step as its 404 on every path rather than
+// the API's answer, with no principal needed.
 func TestHostRoutingAgentHost(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
@@ -74,10 +70,8 @@ func TestHostRoutingAgentHost(t *testing.T) {
 	})
 }
 
-// TestHostRoutingUnknownHost is the other half of the done-when check: a
-// name under the zone that the registry does not hold is 404 in the
-// contract's error shape, with a message that names the host and differs
-// from the agent handler's.
+// TestHostRoutingUnknownHost checks that a name under the zone with no
+// agent is 404 in the error shape, naming the host.
 func TestHostRoutingUnknownHost(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
@@ -104,8 +98,7 @@ func TestHostRoutingUnknownHost(t *testing.T) {
 }
 
 // TestHostRoutingAPIHosts checks that every host that does not name an
-// agent reaches the API as before: health answers 200 and the API's
-// routes keep their guard.
+// agent reaches the API as before.
 func TestHostRoutingAPIHosts(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Registry: r})

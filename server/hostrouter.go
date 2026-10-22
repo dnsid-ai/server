@@ -14,18 +14,10 @@ import (
 	"github.com/dnsid-ai/server/server/generated"
 )
 
-// hostRouter is the handler in front of everything else the server
-// serves. It reads the request's Host and decides where the request
-// goes: a managed agent's name goes to the agent handler, with the agent
-// in the request's context, and every other host goes to the API as it
-// was before host routing, auth middleware and all.
-//
-// An agent host is a name strictly under the managed zone. A host that
-// is empty, an IP literal, not a DNS name, the zone itself or a name
-// outside the zone is the API's. A name under the zone that the registry
-// does not hold is 404 in the contract's error shape, and a lookup that
-// fails is 500: a request for an agent's documents never falls through
-// to the API, where the answer would be wrong for the host.
+// hostRouter routes on the request's Host: a registered agent's name
+// reaches the agent handler with the agent in the context, and every
+// other host reaches the API. A name under the zone that the registry
+// does not hold is 404, and a failed lookup is 500, never the API.
 type hostRouter struct {
 	registry *registry.Registry
 	api      http.Handler
@@ -49,10 +41,8 @@ func (h *hostRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// agentName returns the name a request's Host names under the managed
-// zone, normalised, and whether it names one. The port is dropped first,
-// since a client reaching a host on a port other than the default sends
-// it in the header.
+// agentName returns the normalised name a request's Host names strictly
+// under the managed zone, and whether it names one.
 func (h *hostRouter) agentName(host string) (string, bool) {
 	host = stripPort(host)
 	if host == "" || net.ParseIP(host) != nil {
@@ -86,22 +76,16 @@ func withAgent(ctx context.Context, agent *registry.Agent) context.Context {
 	return context.WithValue(ctx, agentKey{}, agent)
 }
 
-// agentFrom returns the agent whose host the request came in on, put in
-// ctx by the host router. ok is false on the API, where no host names an
-// agent.
+// agentFrom returns the agent whose host the request came in on. ok is
+// false on the API.
 func agentFrom(ctx context.Context) (agent *registry.Agent, ok bool) {
 	agent, ok = ctx.Value(agentKey{}).(*registry.Agent)
 	return agent, ok
 }
 
 // newAgentMux returns the mux for requests on an agent's host, where the
-// agent's own documents are served: the operational key document lands
-// on it in step 3.2, the status document and the record's other hosts
-// in slice 4. It has no routes yet, so every path answers 404 in the
-// contract's error shape rather than the mux's text 404, worded so that
-// a reader can tell it from the unknown-host answer. Agent hosts are
-// public: a relying party fetches from them with no credential, so
-// nothing here asks for a principal.
+// agent's documents are served without a principal. It has no routes yet,
+// so every path answers 404 in the error shape.
 func newAgentMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", noDocument)

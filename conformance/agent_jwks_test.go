@@ -51,5 +51,5 @@ func TestAgentJWKSUnknownHostFails(t *testing.T) {
 func TestAgentJWKSUnknownHostNamesTheHost(t *testing.T) {
 	stub := stubRegistrar{unknownHost: answer{http.StatusOK, `{"keys":[]}`}}
 	_, out := runCore(t, stub.target(t), jwksTags)
-	assert.Contains(t, out, fmt.Sprintf("GET /.well-known/jwks.json on no-such-agent.%s returned HTTP 200, want 404", stubZone))
+	assert.Contains(t, out, fmt.Sprintf("GET https://no-such-agent.%s/.well-known/jwks.json returned HTTP 200, want 404", stubZone))
 }

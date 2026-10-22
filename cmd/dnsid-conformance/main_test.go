@@ -15,11 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// stub is a registry that passes the core suite: health and version, one
-// agent at a fixed name that registers with whatever key the runner
-// sends and reads back in PROVISIONING, and 404 on any other host under
-// its zone. With healthy false the health route answers 503, so the
-// suite fails.
+// stub is a registry that passes the core suite: health, version, one
+// agent at a fixed name in PROVISIONING, and 404 on any other host under
+// its zone. With healthy false the health route answers 503.
 func stub(t *testing.T, healthy bool) string {
 	t.Helper()
 	const zone = "agents.test"

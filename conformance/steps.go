@@ -91,20 +91,23 @@ func (w *world) readStatus(ctx context.Context, fqdn string) error {
 	return w.sent("GET "+statusPath(fqdn), status, raw, err)
 }
 
-// fetchOnUnknownHost fetches path on a name under the registry's zone
-// that no agent holds. The runner knows the zone only from the agent it
-// registered: the agent's name with its first label dropped. The
-// registry assigns names of sixteen hex characters, and a caller-chosen
-// name in this run is the agent's own, so no-such-agent under the zone
-// names nothing.
+// fetch gets a document by the URL the registry published it at. Every
+// step that reads a document on an agent's or the zone's host goes
+// through it.
+func (w *world) fetch(ctx context.Context, rawURL string) error {
+	status, raw, err := TargetFrom(ctx).Fetch(ctx, rawURL)
+	return w.sent("GET "+rawURL, status, raw, err)
+}
+
+// fetchOnUnknownHost fetches path on no-such-agent under the zone of the
+// registered agent, its name with the first label dropped. Assigned
+// names are sixteen hex characters, so nothing is registered there.
 func (w *world) fetchOnUnknownHost(ctx context.Context, path string) error {
 	_, zone, ok := strings.Cut(w.agent.domain, ".")
 	if !ok {
 		return fmt.Errorf("the registered domain %q has no zone to name a host under", w.agent.domain)
 	}
-	host := "no-such-agent." + zone
-	status, raw, err := TargetFrom(ctx).GetOnHost(ctx, host, path)
-	return w.sent("GET "+path+" on "+host, status, raw, err)
+	return w.fetch(ctx, "https://no-such-agent."+zone+path)
 }
 
 // answers checks the status of the last answer. A registration refused
