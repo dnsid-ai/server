@@ -3,7 +3,6 @@ package conformance
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -56,8 +55,8 @@ func (w *world) register(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	status, raw, err := TargetFrom(ctx).Post(ctx, "/api/v1/agent", body)
-	if err := w.sent("POST /api/v1/agent", status, raw, err); err != nil {
+	status, raw, err := TargetFrom(ctx).Post(ctx, registerPath, body)
+	if err := w.sent("POST "+registerPath, status, raw, err); err != nil {
 		return err
 	}
 	if status == http.StatusCreated {
@@ -92,17 +91,19 @@ func (w *world) readStatus(ctx context.Context, fqdn string) error {
 	return w.sent("GET "+statusPath(fqdn), status, raw, err)
 }
 
-// answers checks the status of the last answer. A refusal with the
-// self_managed_disabled code skips the scenario, as refusal says.
+// answers checks the status of the last answer. A registration refused
+// with the self_managed_disabled code skips the scenario: the target
+// lacks what it needs. The code means nothing on any other route, so
+// there the refusal is a plain failure like any other.
 func (w *world) answers(want int) error {
 	if w.status == want {
 		return nil
 	}
-	err := refusal(w.status, w.body)
-	if errors.Is(err, godog.ErrSkip) {
-		return err
+	apiErr := refusal(w.status, w.body)
+	if apiErr.Code == codeSelfManagedDisabled && w.what == "POST "+registerPath {
+		return fmt.Errorf("%w: %s: %s", godog.ErrSkip, apiErr.Code, apiErr.Message)
 	}
-	return fmt.Errorf("%s returned %w, want %d", w.what, err, want)
+	return fmt.Errorf("%s returned %w, want %d", w.what, apiErr, want)
 }
 
 // answersWith checks the status, then each row of the table against the

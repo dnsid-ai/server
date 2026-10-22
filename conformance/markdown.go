@@ -24,7 +24,7 @@ func (f *markdown) Summary() {
 	all, tally := rows(f.BaseFmt)
 	var b strings.Builder
 	b.WriteString("# DNSid conformance report\n\n")
-	fmt.Fprintf(&b, "%d scenarios: %d passed, %d failed, %d skipped\n\n", len(all), tally["PASS"], tally["FAIL"], tally["SKIPPED"])
+	fmt.Fprintf(&b, "%d scenarios: %s\n\n", len(all), tallyLine(tally))
 	if missing := notPassed(all); len(missing) > 0 {
 		b.WriteString("## Scenarios that did not pass\n\n| Suite | Feature | Scenario | Status | Step | Detail |\n|---|---|---|---|---|---|\n")
 		for _, r := range missing {

@@ -1,9 +1,12 @@
 package conformance_test
 
 import (
+	"bytes"
+	"context"
 	"net/http"
 	"testing"
 
+	"github.com/cucumber/godog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -28,6 +31,23 @@ func TestPrettyReport(t *testing.T) {
 			"\nscenarios that did not pass\n"+
 			"  health   FAIL  the registry answers 200 with: GET /health returned status \"degraded\", want \"ok\"\n"+
 			"\n1 passed, 1 failed, 0 skipped\n", out)
+	})
+
+	t.Run("a scenario the run never reached is not a pass", func(t *testing.T) {
+		target := stubRegistry(t, jsonHandler(`{"status":"degraded"}`), jsonHandler(`{"version":"dev"}`))
+		var out bytes.Buffer
+		status := godog.TestSuite{
+			Name:                "test",
+			ScenarioInitializer: conformance.Steps,
+			Options: &godog.Options{
+				Format: conformance.FormatPretty, Output: &out, NoColors: true, Strict: true, StopOnFailure: true,
+				FS: conformance.Features, Paths: []string{conformance.SuiteCore.Path()}, Tags: healthTags,
+				DefaultContext: conformance.WithTarget(context.Background(), &target),
+			},
+		}.Run()
+		require.Equalf(t, 1, status, "report:\n%s", out.String())
+		assert.Contains(t, out.String(), "    version  NOT RUN\n")
+		assert.Contains(t, out.String(), "\n0 passed, 1 failed, 0 skipped, 1 not run\n")
 	})
 
 	t.Run("a skip is a skip", func(t *testing.T) {

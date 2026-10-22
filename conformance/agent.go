@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"net/url"
 
-	"github.com/cucumber/godog"
 	dnsid "github.com/dnsid-ai/dnsid-go"
 )
 
 // codeSelfManagedDisabled is the registry's stable code for a registration
 // it refuses because the agent would host its own documents. A target
 // that answers it lacks what the scenario needs, so the scenario is
-// skipped, as conformance.md says.
+// skipped, as conformance.md says. On any other route the code means
+// nothing and the refusal is a plain failure.
 const codeSelfManagedDisabled = "self_managed_disabled"
 
 // apiError is the one error shape of the reference API: a stable code
@@ -31,14 +31,10 @@ func (e *apiError) Error() string {
 }
 
 // refusal reads a non-2xx answer from its decoded body, nil when there
-// was none: godog's skip when the registry says it lacks the feature, the
-// *apiError otherwise.
-func refusal(status int, body map[string]any) error {
+// was none.
+func refusal(status int, body map[string]any) *apiError {
 	code, _ := body["error"].(string)
 	message, _ := body["message"].(string)
-	if code == codeSelfManagedDisabled {
-		return fmt.Errorf("%w: %s: %s", godog.ErrSkip, code, message)
-	}
 	return &apiError{Status: status, Code: code, Message: message}
 }
 
@@ -79,6 +75,9 @@ func (a *agent) registerBody() (map[string]any, error) {
 	}
 	return map[string]any{"managed": true, "public_key": key, "name": "conformance"}, nil
 }
+
+// registerPath is the reference API's registration route.
+const registerPath = "/api/v1/agent"
 
 // statusPath is the reference API's status route for an agent.
 func statusPath(fqdn string) string {

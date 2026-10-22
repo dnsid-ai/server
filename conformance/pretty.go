@@ -61,7 +61,7 @@ func (f *pretty) Summary() {
 			line(&b, "  ", r)
 		}
 	}
-	fmt.Fprintf(&b, "\n%d passed, %d failed, %d skipped\n", tally["PASS"], tally["FAIL"], tally["SKIPPED"])
+	fmt.Fprintf(&b, "\n%s\n", tallyLine(tally))
 	_, _ = io.WriteString(f.out, b.String())
 }
 

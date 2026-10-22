@@ -1,6 +1,7 @@
 package conformance
 
 import (
+	"fmt"
 	"path"
 	"strings"
 
@@ -35,8 +36,9 @@ type row struct {
 	// suite is the directory of the feature's path; feature the feature's
 	// name; name the scenario's tag, or its title when it has none.
 	suite, feature, name, title string
-	// status is PASS, FAIL or SKIPPED; step and detail say what stopped a
-	// FAIL.
+	// status is PASS, FAIL, SKIPPED or, for a scenario the run never
+	// reached under --stop-on-failure, NOT RUN; step and detail say what
+	// stopped a FAIL.
 	status, step, detail string
 }
 
@@ -50,8 +52,14 @@ func rows(f *godog.BaseFmt) (out []row, tally map[string]int) {
 			if len(pickle.Tags) > 0 {
 				r.name = strings.TrimPrefix(pickle.Tags[0].Name, "@")
 			}
+			// godog loads every selected scenario before it runs any, and
+			// --stop-on-failure leaves the later ones without step results.
+			results := f.Storage.MustGetPickleStepResultsByPickleID(pickle.Id)
+			if len(results) == 0 {
+				r.status = "NOT RUN"
+			}
 		steps:
-			for _, sr := range f.Storage.MustGetPickleStepResultsByPickleID(pickle.Id) {
+			for _, sr := range results {
 				switch sr.Status {
 				case godog.StepPassed:
 				case godog.StepSkipped:
@@ -71,6 +79,16 @@ func rows(f *godog.BaseFmt) (out []row, tally map[string]int) {
 		}
 	}
 	return out, tally
+}
+
+// tallyLine renders the counts: "3 passed, 1 failed, 0 skipped", with
+// "1 not run" added only when a scenario was not reached.
+func tallyLine(tally map[string]int) string {
+	s := fmt.Sprintf("%d passed, %d failed, %d skipped", tally["PASS"], tally["FAIL"], tally["SKIPPED"])
+	if n := tally["NOT RUN"]; n > 0 {
+		s += fmt.Sprintf(", %d not run", n)
+	}
+	return s
 }
 
 // notPassed filters the rows that did not PASS.
