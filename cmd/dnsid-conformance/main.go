@@ -1,207 +1,111 @@
 // Command dnsid-conformance is the black-box acceptance runner for a DNSid
-// registry. It reaches the target over HTTP the way a client does, runs the
-// chosen suites and writes a report.
+// registry. It reaches the target over HTTP the way a client does and runs
+// the conformance feature files under godog, whose flags and formats it
+// exposes as its own.
 //
-// Exit codes: 0 when nothing failed, 1 on any FAIL (or, with --release, any
-// required scenario that did not PASS, or a report that could not be
-// written), 2 when the target was unreachable, 64 on bad flags, 130 when
-// interrupted.
+// Exit codes are godog's: 0 when every scenario passed, 1 when one failed,
+// 2 when the flags or the suites could not be used.
 package main
 
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
-	"os/signal"
-	"syscall"
+	"slices"
+	"strings"
 
-	"github.com/urfave/cli/v3"
+	"github.com/cucumber/godog"
+	"github.com/cucumber/godog/colors"
 
 	"github.com/dnsid-ai/server/buildinfo"
 	"github.com/dnsid-ai/server/conformance"
-	"github.com/dnsid-ai/server/conformance/scenarios"
 )
 
-const (
-	exitOK          = 0
-	exitFail        = 1
-	exitUnreachable = 2
-	exitUsage       = 64
-	exitInterrupted = 130
-)
+const exitUsage = 2
 
 func main() {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	os.Exit(run(ctx, os.Args, os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 // run executes the command and returns its exit code, so main and tests
-// share one path.
-func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	app := newApp()
-	app.Writer = stdout
-	app.ErrWriter = stderr
-	err := app.Run(ctx, args)
-	if err == nil {
-		return exitOK
+// share one path. Flags are godog's, plus --base-url and --version.
+func run(args []string, stdout, stderr io.Writer) int {
+	opts := godog.Options{Format: conformance.FormatPretty, Output: colors.Colored(stdout), FS: conformance.Features, Strict: true}
+	set := flag.NewFlagSet("dnsid-conformance", flag.ContinueOnError)
+	set.SetOutput(stderr)
+	set.Usage = func() {
+		fmt.Fprintf(stderr, "usage: dnsid-conformance --base-url URL [flags] [suite ...]\n\nSuites, in the order a target adopts them: %s. None means every suite that has scenarios.\n\n", join(conformance.Suites))
+		set.PrintDefaults()
 	}
-	var coder cli.ExitCoder
-	if errors.As(err, &coder) {
-		if msg := err.Error(); msg != "" {
-			fmt.Fprintln(stderr, "dnsid-conformance:", msg)
+	godog.BindFlags("", set, &opts)
+	baseURL := set.String("base-url", "", "origin of the reference API, such as http://localhost:8080")
+	version := set.Bool("version", false, "print the version and exit")
+	if err := set.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
 		}
-		return coder.ExitCode()
+		return exitUsage
 	}
-	fmt.Fprintln(stderr, "dnsid-conformance:", err)
-	return exitUsage
+	if *version {
+		fmt.Fprintf(stdout, "dnsid-conformance %s (%s)\n", buildinfo.Version, buildinfo.Commit)
+		return 0
+	}
+	paths, err := suitePaths(set.Args())
+	if err != nil {
+		fmt.Fprintln(stderr, "dnsid-conformance:", err)
+		return exitUsage
+	}
+	if !opts.ShowStepDefinitions {
+		if err := checkBaseURL(*baseURL); err != nil {
+			fmt.Fprintln(stderr, "dnsid-conformance:", err)
+			return exitUsage
+		}
+	}
+	opts.Paths = paths
+	opts.DefaultContext = conformance.WithTarget(context.Background(), &conformance.Target{BaseURL: *baseURL})
+	status := godog.TestSuite{Name: "dnsid-conformance", ScenarioInitializer: conformance.Steps, Options: &opts}.Run()
+	if opts.ShowStepDefinitions {
+		// godog prints the definitions and then returns its option-error
+		// code. Printing them is the request, so the exit is clean.
+		return 0
+	}
+	return status
 }
 
-type config struct {
-	baseURL string
-	suites  []string
-	skip    []string
-	release bool
-	list    bool
-	output  string
-	format  string
-}
-
-func newApp() *cli.Command {
-	var cfg config
-	return &cli.Command{
-		Name:    "dnsid-conformance",
-		Usage:   "Check that a registry behaves as a DNSid registry",
-		Version: buildinfo.Version + " (" + buildinfo.Commit + ")",
-		// Errors are mapped to exit codes by run, not by os.Exit inside Run,
-		// and a usage error is printed once, by run, without the help text.
-		ExitErrHandler: func(context.Context, *cli.Command, error) {},
-		OnUsageError: func(_ context.Context, _ *cli.Command, err error, _ bool) error {
-			return cli.Exit(err, exitUsage)
-		},
-		Flags: []cli.Flag{
-			&cli.StringFlag{
-				Name:        "base-url",
-				Usage:       "origin of the reference API, such as http://localhost:8080",
-				Sources:     cli.EnvVars("DNSID_CONFORMANCE_BASE_URL"),
-				Destination: &cfg.baseURL,
-			},
-			&cli.StringSliceFlag{
-				Name:        "suite",
-				Usage:       fmt.Sprintf("suite to run, repeatable; one of %v (default: all)", conformance.Suites),
-				Sources:     cli.EnvVars("DNSID_CONFORMANCE_SUITE"),
-				Destination: &cfg.suites,
-			},
-			&cli.StringSliceFlag{
-				Name:        "skip",
-				Usage:       "scenario ID to leave out, repeatable",
-				Sources:     cli.EnvVars("DNSID_CONFORMANCE_SKIP"),
-				Destination: &cfg.skip,
-			},
-			&cli.BoolFlag{
-				Name:        "release",
-				Usage:       "fail the run when a required scenario did not PASS",
-				Sources:     cli.EnvVars("DNSID_CONFORMANCE_RELEASE"),
-				Destination: &cfg.release,
-			},
-			&cli.BoolFlag{
-				Name:        "list",
-				Usage:       "list the scenarios of the chosen suites, with their steps, and exit without running them",
-				Destination: &cfg.list,
-			},
-			&cli.StringFlag{
-				Name:        "output",
-				Aliases:     []string{"o"},
-				Usage:       "write the report to this file instead of stdout",
-				Sources:     cli.EnvVars("DNSID_CONFORMANCE_OUTPUT"),
-				Destination: &cfg.output,
-			},
-			&cli.StringFlag{
-				Name:        "format",
-				Usage:       fmt.Sprintf("report format, one of %v; pretty uses colour when stdout is a terminal", conformance.Formats),
-				Value:       string(conformance.FormatPretty),
-				Sources:     cli.EnvVars("DNSID_CONFORMANCE_FORMAT"),
-				Destination: &cfg.format,
-			},
-		},
-		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if cmd.NArg() > 0 {
-				return cli.Exit(fmt.Sprintf("unexpected argument %q", cmd.Args().First()), exitUsage)
+// suitePaths turns the suites named on the command line into the feature
+// directories godog runs, in the order given. No names means every suite
+// that has scenarios, in table order; a named suite must exist and have
+// scenarios.
+func suitePaths(names []string) ([]string, error) {
+	var paths []string
+	if len(names) == 0 {
+		for _, s := range conformance.Suites {
+			if _, err := fs.Stat(conformance.Features, s.Path()); err == nil {
+				paths = append(paths, s.Path())
 			}
-			return runConformance(ctx, cfg, cmd.Writer)
-		},
+		}
+		return paths, nil
 	}
+	for _, name := range names {
+		s := conformance.Suite(name)
+		if !slices.Contains(conformance.Suites, s) {
+			return nil, fmt.Errorf("unknown suite %q (want one of %s)", name, join(conformance.Suites))
+		}
+		if _, err := fs.Stat(conformance.Features, s.Path()); err != nil {
+			return nil, fmt.Errorf("suite %q has no scenarios yet", name)
+		}
+		paths = append(paths, s.Path())
+	}
+	return paths, nil
 }
 
-func runConformance(ctx context.Context, cfg config, stdout io.Writer) error {
-	if !cfg.list {
-		if err := checkBaseURL(cfg.baseURL); err != nil {
-			return cli.Exit(err, exitUsage)
-		}
-	}
-	opts := conformance.Options{
-		Target:    conformance.Target{BaseURL: cfg.baseURL},
-		Skip:      cfg.skip,
-		Scenarios: scenarios.All(),
-	}
-	for _, name := range cfg.suites {
-		suite, err := conformance.ParseSuite(name)
-		if err != nil {
-			return cli.Exit(err, exitUsage)
-		}
-		opts.Suites = append(opts.Suites, suite)
-	}
-	format, err := conformance.ParseFormat(cfg.format)
-	if err != nil {
-		return cli.Exit(err, exitUsage)
-	}
-
-	if cfg.list {
-		list, err := conformance.List(opts.Suites, opts.Scenarios)
-		if err != nil {
-			return cli.Exit(err, exitUsage)
-		}
-		err = writeReport(cfg.output, stdout, "scenario list", func(w io.Writer, color bool) error {
-			return conformance.WriteList(w, list, format, color)
-		})
-		if err != nil {
-			return cli.Exit(err, exitFail)
-		}
-		return nil
-	}
-
-	report, err := conformance.Run(ctx, opts)
-	if errors.Is(err, context.Canceled) {
-		return cli.Exit("interrupted", exitInterrupted)
-	}
-	if err != nil {
-		return cli.Exit(err, exitUsage)
-	}
-	if err := writeReport(cfg.output, stdout, "report", func(w io.Writer, color bool) error {
-		return report.Write(w, format, color)
-	}); err != nil {
-		return cli.Exit(err, exitFail)
-	}
-
-	// A FAIL means the target is wrong, which outranks everything. An
-	// unreachable target is reported before the release check so a caller
-	// waiting for the target to come up can tell the two apart.
-	switch {
-	case report.Failed():
-		return cli.Exit("", exitFail)
-	case report.Unreachable():
-		return cli.Exit("target unreachable", exitUnreachable)
-	case cfg.release && len(report.RequiredNotPassed()) > 0:
-		return cli.Exit(fmt.Sprintf("%d required scenario(s) did not pass", len(report.RequiredNotPassed())), exitFail)
-	}
-	return nil
-}
-
-// checkBaseURL rejects a base URL the client could not use, so a typo is
-// a usage error rather than an unreachable target that CI keeps retrying.
+// checkBaseURL rejects a base URL the client cannot use, so a typo is a
+// usage error and not a run that fails every scenario.
 func checkBaseURL(raw string) error {
 	if raw == "" {
 		return errors.New("--base-url is required")
@@ -216,62 +120,10 @@ func checkBaseURL(raw string) error {
 	return nil
 }
 
-// writeReport renders to stdout, or to the file named by dest when it is
-// not empty or "-", in which case stdout gets one line saying what was
-// written where and how large it is. Colour is offered only when the
-// destination is stdout, stdout is a terminal and NO_COLOR is unset.
-func writeReport(dest string, stdout io.Writer, what string, write func(w io.Writer, color bool) error) error {
-	if dest == "" || dest == "-" {
-		return write(stdout, isTerminal(stdout) && os.Getenv("NO_COLOR") == "")
+func join(suites []conformance.Suite) string {
+	names := make([]string, len(suites))
+	for i, s := range suites {
+		names[i] = string(s)
 	}
-	f, err := os.Create(dest)
-	if err != nil {
-		return err
-	}
-	cw := &countingWriter{w: f}
-	if err := write(cw, false); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(stdout, "%s written to %q (%s)\n", what, dest, humanSize(cw.n))
-	return err
-}
-
-type countingWriter struct {
-	w io.Writer
-	n int64
-}
-
-func (c *countingWriter) Write(p []byte) (int, error) {
-	n, err := c.w.Write(p)
-	c.n += int64(n)
-	return n, err
-}
-
-// humanSize renders a byte count as B, kB or MB, decimal units with one
-// decimal place.
-func humanSize(n int64) string {
-	switch {
-	case n >= 1_000_000:
-		return fmt.Sprintf("%.1f MB", float64(n)/1_000_000)
-	case n >= 1_000:
-		return fmt.Sprintf("%.1f kB", float64(n)/1_000)
-	}
-	return fmt.Sprintf("%d B", n)
-}
-
-// isTerminal reports whether w is a character device such as a terminal.
-func isTerminal(w io.Writer) bool {
-	f, ok := w.(*os.File)
-	if !ok {
-		return false
-	}
-	info, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	return info.Mode()&os.ModeCharDevice != 0
+	return strings.Join(names, ", ")
 }

@@ -4,88 +4,71 @@ A black-box runner that checks whether a registry behaves as a DNSid registry. I
 
 ## How it works
 
-The runner reaches the target the way a client does: over HTTP, with nothing shared with the server but dnsid-go. Two packages and this command make it up:
+The runner reaches the target the way a client does: over HTTP, with nothing shared with the server but dnsid-go. One package and this command make it up:
 
-- `conformance` is the harness: `Scenario`, `Step`, `Target`, `Run`, `Report` and `List`. It needs only the standard library and knows no scenario.
-- `conformance/scenarios` is the catalogue: every scenario, and `All()` to return them. It may use the harness and dnsid-go, nothing else.
-- `cmd/dnsid-conformance`, this directory, is the integration point. It hands `scenarios.All()` to `conformance.Run` or `conformance.List` and turns the report into output and an exit code.
+- `conformance` holds the feature files under `features/<suite>/`, embedded as `Features`; `Steps`, which binds their sentences to the code that plays the agent; `Target`, the HTTP client the steps reach the registry with; and the `dnsid-pretty` and `dnsid-markdown` report formats. It imports godog and dnsid-go and nothing else.
+- `cmd/dnsid-conformance`, this directory, hands `Features` and `Steps` to [godog](https://github.com/cucumber/godog) with the target in the context, and exposes godog's flags as its own.
 
-A depguard rule in `.golangci.yml` refuses an import of any other package of ours from under `conformance`, so a scenario cannot borrow a type from the server. That is what makes the runner a black-box test.
+A depguard rule in `.golangci.yml` refuses an import of any other package of ours from under `conformance`, so a step cannot borrow a type from the server. That is what makes the runner a black-box test.
 
 A run goes like this:
 
-1. Flags, or `DNSID_CONFORMANCE_*` environment variables, choose a target and the suites to run. No `--suite` means every suite in table order.
-2. For each chosen suite, every scenario in the catalogue (`scenarios.All`) that belongs to it runs in order, unless `--skip` names it.
-3. A scenario's steps run in order. The first step that does not pass ends the scenario; its cleanup hook runs regardless.
-4. The report is rendered in the chosen format to stdout, or to the file named by `--output`.
-5. The exit code says what happened.
+1. `--base-url` names the target. The suites to run are positional, in the order given; none means every suite that has scenarios, in table order.
+2. godog runs every scenario in those suites' feature files, features in file-name order and scenarios in file order, unless `--tags` excludes it.
+3. A scenario's steps run in order, the Background's first. The first step that does not pass ends the scenario.
+4. godog prints the report in the chosen `--format` and the exit code says what happened.
 
-A step returns `nil` for PASS, a `conformance.PreconditionError` when the target lacks what the step needs or cannot be reached, and any other error when the target is wrong. "Cannot be reached" is narrow on purpose: the name did not resolve, nothing accepted the connection, or the target did not answer in time. A malformed answer is the target's behaviour and so a FAIL.
-
-| Scenario status | Meaning |
-|---|---|
-| PASS | every step passed |
-| FAIL | a step's assertion failed: the target is wrong |
-| PRECONDITION | the target does not offer what the scenario needs, or could not be reached |
-| SKIPPED | left out with `--skip` |
+A step definition returns `nil` when the step passed. It returns `godog.ErrSkip`, wrapped with the reason, when the target says it lacks what the step needs. Any other error means the target is wrong. When the target cannot be reached, the error says `target_unreachable`: the name did not resolve, nothing accepted the connection, or the target did not answer in time. A malformed answer is the target's behaviour and so a plain failure.
 
 | Exit code | When |
 |---|---|
-| 0 | nothing failed |
-| 1 | a scenario failed, with `--release` a `required` scenario did not PASS, or the report could not be written |
-| 2 | the target was unreachable |
-| 64 | bad flags, including a `--base-url` that is not an http or https origin, an unknown suite, format or `--skip` ID |
-| 130 | interrupted |
+| 0 | every scenario passed |
+| 1 | a scenario failed |
+| 2 | bad flags, a `--base-url` that is not an http or https origin, an unknown suite, or a suite with no scenarios yet |
 
-Unreachable outranks the `--release` check so a caller waiting for a server to come up can retry on 2 and stop on 1. `scripts/conformance-image.sh` does exactly that in CI, where the Conformance workflow runs every suite against the built image and posts the Markdown report as a comment on the pull request.
+`scripts/conformance-image.sh` runs every suite against the image in CI, where the Conformance workflow posts the report as a comment on the pull request.
 
 ## Usage
 
 ```
-dnsid-conformance --list                                       # what would run
-dnsid-conformance --base-url http://localhost:8080 --suite core
-dnsid-conformance --base-url http://localhost:8080 --release   # every suite, release rules
-dnsid-conformance --base-url http://localhost:8080 --format markdown -o report.md
+dnsid-conformance --base-url http://localhost:8080                  # every suite that has scenarios
+dnsid-conformance --base-url http://localhost:8080 core             # one suite
+dnsid-conformance --base-url http://localhost:8080 --tags=@register # one scenario
+dnsid-conformance --base-url http://localhost:8080 --format dnsid-pretty,dnsid-markdown:report.md
+dnsid-conformance --definitions                                     # the sentences a feature file may use
 ```
 
-`--format` is `pretty` (the default, coloured when stdout is a terminal and `NO_COLOR` is unset), `json` or `markdown`. `--list` prints the scenarios of the chosen suites with their steps in the same formats and never contacts the target. Run `dnsid-conformance -h` for every flag.
+`--format` takes `dnsid-pretty` (the default: one line per scenario under its suite, coloured unless `--no-colors`), `dnsid-markdown` (the tables CI posts on a pull request), or godog's `pretty` (step by step), `progress`, `cucumber`, `events` and `junit`. `name:file` sends a format to a file, and a comma runs several at once. Run `dnsid-conformance -h` for every flag.
 
-## Adding a scenario
+## Add a scenario
 
-Scenarios live in `conformance/scenarios`, one per file named after the scenario. A scenario is a constructor that returns a fresh `*conformance.Scenario`; steps share state through variables the constructor closes over, so each run starts clean.
+Scenarios live in `conformance/features/<suite>/`, one file per feature named after it. Each scenario carries a tag that names it. A Background brings the agent to the state the feature starts from, and a data table says what an answer must hold.
 
-```go
-// agent_register.go
-func agentRegister() *conformance.Scenario {
-	a := newAgent() // the runner playing the agent: its key, and the name it is given
-	return &conformance.Scenario{
-		ID:    "agent-register",
-		Suite: conformance.SuiteCore,
-		Tags:  []string{conformance.TagRequired},
-		Steps: []conformance.Step{
-			{Name: "register", Run: a.register}, // POST /api/v1/agent through t.Post, assert 201 and the body
-			{Name: "status-provisioning", Run: func(ctx context.Context, t *conformance.Target) error {
-				// GET the status by a.domain and assert the state.
-				return nil
-			}},
-		},
-		Cleanup: func(ctx context.Context, t *conformance.Target) error {
-			// Remove what the scenario created. An error here fails the scenario.
-			return nil
-		},
-	}
-}
+```gherkin
+# features/core/agent-register.feature
+Feature: agent-register
+  A registry creates a managed agent from an operational key alone and
+  names it under its zone.
+
+  Background:
+    Given the runner holds a fresh operational key
+
+  @register
+  Scenario: registering with a key and no domain creates a managed agent
+    When it registers a managed agent with that key and no domain
+    Then the registry answers 201 with:
+      | id     | <non-empty>  |
+      | domain | <normalised> |
+      | status | VERIFICATION |
 ```
 
-`agent-register` is the real version of this sketch. Its `agent` type holds the operational key the runner generates with dnsid-go and the name the registry assigned. A scenario that needs a registered agent of its own calls the same `register` and `statusProvisioning` methods. Scenarios share the code that plays the agent, and none depends on another having run.
+`Steps` binds each sentence to a method of `world`, the state one scenario's steps share. The step bodies are in `steps.go`. The code that plays the agent, its key and the request shapes, is in `agent.go`. Reuse a sentence that exists: `the registry answers (\d+) with:` checks any JSON answer against a table of field paths and literals, and the markers `<non-empty>`, `<normalised>` and `<as registered>` say what a literal cannot. A scenario that needs a registered agent starts from `Given it has registered a managed agent with that key`. `dnsid-conformance --definitions` lists every sentence.
 
 Then:
 
-1. Add the constructor to the list in `conformance/scenarios/scenarios.go`. That is the whole registration; `--list` and the runner pick it up from there.
-2. Pick the suite from `docs/conformance.md` and keep the ID and step names stable once they have appeared in a report; `--skip` and any front end key on them.
-3. Set `SpecRef` to the draft section for a `spec` scenario and leave it empty otherwise. `TestCatalogue` enforces this and that IDs and step names are unique.
-4. Tag it `required` when a release of this server must pass it on every store profile.
-5. Return `Preconditionf(code, ...)` with a stable code, such as `self_managed_disabled`, when the target reports it lacks the feature. Reserve FAIL for behaviour the target got wrong.
-6. Test it next to the scenario against an `httptest` stub of the target: a passing shape, each failing shape, and the precondition. Then run it against `dnsid-server serve` and watch it fail before implementing the server side, as `docs/implementation-plan.md` asks.
+1. Put the feature file under the suite's directory. That is the whole registration: `Features` embeds every file there.
+2. Keep the scenario's tag and the step texts stable after they have appeared in a report; `--tags` keys on the tag and the report names the step.
+3. For a new sentence, add a `world` method and bind it in `Steps`. Return `godog.ErrSkip` wrapped with the registry's code, such as `self_managed_disabled`, when the target reports it lacks the feature. Reserve a failure for behaviour the target got wrong.
+4. Test it next to the feature against an `httptest` stub of the target: a passing shape, each failing shape, and the skip. Run the suite with `--tags` through godog as `conformance_test.go` does and check the report. Then run it against `dnsid-server serve` and watch it fail before implementing the server side, as `docs/implementation-plan.md` asks.
 
-`Target` offers `Get`, `GetJSON`, `Post` and `Do`. Add a helper there when a second scenario needs the same request shape; transport errors must keep turning into the `target_unreachable` precondition. Anything that plays the agent belongs in `scenarios`: key generation, log entry signing, and record parsing with dnsid-go. The harness stays standard library only.
+`Target` offers `Get`, `Post` and `Do`, and a step reaches it with `conformance.TargetFrom(ctx)`. Add a helper there when a second feature needs the same request shape; transport errors must keep being named `target_unreachable`. Anything that plays the agent belongs beside it: key generation, log entry signing, and record parsing with dnsid-go.

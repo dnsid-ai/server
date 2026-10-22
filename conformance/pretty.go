@@ -4,80 +4,75 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/cucumber/godog"
+	"github.com/cucumber/godog/colors"
 )
 
-// ANSI SGR sequences for the pretty renderings.
-const (
-	ansiReset  = "\x1b[0m"
-	ansiBold   = "\x1b[1m"
-	ansiDim    = "\x1b[2m"
-	ansiRed    = "\x1b[31m"
-	ansiGreen  = "\x1b[32m"
-	ansiYellow = "\x1b[33m"
-)
-
-// painter returns a function that wraps s in the ANSI code when color is
-// on and returns it unchanged otherwise.
-func painter(color bool) func(code, s string) string {
-	return func(code, s string) string {
-		if !color {
-			return s
-		}
-		return code + s + ansiReset
-	}
+// pretty renders FormatPretty. Colours are ANSI through godog's colors
+// package, which godog strips under --no-colors.
+type pretty struct {
+	*godog.BaseFmt
+	out io.Writer
 }
 
-// WritePretty writes the report for a person at a terminal: one line per
-// scenario under its suite, the required scenarios that did not pass, and
-// a one-line tally. With color, statuses are coloured with ANSI escapes.
-func (r *Report) WritePretty(w io.Writer, color bool) error {
-	paint := painter(color)
-	status := func(s Status) string {
-		switch s {
-		case Pass:
-			return paint(ansiGreen, string(s))
-		case Fail:
-			return paint(ansiRed, string(s))
-		case Precondition:
-			return paint(ansiYellow, string(s))
-		default:
-			return paint(ansiDim, string(s))
-		}
-	}
+func newPretty(suite string, out io.Writer) godog.Formatter {
+	return &pretty{BaseFmt: godog.NewBaseFmt(suite, out), out: out}
+}
+
+// Summary writes the whole report: one line per scenario under its suite
+// and feature, the scenarios that did not pass, and the tally.
+func (f *pretty) Summary() {
+	all, tally := rows(f.BaseFmt)
 	width := 0
-	for _, s := range r.Suites {
-		for _, sc := range s.Scenarios {
-			width = max(width, len(sc.ID))
-		}
+	for _, r := range all {
+		width = max(width, len(r.name))
 	}
-	line := func(b *strings.Builder, sc Result) {
-		fmt.Fprintf(b, "  %-*s  %s", width, sc.ID, status(sc.Status))
-		if fs, ok := sc.failedStep(); ok {
-			fmt.Fprintf(b, "  %s: %s", fs.Name, cell(fs.Detail))
+	line := func(b *strings.Builder, indent string, r row) {
+		fmt.Fprintf(b, "%s%-*s  %s", indent, width, r.name, status(r.status))
+		if r.status == "FAIL" {
+			fmt.Fprintf(b, "  %s: %s", colors.Black(strings.TrimSuffix(r.step, ":")), cell(r.detail))
 		}
 		b.WriteString("\n")
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s target %s\n", paint(ansiBold, "dnsid-conformance"), orDash(r.Target))
-	for _, s := range r.Suites {
-		fmt.Fprintf(&b, "\n%s\n", paint(ansiBold, string(s.Name)))
-		if len(s.Scenarios) == 0 {
-			fmt.Fprintf(&b, "  %s\n", paint(ansiDim, "no scenarios"))
-			continue
+	suite, feature := "", ""
+	for _, r := range all {
+		if r.suite != suite {
+			if suite != "" {
+				b.WriteString("\n")
+			}
+			suite, feature = r.suite, ""
+			b.WriteString(colors.Bold(colors.White)(suite) + "\n")
 		}
-		for _, sc := range s.Scenarios {
-			line(&b, sc)
+		if r.feature != feature {
+			feature = r.feature
+			fmt.Fprintf(&b, "  %s\n", feature)
+		}
+		line(&b, "    ", r)
+	}
+	if len(all) == 0 {
+		b.WriteString(colors.Black("no scenarios") + "\n")
+	}
+	if missing := notPassed(all); len(missing) > 0 {
+		b.WriteString("\n" + colors.Bold(colors.White)("scenarios that did not pass") + "\n")
+		for _, r := range missing {
+			line(&b, "  ", r)
 		}
 	}
-	if missing := r.RequiredNotPassed(); len(missing) > 0 {
-		fmt.Fprintf(&b, "\n%s\n", paint(ansiBold, "required scenarios that did not pass"))
-		for _, sc := range missing {
-			line(&b, sc)
-		}
+	fmt.Fprintf(&b, "\n%s\n", tallyLine(tally))
+	_, _ = io.WriteString(f.out, b.String())
+}
+
+// status paints a status: green PASS, red FAIL, yellow SKIPPED.
+func status(s string) string {
+	switch s {
+	case "PASS":
+		return colors.Green(s)
+	case "FAIL":
+		return colors.Red(s)
+	default:
+		return colors.Yellow(s)
 	}
-	fmt.Fprintf(&b, "\n%d passed, %d failed, %d precondition, %d skipped\n",
-		r.count(Pass), r.count(Fail), r.count(Precondition), r.count(Skipped))
-	_, err := io.WriteString(w, b.String())
-	return err
 }

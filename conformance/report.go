@@ -1,208 +1,109 @@
 package conformance
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
-	"slices"
+	"path"
 	"strings"
-	"time"
+
+	"github.com/cucumber/godog"
 )
 
-// Report is the outcome of one run.
-type Report struct {
-	GeneratedAt time.Time     `json:"generated_at"`
-	Target      string        `json:"target"`
-	Suites      []SuiteResult `json:"suites"`
+// The report formats this package adds to godog's. Both are registered
+// the way godog's own formatters are and render from the base formatter's
+// store once the run is over; both show a scenario with skipped steps as
+// SKIPPED, where godog's own summary counts it as passed.
+//
+//   - FormatPretty is one line per scenario under its suite and feature,
+//     the scenarios that did not pass, and a one-line tally, for a person
+//     at a terminal. godog's own pretty lists every step.
+//   - FormatMarkdown is a tally, the scenarios that did not pass first,
+//     then one table per suite with a scenario per row and the step that
+//     stopped it, for a pull request or a job summary.
+//
+// --format dnsid-pretty,dnsid-markdown:report.md writes both in one run.
+const (
+	FormatPretty   = "dnsid-pretty"
+	FormatMarkdown = "dnsid-markdown"
+)
+
+func init() {
+	godog.Format(FormatPretty, "One line per scenario under its suite, then the tally", newPretty)
+	godog.Format(FormatMarkdown, "Markdown tables, one per suite, for a pull request", newMarkdown)
 }
 
-// SuiteResult holds the results of one suite in run order.
-type SuiteResult struct {
-	Name      Suite    `json:"name"`
-	Scenarios []Result `json:"scenarios"`
+// row is one scenario as the reports show it.
+type row struct {
+	// suite is the directory of the feature's path; feature the feature's
+	// name; name the scenario's tag, or its title when it has none.
+	suite, feature, name, title string
+	// status is PASS, FAIL, SKIPPED or, for a scenario the run never
+	// reached under --stop-on-failure, NOT RUN; step and detail say what
+	// stopped a FAIL.
+	status, step, detail string
 }
 
-// Result is the outcome of one scenario.
-type Result struct {
-	ID      string   `json:"id"`
-	Status  Status   `json:"status"`
-	SpecRef string   `json:"spec_ref,omitempty"`
-	Tags    []string `json:"tags,omitempty"`
-	// PreconditionCode is the stable code of the precondition that stopped
-	// the scenario, empty otherwise.
-	PreconditionCode string       `json:"precondition_code,omitempty"`
-	Steps            []StepResult `json:"steps"`
-}
-
-// StepResult is the outcome of one step. Steps after the first that did not
-// pass are not listed: they did not run.
-type StepResult struct {
-	Name   string `json:"name"`
-	Status Status `json:"status"`
-	Detail string `json:"detail,omitempty"`
-}
-
-// Required reports whether the scenario is in the release set.
-func (r Result) Required() bool {
-	return slices.Contains(r.Tags, TagRequired)
-}
-
-// failedStep returns the first step that did not pass, if any.
-func (r Result) failedStep() (StepResult, bool) {
-	for _, s := range r.Steps {
-		if s.Status != Pass {
-			return s, true
+// rows reads every scenario of the run from the base formatter's store,
+// in run order, and tallies the statuses.
+func rows(f *godog.BaseFmt) (out []row, tally map[string]int) {
+	tally = map[string]int{}
+	for _, feat := range f.Storage.MustGetFeatures() {
+		for _, pickle := range f.Storage.MustGetPickles(feat.Uri) {
+			r := row{suite: path.Base(path.Dir(feat.Uri)), feature: feat.Feature.Name, name: pickle.Name, title: pickle.Name, status: "PASS"}
+			if len(pickle.Tags) > 0 {
+				r.name = strings.TrimPrefix(pickle.Tags[0].Name, "@")
+			}
+			// godog loads every selected scenario before it runs any, and
+			// --stop-on-failure leaves the later ones without step results.
+			results := f.Storage.MustGetPickleStepResultsByPickleID(pickle.Id)
+			if len(results) == 0 {
+				r.status = "NOT RUN"
+			}
+		steps:
+			for _, sr := range results {
+				switch sr.Status {
+				case godog.StepPassed:
+				case godog.StepSkipped:
+					if r.status == "PASS" {
+						r.status = "SKIPPED"
+					}
+				default:
+					r.status, r.step, r.detail = "FAIL", f.Storage.MustGetPickleStep(sr.PickleStepID).Text, sr.Status.String()
+					if sr.Err != nil {
+						r.detail = sr.Err.Error()
+					}
+					break steps
+				}
+			}
+			tally[r.status]++
+			out = append(out, r)
 		}
 	}
-	return StepResult{}, false
+	return out, tally
 }
 
-// Failed reports whether any scenario reported FAIL.
-func (r *Report) Failed() bool {
-	return r.count(Fail) > 0
-}
-
-// Unreachable reports whether any scenario stopped because it could not
-// reach the target.
-func (r *Report) Unreachable() bool {
-	for _, s := range r.Suites {
-		for _, sc := range s.Scenarios {
-			if sc.Status == Precondition && sc.PreconditionCode == CodeTargetUnreachable {
-				return true
-			}
-		}
+// tallyLine renders the counts: "3 passed, 1 failed, 0 skipped", with
+// "1 not run" added only when a scenario was not reached.
+func tallyLine(tally map[string]int) string {
+	s := fmt.Sprintf("%d passed, %d failed, %d skipped", tally["PASS"], tally["FAIL"], tally["SKIPPED"])
+	if n := tally["NOT RUN"]; n > 0 {
+		s += fmt.Sprintf(", %d not run", n)
 	}
-	return false
+	return s
 }
 
-// RequiredNotPassed lists the release-set scenarios that did not PASS,
-// whether they failed, reported PRECONDITION or were skipped.
-func (r *Report) RequiredNotPassed() []Result {
-	var out []Result
-	for _, s := range r.Suites {
-		for _, sc := range s.Scenarios {
-			if sc.Required() && sc.Status != Pass {
-				out = append(out, sc)
-			}
+// notPassed filters the rows that did not PASS.
+func notPassed(all []row) []row {
+	var out []row
+	for _, r := range all {
+		if r.status != "PASS" {
+			out = append(out, r)
 		}
 	}
 	return out
 }
 
-func (r *Report) count(status Status) int {
-	n := 0
-	for _, s := range r.Suites {
-		for _, sc := range s.Scenarios {
-			if sc.Status == status {
-				n++
-			}
-		}
-	}
-	return n
-}
-
-// Format names one rendering of a Report or a listing.
-type Format string
-
-const (
-	// FormatPretty is a human-readable text report, coloured when the
-	// caller says the output is a terminal.
-	FormatPretty Format = "pretty"
-	// FormatJSON is the machine-readable report.
-	FormatJSON Format = "json"
-	// FormatMarkdown is the report as Markdown tables, for a job summary or
-	// a pull request.
-	FormatMarkdown Format = "markdown"
-)
-
-// Formats lists every format.
-var Formats = []Format{FormatPretty, FormatJSON, FormatMarkdown}
-
-// ParseFormat returns the Format named by s or an error naming the valid
-// formats.
-func ParseFormat(s string) (Format, error) {
-	if !slices.Contains(Formats, Format(s)) {
-		return "", fmt.Errorf("unknown format %q (want one of %v)", s, Formats)
-	}
-	return Format(s), nil
-}
-
-// Write renders the report in the given format. color applies to
-// FormatPretty only.
-func (r *Report) Write(w io.Writer, f Format, color bool) error {
-	switch f {
-	case FormatJSON:
-		return r.WriteJSON(w)
-	case FormatMarkdown:
-		return r.WriteMarkdown(w)
-	case FormatPretty:
-		return r.WritePretty(w, color)
-	}
-	_, err := ParseFormat(string(f))
-	return err
-}
-
-// WriteJSON writes the report as indented JSON.
-func (r *Report) WriteJSON(w io.Writer) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(r)
-}
-
-// WriteMarkdown writes the report as Markdown: the required scenarios that
-// did not pass first, then one table per suite with a scenario per row and
-// the step that stopped it.
-func (r *Report) WriteMarkdown(w io.Writer) error {
-	const header = "| Scenario | Status | Step | Detail |\n|---|---|---|---|\n"
-	var b strings.Builder
-	b.WriteString("# DNSid conformance report\n\n")
-	fmt.Fprintf(&b, "- Target: `%s`\n", orDash(r.Target))
-	fmt.Fprintf(&b, "- Generated: %s\n", r.GeneratedAt.Format(time.RFC3339))
-	fmt.Fprintf(&b, "- Scenarios: %d PASS, %d FAIL, %d PRECONDITION, %d SKIPPED\n\n",
-		r.count(Pass), r.count(Fail), r.count(Precondition), r.count(Skipped))
-
-	if missing := r.RequiredNotPassed(); len(missing) > 0 {
-		b.WriteString("## Required scenarios that did not pass\n\n")
-		b.WriteString(header)
-		for _, sc := range missing {
-			writeRow(&b, sc)
-		}
-		b.WriteString("\n")
-	}
-
-	for _, s := range r.Suites {
-		fmt.Fprintf(&b, "## Suite `%s`\n\n", s.Name)
-		if len(s.Scenarios) == 0 {
-			b.WriteString("No scenarios.\n\n")
-			continue
-		}
-		b.WriteString(header)
-		for _, sc := range s.Scenarios {
-			writeRow(&b, sc)
-		}
-		b.WriteString("\n")
-	}
-	_, err := io.WriteString(w, b.String())
-	return err
-}
-
-func writeRow(b *strings.Builder, sc Result) {
-	step, detail := "", ""
-	if fs, ok := sc.failedStep(); ok {
-		step, detail = fs.Name, fs.Detail
-	}
-	fmt.Fprintf(b, "| `%s` | %s | %s | %s |\n", sc.ID, sc.Status, orDash(step), cell(detail))
-}
-
-func orDash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
-}
-
-// cell makes a detail safe for one Markdown table cell: first line only,
-// pipes escaped.
+// cell makes text safe for one Markdown table cell and one terminal
+// line: first line only, pipes escaped, a dash when empty.
 func cell(s string) string {
 	if s == "" {
 		return "-"

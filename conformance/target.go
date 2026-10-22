@@ -19,11 +19,28 @@ import (
 // specific to one operator.
 type Target struct {
 	// BaseURL is the reference API's origin, such as http://localhost:8080.
-	// Empty when the runner has only an agent name and a resolver.
 	BaseURL string
 	// HTTPClient makes every request. Nil means a client with a short
 	// timeout.
 	HTTPClient *http.Client
+}
+
+// targetKey is the context key the Target travels under.
+type targetKey struct{}
+
+// WithTarget returns a context carrying t for TargetFrom. The runner
+// passes it to godog as the DefaultContext, so every step receives it.
+func WithTarget(ctx context.Context, t *Target) context.Context {
+	return context.WithValue(ctx, targetKey{}, t)
+}
+
+// TargetFrom returns the Target in the context, or an empty one, whose
+// requests fail saying --base-url is missing.
+func TargetFrom(ctx context.Context) *Target {
+	if t, ok := ctx.Value(targetKey{}).(*Target); ok {
+		return t
+	}
+	return &Target{}
 }
 
 // defaultTimeout bounds one request. A registry that takes longer than this
@@ -37,14 +54,14 @@ func (t *Target) client() *http.Client {
 	return &http.Client{Timeout: defaultTimeout}
 }
 
-// Do sends req and returns the response. A transport failure becomes a
-// PreconditionError with CodeTargetUnreachable so a scenario that cannot
-// reach the target is reported, not failed. The caller closes the body.
+// Do sends req and returns the response. A transport failure is reported
+// as target_unreachable, so a reader can tell a target that is down from
+// one that is wrong. The caller closes the body.
 func (t *Target) Do(req *http.Request) (*http.Response, error) {
 	resp, err := t.client().Do(req)
 	if err != nil {
 		if isUnreachable(err) {
-			return nil, Preconditionf(CodeTargetUnreachable, "%v", err)
+			return nil, fmt.Errorf("target_unreachable: %w", err)
 		}
 		return nil, err
 	}
@@ -58,8 +75,8 @@ func (t *Target) Get(ctx context.Context, path string) (int, []byte, error) {
 }
 
 // Post sends body, encoded as JSON, to path under BaseURL and returns the
-// status and the whole response body, whatever the status. A scenario
-// decodes the body itself, since what it expects depends on the status.
+// status and the whole response body, whatever the status. A step decodes
+// the body itself, since what it expects depends on the status.
 func (t *Target) Post(ctx context.Context, path string, body any) (int, []byte, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
@@ -72,7 +89,7 @@ func (t *Target) Post(ctx context.Context, path string, body any) (int, []byte, 
 // not nil, and returns the status and the whole response body.
 func (t *Target) request(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
 	if t.BaseURL == "" {
-		return 0, nil, Preconditionf(CodeMissingBaseURL, "the scenario needs --base-url")
+		return 0, nil, errors.New("the scenario needs --base-url")
 	}
 	u := strings.TrimRight(t.BaseURL, "/") + "/" + strings.TrimLeft(path, "/")
 	var reader io.Reader
@@ -99,27 +116,10 @@ func (t *Target) request(ctx context.Context, method, path string, body []byte) 
 	return resp.StatusCode, out, nil
 }
 
-// GetJSON fetches path, asserts the status is wantStatus and decodes the
-// body into v. A body that is not JSON is an assertion failure: every
-// document this runner reads is JSON.
-func (t *Target) GetJSON(ctx context.Context, path string, wantStatus int, v any) error {
-	status, body, err := t.Get(ctx, path)
-	if err != nil {
-		return err
-	}
-	if status != wantStatus {
-		return fmt.Errorf("GET %s returned %d, want %d", path, status, wantStatus)
-	}
-	if err := json.Unmarshal(body, v); err != nil {
-		return fmt.Errorf("GET %s body is not the expected JSON: %w", path, err)
-	}
-	return nil
-}
-
 // isUnreachable reports whether err says the target could not be reached
 // at all: the name did not resolve, nothing accepted the connection, or
 // the target did not answer in time. Anything the target did answer with,
-// however malformed, is the target's behaviour and so a FAIL.
+// however malformed, is the target's behaviour and so a plain failure.
 //
 // http.Client wraps every error in a url.Error, which itself satisfies
 // net.Error, so the inner error is what gets classified.
