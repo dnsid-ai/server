@@ -21,11 +21,11 @@ const (
 	stateActive = "ACTIVE"
 )
 
-// The registry's stable codes for a refused answer, the hosted registry's
-// names. A wrong nonce is the caller's to fix by reading the status route
-// again; a signature the operational key did not make is a failed proof;
-// an agent past PROVISIONING, VERIFICATION in the status route's names,
-// has no challenge to answer.
+// The registry's stable codes for a refused answer. A wrong nonce is the
+// caller's to fix by reading the status route again; a signature the
+// operational key did not make is a failed proof; an agent past
+// PROVISIONING, which the status route calls VERIFICATION, has no
+// challenge to answer.
 const (
 	codeChallengeNotFound           = "challenge_not_found"
 	codeSignatureVerificationFailed = "signature_verification_failed"
@@ -37,8 +37,8 @@ func challengePath(fqdn string) string {
 	return "/api/v1/agent/" + url.PathEscape(fqdn) + "/challenge"
 }
 
-// sign returns the signature over the nonce bytes by keys, encoded as the
-// challenge route takes it: base64url without padding.
+// signWith returns the signature over the nonce bytes by keys, encoded as
+// the challenge route takes it: base64url without padding.
 func signWith(keys *dnsid.LocalKeyProvider, nonce string) (string, error) {
 	sig, err := keys.Sign([]byte(nonce))
 	if err != nil {
@@ -163,7 +163,7 @@ func (a *agent) stillProvisioning(ctx context.Context, t *conformance.Target) er
 }
 
 // answerChallenge sends the right answer: the issued nonce signed by the
-// operational key. The registry accepts it with 202 and nothing else. The
+// operational key. The registry accepts it with 202 and no body. The
 // signature is kept for the replay.
 func (a *agent) answerChallenge(ctx context.Context, t *conformance.Target) error {
 	signature, err := a.sign(a.challenge)

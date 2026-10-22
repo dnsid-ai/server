@@ -105,9 +105,10 @@ func (r *Registry) AnswerChallenge(ctx context.Context, fqdn, nonce string, sign
 	return agent, nil
 }
 
-// replays reports whether the answer is the one that made a ACTIVE: the
-// nonce of the challenge the agent keeps, signed by its operational key.
-// Expiry is not looked at; the answer was in time when it was accepted.
+// replays reports whether nonce and signature are the answer that
+// activated a: the nonce of the challenge the agent keeps, signed by its
+// operational key. Expiry is not looked at; the answer was in time when
+// it was accepted.
 func replays(a *Agent, nonce string, signature Signature) bool {
 	return a.State == dnsidlog.AgentStateActive && a.Challenge != nil &&
 		nonce == a.Challenge.Nonce && signature.Verify(a.OperationalKey, []byte(nonce))

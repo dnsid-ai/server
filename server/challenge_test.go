@@ -73,8 +73,8 @@ func wantProvisioning(t *testing.T, store *sqlite.Store, fqdn, nonce string) {
 
 // TestSubmitChallenge is the done-when check of step 2.4 on the server
 // side: the right answer is 202 with no body, the agent is ACTIVE in the
-// store with its challenge cleared, and the status route reports READY
-// and ACTIVE with no challenge fields.
+// store with its challenge kept, and the status route reports READY and
+// ACTIVE with no challenge fields.
 func TestSubmitChallenge(t *testing.T) {
 	now := t0
 	r, store := newRegistryWithClock(t, "agents.example.test", "", func() time.Time { return now })

@@ -31,7 +31,8 @@ func TestGet(t *testing.T) {
 	assert.Equal(t, created.Challenge.Nonce, agent.Challenge.Nonce)
 	assert.WithinDuration(t, created.Challenge.ExpiresAt, agent.Challenge.ExpiresAt, 0)
 
-	// Move the agent on by hand, the way AnswerChallenge does.
+	// Move the agent on by hand and clear the challenge, as a later step's
+	// cancel or revoke will.
 	require.NoError(t, agent.Transition(dnsidlog.AgentStateVerifying, t1))
 	require.NoError(t, agent.Transition(dnsidlog.AgentStateActive, t1))
 	agent.Challenge = nil
@@ -40,7 +41,7 @@ func TestGet(t *testing.T) {
 	agent, err = r.Get(context.Background(), "alice.agents.example.test")
 	require.NoError(t, err)
 	assert.Equal(t, dnsidlog.AgentStateActive, agent.State)
-	assert.Nil(t, agent.Challenge, "an answered agent has no challenge")
+	assert.Nil(t, agent.Challenge, "the cleared challenge is gone")
 	assert.WithinDuration(t, t0, agent.CreatedAt, 0, "the creation time does not move with the state")
 	assert.WithinDuration(t, t1, agent.LastTransitionAt, 0)
 }

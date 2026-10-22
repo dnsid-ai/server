@@ -4,8 +4,8 @@ import "time"
 
 // Challenge is the nonce a registering agent signs with its operational
 // key to prove it holds the key. The registry issues one as the agent
-// enters PROVISIONING and clears it as the agent leaves, so it lives on
-// the agent (Agent.Challenge) and an agent has at most one.
+// enters PROVISIONING and keeps it once the agent has answered, so it
+// lives on the agent (Agent.Challenge) and an agent has at most one.
 type Challenge struct {
 	// Nonce is the value to sign, as the agent receives it: base64url text
 	// without padding. The signature covers exactly these bytes.

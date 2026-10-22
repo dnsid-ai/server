@@ -424,7 +424,7 @@ func testAgentChallenge(t *testing.T, s registry.Store) {
 	require.NoError(t, s.UpdateAgent(context.Background(), reissued))
 	wantEqual(t, mustGet(t, s, want.FQDN), reissued)
 
-	// And clears it, which is how an answered challenge goes.
+	// And clears it.
 	answered := mustGet(t, s, want.FQDN)
 	require.NoError(t, answered.Transition(dnsidlog.AgentStateProvisioning, t1))
 	answered.Challenge = nil

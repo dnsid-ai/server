@@ -27,8 +27,7 @@ const (
 	codeInvalidCapabilities = "invalid_capabilities_url"
 	codeAgentExists         = "agent_exists"
 	codeNotFound            = "not_found"
-	// The challenge route's refusals, named as the hosted registry names
-	// them so one client reads both.
+	// The challenge route's refusals.
 	codeAgentNotInVerification      = "agent_not_in_verification"
 	codeChallengeNotFound           = "challenge_not_found"
 	codeChallengeExpired            = "challenge_expired"
@@ -123,17 +122,16 @@ func (s *server) GetAgentStatus(ctx context.Context, req generated.GetAgentStatu
 // SubmitChallenge answers POST /api/v1/agent/{fqdn}/challenge: the proof
 // of key possession that makes the agent ACTIVE (ADR 0001). The body has
 // passed the document's checks, so both fields are present; the registry
-// decides whether they are the right answer. The codes and statuses are
-// the hosted registry's for this route: 404 not_found for an agent the
-// registry does not hold; 409 agent_not_in_verification for one that is
-// not PROVISIONING, VERIFICATION in the status route's names; and 400
-// for an answer the registry will not accept: challenge_not_found when
-// the nonce is not the one outstanding, which the caller fixes by
-// reading the status route again, challenge_expired, and
-// signature_verification_failed for a signature the operational key did
-// not make or that is not the shape of one, which is refused before the
-// agent is looked up. The accepted answer sent again is 202 again, so a
-// client that lost the first can retry.
+// decides whether they are the right answer. Each refusal has its own
+// code: 404 not_found for an agent the registry does not hold; 409
+// agent_not_in_verification for one that is not PROVISIONING, which the
+// status route calls VERIFICATION; and 400 for an answer the registry
+// will not accept: challenge_not_found when the nonce is not the one
+// outstanding, which the caller fixes by reading the status route again,
+// challenge_expired, and signature_verification_failed for a signature
+// the operational key did not make or that is not the shape of one,
+// which is refused before the agent is looked up. The accepted answer
+// sent again is 202 again, so a client that lost the first can retry.
 func (s *server) SubmitChallenge(ctx context.Context, req generated.SubmitChallengeRequestObject) (generated.SubmitChallengeResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -189,8 +187,9 @@ func refuseChallenge(status int, code, message string) generated.SubmitChallenge
 // spec state with its transition time (the plan's "Status names" rule).
 // challenge and challenge_expires_at are present only while the agent is
 // PROVISIONING with a challenge to answer, which is the only time the
-// contract shows them; the revocation fields only when it is REVOKED. updated_at is the last transition, since
-// a transition is the only thing that changes a stored agent today.
+// contract shows them; the revocation fields only when it is REVOKED.
+// updated_at is the last transition, since a transition is the only
+// thing that changes a stored agent today.
 // managed is dnsid until slice 13 admits a self-managed agent, and
 // dns_published stays false until slice 4 publishes the record; the fields
 // the contract marks absent are left absent.
