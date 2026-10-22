@@ -69,6 +69,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it registers a managed agent with that key and no domain$`, w.register)
 	sc.When(`^it reads the status of that agent$`, w.readOwnStatus)
 	sc.When(`^it reads the status of "([^"]+)"$`, w.readStatus)
+	sc.When(`^it fetches (/\S+) on a name under the zone that no agent holds$`, w.fetchOnUnknownHost)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)

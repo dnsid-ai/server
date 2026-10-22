@@ -18,44 +18,54 @@ type Deps struct {
 	Authenticator Authenticator
 	// Registry registers agents and drives them through the lifecycle.
 	// The agent routes need it; a server built without one answers them
-	// 500, since there is nothing to answer with.
+	// 500, since there is nothing to answer with. The host router routes
+	// by its managed zone; a server built without one has no zone and
+	// routes every host to the API.
 	Registry *registry.Registry
 }
 
 // Option adjusts the handler New builds.
 type Option func(*server)
 
-// WithHandler mounts handler on the same ServeMux under pattern, using the
-// ServeMux pattern syntax ("GET /path"). A program that imports the module
-// uses it to add its own routes beside the registry's.
+// WithHandler mounts handler on the API's ServeMux under pattern, using
+// the ServeMux pattern syntax ("GET /path"). A program that imports the
+// module uses it to add its own routes beside the registry's. The route
+// is served on the API's hosts only, never on an agent's: the handlers
+// an agent host serves are the server's own.
 func WithHandler(pattern string, handler http.Handler) Option {
 	return func(s *server) {
 		s.mux.Handle(pattern, handler)
 	}
 }
 
-// server holds the dependencies the handlers call and the mux they are
-// registered on. The handlers are its methods; unimplemented answers 501
-// for every route of the contract no slice has landed yet.
+// server holds the dependencies the handlers call and the muxes they are
+// registered on: mux is the API's, with every route of the reference
+// contract and whatever the options mount, and agents is the one a
+// request on an agent's host reaches. The handlers are its methods;
+// unimplemented answers 501 for every route of the contract no slice has
+// landed yet.
 type server struct {
 	unimplemented
-	deps Deps
-	mux  *http.ServeMux
+	deps   Deps
+	mux    *http.ServeMux
+	agents *http.ServeMux
 }
 
 var _ generated.StrictServerInterface = (*server)(nil)
 
-// New returns the server's handler: a standard-library ServeMux with every
-// route of the reference contract, plus whatever the options mount. Every
-// request under /api/v1, mounted or generated, needs a principal from the
-// authenticator first. Each contract route then validates its request
-// against the document before the handler runs; the routes the options
-// mount are not validated.
+// New returns the server's handler. It routes on the request's Host: a
+// managed agent's name reaches the agent's own handlers, and every other
+// host reaches the API, a standard-library ServeMux with every route of
+// the reference contract plus whatever the options mount. On the API,
+// every request under /api/v1, mounted or generated, needs a principal
+// from the authenticator first, and each contract route then validates
+// its request against the document before the handler runs; the routes
+// the options mount are not validated. Agent hosts need no principal.
 func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
 	}
-	s := &server{deps: deps, mux: http.NewServeMux()}
+	s := &server{deps: deps, mux: http.NewServeMux(), agents: newAgentMux()}
 	strict := generated.NewStrictHandlerWithOptions(s, []generated.StrictMiddlewareFunc{withRequest}, generated.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  requestError,
 		ResponseErrorHandlerFunc: responseError,
@@ -68,7 +78,11 @@ func New(deps Deps, opts ...Option) http.Handler {
 	for _, opt := range opts {
 		opt(s)
 	}
-	return requireAuth(deps.Authenticator, s.mux)
+	api := requireAuth(deps.Authenticator, s.mux)
+	if deps.Registry == nil {
+		return api
+	}
+	return &hostRouter{registry: deps.Registry, api: api, agent: s.agents}
 }
 
 // requestError answers a request whose parameters the generated wrapper

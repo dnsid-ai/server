@@ -27,26 +27,34 @@ type answer struct {
 	body   string
 }
 
-// The name the stub registers every agent under, and its passing answers:
-// the registration, the status of the registered agent in PROVISIONING,
-// and the status of any other agent.
+// The name the stub registers every agent under, the zone it is under,
+// and the passing answers: the registration, the status of the
+// registered agent in PROVISIONING, the status of any other agent, and a
+// request on a host under the zone that names no agent.
 const (
-	stubFQDN     = "a1b2.agents.test"
+	stubZone     = "agents.test"
+	stubFQDN     = "a1b2." + stubZone
 	created      = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","domain_display":"` + stubFQDN + `","status":"VERIFICATION","status_url":"http://registry.test/api/v1/agent/` + stubFQDN + `/status","publication_config":{}}`
 	notFound     = `{"error":"not_found","message":"no agent at this name"}`
+	unknownHost  = `{"error":"not_found","message":"no agent is registered as this host"}`
 	provisioning = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},` +
 		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
 	badRequest = `{"error":"bad_request","message":"the body is not the request shape"}`
 )
 
-// stubRegistrar answers the routes agent-register uses with canned
-// answers and records the last registration request. Zero fields take
-// the passing answers.
+// stubRegistrar answers the routes agent-register and agent-jwks use with
+// canned answers and records the last registration request and the last
+// host under its zone a request came in on. It routes on the Host header
+// the way a registry does: a host under the zone is an agent host, and
+// one that is not the registered agent's gets unknownHost; every other
+// host is the API. Zero fields take the passing answers.
 type stubRegistrar struct {
-	create  answer
-	status  answer // the registered agent's status
-	unknown answer // any other agent's status
-	got     createRequest
+	create      answer
+	status      answer // the registered agent's status
+	unknown     answer // any other agent's status
+	unknownHost answer // a request on a host under the zone that names no agent
+	got         createRequest
+	gotHost     string // the last host under the zone a request came in on
 }
 
 func (s *stubRegistrar) target(t *testing.T) conformance.Target {
@@ -60,12 +68,27 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	if s.unknown.status == 0 {
 		s.unknown = answer{http.StatusNotFound, notFound}
 	}
+	if s.unknownHost.status == 0 {
+		s.unknownHost = answer{http.StatusNotFound, unknownHost}
+	}
 	write := func(w http.ResponseWriter, a answer) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(a.status)
 		_, _ = w.Write([]byte(a.body))
 	}
 	mux := http.NewServeMux()
+	byHost := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.Host, "."+stubZone) {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		s.gotHost = r.Host
+		if r.Host != stubFQDN {
+			write(w, s.unknownHost)
+			return
+		}
+		mux.ServeHTTP(w, r) // the agent's own documents land here in step 3.2
+	})
 	// The handlers assert and return rather than require: they run on the
 	// server's goroutine, where FailNow is undefined.
 	mux.HandleFunc("POST /api/v1/agent", func(w http.ResponseWriter, r *http.Request) {
@@ -83,7 +106,7 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 		}
 		write(w, s.status)
 	})
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewServer(byHost)
 	t.Cleanup(srv.Close)
 	return conformance.Target{BaseURL: srv.URL, HTTPClient: srv.Client()}
 }
