@@ -10,11 +10,14 @@ import (
 )
 
 // transitions is the transition table: the states each state can move to.
-// RETIRED and REVOKED are terminal.
+// RETIRED and REVOKED are terminal. VERIFYING is in the specification's
+// vocabulary but this registry never enters it: the agent-countersigned
+// ISSUANCE entry moves an agent from PROVISIONING straight to ACTIVE
+// (#80), so the state has no way in and no way out.
 var transitions = map[dnsidlog.AgentState][]dnsidlog.AgentState{
 	dnsidlog.AgentStatePending:      {dnsidlog.AgentStateProvisioning, dnsidlog.AgentStateRevoked},
-	dnsidlog.AgentStateProvisioning: {dnsidlog.AgentStateVerifying, dnsidlog.AgentStateRevoked},
-	dnsidlog.AgentStateVerifying:    {dnsidlog.AgentStateActive, dnsidlog.AgentStateRevoked},
+	dnsidlog.AgentStateProvisioning: {dnsidlog.AgentStateActive, dnsidlog.AgentStateRevoked},
+	dnsidlog.AgentStateVerifying:    nil,
 	dnsidlog.AgentStateActive:       {dnsidlog.AgentStateRetired, dnsidlog.AgentStateRevoked},
 	dnsidlog.AgentStateRetired:      nil,
 	dnsidlog.AgentStateRevoked:      nil,
@@ -72,16 +75,8 @@ type Agent struct {
 
 	// OperationalKey is the agent's current operational public key, the
 	// checked JWK the registry accepted. Zero until the agent registers
-	// one; Public is the key a challenge answer is verified with.
+	// one; Public is the key its signatures are verified with.
 	OperationalKey OperationalKey
-
-	// Challenge is the challenge Create issued as the agent entered
-	// PROVISIONING. It is the answer to give while the agent is there,
-	// and once the agent is ACTIVE it is the answer that was accepted,
-	// kept so that the same answer sent again is accepted again. Nil for
-	// an agent that never had one, and for one that left PROVISIONING
-	// another way.
-	Challenge *Challenge
 }
 
 // NewAgent returns an agent at fqdn in PENDING, created and last

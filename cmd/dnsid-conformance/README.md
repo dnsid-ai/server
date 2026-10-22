@@ -77,7 +77,7 @@ func agentRegister() *conformance.Scenario {
 }
 ```
 
-`agent-register` is the real version of this sketch. Its `agent` type holds the operational key the runner generates with dnsid-go, the name the registry assigned, and the challenge the status route handed out. `agent-challenge` registers an agent of its own through the same `register` and `statusProvisioning` methods, so the two scenarios share the code that plays the agent and neither depends on the other having run. It then signs the challenge with the key and answers it, around the answers a registry must refuse.
+`agent-register` is the real version of this sketch. Its `agent` type holds the operational key the runner generates with dnsid-go and the name the registry assigned. A later scenario that needs a registered agent of its own goes through the same `register` and `statusProvisioning` methods, so scenarios share the code that plays the agent and none depends on another having run.
 
 Then:
 
@@ -88,4 +88,4 @@ Then:
 5. Return `Preconditionf(code, ...)` with a stable code, such as `self_managed_disabled`, when the target reports it lacks the feature. Reserve FAIL for behaviour the target got wrong.
 6. Test it next to the scenario against an `httptest` stub of the target: a passing shape, each failing shape, and the precondition. Then run it against `dnsid-server serve` and watch it fail before implementing the server side, as `docs/implementation-plan.md` asks.
 
-`Target` offers `Get`, `GetJSON`, `Post` and `Do`. Add a helper there when a second scenario needs the same request shape; transport errors must keep turning into the `target_unreachable` precondition. Anything that plays the agent, such as key generation, challenge signing or record parsing with dnsid-go, belongs in `scenarios`, not in the harness, so the harness stays standard library only.
+`Target` offers `Get`, `GetJSON`, `Post` and `Do`. Add a helper there when a second scenario needs the same request shape; transport errors must keep turning into the `target_unreachable` precondition. Anything that plays the agent, such as key generation, log entry signing or record parsing with dnsid-go, belongs in `scenarios`, not in the harness, so the harness stays standard library only.

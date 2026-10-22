@@ -23,15 +23,14 @@ type transition struct {
 }
 
 // allowed is every transition the table permits. Every other pair of states
-// must be refused.
+// must be refused, which includes every move into or out of VERIFYING, a
+// state this registry never enters (#80).
 var allowed = []transition{
 	{"pending provisions", dnsidlog.AgentStatePending, dnsidlog.AgentStateProvisioning},
-	{"provisioning verifies", dnsidlog.AgentStateProvisioning, dnsidlog.AgentStateVerifying},
-	{"verifying activates", dnsidlog.AgentStateVerifying, dnsidlog.AgentStateActive},
+	{"provisioning activates", dnsidlog.AgentStateProvisioning, dnsidlog.AgentStateActive},
 	{"active retires", dnsidlog.AgentStateActive, dnsidlog.AgentStateRetired},
 	{"pending revokes", dnsidlog.AgentStatePending, dnsidlog.AgentStateRevoked},
 	{"provisioning revokes", dnsidlog.AgentStateProvisioning, dnsidlog.AgentStateRevoked},
-	{"verifying revokes", dnsidlog.AgentStateVerifying, dnsidlog.AgentStateRevoked},
 	{"active revokes", dnsidlog.AgentStateActive, dnsidlog.AgentStateRevoked},
 }
 
@@ -140,7 +139,6 @@ func TestAgentLifecycleWalk(t *testing.T) {
 	a := registry.NewAgent("agent.example.test", t0)
 	steps := []dnsidlog.AgentState{
 		dnsidlog.AgentStateProvisioning,
-		dnsidlog.AgentStateVerifying,
 		dnsidlog.AgentStateActive,
 		dnsidlog.AgentStateRetired,
 	}

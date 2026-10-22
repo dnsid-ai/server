@@ -13,16 +13,14 @@ var ErrAgentExists = errors.New("registry: agent exists")
 var ErrAgentNotFound = errors.New("registry: agent not found")
 
 // Store is the registry's persistence, defined here because the registry
-// is its consumer. It holds agents by FQDN, each with its challenge while
-// it has one, and groups writes into transactions. The sqlite package
-// implements it, and storetest.Run is the contract any implementation
-// must pass.
+// is its consumer. It holds agents by FQDN and groups writes into
+// transactions. The sqlite package implements it, and storetest.Run is
+// the contract any implementation must pass.
 //
 // An FQDN is compared exactly: the registry normalises a name before it
 // reaches the store. A store never keeps or hands out a caller's *Agent:
-// what goes in is copied, challenge included, and what comes out is a
-// copy, so a caller can change a value it created or fetched without
-// touching the store.
+// what goes in is copied and what comes out is a copy, so a caller can
+// change a value it created or fetched without touching the store.
 //
 // Every method honours its context. A method called with a context that
 // has already ended returns the context's error and changes nothing.
@@ -35,7 +33,6 @@ type Store interface {
 	GetAgent(ctx context.Context, fqdn string) (*Agent, error)
 
 	// UpdateAgent replaces the agent at a.FQDN with a, every field
-	// including the challenge, so a nil Challenge clears the one stored,
 	// except CreatedAt, which keeps the value CreateAgent stored. It
 	// returns ErrAgentNotFound, and changes nothing, if no agent is
 	// there.
@@ -56,11 +53,11 @@ type Store interface {
 	// and then write the same agent, one runs to its end before the other
 	// reads, so the other sees the first's writes and a read-check-write
 	// of an agent inside one transaction decides on the agent as it is.
-	// This is what makes a challenge answerable once: two valid answers
-	// at the same moment produce one transition, because the second
-	// finds the agent already past PROVISIONING. The sqlite store has it
-	// from its single connection, which runs transactions one after
-	// another; a store over several connections must lock the agent's
-	// row for the transaction.
+	// This is what makes a transition happen once: two attempts to
+	// activate the same agent at the same moment produce one transition,
+	// because the second finds the agent already past PROVISIONING. The
+	// sqlite store has it from its single connection, which runs
+	// transactions one after another; a store over several connections
+	// must lock the agent's row for the transaction.
 	InTransaction(ctx context.Context, fn func(tx Store) error) error
 }

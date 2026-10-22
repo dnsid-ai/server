@@ -27,9 +27,6 @@ type ServerInterface interface {
 	// CancelAgent Cancel a registration in progress
 	// (POST /api/v1/agent/{fqdn}/cancel)
 	CancelAgent(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
-	// SubmitChallenge Answer the registration challenge
-	// (POST /api/v1/agent/{fqdn}/challenge)
-	SubmitChallenge(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
 	// GetAgentEvents List an agent's lifecycle events with cursor-based pagination
 	// (GET /api/v1/agent/{fqdn}/events)
 	GetAgentEvents(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params GetAgentEventsParams)
@@ -163,32 +160,6 @@ func (siw *ServerInterfaceWrapper) CancelAgent(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CancelAgent(w, r, fqdn)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// SubmitChallenge operation middleware
-func (siw *ServerInterfaceWrapper) SubmitChallenge(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "fqdn" -------------
-	var fqdn Fqdn
-
-	err = runtime.BindStyledParameterWithOptions("simple", "fqdn", r.PathValue("fqdn"), &fqdn, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "fqdn", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.SubmitChallenge(w, r, fqdn)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -778,7 +749,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/agent", wrapper.ListAgents)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent", wrapper.CreateAgent)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/agent/{fqdn}/status", wrapper.GetAgentStatus)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/challenge", wrapper.SubmitChallenge)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/record", wrapper.GetIdentityRecord)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/signature", wrapper.SubmitSignature)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/agent/{fqdn}/events", wrapper.GetAgentEvents)
@@ -1054,110 +1024,6 @@ type CancelAgentdefaultJSONResponse struct {
 }
 
 func (response CancelAgentdefaultJSONResponse) VisitCancelAgentResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SubmitChallengeRequestObject struct {
-	Fqdn Fqdn `json:"fqdn"`
-	Body *SubmitChallengeJSONRequestBody
-}
-
-type SubmitChallengeResponseObject interface {
-	VisitSubmitChallengeResponse(w http.ResponseWriter) error
-}
-
-type SubmitChallenge202Response struct {
-}
-
-func (response SubmitChallenge202Response) VisitSubmitChallengeResponse(w http.ResponseWriter) error {
-	w.WriteHeader(202)
-	return nil
-}
-
-type SubmitChallenge400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response SubmitChallenge400JSONResponse) VisitSubmitChallengeResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SubmitChallenge401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response SubmitChallenge401JSONResponse) VisitSubmitChallengeResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SubmitChallenge403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response SubmitChallenge403JSONResponse) VisitSubmitChallengeResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SubmitChallenge404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response SubmitChallenge404JSONResponse) VisitSubmitChallengeResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SubmitChallenge409JSONResponse struct{ WrongStateJSONResponse }
-
-func (response SubmitChallenge409JSONResponse) VisitSubmitChallengeResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(409)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SubmitChallengedefaultJSONResponse struct {
-	Body       ErrorResponse
-	StatusCode int
-}
-
-func (response SubmitChallengedefaultJSONResponse) VisitSubmitChallengeResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -2604,9 +2470,6 @@ type StrictServerInterface interface {
 	// CancelAgent Cancel a registration in progress
 	// (POST /api/v1/agent/{fqdn}/cancel)
 	CancelAgent(ctx context.Context, request CancelAgentRequestObject) (CancelAgentResponseObject, error)
-	// SubmitChallenge Answer the registration challenge
-	// (POST /api/v1/agent/{fqdn}/challenge)
-	SubmitChallenge(ctx context.Context, request SubmitChallengeRequestObject) (SubmitChallengeResponseObject, error)
 	// GetAgentEvents List an agent's lifecycle events with cursor-based pagination
 	// (GET /api/v1/agent/{fqdn}/events)
 	GetAgentEvents(ctx context.Context, request GetAgentEventsRequestObject) (GetAgentEventsResponseObject, error)
@@ -2769,39 +2632,6 @@ func (sh *strictHandler) CancelAgent(w http.ResponseWriter, r *http.Request, fqd
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CancelAgentResponseObject); ok {
 		if err := validResponse.VisitCancelAgentResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// SubmitChallenge operation middleware
-func (sh *strictHandler) SubmitChallenge(w http.ResponseWriter, r *http.Request, fqdn Fqdn) {
-	var request SubmitChallengeRequestObject
-
-	request.Fqdn = fqdn
-
-	var body SubmitChallengeJSONRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.SubmitChallenge(ctx, request.(SubmitChallengeRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "SubmitChallenge")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(SubmitChallengeResponseObject); ok {
-		if err := validResponse.VisitSubmitChallengeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

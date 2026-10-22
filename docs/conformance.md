@@ -14,7 +14,7 @@ Every scenario belongs to exactly one suite. A target adopts suites in this orde
 | Suite | Covers | Needs |
 |---|---|---|
 | `spec` | TXT record, operational key, entity key, status service, log checkpoint and tiles | `--agent-fqdn`, `--resolver` |
-| `core` | health, register, challenge, status, record, events, revoke, list | `--base-url` |
+| `core` | health, register, status, record, events, revoke, list | `--base-url` |
 | `auth` | API keys, admin and member roles, reject | `--base-url`, an admin key |
 | `lifecycle` | retire, key rotation | `--base-url` |
 | `oidc` | discovery, token exchange | `--base-url` |
@@ -71,7 +71,7 @@ Flags also come from `DNSID_CONFORMANCE_*` environment variables. Exit code 0 wh
 
 ## The runner plays the agent
 
-The runner holds the agent's private key, generated with dnsid-go, and signs challenges, log entries and token assertions with it. For the `self-managed` suite it also hosts the agent's JWKS over HTTPS with a throwaway CA, which the target must be told to trust.
+The runner holds the agent's private key, generated with dnsid-go, and signs log entries and token assertions with it. For the `self-managed` suite it also hosts the agent's JWKS over HTTPS with a throwaway CA, which the target must be told to trust.
 
 ## Running a second implementation
 

@@ -1,8 +1,7 @@
 // Package registry is the domain of the registry role: the agent, the
 // transitions between its spec states, the errors a refused transition
-// reports, the challenge an agent answers to prove it holds its key, the
-// Registry that drives them, and the Store interface that keeps agents,
-// which the sqlite package implements. The states and the
+// reports, the Registry that drives them, and the Store interface that
+// keeps agents, which the sqlite package implements. The states and the
 // revocation reason codes come from dnsid-go, so this package and every
 // relying party share one vocabulary. It imports nothing else of this
 // module.
@@ -18,13 +17,6 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 )
 
-// DefaultChallengeTTL is how long a challenge can be answered when
-// Options leaves it unset. Two days is long enough for an answer made by
-// hand, with a key held somewhere slower than the registering process,
-// and nothing re-issues a challenge yet, so an expired one is a dead end
-// until step 5.2's cancel.
-const DefaultChallengeTTL = 48 * time.Hour
-
 // Options is what a Registry needs from its operator and, for tests, the
 // clock and the randomness it would otherwise take from the system.
 type Options struct {
@@ -36,24 +28,19 @@ type Options struct {
 	Entity string
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
-	// Rand is the source of nonces and assigned names. Nil means
-	// crypto/rand.
+	// Rand is the source of assigned names. Nil means crypto/rand.
 	Rand io.Reader
-	// ChallengeTTL is how long a challenge can be answered. Zero means
-	// DefaultChallengeTTL.
-	ChallengeTTL time.Duration
 }
 
-// Registry plays the registry role over a Store: it registers agents,
-// issues their challenges and moves them through the lifecycle. The
-// server translates HTTP into calls on it.
+// Registry plays the registry role over a Store: it registers agents and
+// moves them through the lifecycle. The server translates HTTP into calls
+// on it.
 type Registry struct {
-	store        Store
-	zone         string
-	entity       string
-	now          func() time.Time
-	rand         io.Reader
-	challengeTTL time.Duration
+	store  Store
+	zone   string
+	entity string
+	now    func() time.Time
+	rand   io.Reader
 }
 
 // New returns a Registry over store for the zone and entity in opts. It
@@ -77,21 +64,17 @@ func New(store Store, opts Options) (*Registry, error) {
 		}
 	}
 	r := &Registry{
-		store:        store,
-		zone:         zone,
-		entity:       entity,
-		now:          opts.Now,
-		rand:         opts.Rand,
-		challengeTTL: opts.ChallengeTTL,
+		store:  store,
+		zone:   zone,
+		entity: entity,
+		now:    opts.Now,
+		rand:   opts.Rand,
 	}
 	if r.now == nil {
 		r.now = time.Now
 	}
 	if r.rand == nil {
 		r.rand = rand.Reader
-	}
-	if r.challengeTTL == 0 {
-		r.challengeTTL = DefaultChallengeTTL
 	}
 	return r, nil
 }

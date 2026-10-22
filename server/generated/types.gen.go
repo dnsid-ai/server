@@ -10,8 +10,6 @@ import (
 // Defines values for EventType.
 const (
 	EventTypeCANCELLED                       EventType = "CANCELLED"
-	EventTypeCHALLENGECREATED                EventType = "CHALLENGE_CREATED"
-	EventTypeCHALLENGEVERIFIED               EventType = "CHALLENGE_VERIFIED"
 	EventTypeCREATED                         EventType = "CREATED"
 	EventTypeERROR                           EventType = "ERROR"
 	EventTypeIDENTITYRECORDEXPIRYAPPROACHING EventType = "IDENTITY_RECORD_EXPIRY_APPROACHING"
@@ -29,10 +27,6 @@ const (
 func (e EventType) Valid() bool {
 	switch e {
 	case EventTypeCANCELLED:
-		return true
-	case EventTypeCHALLENGECREATED:
-		return true
-	case EventTypeCHALLENGEVERIFIED:
 		return true
 	case EventTypeCREATED:
 		return true
@@ -318,12 +312,8 @@ type Agent struct {
 // AgentDetail defines model for AgentDetail.
 type AgentDetail struct {
 	// ChainRecordStatus Absent.
-	ChainRecordStatus *string `json:"chain_record_status,omitempty"`
-
-	// Challenge The nonce to sign; present only in PROVISIONING.
-	Challenge          *string    `json:"challenge,omitempty"`
-	ChallengeExpiresAt *time.Time `json:"challenge_expires_at,omitempty"`
-	CreatedAt          time.Time  `json:"created_at"`
+	ChainRecordStatus *string   `json:"chain_record_status,omitempty"`
+	CreatedAt         time.Time `json:"created_at"`
 
 	// DnsPublished Whether the registry has published the agent's record and JWKS
 	// into the managed zone. False for a self-managed agent.
@@ -407,15 +397,6 @@ type AgentProtocolStatus struct {
 
 	// State The specification's lifecycle state.
 	State ProtocolStatus `json:"state"`
-}
-
-// ChallengeRequest defines model for ChallengeRequest.
-type ChallengeRequest struct {
-	// Nonce The challenge from the status route.
-	Nonce string `json:"nonce"`
-
-	// Signature Base64url signature over the nonce bytes by the operational key.
-	Signature string `json:"signature"`
 }
 
 // CreateAgentRequest The SDK's registration request. This server reads `domain`, `managed`,
@@ -732,9 +713,6 @@ type PrepareKeyRotationParams struct {
 
 // CreateAgentJSONRequestBody defines body for CreateAgent for application/json ContentType.
 type CreateAgentJSONRequestBody = CreateAgentRequest
-
-// SubmitChallengeJSONRequestBody defines body for SubmitChallenge for application/json ContentType.
-type SubmitChallengeJSONRequestBody = ChallengeRequest
 
 // GetIdentityRecordJSONRequestBody defines body for GetIdentityRecord for application/json ContentType.
 type GetIdentityRecordJSONRequestBody = IdentityRecordRequest
