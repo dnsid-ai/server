@@ -10,7 +10,6 @@
 package conformance
 
 import (
-	"context"
 	"embed"
 
 	"github.com/cucumber/godog"
@@ -62,10 +61,6 @@ func (s Suite) Path() string {
 // there with WithTarget as godog's DefaultContext.
 func Steps(sc *godog.ScenarioContext) {
 	w := &world{}
-	sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
-		*w = world{}
-		return ctx, nil
-	})
 
 	sc.Given(`^the runner holds a fresh operational key$`, w.freshKey)
 	sc.Given(`^it has registered a managed agent with that key$`, w.registered)

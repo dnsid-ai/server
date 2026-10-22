@@ -19,8 +19,8 @@ const codeSelfManagedDisabled = "self_managed_disabled"
 // under "error" and a message.
 type apiError struct {
 	Status  int
-	Code    string `json:"error"`
-	Message string `json:"message"`
+	Code    string
+	Message string
 }
 
 func (e *apiError) Error() string {
@@ -30,15 +30,16 @@ func (e *apiError) Error() string {
 	return fmt.Sprintf("HTTP %d %s: %s", e.Status, e.Code, e.Message)
 }
 
-// refusal reads a non-2xx answer: godog's skip when the registry says it
-// lacks the feature, the *apiError otherwise.
-func refusal(what string, status int, body []byte) error {
-	apiErr := &apiError{Status: status}
-	_ = json.Unmarshal(body, apiErr)
-	if apiErr.Code == codeSelfManagedDisabled {
-		return fmt.Errorf("%w: %s: %s", godog.ErrSkip, apiErr.Code, apiErr.Message)
+// refusal reads a non-2xx answer from its decoded body, nil when there
+// was none: godog's skip when the registry says it lacks the feature, the
+// *apiError otherwise.
+func refusal(status int, body map[string]any) error {
+	code, _ := body["error"].(string)
+	message, _ := body["message"].(string)
+	if code == codeSelfManagedDisabled {
+		return fmt.Errorf("%w: %s: %s", godog.ErrSkip, code, message)
 	}
-	return apiErr
+	return &apiError{Status: status, Code: code, Message: message}
 }
 
 // agent is the runner playing one agent: the operational key it holds

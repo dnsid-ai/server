@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/cucumber/godog"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/dnsid-ai/server/conformance"
 )
@@ -49,42 +51,30 @@ func unreachable(t *testing.T) conformance.Target {
 	return conformance.Target{BaseURL: url}
 }
 
-// TestEverySuiteHasAPath checks that each suite's directory, when it
-// exists, holds feature files godog can parse, so a typo in a feature
-// file fails here and not at the target.
+// TestFeaturesParse checks that each suite's directory, when it exists,
+// holds feature files godog can parse with a scenario in each, so a typo
+// in a feature file fails here and not at the target.
 func TestFeaturesParse(t *testing.T) {
 	for _, s := range conformance.Suites {
 		features, err := godog.TestSuite{Options: &godog.Options{FS: conformance.Features, Paths: []string{s.Path()}}}.RetrieveFeatures()
-		if err != nil {
-			if s == conformance.SuiteCore {
-				t.Fatalf("suite %s: %v", s, err)
-			}
+		if err != nil && s != conformance.SuiteCore {
 			continue // no scenarios yet
 		}
+		require.NoErrorf(t, err, "suite %s", s)
 		for _, f := range features {
-			if len(f.Pickles) == 0 {
-				t.Errorf("%s has no scenarios", f.Uri)
-			}
+			assert.NotEmptyf(t, f.Pickles, "%s has no scenarios", f.Uri)
 		}
 	}
 }
 
 func TestUnreachableTargetIsNamed(t *testing.T) {
 	status, out := runCore(t, unreachable(t), "")
-	if status != 1 {
-		t.Errorf("status = %d, want 1\n%s", status, out)
-	}
-	if !bytes.Contains([]byte(out), []byte("target_unreachable")) {
-		t.Errorf("report does not name the unreachable target:\n%s", out)
-	}
+	assert.Equalf(t, 1, status, "report:\n%s", out)
+	assert.Contains(t, out, "target_unreachable")
 }
 
 func TestMissingBaseURLIsNamed(t *testing.T) {
 	status, out := runCore(t, conformance.Target{}, "@health")
-	if status != 1 {
-		t.Errorf("status = %d, want 1\n%s", status, out)
-	}
-	if !bytes.Contains([]byte(out), []byte("--base-url")) {
-		t.Errorf("report does not say --base-url is missing:\n%s", out)
-	}
+	assert.Equalf(t, 1, status, "report:\n%s", out)
+	assert.Contains(t, out, "--base-url")
 }

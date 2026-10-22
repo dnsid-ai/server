@@ -50,6 +50,7 @@ func rows(f *godog.BaseFmt) (out []row, tally map[string]int) {
 			if len(pickle.Tags) > 0 {
 				r.name = strings.TrimPrefix(pickle.Tags[0].Name, "@")
 			}
+		steps:
 			for _, sr := range f.Storage.MustGetPickleStepResultsByPickleID(pickle.Id) {
 				switch sr.Status {
 				case godog.StepPassed:
@@ -62,9 +63,7 @@ func rows(f *godog.BaseFmt) (out []row, tally map[string]int) {
 					if sr.Err != nil {
 						r.detail = sr.Err.Error()
 					}
-				}
-				if r.status == "FAIL" {
-					break
+					break steps
 				}
 			}
 			tally[r.status]++

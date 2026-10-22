@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -92,7 +93,7 @@ func suitePaths(names []string) ([]string, error) {
 	}
 	for _, name := range names {
 		s := conformance.Suite(name)
-		if !contains(conformance.Suites, s) {
+		if !slices.Contains(conformance.Suites, s) {
 			return nil, fmt.Errorf("unknown suite %q (want one of %s)", name, join(conformance.Suites))
 		}
 		if _, err := fs.Stat(conformance.Features, s.Path()); err != nil {
@@ -117,15 +118,6 @@ func checkBaseURL(raw string) error {
 		return fmt.Errorf("--base-url %q must be an http or https origin such as http://localhost:8080", raw)
 	}
 	return nil
-}
-
-func contains(suites []conformance.Suite, s conformance.Suite) bool {
-	for _, x := range suites {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 func join(suites []conformance.Suite) string {

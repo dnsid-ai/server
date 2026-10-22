@@ -98,11 +98,7 @@ func (w *world) answers(want int) error {
 	if w.status == want {
 		return nil
 	}
-	raw, _ := json.Marshal(w.body)
-	if w.bodyErr != nil {
-		raw = nil
-	}
-	err := refusal(w.what, w.status, raw)
+	err := refusal(w.status, w.body)
 	if errors.Is(err, godog.ErrSkip) {
 		return err
 	}
