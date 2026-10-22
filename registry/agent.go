@@ -74,6 +74,14 @@ type Agent struct {
 	// checked JWK the registry accepted. Zero until the agent registers
 	// one; Public is the key a challenge answer is verified with.
 	OperationalKey OperationalKey
+
+	// Challenge is the challenge Create issued as the agent entered
+	// PROVISIONING. It is the answer to give while the agent is there,
+	// and once the agent is ACTIVE it is the answer that was accepted,
+	// kept so that the same answer sent again is accepted again. Nil for
+	// an agent that never had one, and for one that left PROVISIONING
+	// another way.
+	Challenge *Challenge
 }
 
 // NewAgent returns an agent at fqdn in PENDING, created and last

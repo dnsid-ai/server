@@ -52,27 +52,26 @@ const (
 )
 
 // Create registers a managed agent (ADR 0001): it validates the request,
-// stores the agent in PENDING, issues its challenge and moves it to
-// PROVISIONING, all in one transaction, so an agent is never visible
-// without a challenge to answer. It returns the agent as stored and the
-// challenge. It returns ErrAgentExists when the name is taken,
-// ErrInvalidDomain or ErrDomainOutsideZone for the domain,
-// ErrInvalidCapabilitiesURL for the URL, and ErrInvalidOperationalKey
-// when the request carries no key.
-func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, *Challenge, error) {
+// issues the agent's challenge and stores the agent in PROVISIONING with
+// it, in one insert, so an agent is never visible without a challenge to
+// answer. It returns the agent as stored, the challenge on it. It returns
+// ErrAgentExists when the name is taken, ErrInvalidDomain or
+// ErrDomainOutsideZone for the domain, ErrInvalidCapabilitiesURL for the
+// URL, and ErrInvalidOperationalKey when the request carries no key.
+func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error) {
 	fqdn, err := r.domain(req.Domain)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if err := checkCapabilitiesURL(req.CapabilitiesURL); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if req.OperationalKey.IsZero() {
-		return nil, nil, fmt.Errorf("%w: no key", ErrInvalidOperationalKey)
+		return nil, fmt.Errorf("%w: no key", ErrInvalidOperationalKey)
 	}
 	nonce, err := r.nonce()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	now := r.now()
@@ -80,24 +79,16 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, *Chal
 	agent.Name = req.Name
 	agent.CapabilitiesURL = req.CapabilitiesURL
 	agent.OperationalKey = req.OperationalKey
-	challenge := &Challenge{FQDN: fqdn, Nonce: nonce, ExpiresAt: now.Add(r.challengeTTL)}
-
-	err = r.store.InTransaction(ctx, func(tx Store) error {
-		if err := tx.CreateAgent(ctx, agent); err != nil {
-			return err
-		}
-		if err := tx.CreateChallenge(ctx, challenge); err != nil {
-			return err
-		}
-		if err := agent.Transition(dnsidlog.AgentStateProvisioning, now); err != nil {
-			return err
-		}
-		return tx.UpdateAgent(ctx, agent)
-	})
-	if err != nil {
-		return nil, nil, err
+	agent.Challenge = &Challenge{Nonce: nonce, ExpiresAt: now.Add(r.challengeTTL)}
+	// PENDING to PROVISIONING is the table's first move; the agent is
+	// stored already there, since nothing happens to it in between.
+	if err := agent.Transition(dnsidlog.AgentStateProvisioning, now); err != nil {
+		return nil, err
 	}
-	return agent, challenge, nil
+	if err := r.store.CreateAgent(ctx, agent); err != nil {
+		return nil, err
+	}
+	return agent, nil
 }
 
 // domain returns the agent's FQDN: the requested domain, normalised and

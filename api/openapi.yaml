@@ -172,7 +172,8 @@ paths:
       summary: Answer the registration challenge
       description: |
         The agent signs the nonce with its operational key. A correct answer
-        consumes the nonce and moves the agent from PROVISIONING to ACTIVE.
+        moves the agent from PROVISIONING to ACTIVE. The same answer sent
+        again is accepted again.
       tags: [agents]
       parameters:
         - $ref: "#/components/parameters/fqdn"
@@ -185,8 +186,7 @@ paths:
       responses:
         "202":
           description: |
-            The challenge is accepted. The nonce is consumed; a fresh one must
-            be obtained before retrying.
+            The challenge is accepted and the agent is ACTIVE.
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":

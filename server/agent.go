@@ -27,6 +27,11 @@ const (
 	codeInvalidCapabilities = "invalid_capabilities_url"
 	codeAgentExists         = "agent_exists"
 	codeNotFound            = "not_found"
+	// The challenge route's refusals.
+	codeAgentNotInVerification      = "agent_not_in_verification"
+	codeChallengeNotFound           = "challenge_not_found"
+	codeChallengeExpired            = "challenge_expired"
+	codeSignatureVerificationFailed = "signature_verification_failed"
 )
 
 // errNoRegistry is what the agent routes return from a server built with
@@ -60,7 +65,7 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 	if err != nil {
 		return refuseCreate(http.StatusBadRequest, codeInvalidPublicKey, err.Error()), nil
 	}
-	agent, _, err := s.deps.Registry.Create(ctx, registry.CreateRequest{
+	agent, err := s.deps.Registry.Create(ctx, registry.CreateRequest{
 		Domain:          deref(body.Domain),
 		Name:            deref(body.Name),
 		CapabilitiesURL: deref(body.CapabilitiesUrl),
@@ -103,30 +108,92 @@ func (s *server) GetAgentStatus(ctx context.Context, req generated.GetAgentStatu
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
 	}
-	agent, challenge, err := s.deps.Registry.Get(ctx, req.Fqdn)
+	agent, err := s.deps.Registry.Get(ctx, req.Fqdn)
 	switch {
 	case err == nil:
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
-		return generated.GetAgentStatus404JSONResponse{NotFoundJSONResponse: generated.NotFoundJSONResponse{
-			Error: codeNotFound, Message: fmt.Sprintf("no agent is registered as %q", req.Fqdn),
-		}}, nil
+		return generated.GetAgentStatus404JSONResponse{NotFoundJSONResponse: noAgent(req.Fqdn)}, nil
 	default:
 		return nil, err
 	}
-	return generated.GetAgentStatus200JSONResponse(s.agentDetail(ctx, agent, challenge)), nil
+	return generated.GetAgentStatus200JSONResponse(s.agentDetail(ctx, agent)), nil
+}
+
+// SubmitChallenge answers POST /api/v1/agent/{fqdn}/challenge: the proof
+// of key possession that makes the agent ACTIVE (ADR 0001). The body has
+// passed the document's checks, so both fields are present; the registry
+// decides whether they are the right answer. Each refusal has its own
+// code: 404 not_found for an agent the registry does not hold; 409
+// agent_not_in_verification for one that is not PROVISIONING, which the
+// status route calls VERIFICATION; and 400 for an answer the registry
+// will not accept: challenge_not_found when the nonce is not the one
+// outstanding, which the caller fixes by reading the status route again,
+// challenge_expired, and signature_verification_failed for a signature
+// the operational key did not make or that is not the shape of one,
+// which is refused before the agent is looked up. The accepted answer
+// sent again is 202 again, so a client that lost the first can retry.
+func (s *server) SubmitChallenge(ctx context.Context, req generated.SubmitChallengeRequestObject) (generated.SubmitChallengeResponseObject, error) {
+	if s.deps.Registry == nil {
+		return nil, errNoRegistry
+	}
+	signature, err := registry.ParseSignature(req.Body.Signature)
+	if err == nil {
+		_, err = s.deps.Registry.AnswerChallenge(ctx, req.Fqdn, req.Body.Nonce, signature)
+	}
+	var refused *registry.TransitionError
+	switch {
+	case err == nil:
+		return generated.SubmitChallenge202Response{}, nil
+	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
+		return generated.SubmitChallenge404JSONResponse{NotFoundJSONResponse: noAgent(req.Fqdn)}, nil
+	case errors.As(err, &refused):
+		return refuseChallenge(http.StatusConflict, codeAgentNotInVerification,
+			fmt.Sprintf("agent must be in %s state, currently %s", generated.RegistryStatusVERIFICATION, registryStatus(refused.From))), nil
+	case errors.Is(err, registry.ErrNonceMismatch):
+		return refuseChallenge(http.StatusBadRequest, codeChallengeNotFound,
+			"nonce does not match any active challenge; the status route reports the current one"), nil
+	case errors.Is(err, registry.ErrChallengeExpired):
+		return refuseChallenge(http.StatusBadRequest, codeChallengeExpired, "challenge window has passed"), nil
+	case errors.Is(err, registry.ErrInvalidSignature):
+		return refuseChallenge(http.StatusBadRequest, codeSignatureVerificationFailed,
+			"signature invalid: not a base64url Ed25519 signature over the nonce by the agent's operational key"), nil
+	default:
+		return nil, err
+	}
+}
+
+// noAgent is the 404 body of the agent routes: the route exists, the
+// agent does not.
+func noAgent(fqdn string) generated.NotFoundJSONResponse {
+	return generated.NotFoundJSONResponse{Error: codeNotFound, Message: fmt.Sprintf("no agent is registered as %q", fqdn)}
+}
+
+// refuseChallenge is a refused answer in the contract's error shape, the
+// status picking the generated type as refuseCreate does.
+func refuseChallenge(status int, code, message string) generated.SubmitChallengeResponseObject {
+	body := generated.ErrorResponse{Error: code, Message: message}
+	switch status {
+	case http.StatusBadRequest:
+		return generated.SubmitChallenge400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(body)}
+	case http.StatusConflict:
+		return generated.SubmitChallenge409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(body)}
+	default:
+		return generated.SubmitChallengedefaultJSONResponse{StatusCode: status, Body: body}
+	}
 }
 
 // agentDetail is the agent in the SDK's AgentDetail shape, with the fields
 // this server has. status keeps the SDK's names and protocolStatus the
 // spec state with its transition time (the plan's "Status names" rule).
 // challenge and challenge_expires_at are present only while the agent is
-// PROVISIONING, which is when Get hands a challenge over; the revocation
-// fields only when it is REVOKED. updated_at is the last transition, since
-// a transition is the only thing that changes a stored agent today.
+// PROVISIONING with a challenge to answer, which is the only time the
+// contract shows them; the revocation fields only when it is REVOKED.
+// updated_at is the last transition, since a transition is the only
+// thing that changes a stored agent today.
 // managed is dnsid until slice 13 admits a self-managed agent, and
 // dns_published stays false until slice 4 publishes the record; the fields
 // the contract marks absent are left absent.
-func (s *server) agentDetail(ctx context.Context, agent *registry.Agent, challenge *registry.Challenge) generated.AgentDetail {
+func (s *server) agentDetail(ctx context.Context, agent *registry.Agent) generated.AgentDetail {
 	detail := generated.AgentDetail{
 		Id:            agent.FQDN,
 		Domain:        agent.FQDN,
@@ -145,9 +212,9 @@ func (s *server) agentDetail(ctx context.Context, agent *registry.Agent, challen
 	if agent.Name != "" {
 		detail.Name = &agent.Name
 	}
-	if challenge != nil {
-		detail.Challenge = &challenge.Nonce
-		detail.ChallengeExpiresAt = &challenge.ExpiresAt
+	if c := agent.Challenge; c != nil && agent.State == dnsidlog.AgentStateProvisioning {
+		detail.Challenge = &c.Nonce
+		detail.ChallengeExpiresAt = &c.ExpiresAt
 	}
 	if agent.State == dnsidlog.AgentStateRevoked {
 		reason := generated.ProtocolRevocationReason(agent.RevocationReason)

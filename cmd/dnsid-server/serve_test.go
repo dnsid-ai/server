@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"log"
 	"net"
@@ -128,11 +129,13 @@ func TestServeStopsOnContextCancel(t *testing.T) {
 	assert.NoError(t, <-done, "serve after cancel")
 }
 
-// createAgent registers a managed agent through the running server and
-// returns the status and the decoded answer.
-func createAgent(t *testing.T, addr string) (int, generated.CreatedAgent) {
+// createAgent registers a managed agent with a fresh key through the
+// running server and returns the status, the decoded answer and the key
+// provider, which answers the challenge.
+func createAgent(t *testing.T, addr string) (int, generated.CreatedAgent, *dnsid.LocalKeyProvider) {
 	t.Helper()
-	key, err := json.Marshal(dnsid.GenerateEd25519KeyProvider().JWK())
+	keys := dnsid.GenerateEd25519KeyProvider()
+	key, err := json.Marshal(keys.JWK())
 	require.NoError(t, err)
 	resp, err := http.Post("http://"+addr+"/api/v1/agent", "application/json",
 		strings.NewReader(`{"managed":true,"public_key":`+string(key)+`}`))
@@ -140,7 +143,22 @@ func createAgent(t *testing.T, addr string) (int, generated.CreatedAgent) {
 	defer resp.Body.Close()
 	var created generated.CreatedAgent
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&created))
-	return resp.StatusCode, created
+	return resp.StatusCode, created, keys
+}
+
+// answerChallenge signs nonce with keys and posts it to the challenge
+// route of the agent at fqdn through the running server, returning the
+// status.
+func answerChallenge(t *testing.T, addr, fqdn, nonce string, keys *dnsid.LocalKeyProvider) int {
+	t.Helper()
+	sig, err := keys.Sign([]byte(nonce))
+	require.NoError(t, err)
+	body, err := json.Marshal(map[string]string{"nonce": nonce, "signature": base64.RawURLEncoding.EncodeToString(sig.Signature)})
+	require.NoError(t, err)
+	resp, err := http.Post("http://"+addr+"/api/v1/agent/"+fqdn+"/challenge", "application/json", bytes.NewReader(body))
+	require.NoError(t, err)
+	resp.Body.Close()
+	return resp.StatusCode
 }
 
 // getStatus fetches the status of the agent at fqdn through the running
@@ -164,8 +182,8 @@ func getStatus(t *testing.T, addr, fqdn string) (int, generated.AgentDetail) {
 // TestServeWithoutFile runs the command with no file: the local profile
 // answers health, its anonymous authenticator lets a request reach the
 // contract's stub, with the warning logged at start, and an agent can be
-// registered under the local zone without choosing one and read back with
-// its challenge.
+// registered under the local zone without choosing one, read back with
+// its challenge, and made ACTIVE by answering it.
 func TestServeWithoutFile(t *testing.T) {
 	logs := captureLog(t)
 	addr := freeAddr(t)
@@ -176,8 +194,15 @@ func TestServeWithoutFile(t *testing.T) {
 	}()
 	waitHealthy(t, addr)
 	status, body := getAPI(t, addr, "/api/v1/agent/agent.example.com/events")
-	createStatus, created := createAgent(t, addr)
+	createStatus, created, keys := createAgent(t, addr)
 	detailStatus, detail := getStatus(t, addr, created.Domain)
+	var answered, replayed, activeStatus int
+	var active generated.AgentDetail
+	if detail.Challenge != nil {
+		answered = answerChallenge(t, addr, created.Domain, *detail.Challenge, keys)
+		replayed = answerChallenge(t, addr, created.Domain, *detail.Challenge, keys)
+		activeStatus, active = getStatus(t, addr, created.Domain)
+	}
 	cancel()
 	require.NoError(t, <-done)
 	assert.Equal(t, http.StatusNotImplemented, status)
@@ -191,7 +216,14 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Equal(t, generated.RegistryStatusVERIFICATION, detail.Status)
 	require.NotNil(t, detail.ProtocolStatus)
 	assert.Equal(t, generated.ProtocolStatusPROVISIONING, detail.ProtocolStatus.State)
-	assert.NotNil(t, detail.Challenge)
+	require.NotNil(t, detail.Challenge)
+	assert.Equal(t, http.StatusAccepted, answered, "the right answer")
+	assert.Equal(t, http.StatusAccepted, replayed, "the same answer again is accepted again")
+	assert.Equal(t, http.StatusOK, activeStatus)
+	assert.Equal(t, generated.RegistryStatusREADY, active.Status)
+	require.NotNil(t, active.ProtocolStatus)
+	assert.Equal(t, generated.ProtocolStatusACTIVE, active.ProtocolStatus.State)
+	assert.Nil(t, active.Challenge)
 	assert.Contains(t, logs.String(), "WARNING")
 	assert.Contains(t, logs.String(), "anonymous")
 	assert.Contains(t, logs.String(), "zone=test entity=test")
@@ -252,7 +284,7 @@ func TestServeWithAnonymousFile(t *testing.T) {
 	}()
 	waitHealthy(t, addr)
 	status, body := getAPI(t, addr, "/api/v1/agent/agent.example.com/events")
-	createStatus, created := createAgent(t, addr)
+	createStatus, created, _ := createAgent(t, addr)
 	cancel()
 	require.NoError(t, <-done)
 	assert.Equal(t, http.StatusNotImplemented, status)

@@ -1,6 +1,8 @@
 package scenarios_test
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -35,21 +37,88 @@ const (
 	stubFQDN = "a1b2.agents.test"
 	created  = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","domain_display":"` + stubFQDN + `","status":"VERIFICATION","status_url":"http://registry.test/api/v1/agent/` + stubFQDN + `/status","publication_config":{}}`
 	notFound = `{"error":"not_found","message":"no agent at this name"}`
+	active   = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"READY","protocolStatus":{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"},` +
+		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:01:00Z"}`
 )
+
+// tenMinutes is an expiry well after the test.
+func tenMinutes() time.Time { return time.Now().Add(10 * time.Minute) }
 
 func provisioning(expiresAt time.Time) string {
 	return `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},` +
 		`"challenge":"nonce","challenge_expires_at":"` + expiresAt.UTC().Format(time.RFC3339) + `","created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
 }
 
-// stubRegistrar answers the two routes agent-register uses with canned
-// answers and records the registration request. Zero fields take the
-// passing answers.
+// stubRegistrar answers the routes agent-register and agent-challenge use
+// with canned answers and records the registration request. Zero fields
+// take the passing answers. The challenge route is played faithfully by
+// default, verifying the signature with the key the registration carried;
+// a test overrides one decision through challenge.
 type stubRegistrar struct {
 	create  answer
-	status  answer // the registered agent's status
+	status  answer // the registered agent's status while PROVISIONING
+	active  answer // the registered agent's status once it has answered
 	unknown answer // any other agent's status
-	got     createRequest
+	// challenge decides the answer of the challenge route. Nil means
+	// answerChallenge, the faithful one.
+	challenge func(s *stubRegistrar, fqdn string, req challengeRequest) answer
+	got       createRequest
+	answered  bool
+	accepted  int // answers accepted, the replay included
+}
+
+// challengeRequest is the challenge body as the stub sees it. The nonce is
+// a pointer so a missing one is told from an empty one.
+type challengeRequest struct {
+	Nonce     *string `json:"nonce"`
+	Signature string  `json:"signature"`
+}
+
+// The stub's refusals, in the reference API's shape.
+const (
+	badRequest        = `{"error":"bad_request","message":"nonce is required"}`
+	challengeNotFound = `{"error":"challenge_not_found","message":"nonce does not match any active challenge"}`
+	signatureFailed   = `{"error":"signature_verification_failed","message":"signature invalid"}`
+	notInVerification = `{"error":"agent_not_in_verification","message":"agent must be in VERIFICATION state, currently READY"}`
+)
+
+// answerChallenge is the challenge route as the reference contract has
+// it: the accepted answer again is accepted again, any other answer to
+// the activated agent is refused for its state.
+func (s *stubRegistrar) answerChallenge(fqdn string, req challengeRequest) answer {
+	switch {
+	case fqdn != stubFQDN:
+		return answer{http.StatusNotFound, notFound}
+	case req.Nonce == nil:
+		return answer{http.StatusBadRequest, badRequest}
+	case s.answered && *req.Nonce == "nonce" && s.verify(*req.Nonce, req.Signature):
+		s.accepted++
+		return answer{http.StatusAccepted, ""}
+	case s.answered:
+		return answer{http.StatusConflict, notInVerification}
+	case *req.Nonce != "nonce":
+		return answer{http.StatusBadRequest, challengeNotFound}
+	case !s.verify(*req.Nonce, req.Signature):
+		return answer{http.StatusBadRequest, signatureFailed}
+	}
+	s.answered = true
+	s.accepted++
+	return answer{http.StatusAccepted, ""}
+}
+
+// verify checks signature over nonce with the key the registration
+// carried.
+func (s *stubRegistrar) verify(nonce, signature string) bool {
+	x, _ := s.got.PublicKey["x"].(string)
+	pub, err := base64.RawURLEncoding.DecodeString(x)
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return false
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(signature)
+	if err != nil {
+		return false
+	}
+	return ed25519.Verify(pub, []byte(nonce), sig)
 }
 
 func (s *stubRegistrar) target(t *testing.T) conformance.Target {
@@ -60,8 +129,14 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	if s.status.status == 0 {
 		s.status = answer{http.StatusOK, provisioning(time.Now().Add(10 * time.Minute))}
 	}
+	if s.active.status == 0 {
+		s.active = answer{http.StatusOK, active}
+	}
 	if s.unknown.status == 0 {
 		s.unknown = answer{http.StatusNotFound, notFound}
+	}
+	if s.challenge == nil {
+		s.challenge = (*stubRegistrar).answerChallenge
 	}
 	write := func(w http.ResponseWriter, a answer) {
 		w.Header().Set("Content-Type", "application/json")
@@ -69,17 +144,34 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 		_, _ = w.Write([]byte(a.body))
 	}
 	mux := http.NewServeMux()
+	// The handlers assert and return rather than require: they run on the
+	// server's goroutine, where FailNow is undefined.
 	mux.HandleFunc("POST /api/v1/agent", func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "application/json", r.Header.Get("Content-Type"))
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&s.got))
+		if !assert.Equal(t, "application/json", r.Header.Get("Content-Type")) ||
+			!assert.NoError(t, json.NewDecoder(r.Body).Decode(&s.got)) {
+			write(w, answer{http.StatusBadRequest, badRequest})
+			return
+		}
 		write(w, s.create)
 	})
 	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
-		if r.PathValue("fqdn") == stubFQDN {
+		switch {
+		case r.PathValue("fqdn") != stubFQDN:
+			write(w, s.unknown)
+		case s.answered:
+			write(w, s.active)
+		default:
 			write(w, s.status)
+		}
+	})
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/challenge", func(w http.ResponseWriter, r *http.Request) {
+		var req challengeRequest
+		if !assert.Equal(t, "application/json", r.Header.Get("Content-Type")) ||
+			!assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+			write(w, answer{http.StatusBadRequest, badRequest})
 			return
 		}
-		write(w, s.unknown)
+		write(w, s.challenge(s, r.PathValue("fqdn"), req))
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)

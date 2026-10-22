@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,8 +20,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// stub is a registry that passes the core suite: health and version, and
+// one agent at a fixed name that registers with whatever key the runner
+// sends, hands out the challenge "nonce" while PROVISIONING, and
+// activates on a signature by that key. With healthy false the health
+// route answers 503, so the suite fails.
 func stub(t *testing.T, healthy bool) string {
 	t.Helper()
+	const fqdn = "a.agents.test"
+	var (
+		mu       sync.Mutex
+		key      ed25519.PublicKey
+		answered bool
+	)
+	refuse := func(w http.ResponseWriter, status int, code string) {
+		w.WriteHeader(status)
+		_, _ = fmt.Fprintf(w, `{"error":%q,"message":"stub"}`, code)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		if !healthy {
@@ -29,18 +47,72 @@ func stub(t *testing.T, healthy bool) string {
 	mux.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"version":"test"}`))
 	})
-	mux.HandleFunc("POST /api/v1/agent", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /api/v1/agent", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			PublicKey struct {
+				X string `json:"x"`
+			} `json:"public_key"`
+		}
+		// assert and return, not require: the handler runs on the
+		// server's goroutine, where FailNow is undefined.
+		if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+			refuse(w, http.StatusBadRequest, "bad_request")
+			return
+		}
+		x, err := base64.RawURLEncoding.DecodeString(req.PublicKey.X)
+		if !assert.NoError(t, err) {
+			refuse(w, http.StatusBadRequest, "invalid_public_key")
+			return
+		}
+		mu.Lock()
+		key, answered = x, false
+		mu.Unlock()
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":"a.agents.test","domain":"a.agents.test","status":"VERIFICATION","status_url":"u"}`))
+		_, _ = w.Write([]byte(`{"id":"` + fqdn + `","domain":"` + fqdn + `","status":"VERIFICATION","status_url":"u"}`))
 	})
 	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
-		if r.PathValue("fqdn") != "a.agents.test" {
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"error":"not_found","message":"no such agent"}`))
+		if r.PathValue("fqdn") != fqdn {
+			refuse(w, http.StatusNotFound, "not_found")
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if answered {
+			_, _ = fmt.Fprintf(w, `{"id":%q,"domain":%q,"status":"READY","protocolStatus":{"state":"ACTIVE"}}`, fqdn, fqdn)
 			return
 		}
 		expires := time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339)
-		_, _ = fmt.Fprintf(w, `{"id":"a.agents.test","domain":"a.agents.test","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING"},"challenge":"nonce","challenge_expires_at":%q}`, expires)
+		_, _ = fmt.Fprintf(w, `{"id":%q,"domain":%q,"status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING"},"challenge":"nonce","challenge_expires_at":%q}`, fqdn, fqdn, expires)
+	})
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/challenge", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Nonce     *string `json:"nonce"`
+			Signature string  `json:"signature"`
+		}
+		if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+			refuse(w, http.StatusBadRequest, "bad_request")
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		sig, _ := base64.RawURLEncoding.DecodeString(req.Signature)
+		switch {
+		case r.PathValue("fqdn") != fqdn:
+			refuse(w, http.StatusNotFound, "not_found")
+		case req.Nonce == nil:
+			refuse(w, http.StatusBadRequest, "bad_request")
+		case answered && *req.Nonce == "nonce" && len(key) == ed25519.PublicKeySize && ed25519.Verify(key, []byte(*req.Nonce), sig):
+			w.WriteHeader(http.StatusAccepted) // the accepted answer again
+		case answered:
+			refuse(w, http.StatusConflict, "agent_not_in_verification")
+		case *req.Nonce != "nonce":
+			refuse(w, http.StatusBadRequest, "challenge_not_found")
+		case len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, []byte(*req.Nonce), sig):
+			refuse(w, http.StatusBadRequest, "signature_verification_failed")
+		default:
+			answered = true
+			w.WriteHeader(http.StatusAccepted)
+		}
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -101,7 +173,7 @@ func TestDuplicateSuiteRunsOnce(t *testing.T) {
 	code, stdout, _ := runArgs(t, "--base-url", stub(t, true), "--suite", "core", "--suite", "core")
 	assert.Equal(t, exitOK, code)
 	assert.Equalf(t, 1, strings.Count(stdout, "server-health"), "times server-health appears in stdout:\n%s", stdout)
-	assert.Contains(t, stdout, "2 passed,")
+	assert.Contains(t, stdout, "3 passed,")
 }
 
 func TestInterruptedRunExits130(t *testing.T) {
@@ -121,9 +193,10 @@ func TestFormatsAndOutput(t *testing.T) {
 		assert.Equal(t, exitOK, code)
 		assert.Truef(t, strings.HasPrefix(stdout, "dnsid-conformance target "), "stdout %q", stdout)
 		assert.NotContains(t, stdout, "\x1b[")
-		assert.Contains(t, stdout, "server-health   PASS")
-		assert.Contains(t, stdout, "agent-register  PASS")
-		assert.Contains(t, stdout, "2 passed, 0 failed, 0 precondition, 0 skipped")
+		assert.Contains(t, stdout, "server-health    PASS")
+		assert.Contains(t, stdout, "agent-register   PASS")
+		assert.Contains(t, stdout, "agent-challenge  PASS")
+		assert.Contains(t, stdout, "3 passed, 0 failed, 0 precondition, 0 skipped")
 	})
 
 	t.Run("json", func(t *testing.T) {
@@ -184,12 +257,15 @@ func TestList(t *testing.T) {
 			Steps []string `json:"steps"`
 		}
 		require.NoErrorf(t, json.Unmarshal([]byte(stdout), &list), "stdout:\n%s", stdout)
-		require.Len(t, list, 2)
+		require.Len(t, list, 3)
 		assert.Equal(t, "server-health", list[0].ID)
 		assert.Equal(t, "core", list[0].Suite)
 		assert.Len(t, list[0].Steps, 2)
 		assert.Equal(t, "agent-register", list[1].ID)
 		assert.Equal(t, []string{"register", "status-provisioning", "status-unknown"}, list[1].Steps)
+		assert.Equal(t, "agent-challenge", list[2].ID)
+		assert.Equal(t, []string{"register", "answer-wrong-nonce", "answer-without-nonce", "answer-wrong-key", "still-provisioning",
+			"answer", "status-active", "replay", "answer-after-active", "challenge-unknown"}, list[2].Steps)
 	})
 
 	t.Run("markdown", func(t *testing.T) {
