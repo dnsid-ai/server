@@ -13,7 +13,7 @@ import (
 // RETIRED and REVOKED are terminal. VERIFYING is in the specification's
 // vocabulary but this registry never enters it: the agent-countersigned
 // ISSUANCE entry moves an agent from PROVISIONING straight to ACTIVE
-// (#80), so the state has no way in and no way out.
+// (#80), so nothing enters or leaves it.
 var transitions = map[dnsidlog.AgentState][]dnsidlog.AgentState{
 	dnsidlog.AgentStatePending:      {dnsidlog.AgentStateProvisioning, dnsidlog.AgentStateRevoked},
 	dnsidlog.AgentStateProvisioning: {dnsidlog.AgentStateActive, dnsidlog.AgentStateRevoked},
