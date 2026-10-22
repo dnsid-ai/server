@@ -1,6 +1,9 @@
 package registry_test
 
 import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"testing"
 
@@ -37,6 +40,59 @@ func TestOperationalKeyJSON(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(`{"key":`+string(out)+`}`), &holder))
 	assert.True(t, holder.Key.Equal(key))
+}
+
+// TestOperationalKeyCompletion is the completion a served key relies on:
+// a key sent without a kid gets its RFC 7638 thumbprint (the SHA-256 of
+// the required members in lexicographic order, base64url without
+// padding), a key sent without an alg gets EdDSA, and a kid or alg the
+// agent sent is kept. The completed JSON is what the key marshals to, so
+// a store holds it and a reader never sees a key without them.
+func TestOperationalKeyCompletion(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	x := base64.RawURLEncoding.EncodeToString(pub)
+	sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + x + `"}`))
+	thumbprint := base64.RawURLEncoding.EncodeToString(sum[:])
+
+	for name, tc := range map[string]struct {
+		raw     string
+		wantKID string
+	}{
+		"bare key":         {`{"kty":"OKP","crv":"Ed25519","x":"` + x + `"}`, thumbprint},
+		"kid only":         {`{"kty":"OKP","crv":"Ed25519","x":"` + x + `","kid":"mine"}`, "mine"},
+		"alg only":         {`{"kty":"OKP","crv":"Ed25519","x":"` + x + `","alg":"EdDSA"}`, thumbprint},
+		"kid and alg":      {`{"kty":"OKP","crv":"Ed25519","x":"` + x + `","kid":"mine","alg":"EdDSA"}`, "mine"},
+		"empty kid":        {`{"kty":"OKP","crv":"Ed25519","x":"` + x + `","kid":""}`, thumbprint},
+		"with use and ops": {`{"kty":"OKP","crv":"Ed25519","x":"` + x + `","use":"sig","key_ops":["verify"]}`, thumbprint},
+	} {
+		t.Run(name, func(t *testing.T) {
+			key, err := registry.ParseOperationalKey(json.RawMessage(tc.raw))
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantKID, key.KID())
+			assert.Equal(t, pub, key.Public())
+
+			out, err := json.Marshal(key)
+			require.NoError(t, err)
+			var members map[string]any
+			require.NoError(t, json.Unmarshal(out, &members))
+			assert.Equal(t, tc.wantKID, members["kid"], "the stored JSON carries the kid")
+			assert.Equal(t, "EdDSA", members["alg"], "the stored JSON carries the alg")
+			assert.Equal(t, x, members["x"], "the key itself is unchanged")
+			var sent map[string]any
+			require.NoError(t, json.Unmarshal([]byte(tc.raw), &sent))
+			for member, value := range sent {
+				if member != "kid" || value != "" {
+					assert.Equalf(t, value, members[member], "member %s is as sent", member)
+				}
+			}
+
+			var back registry.OperationalKey
+			require.NoError(t, json.Unmarshal(out, &back), "the completed key passes the checks again")
+			assert.True(t, back.Equal(key), "completion is stable: a completed key re-encodes to itself")
+			assert.Equal(t, tc.wantKID, back.KID())
+		})
+	}
 }
 
 // TestOperationalKeyZero: the zero value is no key, marshals to null and

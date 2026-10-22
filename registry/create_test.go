@@ -291,17 +291,19 @@ func TestParseOperationalKeyUsage(t *testing.T) {
 }
 
 // TestCreateAcceptsMinimalKey checks that a bare public JWK, with no kid,
-// alg or use, is enough: those are the sender's choice.
+// alg or use, is enough: those are the sender's choice, and the registry
+// names a key the sender did not.
 func TestCreateAcceptsMinimalKey(t *testing.T) {
 	r := newRegistry(t, memoryStore(t), registry.Options{})
 	pub, _, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 	minimal, err := registry.ParseOperationalKey(json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"` + base64.RawURLEncoding.EncodeToString(pub) + `"}`))
 	require.NoError(t, err)
-	assert.Empty(t, minimal.KID(), "no kid was sent")
+	assert.NotEmpty(t, minimal.KID(), "a key sent without a kid is given one")
 	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: minimal})
 	require.NoError(t, err)
 	assert.Equal(t, pub, agent.OperationalKey.Public())
+	assert.Equal(t, minimal.KID(), agent.OperationalKey.KID())
 }
 
 func TestCreateHonoursContext(t *testing.T) {

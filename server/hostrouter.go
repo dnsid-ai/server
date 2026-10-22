@@ -84,10 +84,13 @@ func agentFrom(ctx context.Context) (agent *registry.Agent, ok bool) {
 }
 
 // newAgentMux returns the mux for requests on an agent's host, where the
-// agent's documents are served without a principal. It has no routes yet,
-// so every path answers 404 in the error shape.
+// agent's documents are served without a principal, and every other
+// path answers 404 in the error shape. A document is registered without
+// a method and answers 405 itself, since with a method in the pattern
+// the catch-all would call a POST a missing document.
 func newAgentMux() *http.ServeMux {
 	mux := http.NewServeMux()
+	mux.HandleFunc(operationalKeyPath, operationalKeyDocument)
 	mux.HandleFunc("/", noDocument)
 	return mux
 }

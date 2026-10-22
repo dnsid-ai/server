@@ -9,7 +9,7 @@ The draft defines these by semantics and required properties, and names them onl
 | Surface | Draft requires | This server | Suite |
 |---|---|---|---|
 | `_dnsid` TXT record | tags `v`, `gi`, `ek`, `ku`, `lr`, `su`, `sg`; canonical form and signature per dnsid-go | built and signed by the `registry` package, published through `DNSProvider` | `spec` |
-| Operational key (`ku`) | JWKS on the agent's own host, exactly one current key, `kid` and `alg`, HTTPS | served on the agent's FQDN by host routing | `spec` |
+| Operational key (`ku`) | JWKS on the agent's own host, exactly one current key, `kid` and `alg`, HTTPS | served on the agent's FQDN by host routing, at the path `publication_config.ku_url` reports, cacheable for five minutes; a key registered without a `kid` gets its RFC 7638 thumbprint, one without an `alg` gets `EdDSA`, and every reader of the key names that `kid` | `spec` |
 | Entity key (`ek`) | JWKS on the `gi` host or under it | served on the configured entity's host, the managed zone by default | `spec` |
 | Status service (`su`) | current state, last transition timestamp, reason code when REVOKED, HTTPS | JSON document per agent | `spec` |
 | Log (`lr`) | C2SP tiled log: `checkpoint`, `tile/{L}/{N}`, `tile/entries/{N}`, optional `dnsid-policy`; Ed25519 checkpoint signature | tessera on posix storage under the data directory | `spec` |

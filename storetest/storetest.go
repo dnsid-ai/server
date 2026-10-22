@@ -337,6 +337,18 @@ func operationalKey(t *testing.T) registry.OperationalKey {
 	return key
 }
 
+// bareOperationalKey is a fresh public Ed25519 key sent with no kid or
+// alg, which the registry completed when it accepted it.
+func bareOperationalKey(t *testing.T) registry.OperationalKey {
+	t.Helper()
+	pub, _, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	raw := `{"kty":"OKP","crv":"Ed25519","x":"` + base64.RawURLEncoding.EncodeToString(pub) + `"}`
+	key, err := registry.ParseOperationalKey(json.RawMessage(raw))
+	require.NoError(t, err)
+	return key
+}
+
 func testAgentFields(t *testing.T, s registry.Store) {
 	want := agent("a.example.test")
 	want.Name = "Alice's agent"
@@ -364,6 +376,19 @@ func testAgentFields(t *testing.T, s registry.Store) {
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 	wantEqual(t, all[0], changed)
+
+	// A key the registry completed comes back with the kid and alg it was
+	// given, since the store holds the completed JSON.
+	bare := agent("c.example.test")
+	bare.OperationalKey = bareOperationalKey(t)
+	require.NotEmpty(t, bare.OperationalKey.KID(), "the registry names a key sent without a kid")
+	require.NoError(t, s.CreateAgent(context.Background(), bare))
+	got = mustGet(t, s, bare.FQDN)
+	wantEqual(t, got, bare)
+	assert.Equal(t, bare.OperationalKey.KID(), got.OperationalKey.KID(), "the completed kid survives the store")
+	stored, err := json.Marshal(got.OperationalKey)
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), `"alg":"EdDSA"`, "the completed alg survives the store")
 }
 
 // testAgentCreatedAt checks that the creation time is its own column: it

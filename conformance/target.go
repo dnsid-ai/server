@@ -68,42 +68,45 @@ func (t *Target) Do(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-// Get fetches path under BaseURL and returns the status and the whole
-// body.
-func (t *Target) Get(ctx context.Context, path string) (int, []byte, error) {
+// Get fetches path under BaseURL and returns the status, the response
+// headers and the whole body.
+func (t *Target) Get(ctx context.Context, path string) (int, http.Header, []byte, error) {
 	return t.request(ctx, http.MethodGet, "", path, nil)
 }
 
 // Fetch gets a document by the URL the registry published it at, such as
-// an agent's operational key URL, and returns the status and the whole
-// body. The runner has no resolver yet, so the request goes to BaseURL
+// an agent's operational key URL, and returns the status, the response
+// headers and the whole body. The runner has no resolver yet, so the request goes to BaseURL
 // with the URL's host in the Host header; this is the one place that
 // changes when it gains one.
-func (t *Target) Fetch(ctx context.Context, rawURL string) (int, []byte, error) {
+func (t *Target) Fetch(ctx context.Context, rawURL string) (int, http.Header, []byte, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" {
-		return 0, nil, fmt.Errorf("%q is not a URL the runner can fetch", rawURL)
+		return 0, nil, nil, fmt.Errorf("%q is not a URL the runner can fetch", rawURL)
 	}
 	return t.request(ctx, http.MethodGet, u.Host, u.RequestURI(), nil)
 }
 
 // Post sends body, encoded as JSON, to path under BaseURL and returns the
-// status and the whole response body, whatever the status. A step decodes
-// the body itself, since what it expects depends on the status.
-func (t *Target) Post(ctx context.Context, path string, body any) (int, []byte, error) {
+// status, the response headers and the whole response body, whatever the
+// status. A step decodes the body itself, since what it expects depends
+// on the status.
+func (t *Target) Post(ctx context.Context, path string, body any) (int, http.Header, []byte, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
-		return 0, nil, fmt.Errorf("encoding POST %s body: %w", path, err)
+		return 0, nil, nil, fmt.Errorf("encoding POST %s body: %w", path, err)
 	}
 	return t.request(ctx, http.MethodPost, "", path, data)
 }
 
 // request sends one request under BaseURL, with body as JSON when it is
 // not nil and the Host header set to host when it is not empty, and
-// returns the status and the whole response body.
-func (t *Target) request(ctx context.Context, method, host, path string, body []byte) (int, []byte, error) {
+// returns the status, the response headers and the whole response body.
+// The headers come back because a document's Content-Type is part of
+// what a scenario checks.
+func (t *Target) request(ctx context.Context, method, host, path string, body []byte) (int, http.Header, []byte, error) {
 	if t.BaseURL == "" {
-		return 0, nil, errors.New("the scenario needs --base-url")
+		return 0, nil, nil, errors.New("the scenario needs --base-url")
 	}
 	u := strings.TrimRight(t.BaseURL, "/") + "/" + strings.TrimLeft(path, "/")
 	var reader io.Reader
@@ -112,7 +115,7 @@ func (t *Target) request(ctx context.Context, method, host, path string, body []
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, reader)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -123,14 +126,14 @@ func (t *Target) request(ctx context.Context, method, host, path string, body []
 	req.Header.Set("Accept", "application/json")
 	resp, err := t.Do(req)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
 	out, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return resp.StatusCode, nil, fmt.Errorf("reading %s %s body: %w", method, path, err)
+		return resp.StatusCode, resp.Header, nil, fmt.Errorf("reading %s %s body: %w", method, path, err)
 	}
-	return resp.StatusCode, out, nil
+	return resp.StatusCode, resp.Header, out, nil
 }
 
 // isUnreachable reports whether err says the target could not be reached

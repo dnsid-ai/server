@@ -36,8 +36,9 @@ func registerAgent(t *testing.T, h http.Handler) string {
 }
 
 // TestHostRoutingAgentHost checks that a registered host reaches the
-// agent handler, seen in this step as its 404 on every path rather than
-// the API's answer, with no principal needed.
+// agent handler, seen as its 404 on every path it does not serve rather
+// than the API's answer, with no principal needed. The document it does
+// serve is jwks_test.go's.
 func TestHostRoutingAgentHost(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
@@ -50,7 +51,7 @@ func TestHostRoutingAgentHost(t *testing.T) {
 		"trailing dot":  fqdn + ".",
 	} {
 		t.Run(name, func(t *testing.T) {
-			for _, path := range []string{"/.well-known/jwks.json", "/health", "/api/v1/agent"} {
+			for _, path := range []string{"/.well-known/openid-configuration", "/health", "/api/v1/agent"} {
 				resp := serveOn(t, h, host, path)
 				defer resp.Body.Close()
 				require.Equalf(t, http.StatusNotFound, resp.StatusCode, "%s on %s", path, host)

@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,12 +18,14 @@ import (
 )
 
 // stub is a registry that passes the core suite: health, version, one
-// agent at a fixed name in PROVISIONING, and 404 on any other host under
-// its zone. With healthy false the health route answers 503.
+// agent at a fixed name in PROVISIONING whose registered key it serves as
+// a JWKS with a kid and an alg, and 404 on any other host under its zone.
+// With healthy false the health route answers 503.
 func stub(t *testing.T, healthy bool) string {
 	t.Helper()
 	const zone = "agents.test"
 	const fqdn = "a." + zone
+	var key map[string]any // the registered key, as sent
 	refuse := func(w http.ResponseWriter, status int, code string) {
 		w.WriteHeader(status)
 		_, _ = fmt.Fprintf(w, `{"error":%q,"message":"stub"}`, code)
@@ -38,16 +42,15 @@ func stub(t *testing.T, healthy bool) string {
 	})
 	mux.HandleFunc("POST /api/v1/agent", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			PublicKey struct {
-				X string `json:"x"`
-			} `json:"public_key"`
+			PublicKey map[string]any `json:"public_key"`
 		}
 		// assert and return, not require: the handler runs on the
 		// server's goroutine, where FailNow is undefined.
-		if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) || !assert.NotEmpty(t, req.PublicKey.X) {
+		if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) || !assert.NotEmpty(t, req.PublicKey["x"]) {
 			refuse(w, http.StatusBadRequest, "invalid_public_key")
 			return
 		}
+		key = req.PublicKey
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":"` + fqdn + `","domain":"` + fqdn + `","status":"VERIFICATION","status_url":"u"}`))
 	})
@@ -56,7 +59,23 @@ func stub(t *testing.T, healthy bool) string {
 			refuse(w, http.StatusNotFound, "not_found")
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"id":%q,"domain":%q,"status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING"}}`, fqdn, fqdn)
+		_, _ = fmt.Fprintf(w, `{"id":%q,"domain":%q,"status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING"},"publication_config":{"ku_url":"https://%s/.well-known/jwks.json"}}`, fqdn, fqdn, fqdn)
+	})
+	mux.HandleFunc("GET /.well-known/jwks.json", func(w http.ResponseWriter, _ *http.Request) {
+		served := make(map[string]any, len(key)+2)
+		for k, v := range key {
+			served[k] = v
+		}
+		if kid, _ := served["kid"].(string); kid == "" {
+			x, _ := served["x"].(string)
+			sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + x + `"}`))
+			served["kid"] = base64.RawURLEncoding.EncodeToString(sum[:])
+		}
+		if _, ok := served["alg"]; !ok {
+			served["alg"] = "EdDSA"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []any{served}})
 	})
 	byHost := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.Host, "."+zone) && r.Host != fqdn {
@@ -119,9 +138,9 @@ func TestReport(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", url)
 		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "\x1b[")
-		assert.Contains(t, stdout, "core\n  agent-jwks\n    host-unknown         PASS\n  agent-register\n    register             PASS\n")
+		assert.Contains(t, stdout, "core\n  agent-jwks\n    jwks                 PASS\n    jwks-kid             PASS\n    host-unknown         PASS\n  agent-register\n    register             PASS\n")
 		assert.Contains(t, stdout, "  server-health\n    health               PASS\n    version              PASS\n")
-		assert.Contains(t, stdout, "\n6 passed, 0 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\n8 passed, 0 failed, 0 skipped\n")
 	})
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
@@ -157,7 +176,7 @@ func TestReport(t *testing.T) {
 		require.NoErrorf(t, json.Unmarshal([]byte(stdout), &features), "stdout:\n%s", stdout)
 		require.Len(t, features, 3)
 		assert.Equal(t, "agent-jwks", features[0].Name)
-		assert.Len(t, features[0].Elements, 1)
+		assert.Len(t, features[0].Elements, 3)
 		assert.Equal(t, "agent-register", features[1].Name)
 		assert.Len(t, features[1].Elements, 3)
 	})
@@ -166,10 +185,10 @@ func TestReport(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
 		code, stdout, _ := runArgs(t, "--base-url", url, "--format", "dnsid-pretty,dnsid-markdown:"+path)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "6 passed, 0 failed, 0 skipped")
+		assert.Contains(t, stdout, "8 passed, 0 failed, 0 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Contains(t, string(md), "6 scenarios: 6 passed, 0 failed, 0 skipped")
+		assert.Contains(t, string(md), "8 scenarios: 8 passed, 0 failed, 0 skipped")
 		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 	})
 

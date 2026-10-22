@@ -63,6 +63,7 @@ func Steps(sc *godog.ScenarioContext) {
 	w := &world{}
 
 	sc.Given(`^the runner holds a fresh operational key$`, w.freshKey)
+	sc.Given(`^it strips the kid from that key$`, w.stripKID)
 	sc.Given(`^it has registered a managed agent with that key$`, w.registered)
 
 	sc.When(`^the runner reads (/\S+)$`, w.read)
@@ -70,8 +71,10 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it reads the status of that agent$`, w.readOwnStatus)
 	sc.When(`^it reads the status of "([^"]+)"$`, w.readStatus)
 	sc.When(`^it fetches (/\S+) on a name under the zone that no agent holds$`, w.fetchOnUnknownHost)
+	sc.When(`^it fetches the operational key document its status names$`, w.fetchOperationalKey)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)
+	sc.Then(`^the registry answers (\d+) with a JWKS holding exactly the key it registered$`, w.answersJWKS)
 	sc.Then(`^the registry refuses with (\d+)(?: "([^"]+)")?$`, w.refuses)
 }
