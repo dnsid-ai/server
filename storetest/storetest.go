@@ -50,8 +50,6 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"ended context", testEndedContext},
 		{"agent keeps its name, capabilities URL and key", testAgentFields},
 		{"agent keeps its creation time", testAgentCreatedAt},
-		{"agent keeps its challenge", testAgentChallenge},
-		{"challenge is copied", testChallengeCopies},
 		{"transactions on one agent are serialised", testTransactionsSerialised},
 	}
 	for _, tc := range cases {
@@ -80,8 +78,7 @@ func mustGet(t *testing.T, s registry.Store, fqdn string) *registry.Agent {
 }
 
 // equal compares agents field by field, with times by Equal so a store that
-// drops the monotonic reading or the location still matches, and the
-// challenge by value, nil only equal to nil.
+// drops the monotonic reading or the location still matches.
 func equal(a, b *registry.Agent) bool {
 	return a.FQDN == b.FQDN &&
 		a.CreatedAt.Equal(b.CreatedAt) &&
@@ -90,15 +87,7 @@ func equal(a, b *registry.Agent) bool {
 		a.RevocationReason == b.RevocationReason &&
 		a.Name == b.Name &&
 		a.CapabilitiesURL == b.CapabilitiesURL &&
-		a.OperationalKey.Equal(b.OperationalKey) &&
-		challengeEqual(a.Challenge, b.Challenge)
-}
-
-func challengeEqual(a, b *registry.Challenge) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return a.Nonce == b.Nonce && a.ExpiresAt.Equal(b.ExpiresAt)
+		a.OperationalKey.Equal(b.OperationalKey)
 }
 
 func wantEqual(t *testing.T, got, want *registry.Agent) {
@@ -399,91 +388,13 @@ func testAgentCreatedAt(t *testing.T, s registry.Store) {
 	wantEqual(t, got, moved)
 }
 
-func challenge(fqdn string) *registry.Challenge {
-	return &registry.Challenge{Nonce: "nonce-for-" + fqdn, ExpiresAt: t1}
-}
-
-// testAgentChallenge checks the challenge lives with the agent: it
-// round-trips through create, get and list, an update replaces it or
-// clears it, and an agent created without one has none.
-func testAgentChallenge(t *testing.T, s registry.Store) {
-	want := agent("a.example.test")
-	want.Challenge = challenge(want.FQDN)
-	require.NoError(t, s.CreateAgent(context.Background(), want))
-	mustCreate(t, s, "b.example.test")
-	wantEqual(t, mustGet(t, s, want.FQDN), want)
-	assert.Nil(t, mustGet(t, s, "b.example.test").Challenge, "an agent created without a challenge")
-	all, err := s.ListAgents(context.Background())
-	require.NoError(t, err)
-	require.Len(t, all, 2)
-	wantEqual(t, all[0], want)
-
-	// An update replaces the challenge, as it does every field.
-	reissued := mustGet(t, s, want.FQDN)
-	reissued.Challenge = &registry.Challenge{Nonce: "another", ExpiresAt: t1.Add(time.Hour)}
-	require.NoError(t, s.UpdateAgent(context.Background(), reissued))
-	wantEqual(t, mustGet(t, s, want.FQDN), reissued)
-
-	// And clears it.
-	answered := mustGet(t, s, want.FQDN)
-	require.NoError(t, answered.Transition(dnsidlog.AgentStateProvisioning, t1))
-	answered.Challenge = nil
-	require.NoError(t, s.UpdateAgent(context.Background(), answered))
-	got := mustGet(t, s, want.FQDN)
-	assert.Nil(t, got.Challenge, "the challenge after an update that cleared it")
-	wantEqual(t, got, answered)
-
-	// Inside a transaction too, and it rolls back with the rest.
-	boom := errors.New("boom")
-	err = s.InTransaction(context.Background(), func(tx registry.Store) error {
-		a, err := tx.GetAgent(context.Background(), want.FQDN)
-		if err != nil {
-			return err
-		}
-		a.Challenge = challenge(want.FQDN)
-		if err := tx.UpdateAgent(context.Background(), a); err != nil {
-			return err
-		}
-		inside, err := tx.GetAgent(context.Background(), want.FQDN)
-		if err != nil {
-			return err
-		}
-		wantEqual(t, inside, a)
-		return boom
-	})
-	require.ErrorIs(t, err, boom)
-	assert.Nil(t, mustGet(t, s, want.FQDN).Challenge, "the challenge after a rolled-back update")
-}
-
-// testChallengeCopies checks that the challenge is copied with the agent
-// on the way in and on the way out, so a caller holding a pointer into
-// its own agent cannot reach the store's.
-func testChallengeCopies(t *testing.T, s registry.Store) {
-	a := agent("a.example.test")
-	a.Challenge = challenge(a.FQDN)
-	require.NoError(t, s.CreateAgent(context.Background(), a))
-	a.Challenge.Nonce = "changed"
-	want := agent("a.example.test")
-	want.Challenge = challenge(want.FQDN)
-	got := mustGet(t, s, want.FQDN)
-	wantEqual(t, got, want)
-	got.Challenge.Nonce = "changed again"
-	wantEqual(t, mustGet(t, s, want.FQDN), want)
-
-	all, err := s.ListAgents(context.Background())
-	require.NoError(t, err)
-	require.Len(t, all, 1)
-	all[0].Challenge = nil
-	wantEqual(t, mustGet(t, s, want.FQDN), want)
-}
-
-// testTransactionsSerialised is the guarantee the registry's answer path
-// rests on: many transactions that each read one agent, check it is
-// PROVISIONING and move it to ACTIVE run one after another, so exactly
-// one finds it PROVISIONING and the agent transitions once.
+// testTransactionsSerialised is the guarantee the registry's activation
+// path rests on (slice 7's ISSUANCE entry): many transactions that each
+// read one agent, check it is PROVISIONING and move it to ACTIVE run one
+// after another, so exactly one finds it PROVISIONING and the agent
+// transitions once.
 func testTransactionsSerialised(t *testing.T, s registry.Store) {
 	a := agent("a.example.test")
-	a.Challenge = challenge(a.FQDN)
 	require.NoError(t, a.Transition(dnsidlog.AgentStateProvisioning, t0))
 	require.NoError(t, s.CreateAgent(context.Background(), a))
 
@@ -502,13 +413,9 @@ func testTransactionsSerialised(t *testing.T, s registry.Store) {
 				if got.State != dnsidlog.AgentStateProvisioning {
 					return errNotProvisioning
 				}
-				if err := got.Transition(dnsidlog.AgentStateVerifying, t1); err != nil {
-					return err
-				}
 				if err := got.Transition(dnsidlog.AgentStateActive, t1); err != nil {
 					return err
 				}
-				got.Challenge = nil
 				return tx.UpdateAgent(context.Background(), got)
 			})
 		}()
@@ -526,5 +433,4 @@ func testTransactionsSerialised(t *testing.T, s registry.Store) {
 	assert.Equal(t, 1, won, "transactions that found the agent PROVISIONING")
 	got := mustGet(t, s, a.FQDN)
 	assert.Equal(t, dnsidlog.AgentStateActive, got.State)
-	assert.Nil(t, got.Challenge)
 }

@@ -23,8 +23,8 @@ var ErrInvalidPoint = errors.New("invalid edwards25519 point")
 //
 // crypto/ed25519 checks neither. For a small-order key, a signature made
 // of a small-order R and S = 0 verifies over any message with no private
-// key: an agent registered with the identity point could answer its
-// challenge without holding anything. For a non-canonical encoding, two
+// key: an agent registered with the identity point could countersign its
+// ISSUANCE entry without holding anything. For a non-canonical encoding, two
 // byte strings name one key, so a key stored and served by its bytes
 // would not be the key a verifier decodes. libsodium refuses both before
 // every verification; this is the same check, by multiplying the decoded

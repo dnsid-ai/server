@@ -62,6 +62,10 @@ var migrations = []string{
 		challenge_expires_at = (SELECT expires_at FROM challenges WHERE challenges.fqdn = agents.fqdn)
 	WHERE fqdn IN (SELECT fqdn FROM challenges);
 	DROP TABLE challenges`,
+	// The challenge columns go: nothing reads them. An agent in
+	// PROVISIONING stays there for the ISSUANCE entry to activate.
+	`ALTER TABLE agents DROP COLUMN challenge_nonce;
+	ALTER TABLE agents DROP COLUMN challenge_expires_at`,
 }
 
 // Store is a registry.Store on one SQLite database.
@@ -220,19 +224,17 @@ type querier interface {
 }
 
 // agents is the agents table over a database or a transaction. Times are
-// stored as RFC 3339 text in UTC with nanoseconds. The challenge is two
-// nullable columns, both NULL when the agent has none.
+// stored as RFC 3339 text in UTC with nanoseconds.
 type agents struct {
 	q querier
 }
 
-const agentColumns = `fqdn, created_at, state, last_transition_at, revocation_reason, name, capabilities_url, operational_key, challenge_nonce, challenge_expires_at`
+const agentColumns = `fqdn, created_at, state, last_transition_at, revocation_reason, name, capabilities_url, operational_key`
 
 func (t agents) create(ctx context.Context, a *registry.Agent) error {
-	nonce, expires := challengeColumns(a.Challenge)
 	res, err := t.q.ExecContext(ctx,
-		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.FQDN, formatTime(a.CreatedAt), string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), nonce, expires)
+		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.FQDN, formatTime(a.CreatedAt), string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey))
 	if err != nil {
 		return fmt.Errorf("sqlite: create agent: %w", err)
 	}
@@ -252,10 +254,9 @@ func (t agents) get(ctx context.Context, fqdn string) (*registry.Agent, error) {
 }
 
 func (t agents) update(ctx context.Context, a *registry.Agent) error {
-	nonce, expires := challengeColumns(a.Challenge)
 	res, err := t.q.ExecContext(ctx,
-		`UPDATE agents SET state = ?, last_transition_at = ?, revocation_reason = ?, name = ?, capabilities_url = ?, operational_key = ?, challenge_nonce = ?, challenge_expires_at = ? WHERE fqdn = ?`,
-		string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), nonce, expires, a.FQDN)
+		`UPDATE agents SET state = ?, last_transition_at = ?, revocation_reason = ?, name = ?, capabilities_url = ?, operational_key = ? WHERE fqdn = ?`,
+		string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.FQDN)
 	if err != nil {
 		return fmt.Errorf("sqlite: update agent: %w", err)
 	}
@@ -310,10 +311,8 @@ func scanAgent(s scanner) (*registry.Agent, error) {
 		state   string
 		at      string
 		key     string
-		nonce   sql.NullString
-		expires sql.NullString
 	)
-	if err := s.Scan(&a.FQDN, &created, &state, &at, &a.RevocationReason, &a.Name, &a.CapabilitiesURL, &key, &nonce, &expires); err != nil {
+	if err := s.Scan(&a.FQDN, &created, &state, &at, &a.RevocationReason, &a.Name, &a.CapabilitiesURL, &key); err != nil {
 		return nil, err
 	}
 	a.State = dnsidlog.AgentState(state)
@@ -329,26 +328,7 @@ func scanAgent(s scanner) (*registry.Agent, error) {
 			return nil, fmt.Errorf("agent %s: operational_key: %w", a.FQDN, err)
 		}
 	}
-	if nonce.Valid != expires.Valid {
-		return nil, fmt.Errorf("agent %s: challenge has a nonce or an expiry but not both", a.FQDN)
-	}
-	if nonce.Valid {
-		expiresAt, err := parseTime(expires.String)
-		if err != nil {
-			return nil, fmt.Errorf("agent %s: challenge_expires_at: %w", a.FQDN, err)
-		}
-		a.Challenge = &registry.Challenge{Nonce: nonce.String, ExpiresAt: expiresAt}
-	}
 	return &a, nil
-}
-
-// challengeColumns is the challenge as its two columns: both NULL for
-// none.
-func challengeColumns(c *registry.Challenge) (nonce, expiresAt sql.NullString) {
-	if c == nil {
-		return sql.NullString{}, sql.NullString{}
-	}
-	return sql.NullString{String: c.Nonce, Valid: true}, sql.NullString{String: formatTime(c.ExpiresAt), Valid: true}
 }
 
 // keyText is the operational_key column: the JWK, or "" for no key.

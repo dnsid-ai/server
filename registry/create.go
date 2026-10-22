@@ -2,7 +2,6 @@ package registry
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -39,25 +38,23 @@ type CreateRequest struct {
 	// document, published in the record's cu tag.
 	CapabilitiesURL string
 	// OperationalKey is the agent's operational public key, parsed and
-	// checked by ParseOperationalKey. Required: the challenge is verified
-	// against it.
+	// checked by ParseOperationalKey. Required: it is the key the agent
+	// proves it holds by countersigning its ISSUANCE entry.
 	OperationalKey OperationalKey
 }
 
-// Sizes of the random values Create draws: the nonce an agent signs, and
-// the label the registry assigns when the caller names no domain.
-const (
-	nonceBytes = 32
-	labelBytes = 8
-)
+// labelBytes is the size of the random label the registry assigns when
+// the caller names no domain.
+const labelBytes = 8
 
-// Create registers a managed agent (ADR 0001): it validates the request,
-// issues the agent's challenge and stores the agent in PROVISIONING with
-// it, in one insert, so an agent is never visible without a challenge to
-// answer. It returns the agent as stored, the challenge on it. It returns
-// ErrAgentExists when the name is taken, ErrInvalidDomain or
-// ErrDomainOutsideZone for the domain, ErrInvalidCapabilitiesURL for the
-// URL, and ErrInvalidOperationalKey when the request carries no key.
+// Create registers a managed agent (ADR 0001): it validates the request
+// and stores the agent in PROVISIONING with its key, in one insert. It
+// returns the agent as stored. The agent stays PROVISIONING until the
+// ISSUANCE entry it countersigns (step 7.3) makes it ACTIVE; nothing
+// else moves it there. It returns ErrAgentExists when the name is taken,
+// ErrInvalidDomain or ErrDomainOutsideZone for the domain,
+// ErrInvalidCapabilitiesURL for the URL, and ErrInvalidOperationalKey
+// when the request carries no key.
 func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error) {
 	fqdn, err := r.domain(req.Domain)
 	if err != nil {
@@ -69,17 +66,12 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error
 	if req.OperationalKey.IsZero() {
 		return nil, fmt.Errorf("%w: no key", ErrInvalidOperationalKey)
 	}
-	nonce, err := r.nonce()
-	if err != nil {
-		return nil, err
-	}
 
 	now := r.now()
 	agent := NewAgent(fqdn, now)
 	agent.Name = req.Name
 	agent.CapabilitiesURL = req.CapabilitiesURL
 	agent.OperationalKey = req.OperationalKey
-	agent.Challenge = &Challenge{Nonce: nonce, ExpiresAt: now.Add(r.challengeTTL)}
 	// PENDING to PROVISIONING is the table's first move; the agent is
 	// stored already there, since nothing happens to it in between.
 	if err := agent.Transition(dnsidlog.AgentStateProvisioning, now); err != nil {
@@ -147,14 +139,4 @@ func checkCapabilitiesURL(raw string) error {
 		}
 	}
 	return nil
-}
-
-// nonce draws a challenge nonce: 256 bits as base64url text without
-// padding, which is also the form the agent signs.
-func (r *Registry) nonce() (string, error) {
-	var b [nonceBytes]byte
-	if _, err := io.ReadFull(r.rand, b[:]); err != nil {
-		return "", fmt.Errorf("registry: issuing a challenge: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(b[:]), nil
 }

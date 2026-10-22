@@ -18,7 +18,7 @@ server/
 ├── crypto/                  the check on an Ed25519 public key or signature
 │                            point that the standard library leaves to the
 │                            caller; the only edwards25519 import
-├── registry/                the domain: Agent, states, transitions, challenge,
+├── registry/                the domain: Agent, states, transitions,
 │                            record build and sign, events, executor,
 │                            Store and DNSProvider interfaces,
 │                            memory DNSProvider

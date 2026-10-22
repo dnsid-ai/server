@@ -87,7 +87,7 @@ func ParseOperationalKey(raw json.RawMessage) (OperationalKey, error) {
 func (k OperationalKey) IsZero() bool { return k.raw == nil }
 
 // Public returns the Ed25519 public key, nil for the zero value. It is
-// what a challenge answer is verified against.
+// what the agent's signatures are verified against.
 func (k OperationalKey) Public() ed25519.PublicKey { return k.pub }
 
 // KID returns the key's kid, or "" when the agent sent none.

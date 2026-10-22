@@ -101,10 +101,11 @@ paths:
       operationId: createAgent
       summary: Register an agent
       description: |
-        Registers a managed agent under the managed zone, issues its challenge
-        and publishes its record in PROVISIONING. A self-managed registration
-        (`managed: false`) is refused with `self_managed_disabled` unless the
-        operator has enabled it.
+        Registers a managed agent under the managed zone and publishes its
+        record in PROVISIONING. The agent becomes ACTIVE when it countersigns
+        its ISSUANCE entry, which proves it holds the operational key it
+        registered. A self-managed registration (`managed: false`) is refused
+        with `self_managed_disabled` unless the operator has enabled it.
 
         A refused request returns 400 with one of the codes `invalid_domain`,
         `domain_outside_zone`, `invalid_public_key` or
@@ -119,7 +120,7 @@ paths:
               $ref: "#/components/schemas/CreateAgentRequest"
       responses:
         "201":
-          description: The agent is registered; verification continues through the challenge.
+          description: The agent is registered; it becomes ACTIVE with its ISSUANCE entry.
           content:
             application/json:
               schema:
@@ -145,8 +146,7 @@ paths:
       summary: Get an agent
       description: |
         `status` carries the SDK's names and `protocolStatus` the
-        specification's state. `challenge` and `challenge_expires_at` are
-        present only while the agent is in PROVISIONING.
+        specification's state.
       tags: [agents]
       parameters:
         - $ref: "#/components/parameters/fqdn"
@@ -163,40 +163,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-        default:
-          $ref: "#/components/responses/Error"
-
-  /api/v1/agent/{fqdn}/challenge:
-    post:
-      operationId: submitChallenge
-      summary: Answer the registration challenge
-      description: |
-        The agent signs the nonce with its operational key. A correct answer
-        moves the agent from PROVISIONING to ACTIVE. The same answer sent
-        again is accepted again.
-      tags: [agents]
-      parameters:
-        - $ref: "#/components/parameters/fqdn"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ChallengeRequest"
-      responses:
-        "202":
-          description: |
-            The challenge is accepted and the agent is ACTIVE.
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/WrongState"
         default:
           $ref: "#/components/responses/Error"
 
@@ -353,7 +319,7 @@ paths:
     post:
       operationId: cancelAgent
       summary: Cancel a registration in progress
-      description: Allowed from PENDING, PROVISIONING and VERIFYING.
+      description: Allowed from PENDING and PROVISIONING.
       tags: [agents]
       parameters:
         - $ref: "#/components/parameters/fqdn"
@@ -413,7 +379,7 @@ paths:
     post:
       operationId: rejectAgent
       summary: Reject a registration in progress
-      description: An admin rejects an agent that has not yet answered its challenge.
+      description: An admin rejects an agent that is not yet ACTIVE.
       tags: [agents]
       parameters:
         - $ref: "#/components/parameters/fqdn"
@@ -1011,13 +977,6 @@ components:
           type: string
           format: date-time
           nullable: true
-        challenge:
-          type: string
-          description: The nonce to sign; present only in PROVISIONING.
-        challenge_expires_at:
-          type: string
-          format: date-time
-          nullable: true
         chain_record_status:
           type: string
           description: Absent.
@@ -1064,17 +1023,6 @@ components:
         - publication_config
         - created_at
         - updated_at
-
-    ChallengeRequest:
-      type: object
-      properties:
-        nonce:
-          type: string
-          description: The challenge from the status route.
-        signature:
-          type: string
-          description: Base64url signature over the nonce bytes by the operational key.
-      required: [nonce, signature]
 
     IdentityRecordRequest:
       type: object
@@ -1164,8 +1112,6 @@ components:
         - REJECTED
         - CANCELLED
         - ERROR
-        - CHALLENGE_CREATED
-        - CHALLENGE_VERIFIED
         - KEY_REPLACED
         - IDENTITY_RECORD_EXPIRY_APPROACHING
 

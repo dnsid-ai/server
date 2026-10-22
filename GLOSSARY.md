@@ -48,11 +48,7 @@ The key of the accountable entity named by `gi`, which signs the `_dnsid` record
 
 ## Operational key
 
-The agent's own signing key, published as its JWKS and proven by answering the challenge. _Avoid_: agent key, public key (ambiguous).
-
-## Challenge
-
-A nonce the registry issues at registration that the agent signs with its operational key. Answering it moves the agent from PROVISIONING to ACTIVE; not answering leaves it published but unverified. The agent keeps the answered challenge, so the same answer is accepted again.
+The agent's own signing key, published as its JWKS and proven by countersigning the ISSUANCE entry. _Avoid_: agent key, public key (ambiguous).
 
 ## Scenario
 

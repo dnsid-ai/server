@@ -1,7 +1,6 @@
 package registry_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -54,8 +53,8 @@ func memoryStore(t *testing.T) *sqlite.Store {
 	return s
 }
 
-// fixedRand hands out the same bytes forever, so the assigned name and
-// the nonce are known.
+// fixedRand hands out the same bytes forever, so the assigned name is
+// known.
 func fixedRand(b byte) *strings.Reader {
 	return strings.NewReader(strings.Repeat(string([]byte{b}), 1024))
 }
@@ -98,11 +97,10 @@ func TestNew(t *testing.T) {
 }
 
 // TestCreate is the create path: the agent is stored in PROVISIONING with
-// its key and a challenge with the configured expiry, and the
-// name is the one assigned or the one asked for.
+// its key, and the name is the one assigned or the one asked for.
 func TestCreate(t *testing.T) {
 	store := memoryStore(t)
-	r := newRegistry(t, store, registry.Options{ChallengeTTL: 2 * time.Minute})
+	r := newRegistry(t, store, registry.Options{})
 	key, pub := publicJWK(t)
 
 	agent, err := r.Create(context.Background(), registry.CreateRequest{
@@ -118,20 +116,11 @@ func TestCreate(t *testing.T) {
 	assert.Equal(t, "https://alice.example.test/capabilities", agent.CapabilitiesURL)
 	assert.Equal(t, pub, agent.OperationalKey.Public(), "the stored key is the one sent")
 
-	challenge := agent.Challenge
-	require.NotNil(t, challenge, "the agent carries its challenge")
-	assert.Equal(t, base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0xab}, 32)), agent.Challenge.Nonce)
-	assert.WithinDuration(t, t0.Add(2*time.Minute), challenge.ExpiresAt, 0)
-	assert.False(t, challenge.Expired(t0.Add(time.Minute)))
-	assert.True(t, challenge.Expired(t0.Add(2*time.Minute)))
-
 	stored, err := store.GetAgent(context.Background(), agent.FQDN)
 	require.NoError(t, err)
 	assert.Equal(t, dnsidlog.AgentStateProvisioning, stored.State, "the store holds the agent in PROVISIONING")
+	assert.WithinDuration(t, t0, stored.CreatedAt, 0)
 	assert.True(t, stored.OperationalKey.Equal(key), "the store holds the key as accepted")
-	require.NotNil(t, stored.Challenge, "the store holds the challenge with the agent")
-	assert.Equal(t, challenge.Nonce, stored.Challenge.Nonce)
-	assert.WithinDuration(t, challenge.ExpiresAt, stored.Challenge.ExpiresAt, 0)
 
 	// A second agent with the same randomness collides on the name.
 	_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
@@ -329,7 +318,7 @@ func TestCreateHonoursContext(t *testing.T) {
 }
 
 // TestCreateUsesSystemDefaults runs with no clock and no randomness
-// given: the nonce and the name are random and the times are now.
+// given: the name is random and the times are now.
 func TestCreateUsesSystemDefaults(t *testing.T) {
 	store := memoryStore(t)
 	r, err := registry.New(store, registry.Options{Zone: "agents.example.test"})
@@ -341,11 +330,8 @@ func TestCreateUsesSystemDefaults(t *testing.T) {
 	b, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
 	assert.NotEqual(t, a.FQDN, b.FQDN)
-	assert.NotEqual(t, a.Challenge.Nonce, b.Challenge.Nonce)
-	assert.Len(t, a.Challenge.Nonce, 43, "32 random bytes as base64url without padding")
 	assert.True(t, strings.HasSuffix(a.FQDN, ".agents.example.test"))
 	assert.False(t, a.LastTransitionAt.Before(before))
-	assert.WithinDuration(t, a.LastTransitionAt.Add(registry.DefaultChallengeTTL), a.Challenge.ExpiresAt, 0)
 }
 
 // TestCreateAssignedNameTooLong: a zone that is a valid name on its own
@@ -362,9 +348,8 @@ func TestCreateAssignedNameTooLong(t *testing.T) {
 }
 
 // TestCreateReadsRandomnessInFull gives the registry a reader that hands
-// out one byte per Read, as io.Reader allows. The name and the nonce
-// must still be drawn whole; a short read would leave the rest of the
-// bytes zero.
+// out one byte per Read, as io.Reader allows. The name must still be
+// drawn whole; a short read would leave the rest of the bytes zero.
 func TestCreateReadsRandomnessInFull(t *testing.T) {
 	r := newRegistry(t, memoryStore(t), registry.Options{Rand: iotest.OneByteReader(fixedRand(0xab))})
 	key, _ := publicJWK(t)
@@ -372,10 +357,9 @@ func TestCreateReadsRandomnessInFull(t *testing.T) {
 	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
 	assert.Equal(t, "abababababababab.agents.example.test", agent.FQDN)
-	assert.Equal(t, base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0xab}, 32)), agent.Challenge.Nonce)
 
 	// A reader that runs dry fails the registration rather than
-	// shortening the nonce.
+	// shortening the name.
 	r = newRegistry(t, memoryStore(t), registry.Options{Rand: strings.NewReader("short")})
 	_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)

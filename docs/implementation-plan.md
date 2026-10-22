@@ -35,14 +35,14 @@ Scenarios: `server-health` (core).
 - [x] **1.6 testify.** Add `github.com/stretchr/testify` and convert the existing tests to `require` for preconditions and `assert` for checks, so `storetest.Run` and the conformance step helpers inherit one assertion style. Done when every test file uses it, `make lint test` is green and `make notices` is clean.
 - [x] **1.7 Configuration file.** A `config` package loads the YAML file named by `--config` or `DNSID_CONFIG`: the server's own settings at the top level and a `name` plus uninterpreted `config` map for each replaceable part, selecting its plugin, with `${VAR}` expanded from the environment and unknown top-level fields refused. `serve` builds each part from a table in `main` of plugin name to constructor that decodes the map into the implementation's exported `Config` struct; `--store` and `--data` go away and the sqlite entry takes a `path` defaulting to a file under `data`. With no file the local profile runs as before. The conformance workflow runs against a file per store profile. Done when `serve` with no file passes `server-health` on `:memory:`, `serve --config` with the sqlite block passes it on a file, an unknown `store.name` fails listing the known names, and `make notices` is clean.
 
-### Slice 2: Register and challenge
+### Slice 2: Register and read back
 
-Scenarios: `agent-register` (core), `agent-challenge` (core).
+Scenarios: `agent-register` (core).
 
 - [x] **2.1 Principals and anonymous auth.** `Principal` with a role, an `Authenticator` interface consumed by the server, the anonymous implementation selected by `auth: {name: anonymous}` in the configuration file, and a middleware that rejects every `/api/v1` request without a principal. Done when a request without that block gets 401 and with it reaches a stub handler.
-- [x] **2.2 Create.** `POST /api/v1/agent` with the SDK's request shape, managed only (`managed: false` is refused with `self_managed_disabled` until slice 13). The operator configures one managed zone with `zone` and the accountable entity with `entity` in the configuration file, which defaults to the zone; the server assigns `<name>.<zone>` or accepts a caller name under it. The agent is stored PENDING, a challenge nonce with expiry is issued, and the state becomes PROVISIONING in one transaction. Store gains the challenge methods. Done when `agent-register` passes: 201, id, domain, status.
-- [x] **2.3 Status.** `GET /api/v1/agent/{fqdn}/status` with the SDK's `AgentDetail` shape minus fields this server does not have; `challenge` and `challenge_expires_at` present only in PROVISIONING. Done when the status steps of `agent-register` pass.
-- [x] **2.4 Challenge.** `POST /api/v1/agent/{fqdn}/challenge`: read the agent with its challenge, check it is PROVISIONING, that the nonce matches and has not expired, verify the signature against the agent's key, then write ACTIVE, PROVISIONING→VERIFYING→ACTIVE in one transaction; the state machine makes the nonce single-use (#28), and the accepted answer sent again is accepted again. 409 for any other answer outside PROVISIONING, 404 for an unknown agent; the challenge can be answered for 48 hours. Done when `agent-challenge` passes, including the nonce-withheld and replay steps.
+- [x] **2.2 Create.** `POST /api/v1/agent` with the SDK's request shape, managed only (`managed: false` is refused with `self_managed_disabled` until slice 13). The operator configures one managed zone with `zone` and the accountable entity with `entity` in the configuration file, which defaults to the zone; the server assigns `<name>.<zone>` or accepts a caller name under it. The agent's operational key is parsed and checked, and the agent is stored in PROVISIONING with it in one insert. It stays there until the ISSUANCE entry of step 7.3 makes it ACTIVE. Done when `agent-register` passes: 201, id, domain, status.
+- [x] **2.3 Status.** `GET /api/v1/agent/{fqdn}/status` with the SDK's `AgentDetail` shape minus fields this server does not have; the revocation fields present only when REVOKED. Done when the status steps of `agent-register` pass.
+- [x] **2.4 Challenge, removed.** This step landed `POST /api/v1/agent/{fqdn}/challenge`, a nonce the agent signed to move from PROVISIONING to ACTIVE, and #80 removed it: the agent-countersigned ISSUANCE entry of step 7.3 proves the agent holds the key it registered, so the challenge proved the same thing twice. The transition table now moves PROVISIONING straight to ACTIVE; VERIFYING stays in the vocabulary and is never entered. What remains of the step is the Store guarantee that transactions on one agent are serialised, which step 7.3's activation relies on.
 
 ### Slice 3: Hosting on the agent's name
 
@@ -116,14 +116,14 @@ Scenarios: `oidc-discovery`, `oidc-token-exchange` (oidc); completes `agent-life
 ### Slice 12: Developer environment and CLI
 
 - [ ] **12.1 `dnsid-devenv`.** `up`, `down`, `env` and `reset` over a state directory. `up` starts the server on the memory store with the local nameserver on, generates a private CA, and terminates TLS for the agent and zone hosts in front of the server, since the server itself never does. `env` prints the base URL, the resolver address, the CA file and the key, so the runner and the SDKs need no flags. Done when, after `up`, an agent registers and verifies with the standard SDK through the local resolver and the private CA, the spec and core suites pass, and after `down` and `up` the same agent verifies again with no new record or event written.
-- [ ] **12.2 Protocol CLI.** The `dnsid` commands that operate an agent against any registry: register, status, challenge, revoke. Done when the runner's agent-side steps can be replaced by CLI invocations in a shell test.
+- [ ] **12.2 Protocol CLI.** The `dnsid` commands that operate an agent against any registry: register, status, revoke. Done when the runner's agent-side steps can be replaced by CLI invocations in a shell test.
 
 ### Slice 13: Self-managed agents (optional feature)
 
 Scenarios: `self-managed-register`, `self-managed-verify` (self-managed).
 
 - [ ] **13.1 Flag and gate.** `--allow-self-managed`, off by default; the create endpoint refuses with `self_managed_disabled` when off. Done when the self-managed suite reports PRECONDITION against a default server.
-- [ ] **13.2 Outbound verification.** TLS check and JWKS fetch from the agent's host, `--agent-ca-file` to trust a local CA, then the same challenge as managed. Done when the runner, hosting an HTTPS JWKS with a throwaway CA, passes `self-managed-verify`.
+- [ ] **13.2 Outbound verification.** TLS check and JWKS fetch from the agent's host, `--agent-ca-file` to trust a local CA, then the same ISSUANCE entry as managed. Done when the runner, hosting an HTTPS JWKS with a throwaway CA, passes `self-managed-verify`.
 
 ## Not scheduled
 

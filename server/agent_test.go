@@ -1,8 +1,6 @@
 package server
 
 import (
-	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -24,7 +22,7 @@ import (
 var t0 = time.Date(2026, time.October, 14, 12, 0, 0, 0, time.UTC)
 
 // newRegistry returns a registry over a memory store for the zone, with a
-// fixed clock and randomness so names and nonces are known.
+// fixed clock and randomness so names are known.
 func newRegistry(t *testing.T, zone, entity string) (*registry.Registry, *sqlite.Store) {
 	t.Helper()
 	return newRegistryWithClock(t, zone, entity, func() time.Time { return t0 })
@@ -79,8 +77,8 @@ func decodeError(t *testing.T, resp *http.Response) generated.ErrorResponse {
 
 // TestCreateAgent is the done-when check of step 2.2 on the server side:
 // 201 with id, domain and status, the agent in the store in PROVISIONING
-// with a challenge, and the URLs derived from the zone, the entity and
-// the request.
+// with its key, and the URLs derived from the zone, the entity and the
+// request.
 func TestCreateAgent(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "example.test")
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
@@ -120,8 +118,7 @@ func TestCreateAgent(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, string(key), string(storedKey))
 	assert.Equal(t, "Alice's agent", agent.Name)
-	require.NotNil(t, agent.Challenge)
-	assert.WithinDuration(t, t0.Add(registry.DefaultChallengeTTL), agent.Challenge.ExpiresAt, 0)
+	assert.WithinDuration(t, t0, agent.CreatedAt, 0)
 }
 
 // TestCreateAgentMinimal sends what dnsid-go sends at the least: managed
@@ -307,9 +304,9 @@ func decodeDetail(t *testing.T, resp *http.Response) (generated.AgentDetail, map
 }
 
 // TestGetAgentStatus is the done-when check of step 2.3 on the server
-// side: a registered agent reads back in PROVISIONING with its challenge,
-// under the SDK's status name and the spec state, with the times the
-// registry recorded, under any spelling of its name.
+// side: a registered agent reads back in PROVISIONING, under the SDK's
+// status name and the spec state, with the times the registry recorded,
+// under any spelling of its name.
 func TestGetAgentStatus(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
@@ -333,10 +330,6 @@ func TestGetAgentStatus(t *testing.T) {
 	assert.Equal(t, "http://example.com/api/v1/agent/"+fqdn+"/status", detail.StatusUrl)
 	assert.Equal(t, generated.ManagedModeDnsid, detail.Managed)
 	assert.False(t, detail.DnsPublished)
-	require.NotNil(t, detail.Challenge)
-	assert.Equal(t, base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0xab}, 32)), *detail.Challenge)
-	require.NotNil(t, detail.ChallengeExpiresAt)
-	assert.WithinDuration(t, t0.Add(registry.DefaultChallengeTTL), *detail.ChallengeExpiresAt, 0)
 	assert.WithinDuration(t, t0, detail.CreatedAt, 0)
 	assert.WithinDuration(t, t0, detail.UpdatedAt, 0)
 	assert.Equal(t, "example.test", detail.PublicationConfig.GovernanceId)
@@ -345,42 +338,15 @@ func TestGetAgentStatus(t *testing.T) {
 	assert.Equal(t, "https://alice.example.test/caps", *detail.PublicationConfig.CapabilitiesUrl)
 
 	for _, absent := range []string{"serverStatus", "dns_published_at", "chain_record_status", "transaction_id",
-		"revocation_reason", "revoked_at", "identity_record_expires_at", "identity_record_expiring", "error", "oidc_issuer_url"} {
+		"revocation_reason", "revoked_at", "identity_record_expires_at", "identity_record_expiring", "error", "oidc_issuer_url",
+		"challenge", "challenge_expires_at"} {
 		assert.NotContains(t, raw, absent, "a field this server does not have is absent, not empty")
 	}
 }
 
-// TestGetAgentStatusExpiredChallenge: an agent nobody answered for stays
-// PROVISIONING with its challenge, and the status reports that challenge
-// with its past expiry unchanged. Nothing re-issues a challenge yet, so
-// the expiry is how a client finds out. The agent is written through the
-// store because the registry's clock is fixed.
-func TestGetAgentStatusExpiredChallenge(t *testing.T) {
-	r, store := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
-	const fqdn = "late.agents.example.test"
-	registered := t0.Add(-2 * registry.DefaultChallengeTTL)
-	agent := registry.NewAgent(fqdn, registered)
-	require.NoError(t, agent.Transition(dnsidlog.AgentStateProvisioning, registered))
-	stale := &registry.Challenge{Nonce: "stale", ExpiresAt: registered.Add(registry.DefaultChallengeTTL)}
-	agent.Challenge = stale
-	require.NoError(t, store.CreateAgent(t.Context(), agent))
-
-	detail, _ := decodeDetail(t, getStatus(t, h, fqdn))
-	assert.Equal(t, generated.RegistryStatusVERIFICATION, detail.Status)
-	require.NotNil(t, detail.ProtocolStatus)
-	assert.Equal(t, generated.ProtocolStatusPROVISIONING, detail.ProtocolStatus.State)
-	require.NotNil(t, detail.Challenge)
-	assert.Equal(t, "stale", *detail.Challenge)
-	require.NotNil(t, detail.ChallengeExpiresAt)
-	assert.WithinDuration(t, stale.ExpiresAt, *detail.ChallengeExpiresAt, 0)
-	assert.True(t, detail.ChallengeExpiresAt.Before(t0), "the expiry is reported as it is")
-}
-
 // TestGetAgentStatusAfterTransition drives the agent on through the store,
-// the way step 2.4 will through the registry, and checks the challenge
-// fields are omitted, not emptied, and the times follow the transition.
-// A revoked agent then carries its reason.
+// the way step 7.3 will through the registry, and checks the times follow
+// the transition. A revoked agent then carries its reason.
 func TestGetAgentStatusAfterTransition(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
@@ -392,9 +358,7 @@ func TestGetAgentStatusAfterTransition(t *testing.T) {
 
 	agent, err := store.GetAgent(t.Context(), fqdn)
 	require.NoError(t, err)
-	require.NoError(t, agent.Transition(dnsidlog.AgentStateVerifying, t1))
 	require.NoError(t, agent.Transition(dnsidlog.AgentStateActive, t1))
-	agent.Challenge = nil
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 
 	t.Run("active", func(t *testing.T) {
@@ -405,8 +369,6 @@ func TestGetAgentStatusAfterTransition(t *testing.T) {
 		assert.WithinDuration(t, t1, detail.ProtocolStatus.LastTransitionAt, 0)
 		assert.WithinDuration(t, t0, detail.CreatedAt, 0, "created_at does not move")
 		assert.WithinDuration(t, t1, detail.UpdatedAt, 0, "updated_at follows the transition")
-		assert.NotContains(t, raw, "challenge")
-		assert.NotContains(t, raw, "challenge_expires_at")
 		assert.NotContains(t, raw, "name", "no display name was given")
 	})
 
@@ -415,7 +377,7 @@ func TestGetAgentStatusAfterTransition(t *testing.T) {
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 
 	t.Run("revoked", func(t *testing.T) {
-		detail, raw := decodeDetail(t, getStatus(t, h, fqdn))
+		detail, _ := decodeDetail(t, getStatus(t, h, fqdn))
 		assert.Equal(t, generated.RegistryStatusREVOKED, detail.Status)
 		require.NotNil(t, detail.ProtocolStatus)
 		assert.Equal(t, generated.ProtocolStatusREVOKED, detail.ProtocolStatus.State)
@@ -426,7 +388,6 @@ func TestGetAgentStatusAfterTransition(t *testing.T) {
 		require.NotNil(t, detail.RevokedAt)
 		assert.WithinDuration(t, t2, *detail.RevokedAt, 0)
 		assert.WithinDuration(t, t2, detail.UpdatedAt, 0)
-		assert.NotContains(t, raw, "challenge")
 	})
 }
 
@@ -485,9 +446,8 @@ func TestGetAgentStatusWithSDK(t *testing.T) {
 	require.NotNil(t, detail.ProtocolStatus)
 	assert.Equal(t, dnsidlog.AgentStateProvisioning, detail.ProtocolStatus.State)
 	assert.NoError(t, detail.ProtocolStatus.Validate(), "the SDK accepts the protocol status as a status document")
-	assert.NotEmpty(t, detail.Challenge)
-	require.NotNil(t, detail.ChallengeExpiresAt)
-	assert.WithinDuration(t, t0.Add(registry.DefaultChallengeTTL), *detail.ChallengeExpiresAt, 0)
+	assert.Empty(t, detail.Challenge, "this server issues no challenge")
+	assert.Nil(t, detail.ChallengeExpiresAt)
 	assert.WithinDuration(t, t0, detail.CreatedAt, 0)
 	assert.Equal(t, created.PublicationConfig, detail.PublicationConfig, "the status reports the same publication configuration as the registration")
 

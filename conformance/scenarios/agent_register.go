@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 
@@ -14,8 +13,8 @@ import (
 )
 
 // Status names the reference API uses, as dnsid-go names them. VERIFICATION
-// is the registry's PROVISIONING: the agent is registered and has a
-// challenge to answer.
+// is the registry's PROVISIONING: the agent is registered and not yet
+// ACTIVE.
 const statusVerification = "VERIFICATION"
 
 // stateProvisioning is the specification's name for the same state, which
@@ -63,17 +62,13 @@ func refusal(what string, status int, body []byte) error {
 }
 
 // agent is the runner playing one agent: the operational key it holds
-// through dnsid-go, what the registry called it once it is registered,
-// the challenge it has to answer and, once it has answered, the accepted
-// signature. The agent-challenge scenario reads the challenge and answers
-// it. The spec suite takes the registered name from here when it runs in
-// the same invocation, as conformance.md describes.
+// through dnsid-go and what the registry called it once it is registered.
+// The spec suite takes the registered name from here when it runs in the
+// same invocation, as conformance.md describes.
 type agent struct {
-	keys      *dnsid.LocalKeyProvider
-	id        string
-	domain    string
-	challenge string
-	signature string
+	keys   *dnsid.LocalKeyProvider
+	id     string
+	domain string
 }
 
 // newAgent generates a fresh operational key. Every run registers a new
@@ -131,7 +126,7 @@ func (a *agent) register(ctx context.Context, t *conformance.Target) error {
 	case created.Domain == "":
 		return fmt.Errorf("%s returned no domain", what)
 	case created.Status != statusVerification:
-		return fmt.Errorf("%s returned status %q, want %q: a new agent has a challenge to answer", what, created.Status, statusVerification)
+		return fmt.Errorf("%s returned status %q, want %q: a new agent is not yet ACTIVE", what, created.Status, statusVerification)
 	case created.StatusURL == "":
 		return fmt.Errorf("%s returned no status_url", what)
 	}
@@ -155,8 +150,6 @@ type agentStatus struct {
 	ProtocolStatus *struct {
 		State string `json:"state"`
 	} `json:"protocolStatus"`
-	Challenge          string     `json:"challenge"`
-	ChallengeExpiresAt *time.Time `json:"challenge_expires_at"`
 }
 
 // statusPath is the reference API's status route for an agent.
@@ -165,12 +158,8 @@ func statusPath(fqdn string) string {
 }
 
 // statusProvisioning reads the agent's status after registration: the
-// registry still calls it what it did, reports VERIFICATION with the
-// specification's PROVISIONING under protocolStatus, and hands out the
-// challenge to sign with its expiry. The step does not judge whether the
-// expiry is still ahead, since the runner's clock is not the target's;
-// answering the challenge in step 2.4 settles that. It keeps the
-// challenge for the agent to answer.
+// registry still calls it what it did and reports VERIFICATION with the
+// specification's PROVISIONING under protocolStatus.
 func (a *agent) statusProvisioning(ctx context.Context, t *conformance.Target) error {
 	what := "GET " + statusPath(a.domain)
 	status, raw, err := t.Get(ctx, statusPath(a.domain))
@@ -190,17 +179,32 @@ func (a *agent) statusProvisioning(ctx context.Context, t *conformance.Target) e
 	case got.Domain != a.domain:
 		return fmt.Errorf("%s returned domain %q, want %q as registered", what, got.Domain, a.domain)
 	case got.Status != statusVerification:
-		return fmt.Errorf("%s returned status %q, want %q: the challenge is unanswered", what, got.Status, statusVerification)
+		return fmt.Errorf("%s returned status %q, want %q: the agent is not yet ACTIVE", what, got.Status, statusVerification)
 	case got.ProtocolStatus == nil:
 		return fmt.Errorf("%s returned no protocolStatus", what)
 	case got.ProtocolStatus.State != stateProvisioning:
 		return fmt.Errorf("%s returned protocolStatus.state %q, want %q", what, got.ProtocolStatus.State, stateProvisioning)
-	case got.Challenge == "":
-		return fmt.Errorf("%s returned no challenge: an agent in %s has one to answer", what, stateProvisioning)
-	case got.ChallengeExpiresAt == nil || got.ChallengeExpiresAt.IsZero():
-		return fmt.Errorf("%s returned no challenge_expires_at", what)
 	}
-	a.challenge = got.Challenge
+	return nil
+}
+
+// expectRefusal checks a refused request: the status is wantStatus, the
+// body is the reference API's error shape, and the code is wantCode when
+// one is given.
+func expectRefusal(what string, status int, raw []byte, wantStatus int, wantCode string) error {
+	if status != wantStatus {
+		return fmt.Errorf("%s returned HTTP %d, want %d", what, status, wantStatus)
+	}
+	apiErr := &apiError{Status: status}
+	if err := json.Unmarshal(raw, apiErr); err != nil {
+		return fmt.Errorf("%s body is not the expected JSON: %w", what, err)
+	}
+	if apiErr.Code == "" {
+		return fmt.Errorf("%s returned no error code", what)
+	}
+	if wantCode != "" && apiErr.Code != wantCode {
+		return fmt.Errorf("%s returned error code %q, want %q", what, apiErr.Code, wantCode)
+	}
 	return nil
 }
 
@@ -218,8 +222,7 @@ func statusUnknown(ctx context.Context, t *conformance.Target) error {
 // agentRegister registers a managed agent the way dnsid-go does and reads
 // it back. The registry assigns a name under its zone and answers 201 with
 // the id, the domain and the VERIFICATION status; the status route then
-// shows the agent in PROVISIONING with a challenge to answer, and 404 for
-// an agent it does not hold.
+// shows the agent in PROVISIONING, and 404 for an agent it does not hold.
 func agentRegister() *conformance.Scenario {
 	a := newAgent()
 	return &conformance.Scenario{

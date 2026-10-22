@@ -7,8 +7,8 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 )
 
-// Get returns the agent named fqdn, with its challenge while it has one.
-// The name is normalised first, so a caller can spell it as it likes. It
+// Get returns the agent named fqdn. The name is normalised first, so a
+// caller can spell it as it likes. It
 // returns ErrInvalidDomain for a name that is not a DNS name and
 // ErrAgentNotFound for one the store does not hold.
 func (r *Registry) Get(ctx context.Context, fqdn string) (*Agent, error) {
