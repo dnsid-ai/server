@@ -11,8 +11,8 @@ import (
 
 // codeSelfManagedDisabled is the registry's stable code for a registration
 // it refuses because the agent would host its own documents. A target
-// that answers it does not offer what the scenario needs, so the scenario
-// is skipped rather than failed, as conformance.md says.
+// that answers it lacks what the scenario needs, so the scenario is
+// skipped, as conformance.md says.
 const codeSelfManagedDisabled = "self_managed_disabled"
 
 // apiError is the one error shape of the reference API: a stable code

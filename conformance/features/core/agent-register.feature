@@ -1,7 +1,7 @@
 Feature: agent-register
   A registry creates a managed agent from an operational key alone and
   names it under its zone. The agent stays provisioning until the ISSUANCE
-  entry it countersigns makes it active; the status route shows which.
+  entry it countersigns makes it active. The status route shows which.
 
   Background:
     Given the runner holds a fresh operational key

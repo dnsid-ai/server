@@ -70,7 +70,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	status := godog.TestSuite{Name: "dnsid-conformance", ScenarioInitializer: conformance.Steps, Options: &opts}.Run()
 	if opts.ShowStepDefinitions {
 		// godog prints the definitions and then returns its option-error
-		// code; printing them is what was asked for.
+		// code. Printing them is the request, so the exit is clean.
 		return 0
 	}
 	return status
@@ -103,8 +103,8 @@ func suitePaths(names []string) ([]string, error) {
 	return paths, nil
 }
 
-// checkBaseURL rejects a base URL the client could not use, so a typo is
-// a usage error rather than a run that fails every scenario.
+// checkBaseURL rejects a base URL the client cannot use, so a typo is a
+// usage error and not a run that fails every scenario.
 func checkBaseURL(raw string) error {
 	if raw == "" {
 		return errors.New("--base-url is required")

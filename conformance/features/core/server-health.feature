@@ -1,8 +1,8 @@
 Feature: server-health
   Every DNSid Server answers two routes without authentication: one that
-  says whether it is healthy and one that says which build it is. A
-  target that cannot be reached at all is reported as unreachable rather
-  than wrong, here as in every scenario.
+  says whether it is healthy and one that says which build it is. When
+  the runner cannot reach the target at all, the failure says
+  target_unreachable, here as in every scenario.
 
   @health
   Scenario: the server reports it is healthy

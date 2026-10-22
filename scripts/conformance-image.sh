@@ -4,9 +4,9 @@
 # Usage: scripts/conformance-image.sh IMAGE [REPORT.md]
 #
 # Starts the image, waits for it to answer health, runs every suite,
-# prints godog's pretty report, writes the Markdown one and exits with
-# the runner's code. CI calls this instead of a curl smoke test and
-# posts the Markdown report on the pull request.
+# prints the dnsid-pretty report, writes the dnsid-markdown one to the
+# report path and exits with the runner's code. CI calls this instead of
+# a curl smoke test and posts the Markdown report on the pull request.
 #
 # With DNSID_CONFORMANCE_CONFIG naming a configuration file, the file is
 # mounted into the container and the server runs with it; otherwise the

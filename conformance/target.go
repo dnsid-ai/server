@@ -55,8 +55,8 @@ func (t *Target) client() *http.Client {
 }
 
 // Do sends req and returns the response. A transport failure is reported
-// as target_unreachable, so a reader tells a target that is down from one
-// that is wrong. The caller closes the body.
+// as target_unreachable, so a reader can tell a target that is down from
+// one that is wrong. The caller closes the body.
 func (t *Target) Do(req *http.Request) (*http.Response, error) {
 	resp, err := t.client().Do(req)
 	if err != nil {
