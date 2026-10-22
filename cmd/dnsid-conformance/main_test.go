@@ -105,17 +105,10 @@ func TestExitCodes(t *testing.T) {
 	}
 }
 
-func TestFormats(t *testing.T) {
-	assert.Equal(t, "scenarios", formats("pretty"))
-	assert.Equal(t, "pretty", formats("verbose"))
-	assert.Equal(t, "scenarios,markdown:r.md", formats("pretty,markdown:r.md"))
-	assert.Equal(t, "cucumber:out.json", formats("cucumber:out.json"))
-}
-
 func TestReport(t *testing.T) {
 	url := stub(t, true)
 
-	t.Run("pretty by default", func(t *testing.T) {
+	t.Run("dnsid-pretty by default", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", url)
 		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "\x1b[")
@@ -138,8 +131,8 @@ func TestReport(t *testing.T) {
 		assert.Contains(t, stdout, "\n0 passed, 1 failed, 0 skipped\n")
 	})
 
-	t.Run("verbose lists the steps", func(t *testing.T) {
-		code, stdout, _ := runArgs(t, "--base-url", url, "--format", "verbose", "--tags", "@health")
+	t.Run("godog's pretty lists the steps", func(t *testing.T) {
+		code, stdout, _ := runArgs(t, "--base-url", url, "--format", "pretty", "--tags", "@health")
 		require.Equal(t, 0, code)
 		assert.Contains(t, stdout, "When the runner reads /health")
 		assert.Contains(t, stdout, "1 scenarios (1 passed)")
@@ -160,9 +153,9 @@ func TestReport(t *testing.T) {
 		assert.Len(t, features[0].Elements, 3)
 	})
 
-	t.Run("markdown beside pretty", func(t *testing.T) {
+	t.Run("dnsid-markdown beside dnsid-pretty", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
-		code, stdout, _ := runArgs(t, "--base-url", url, "--format", "pretty,markdown:"+path)
+		code, stdout, _ := runArgs(t, "--base-url", url, "--format", "dnsid-pretty,dnsid-markdown:"+path)
 		require.Equal(t, 0, code)
 		assert.Contains(t, stdout, "5 passed, 0 failed, 0 skipped")
 		md, err := os.ReadFile(path)

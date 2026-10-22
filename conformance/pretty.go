@@ -9,7 +9,7 @@ import (
 	"github.com/cucumber/godog/colors"
 )
 
-// pretty renders FormatScenarios. Colours are ANSI through godog's colors
+// pretty renders FormatPretty. Colours are ANSI through godog's colors
 // package, which godog strips under --no-colors.
 type pretty struct {
 	*godog.BaseFmt

@@ -45,7 +45,7 @@ for _ in $(seq 1 40); do
 done
 
 set +e
-bin/dnsid-conformance --base-url "http://localhost:$PORT" --no-colors --format "pretty,markdown:$REPORT"
+bin/dnsid-conformance --base-url "http://localhost:$PORT" --no-colors --format "dnsid-pretty,dnsid-markdown:$REPORT"
 rc=$?
 set -e
 

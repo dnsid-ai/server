@@ -12,21 +12,21 @@ import (
 // store once the run is over; both show a scenario with skipped steps as
 // SKIPPED, where godog's own summary counts it as passed.
 //
-//   - FormatScenarios is one line per scenario under its suite and
-//     feature, the scenarios that did not pass, and a one-line tally, for
-//     a person at a terminal. godog's own pretty lists every step; its
-//     name cannot be taken, since godog finds formatters first-match, so
-//     the command offers this one as pretty and godog's as verbose.
+//   - FormatPretty is one line per scenario under its suite and feature,
+//     the scenarios that did not pass, and a one-line tally, for a person
+//     at a terminal. godog's own pretty lists every step.
 //   - FormatMarkdown is a tally, the scenarios that did not pass first,
 //     then one table per suite with a scenario per row and the step that
 //     stopped it, for a pull request or a job summary.
+//
+// --format dnsid-pretty,dnsid-markdown:report.md writes both in one run.
 const (
-	FormatScenarios = "scenarios"
-	FormatMarkdown  = "markdown"
+	FormatPretty   = "dnsid-pretty"
+	FormatMarkdown = "dnsid-markdown"
 )
 
 func init() {
-	godog.Format(FormatScenarios, "One line per scenario under its suite, then the tally", newPretty)
+	godog.Format(FormatPretty, "One line per scenario under its suite, then the tally", newPretty)
 	godog.Format(FormatMarkdown, "Markdown tables, one per suite, for a pull request", newMarkdown)
 }
 

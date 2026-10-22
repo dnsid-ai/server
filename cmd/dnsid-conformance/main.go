@@ -34,7 +34,7 @@ func main() {
 // run executes the command and returns its exit code, so main and tests
 // share one path. Flags are godog's, plus --base-url and --version.
 func run(args []string, stdout, stderr io.Writer) int {
-	opts := godog.Options{Format: "pretty", Output: colors.Colored(stdout), FS: conformance.Features, Strict: true}
+	opts := godog.Options{Format: conformance.FormatPretty, Output: colors.Colored(stdout), FS: conformance.Features, Strict: true}
 	set := flag.NewFlagSet("dnsid-conformance", flag.ContinueOnError)
 	set.SetOutput(stderr)
 	set.Usage = func() {
@@ -66,7 +66,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	opts.Paths = paths
-	opts.Format = formats(opts.Format)
 	opts.DefaultContext = conformance.WithTarget(context.Background(), &conformance.Target{BaseURL: *baseURL})
 	status := godog.TestSuite{Name: "dnsid-conformance", ScenarioInitializer: conformance.Steps, Options: &opts}.Run()
 	if opts.ShowStepDefinitions {
@@ -75,26 +74,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	return status
-}
-
-// formats maps the command's format names onto godog's: pretty is this
-// repo's one-line-per-scenario report and verbose is godog's own pretty,
-// which lists every step. godog finds formatters first-match, so its
-// pretty could not simply be replaced. The list form "a,b:file" is kept.
-func formats(spec string) string {
-	names := map[string]string{"pretty": conformance.FormatScenarios, "verbose": "pretty"}
-	parts := strings.Split(spec, ",")
-	for i, part := range parts {
-		name, file, hasFile := strings.Cut(part, ":")
-		if mapped, ok := names[name]; ok {
-			name = mapped
-		}
-		if hasFile {
-			name += ":" + file
-		}
-		parts[i] = name
-	}
-	return strings.Join(parts, ",")
 }
 
 // suitePaths turns the suites named on the command line into the feature
