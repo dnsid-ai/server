@@ -143,3 +143,38 @@ func TestAgentJWKSUnknownHostNamesTheHost(t *testing.T) {
 	_, out := runCore(t, stub.target(t), jwksTags)
 	assert.Contains(t, out, fmt.Sprintf("GET https://no-such-agent.%s/.well-known/jwks.json returned HTTP 200, want 404", stubZone))
 }
+
+// TestAgentJWKSHostPasses checks that every host spelling of the outline
+// passes against a registry that routes hosts as one should, and that
+// the runner asked the hosts it meant: the name with a port, in upper
+// case, with a trailing dot, an IP literal and the zone apex.
+func TestAgentJWKSHostPasses(t *testing.T) {
+	stub := &stubRegistrar{}
+	status, out := runCore(t, stub.target(t), "@jwks-host")
+	require.Equalf(t, 0, status, "report:\n%s", out)
+	assert.Contains(t, out, "5 scenarios (5 passed)")
+	for _, host := range []string{stubFQDN + ":443", strings.ToUpper(stubFQDN), stubFQDN + ".", "127.0.0.1", stubZone} {
+		assert.Containsf(t, stub.hosts, host, "no request went to %q", host)
+	}
+}
+
+// TestAgentJWKSHostFails gives the registry one wrong behaviour at a
+// time and checks the rows that see it fail with a detail naming it.
+func TestAgentJWKSHostFails(t *testing.T) {
+	cases := map[string]struct {
+		stub   stubRegistrar
+		detail string
+		failed int
+	}{
+		"serves the document on every host": {stubRegistrar{anyHost: true}, "GET https://127.0.0.1/.well-known/jwks.json returned HTTP 200 with no error code in the body, want 404", 2},
+		"serves it on one spelling only":    {stubRegistrar{exactHost: true}, "GET https://" + strings.ToUpper(stubFQDN) + jwksPath + " returned HTTP 404 not_found: no agent is registered as this host, want 200", 3},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			status, out := runCore(t, tc.stub.target(t), "@jwks-host")
+			assert.Equalf(t, 1, status, "report:\n%s", out)
+			assert.Contains(t, out, tc.detail)
+			assert.Contains(t, out, fmt.Sprintf("5 scenarios (%d passed, %d failed)", 5-tc.failed, tc.failed))
+		})
+	}
+}

@@ -1,15 +1,24 @@
 package conformance_test
 
 import (
+	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
+	"filippo.io/edwards25519"
+	dnsid "github.com/dnsid-ai/dnsid-go"
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -45,22 +54,98 @@ const (
 )
 
 // stubRegistrar answers the routes agent-register and agent-jwks use
-// with canned answers, routing a host under its zone the way a registry
-// does, and records the last registration and the last agent host asked
-// for. Zero fields take the passing answers, the operational key document
-// being the registered key completed with a kid and an alg; jwks replaces
-// it, jwksEdit changes the key first and jwksContentType replaces its
-// Content-Type.
+// with canned answers, routing a host the way a registry does, and
+// records what it was sent. Zero fields take the passing answers: a
+// registration gets the status registrationStatus gives it or create,
+// and the operational key document is the registered key completed with
+// a kid and an alg, unless a field below says otherwise.
 type stubRegistrar struct {
 	create          answer
+	refuse          answer // every refused registration, when set
+	lenient         bool   // accept every registration
 	status          answer // the registered agent's status
 	unknown         answer // any other agent's status
 	unknownHost     answer // a request on a host under the zone that names no agent
+	anyHost         bool   // serve the documents on every host, as a registry that ignores Host would
+	exactHost       bool   // serve them on the name as registered only, refusing every other spelling
 	jwks            answer // the operational key document, built from the registered key when zero
 	jwksEdit        func(key map[string]any)
 	jwksContentType string
 	got             createRequest
-	gotHost         string // the last host under the zone a request came in on
+	bodies          [][]byte // every registration body, as received
+	gotHost         string   // the last host under the zone a request came in on
+	hosts           []string // the Host header of every request, as sent
+}
+
+// registrationStatus judges a registration body the way the registry
+// does and returns 0 to create the agent, 400 for a body it cannot use
+// and 403 for a self-managed agent. The key must be a public Ed25519 JWK
+// for signing whose point is canonical and not of small order, a domain
+// a name under the zone, and a capabilities URL https with no fragment.
+func registrationStatus(raw []byte) int {
+	var req struct {
+		Managed         *bool           `json:"managed"`
+		Domain          string          `json:"domain"`
+		CapabilitiesURL string          `json:"capabilities_url"`
+		PublicKey       json.RawMessage `json:"public_key"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return http.StatusBadRequest
+	}
+	if req.Managed != nil && !*req.Managed {
+		return http.StatusForbidden
+	}
+	if req.Domain != "" {
+		if name, err := dnsid.NormalizeFQDN(req.Domain); err != nil || !strings.HasSuffix(name, "."+stubZone) {
+			return http.StatusBadRequest
+		}
+	}
+	if req.CapabilitiesURL != "" {
+		if u, err := url.Parse(req.CapabilitiesURL); err != nil || u.Scheme != "https" || u.Fragment != "" {
+			return http.StatusBadRequest
+		}
+	}
+	key, err := jwk.ParseKey(req.PublicKey)
+	if err != nil {
+		return http.StatusBadRequest
+	}
+	if _, private := key.(jwk.OKPPrivateKey); private {
+		return http.StatusBadRequest
+	}
+	okp, ok := key.(jwk.OKPPublicKey)
+	if !ok {
+		return http.StatusBadRequest
+	}
+	if crv, ok := okp.Crv(); !ok || crv != jwa.Ed25519() {
+		return http.StatusBadRequest
+	}
+	if use, ok := key.KeyUsage(); ok && use != string(jwk.ForSignature) {
+		return http.StatusBadRequest
+	}
+	var pub ed25519.PublicKey
+	if err := jwk.Export(key, &pub); err != nil {
+		return http.StatusBadRequest
+	}
+	point, err := new(edwards25519.Point).SetBytes(pub)
+	if err != nil || !bytes.Equal(point.Bytes(), pub) ||
+		new(edwards25519.Point).MultByCofactor(point).Equal(edwards25519.NewIdentityPoint()) == 1 {
+		return http.StatusBadRequest
+	}
+	return 0
+}
+
+// agentHost returns host as a registry looks it up, a name under the
+// zone in lower case without its port or trailing dot, and "" for a host
+// that names no agent: an IP literal, the zone apex or a name outside it.
+func agentHost(host string) string {
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if net.ParseIP(host) != nil || !strings.HasSuffix(host, "."+stubZone) {
+		return ""
+	}
+	return host
 }
 
 // servedJWKS is the operational key document the stub serves for the
@@ -110,37 +195,59 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 		w.WriteHeader(a.status)
 		_, _ = w.Write([]byte(a.body))
 	}
-	mux := http.NewServeMux()
+	// The API's routes and the documents on an agent's host are two muxes,
+	// so that the documents are absent on the API's host and the API on an
+	// agent's, as a registry serves them.
+	api, docs := http.NewServeMux(), http.NewServeMux()
 	byHost := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.Host, "."+stubZone) {
-			mux.ServeHTTP(w, r)
-			return
-		}
-		s.gotHost = r.Host
-		if r.Host != stubFQDN {
+		s.hosts = append(s.hosts, r.Host)
+		host := agentHost(r.Host)
+		switch {
+		case s.anyHost && r.URL.Path == jwksPath:
+			docs.ServeHTTP(w, r)
+		case host == "":
+			api.ServeHTTP(w, r)
+		case s.exactHost && r.Host != stubFQDN:
+			s.gotHost = r.Host
 			write(w, s.unknownHost)
-			return
+		case host != stubFQDN:
+			s.gotHost = r.Host
+			write(w, s.unknownHost)
+		default:
+			s.gotHost = r.Host
+			docs.ServeHTTP(w, r)
 		}
-		mux.ServeHTTP(w, r) // the agent's own documents land here in step 3.2
 	})
 	// The handlers assert and return rather than require: they run on the
 	// server's goroutine, where FailNow is undefined.
-	mux.HandleFunc("POST /api/v1/agent", func(w http.ResponseWriter, r *http.Request) {
-		if !assert.Equal(t, "application/json", r.Header.Get("Content-Type")) ||
-			!assert.NoError(t, json.NewDecoder(r.Body).Decode(&s.got)) {
+	api.HandleFunc("POST /api/v1/agent", func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if !assert.NoError(t, err) || !assert.Equal(t, "application/json", r.Header.Get("Content-Type")) {
 			write(w, answer{http.StatusBadRequest, badRequest})
 			return
 		}
+		s.bodies = append(s.bodies, raw)
+		if status := registrationStatus(raw); status != 0 && !s.lenient {
+			if s.refuse.status != 0 {
+				write(w, s.refuse)
+				return
+			}
+			write(w, answer{status, badRequest})
+			return
+		}
+		if json.Unmarshal(raw, &s.got) != nil {
+			s.got = createRequest{}
+		}
 		write(w, s.create)
 	})
-	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("GET /api/v1/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != stubFQDN {
 			write(w, s.unknown)
 			return
 		}
 		write(w, s.status)
 	})
-	mux.HandleFunc("GET "+jwksPath, func(w http.ResponseWriter, _ *http.Request) {
+	docs.HandleFunc("GET "+jwksPath, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", s.jwksContentType)
 		if s.jwks.status != 0 {
 			write(w, s.jwks)

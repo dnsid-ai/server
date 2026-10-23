@@ -3,6 +3,14 @@ Feature: agent-register
   names it under its zone. The agent stays provisioning until the ISSUANCE
   entry it countersigns makes it active. The status route shows which.
 
+  A registration the registry cannot use is refused, and nothing is
+  stored. The payloads are files under conformance/testdata/requests,
+  posted as they are. The registration route is this server's reference
+  contract, so the statuses are its choices: 400 for a body it cannot
+  use, 403 for a self-managed agent, which it does not register. The
+  error code and message are not checked; a second implementation may
+  word them differently.
+
   Background:
     Given the runner holds a fresh operational key
 
@@ -29,3 +37,27 @@ Feature: agent-register
   Scenario: an agent the registry does not hold has no status
     When it reads the status of "no-such-agent.invalid"
     Then the registry refuses with 404 "not_found"
+
+  @register-malformed
+  Scenario Outline: a malformed registration is refused: <case>
+    When it registers with the payload "<payload>"
+    Then the registry refuses with <status>
+
+    Examples:
+      | case                               | payload                             | status |
+      | a private key                      | register-private-key.json           | 400    |
+      | a key on the wrong curve           | register-x25519.json                | 400    |
+      | a key of the wrong type            | register-p256.json                  | 400    |
+      | a non-canonical point              | register-noncanonical.json          | 400    |
+      | the identity point                 | register-identity.json              | 400    |
+      | an x that is not base64url         | register-bad-base64.json            | 400    |
+      | a key without x                    | register-no-x.json                  | 400    |
+      | a key for encryption               | register-use-enc.json               | 400    |
+      | no key                             | register-no-key.json                | 400    |
+      | a self-managed agent               | register-self-managed.json          | 403    |
+      | a domain outside the zone          | register-outside-zone.json          | 400    |
+      | a domain that is not a name        | register-invalid-domain.json        | 400    |
+      | a capabilities URL with a fragment | register-capabilities-fragment.json | 400    |
+      | a capabilities URL over http       | register-capabilities-http.json     | 400    |
+      | an empty body                      | register-empty.txt                  | 400    |
+      | a body that is not JSON            | register-not-json.txt               | 400    |

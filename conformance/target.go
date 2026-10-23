@@ -3,7 +3,6 @@ package conformance
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -87,16 +86,15 @@ func (t *Target) Fetch(ctx context.Context, rawURL string) (int, http.Header, []
 	return t.request(ctx, http.MethodGet, u.Host, u.RequestURI(), nil)
 }
 
-// Post sends body, encoded as JSON, to path under BaseURL and returns the
-// status, the response headers and the whole response body, whatever the
-// status. A step decodes the body itself, since what it expects depends
-// on the status.
-func (t *Target) Post(ctx context.Context, path string, body any) (int, http.Header, []byte, error) {
-	data, err := json.Marshal(body)
-	if err != nil {
-		return 0, nil, nil, fmt.Errorf("encoding POST %s body: %w", path, err)
+// Post sends body to path under BaseURL as application/json, exactly as
+// given and nil as an empty body, so a step can send a body that is not
+// JSON. It returns the status, the response headers and the whole
+// response body, whatever the status, and a step decodes the body itself.
+func (t *Target) Post(ctx context.Context, path string, body []byte) (int, http.Header, []byte, error) {
+	if body == nil {
+		body = []byte{}
 	}
-	return t.request(ctx, http.MethodPost, "", path, data)
+	return t.request(ctx, http.MethodPost, "", path, body)
 }
 
 // request sends one request under BaseURL, with body as JSON when it is
