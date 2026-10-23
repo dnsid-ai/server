@@ -1,9 +1,9 @@
 package server
 
 import (
-	"encoding/json"
 	"net/http"
 
+	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
 )
 
@@ -15,7 +15,7 @@ const keyDocumentCacheControl = "public, max-age=300"
 // jwks is a JWK Set document as the draft and RFC 7517 shape it: the
 // keys, each as the registry serves it with its kid and alg.
 type jwks struct {
-	Keys []json.RawMessage `json:"keys"`
+	Keys []registry.PublicJWK `json:"keys"`
 }
 
 // operationalKeyDocument serves the agent's operational key as a JWKS
@@ -28,12 +28,7 @@ func operationalKeyDocument(w http.ResponseWriter, r *http.Request) {
 		noDocument(w, r)
 		return
 	}
-	key, err := json.Marshal(agent.OperationalKey)
-	if err != nil {
-		responseError(w, r, err)
-		return
-	}
-	keyDocument(w, r, "operational", key)
+	keyDocument(w, r, "operational", agent.OperationalKey.PublicJWK)
 }
 
 // entityKeyDocument serves the entity key as a JWKS with exactly one
@@ -50,7 +45,7 @@ func (s *server) entityKeyDocument(w http.ResponseWriter, r *http.Request) {
 // keyDocument answers a key document holding one key on GET or HEAD,
 // cacheable for five minutes, and any other method 405 in the error
 // shape, naming the document as which says.
-func keyDocument(w http.ResponseWriter, r *http.Request, which string, key json.RawMessage) {
+func keyDocument(w http.ResponseWriter, r *http.Request, which string, key registry.PublicJWK) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		writeJSON(w, http.StatusMethodNotAllowed, generated.ErrorResponse{Error: codeMethodNotAllowed,
@@ -58,5 +53,5 @@ func keyDocument(w http.ResponseWriter, r *http.Request, which string, key json.
 		return
 	}
 	w.Header().Set("Cache-Control", keyDocumentCacheControl)
-	writeJSON(w, http.StatusOK, jwks{Keys: []json.RawMessage{key}})
+	writeJSON(w, http.StatusOK, jwks{Keys: []registry.PublicJWK{key}})
 }

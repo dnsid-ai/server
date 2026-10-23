@@ -112,11 +112,11 @@ func TestNewRefusesBaseURL(t *testing.T) {
 func TestNewSignerDefault(t *testing.T) {
 	r, err := registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test"})
 	require.NoError(t, err)
-	assert.NotEmpty(t, r.EntityKey())
+	assert.False(t, r.EntityKey().IsZero())
 
 	signer, err := registry.NewMemorySigner()
 	require.NoError(t, err)
 	r, err = registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test", Signer: signer})
 	require.NoError(t, err)
-	assert.Equal(t, string(signer.PublicJWK()), string(r.EntityKey()))
+	assert.True(t, signer.PublicJWK().Equal(r.EntityKey()))
 }

@@ -22,18 +22,74 @@ import (
 // (crypto.CheckEd25519Point). The error wraps the reason.
 var ErrInvalidOperationalKey = errors.New("registry: invalid operational key")
 
-// OperationalKey is an agent's operational public key as a checked JWK.
-// Only ParseOperationalKey and UnmarshalJSON build a non-zero value, so
-// holding one proves the checks ran: it is a public Ed25519 key, its
-// point passed crypto.CheckEd25519Point, and the JSON it carries is the key
+// PublicJWK is a public Ed25519 key as a key document serves it: a JWK
+// with kty OKP, crv Ed25519, x, a kid and alg EdDSA, whose point passed
+// crypto.CheckEd25519Point. Only this package builds a non-zero value, so
+// holding one proves the checks ran, and the JSON it carries is the key
 // re-encoded from the parsed form, so what is stored and served is what
-// was accepted, completed with a kid and an alg when the agent sent none.
-// The operational key document, the record and the log entries then all
-// name the same kid. The zero value is no key.
-type OperationalKey struct {
+// was checked. The zero value is no key.
+type PublicJWK struct {
 	raw []byte
 	pub ed25519.PublicKey
 	kid string
+}
+
+// newPublicJWK completes key, already checked to hold pub, with its RFC
+// 7638 thumbprint as kid when it has none and EdDSA as alg when it has
+// none, since the draft requires both of a served key.
+func newPublicJWK(key jwk.Key, pub ed25519.PublicKey) (PublicJWK, error) {
+	kid, ok := key.KeyID()
+	if !ok || kid == "" {
+		sum, err := key.Thumbprint(crypto.SHA256)
+		if err != nil {
+			return PublicJWK{}, err
+		}
+		kid = base64.RawURLEncoding.EncodeToString(sum)
+		if err := key.Set(jwk.KeyIDKey, kid); err != nil {
+			return PublicJWK{}, err
+		}
+	}
+	if _, ok := key.Algorithm(); !ok {
+		if err := key.Set(jwk.AlgorithmKey, jwa.EdDSA()); err != nil {
+			return PublicJWK{}, err
+		}
+	}
+	out, err := json.Marshal(key)
+	if err != nil {
+		return PublicJWK{}, err
+	}
+	return PublicJWK{raw: out, pub: pub, kid: kid}, nil
+}
+
+// IsZero reports whether k is the zero value, no key.
+func (k PublicJWK) IsZero() bool { return k.raw == nil }
+
+// Public returns the Ed25519 public key, nil for the zero value. It is
+// what signatures are verified against.
+func (k PublicJWK) Public() ed25519.PublicKey { return k.pub }
+
+// KID returns the key's kid, "" only for the zero value.
+func (k PublicJWK) KID() string { return k.kid }
+
+// Equal reports whether k and other are the same key with the same JWK.
+func (k PublicJWK) Equal(other PublicJWK) bool { return bytes.Equal(k.raw, other.raw) }
+
+// MarshalJSON returns the JWK as checked and completed, or null for the
+// zero value.
+func (k PublicJWK) MarshalJSON() ([]byte, error) {
+	if k.IsZero() {
+		return []byte("null"), nil
+	}
+	return bytes.Clone(k.raw), nil
+}
+
+// OperationalKey is an agent's operational public key: a PublicJWK that
+// ParseOperationalKey or UnmarshalJSON accepted from what the agent
+// sent, completed with a kid and an alg when the agent sent none. The
+// operational key document, the record and the log entries then all
+// name the same kid. The zero value is no key.
+type OperationalKey struct {
+	PublicJWK
 }
 
 // ParseOperationalKey checks raw, a JWK as the agent sent it, and returns
@@ -81,51 +137,15 @@ func ParseOperationalKey(raw json.RawMessage) (OperationalKey, error) {
 	if err := dnsidcrypto.CheckEd25519Point(pub); err != nil {
 		return OperationalKey{}, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
 	}
-	kid, ok := key.KeyID()
-	if !ok || kid == "" {
-		sum, err := key.Thumbprint(crypto.SHA256)
-		if err != nil {
-			return OperationalKey{}, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
-		}
-		kid = base64.RawURLEncoding.EncodeToString(sum)
-		if err := key.Set(jwk.KeyIDKey, kid); err != nil {
-			return OperationalKey{}, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
-		}
-	}
-	if _, ok := key.Algorithm(); !ok {
-		if err := key.Set(jwk.AlgorithmKey, jwa.EdDSA()); err != nil {
-			return OperationalKey{}, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
-		}
-	}
-	out, err := json.Marshal(key)
+	public, err := newPublicJWK(key, pub)
 	if err != nil {
 		return OperationalKey{}, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
 	}
-	return OperationalKey{raw: out, pub: pub, kid: kid}, nil
+	return OperationalKey{public}, nil
 }
-
-// IsZero reports whether k is the zero value, an agent with no key.
-func (k OperationalKey) IsZero() bool { return k.raw == nil }
-
-// Public returns the Ed25519 public key, nil for the zero value. It is
-// what the agent's signatures are verified against.
-func (k OperationalKey) Public() ed25519.PublicKey { return k.pub }
-
-// KID returns the key's kid: the one the agent sent, or its RFC 7638
-// thumbprint when it sent none. It is "" only for the zero value.
-func (k OperationalKey) KID() string { return k.kid }
 
 // Equal reports whether k and other are the same key with the same JWK.
-func (k OperationalKey) Equal(other OperationalKey) bool { return bytes.Equal(k.raw, other.raw) }
-
-// MarshalJSON returns the JWK as accepted and completed, or null for the
-// zero value.
-func (k OperationalKey) MarshalJSON() ([]byte, error) {
-	if k.IsZero() {
-		return []byte("null"), nil
-	}
-	return bytes.Clone(k.raw), nil
-}
+func (k OperationalKey) Equal(other OperationalKey) bool { return k.PublicJWK.Equal(other.PublicJWK) }
 
 // UnmarshalJSON parses b the way ParseOperationalKey does, so a key read
 // back from a store is checked again before it is used. null is the zero

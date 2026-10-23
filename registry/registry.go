@@ -9,7 +9,6 @@ package registry
 
 import (
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -117,7 +116,7 @@ func (r *Registry) BaseURL() string { return r.baseURL }
 
 // EntityKey is the entity's public key as the JWK the entity key
 // document serves, with kid and alg.
-func (r *Registry) EntityKey() json.RawMessage { return r.signer.PublicJWK() }
+func (r *Registry) EntityKey() PublicJWK { return r.signer.PublicJWK() }
 
 // parseOrigin checks that raw is an absolute https URL with a host and
 // nothing else, and returns it as "https://host"; http is refused because
