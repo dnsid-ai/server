@@ -71,52 +71,34 @@ func TestHostRoutingAgentHost(t *testing.T) {
 	})
 }
 
-// TestHostRoutingUnknownHost checks that a name under the zone with no
-// agent is 404 in the error shape, naming the host.
-func TestHostRoutingUnknownHost(t *testing.T) {
-	r, _ := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
-	registerAgent(t, h)
-
-	for name, tc := range map[string]struct{ host, named string }{
-		"unknown name":     {"no-such-agent.agents.example.test", "no-such-agent.agents.example.test"},
-		"with a port":      {"no-such-agent.agents.example.test:8443", "no-such-agent.agents.example.test"},
-		"upper case":       {"No-Such-Agent.Agents.Example.Test", "no-such-agent.agents.example.test"},
-		"trailing dot":     {"no-such-agent.agents.example.test.", "no-such-agent.agents.example.test"},
-		"deeper name":      {"a.b.agents.example.test", "a.b.agents.example.test"},
-		"only hex differs": {"abababababababac.agents.example.test", "abababababababac.agents.example.test"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			resp := serveOn(t, h, tc.host, "/health")
-			defer resp.Body.Close()
-			require.Equal(t, http.StatusNotFound, resp.StatusCode)
-			assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
-			body := decodeError(t, resp)
-			assert.Equal(t, "not_found", body.Error)
-			assert.Equal(t, "no agent is registered as \""+tc.named+"\"", body.Message, "the message names the normalised host")
-		})
-	}
-}
-
-// TestHostRoutingAPIHosts checks that every host that does not name an
-// agent reaches the API as before.
+// TestHostRoutingAPIHosts checks that every host that is not a
+// registered agent's reaches the API, a name under the zone that no
+// agent holds included: the router has no zone list to tell it from any
+// other host.
 func TestHostRoutingAPIHosts(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
+	registerAgent(t, New(Deps{Authenticator: Anonymous{}, Registry: r}))
 	h := New(Deps{Registry: r})
 	hosts := map[string]string{
-		"localhost":           "localhost",
-		"localhost with port": "localhost:8080",
-		"the zone apex":       "agents.example.test",
-		"the zone with port":  "agents.example.test:8080",
-		"above the zone":      "example.test",
-		"a sibling zone":      "agents.example.com",
-		"zone as a label":     "agents.example.testing",
-		"IPv4 literal":        "127.0.0.1:8080",
-		"IPv6 literal":        "[::1]:8080",
-		"bare IPv6 literal":   "[::1]",
-		"empty host":          "",
-		"not a name":          "no_such.agents.example.test",
-		"too long a label":    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.agents.example.test",
+		"localhost":                   "localhost",
+		"localhost with port":         "localhost:8080",
+		"the zone apex":               "agents.example.test",
+		"the zone with port":          "agents.example.test:8080",
+		"above the zone":              "example.test",
+		"a sibling zone":              "agents.example.com",
+		"zone as a label":             "agents.example.testing",
+		"IPv4 literal":                "127.0.0.1:8080",
+		"IPv6 literal":                "[::1]:8080",
+		"bare IPv6 literal":           "[::1]",
+		"empty host":                  "",
+		"not a name":                  "no_such.agents.example.test",
+		"too long a label":            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.agents.example.test",
+		"unknown name under the zone": "no-such-agent.agents.example.test",
+		"unknown name with a port":    "no-such-agent.agents.example.test:8443",
+		"unknown name in upper case":  "No-Such-Agent.Agents.Example.Test",
+		"unknown name, trailing dot":  "no-such-agent.agents.example.test.",
+		"deeper unknown name":         "a.b.agents.example.test",
+		"only hex differs":            "abababababababac.agents.example.test",
 	}
 	for name, host := range hosts {
 		t.Run(name, func(t *testing.T) {
@@ -129,6 +111,28 @@ func TestHostRoutingAPIHosts(t *testing.T) {
 			assert.Equalf(t, http.StatusUnauthorized, resp.StatusCode, "the API's guard on %q", host)
 		})
 	}
+}
+
+// TestHostRoutingOutsideTheZone checks that the router routes by what
+// the registry holds, not by its zone: an agent stored under a zone
+// unrelated to the configured one still reaches the agent handler. The
+// registry refuses to register such a name today, so the agent is put in
+// the store directly, the way step 4.3 will put one under a second zone.
+func TestHostRoutingOutsideTheZone(t *testing.T) {
+	r, store := newRegistry(t, "agents.example.test", "")
+	agent := registry.NewAgent("agent.other.example", t0)
+	agent.Zone = "other.example"
+	require.NoError(t, store.CreateAgent(t.Context(), agent))
+	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+
+	resp := serveOn(t, h, "Agent.Other.Example:8443", "/health")
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusNotFound, resp.StatusCode)
+	assert.Equal(t, "no such document on agent.other.example", decodeError(t, resp).Message)
+
+	resp = serveOn(t, h, "other.example", "/health")
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "the agent's zone apex is no agent and reaches the API")
 }
 
 // TestHostRoutingWithoutRegistry checks that a server built with no
@@ -160,20 +164,27 @@ func (f failingStore) InTransaction(context.Context, func(registry.Store) error)
 
 // TestHostRoutingStoreFailure checks that a lookup the store cannot
 // answer is 500 in the error shape and never falls through to the API.
+// Every DNS name is looked up, so the failure shows on any named host;
+// a host that cannot be an agent's skips the lookup and still reaches
+// the API.
 func TestHostRoutingStoreFailure(t *testing.T) {
 	r, err := registry.New(failingStore{err: errors.New("store down")}, registry.Options{Zone: "agents.example.test"})
 	require.NoError(t, err)
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
 
-	resp := serveOn(t, h, "agent.agents.example.test", "/health")
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
-	assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
-	assert.Equal(t, "internal", decodeError(t, resp).Error)
+	for _, host := range []string{"agent.agents.example.test", "localhost", "registry.example.com"} {
+		resp := serveOn(t, h, host, "/health")
+		defer resp.Body.Close()
+		require.Equalf(t, http.StatusInternalServerError, resp.StatusCode, "/health on %q", host)
+		assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
+		assert.Equal(t, "internal", decodeError(t, resp).Error)
+	}
 
-	resp = serveOn(t, h, "localhost", "/health")
-	defer resp.Body.Close()
-	assert.Equal(t, http.StatusOK, resp.StatusCode, "the API does not need the store for health")
+	for _, host := range []string{"127.0.0.1:8080", "[::1]", "", "no_such.agents.example.test"} {
+		resp := serveOn(t, h, host, "/health")
+		defer resp.Body.Close()
+		assert.Equalf(t, http.StatusOK, resp.StatusCode, "/health on %q needs no lookup", host)
+	}
 }
 
 // TestAgentFrom checks the context the agent handler runs with.

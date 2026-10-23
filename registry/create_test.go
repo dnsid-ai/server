@@ -148,6 +148,28 @@ func TestCreateWithDomain(t *testing.T) {
 	assert.Len(t, all, 2, "nothing was stored for a refused request")
 }
 
+// TestCreateSetsZone checks that the agent records the zone it was
+// registered under: the configured zone, normalised, for an assigned
+// name and for a requested one, and the store holds it.
+func TestCreateSetsZone(t *testing.T) {
+	store := memoryStore(t)
+	r := newRegistry(t, store, registry.Options{Zone: "Agents.Example.Test."})
+	key, _ := publicJWK(t)
+
+	assigned, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	require.NoError(t, err)
+	assert.Equal(t, "agents.example.test", assigned.Zone, "an assigned name is under the configured zone")
+	requested, err := r.Create(context.Background(), registry.CreateRequest{Domain: "deep.er.agents.example.test", OperationalKey: key})
+	require.NoError(t, err)
+	assert.Equal(t, "agents.example.test", requested.Zone, "the zone is the configured one, not the name's parent")
+
+	for _, fqdn := range []string{assigned.FQDN, requested.FQDN} {
+		stored, err := store.GetAgent(context.Background(), fqdn)
+		require.NoError(t, err)
+		assert.Equalf(t, "agents.example.test", stored.Zone, "the store holds the zone of %s", fqdn)
+	}
+}
+
 func TestCreateRefusesBadKeys(t *testing.T) {
 	store := memoryStore(t)
 	r := newRegistry(t, store, registry.Options{})

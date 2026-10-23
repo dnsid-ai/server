@@ -47,6 +47,7 @@ func TestMigrateFromEarlierVersion(t *testing.T) {
 	assert.Empty(t, a.Name)
 	assert.Empty(t, a.CapabilitiesURL)
 	assert.True(t, a.OperationalKey.IsZero())
+	assert.Empty(t, a.Zone, "an agent from before the zone column has none; the store cannot know it")
 	assert.WithinDuration(t, a.LastTransitionAt, a.CreatedAt, 0, "an agent from before created_at takes its last transition time")
 }
 

@@ -153,22 +153,13 @@ func TestOperationalKeyDocumentInEveryState(t *testing.T) {
 }
 
 // TestOperationalKeyDocumentRefusals checks the paths around the
-// document: the document on an unknown host is the host router's 404,
-// another path on the agent's host is the agent handler's 404, the
-// document is not on the API's hosts, and it is read with GET only.
+// document: another path on the agent's host is the agent handler's 404,
+// the document is not on the API's hosts, an unregistered name under the
+// zone among them, and it is read with GET only.
 func TestOperationalKeyDocumentRefusals(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
 	fqdn := registerAgent(t, h)
-
-	t.Run("unknown host", func(t *testing.T) {
-		resp := serveOn(t, h, "no-such-agent.agents.example.test", operationalKeyPath)
-		defer resp.Body.Close()
-		require.Equal(t, http.StatusNotFound, resp.StatusCode)
-		body := decodeError(t, resp)
-		assert.Equal(t, "not_found", body.Error)
-		assert.Equal(t, `no agent is registered as "no-such-agent.agents.example.test"`, body.Message)
-	})
 
 	t.Run("another path on the agent host", func(t *testing.T) {
 		for _, path := range []string{"/.well-known/jwks.json/", "/.well-known/jwks", "/jwks.json", "/"} {
@@ -182,9 +173,12 @@ func TestOperationalKeyDocumentRefusals(t *testing.T) {
 	})
 
 	t.Run("not on the API host", func(t *testing.T) {
-		resp := serveOn(t, h, "localhost", operationalKeyPath)
-		defer resp.Body.Close()
-		assert.Equal(t, http.StatusNotFound, resp.StatusCode, "the API's mux has no such route")
+		for _, host := range []string{"localhost", "no-such-agent.agents.example.test"} {
+			resp := serveOn(t, h, host, operationalKeyPath)
+			defer resp.Body.Close()
+			assert.Equalf(t, http.StatusNotFound, resp.StatusCode, "the API's mux has no such route for %q", host)
+			assert.NotEqualf(t, "application/json", resp.Header.Get("Content-Type"), "%q got a JSON answer, want the API mux's", host)
+		}
 	})
 
 	t.Run("POST is not allowed", func(t *testing.T) {

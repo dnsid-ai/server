@@ -71,24 +71,19 @@ func refuseRegistration(raw []byte) int {
 	return 0
 }
 
-// agentHost returns host as a registry looks it up, a name under the
-// zone in lower case without its port or trailing dot, and "" for a host
-// that names no agent: an IP literal, the zone apex or a name outside it.
+// agentHost returns host as a registry looks it up: in lower case
+// without its port or trailing dot.
 func agentHost(host string) string {
 	if name, _, err := net.SplitHostPort(host); err == nil {
 		host = name
 	}
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	if net.ParseIP(host) != nil || !strings.HasSuffix(host, "."+zone) {
-		return ""
-	}
-	return host
+	return strings.ToLower(strings.TrimSuffix(host, "."))
 }
 
 // stub is a registry that passes the core suite: health, version, one
 // agent at a fixed name in PROVISIONING whose registered key it serves as
-// a JWKS with a kid and an alg on every spelling of its name, refusal of
-// the malformed registrations, and 404 on any other host under its zone.
+// a JWKS with a kid and an alg on every spelling of its name, and refusal
+// of the malformed registrations. Every other host reaches the API.
 // With healthy false the health route answers 503.
 func stub(t *testing.T, healthy bool) string {
 	t.Helper()
@@ -154,14 +149,11 @@ func stub(t *testing.T, healthy bool) string {
 		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []any{served}})
 	})
 	byHost := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch agentHost(r.Host) {
-		case "":
-			mux.ServeHTTP(w, r)
-		case fqdn:
+		if agentHost(r.Host) == fqdn {
 			docs.ServeHTTP(w, r)
-		default:
-			refuse(w, http.StatusNotFound, "not_found")
+			return
 		}
+		mux.ServeHTTP(w, r)
 	})
 	srv := httptest.NewServer(byHost)
 	t.Cleanup(srv.Close)
@@ -218,10 +210,10 @@ func TestReport(t *testing.T) {
 		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "\x1b[")
 		assert.Contains(t, stdout, "core\n  agent-jwks\n    jwks                                                    PASS\n    jwks-kid                                                PASS\n    jwks-host: with a port                                  PASS\n")
-		assert.Contains(t, stdout, "    host-unknown                                            PASS\n  agent-register\n    register                                                PASS\n")
+		assert.Contains(t, stdout, "    jwks-host: the zone apex                                PASS\n  agent-register\n    register                                                PASS\n")
 		assert.Contains(t, stdout, "    register-malformed: a private key                       PASS\n")
 		assert.Contains(t, stdout, "  server-health\n    health                                                  PASS\n    version                                                 PASS\n")
-		assert.Contains(t, stdout, "\n29 passed, 0 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\n28 passed, 0 failed, 0 skipped\n")
 	})
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
@@ -257,7 +249,7 @@ func TestReport(t *testing.T) {
 		require.NoErrorf(t, json.Unmarshal([]byte(stdout), &features), "stdout:\n%s", stdout)
 		require.Len(t, features, 3)
 		assert.Equal(t, "agent-jwks", features[0].Name)
-		assert.Len(t, features[0].Elements, 8, "three scenarios and the five rows of the host outline")
+		assert.Len(t, features[0].Elements, 7, "two scenarios and the five rows of the host outline")
 		assert.Equal(t, "agent-register", features[1].Name)
 		assert.Len(t, features[1].Elements, 19, "three scenarios and the sixteen rows of the malformed outline")
 	})
@@ -266,10 +258,10 @@ func TestReport(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
 		code, stdout, _ := runArgs(t, "--base-url", url, "--format", "dnsid-pretty,dnsid-markdown:"+path)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "29 passed, 0 failed, 0 skipped")
+		assert.Contains(t, stdout, "28 passed, 0 failed, 0 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Contains(t, string(md), "29 scenarios: 29 passed, 0 failed, 0 skipped")
+		assert.Contains(t, string(md), "28 scenarios: 28 passed, 0 failed, 0 skipped")
 		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 		assert.Contains(t, string(md), "| agent-register | a malformed registration is refused: a private key | PASS | - | - |")
 	})

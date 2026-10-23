@@ -50,7 +50,7 @@ Scenarios: `agent-jwks` (core).
 
 - [x] **3.1 Host routing.** Requests whose `Host` is a registered agent FQDN are routed to that agent's handlers; everything else to the API. Done when a request with a registered host reaches the agent handler and an unknown host gets 404.
 - [x] **3.2 Operational JWKS.** The agent's current key served as a JWKS at the operational key path, exactly one current key with `kid` and `alg`. The status response reports the URL. Done when `agent-jwks` fetches the document by the reported URL and the key matches the one registered.
-- [ ] **3.3 Agent zone and fall-through routing.** Each agent stores the zone it was registered under, set by the registry at create and never by the caller. Until step 4.3 that is the configured zone; 4.3 widens it to any zone the DNS provider holds. The host router sends an unregistered host to the API instead of answering 404, since without a zone list it cannot tell a name under a zone from any other host. The `host-unknown` scenario goes. Done when a stored agent carries its zone and a request on an unregistered host reaches the API.
+- [x] **3.3 Agent zone and fall-through routing.** Each agent stores the zone it was registered under, set by the registry at create and never by the caller. Until step 4.3 that is the configured zone; 4.3 widens it to any zone the DNS provider holds. The host router sends an unregistered host to the API instead of answering 404, since without a zone list it cannot tell a name under a zone from any other host. The `host-unknown` scenario goes. Done when a stored agent carries its zone and a request on an unregistered host reaches the API.
 
 ### Slice 4: Record, entity key, status service
 

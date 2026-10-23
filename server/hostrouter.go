@@ -16,9 +16,10 @@ import (
 
 // hostRouter routes on the request's Host: a registered agent's name
 // reaches the agent handler with the agent in the context, and every
-// other host reaches the API. A name under the zone that the registry
-// does not hold gets 404 and a failed lookup gets 500; neither falls
-// through to the API, whose answer would be wrong for the host.
+// other host reaches the API. Every DNS name is looked up, since without
+// a zone list nothing tells a name under a zone from any other host, and
+// a failed lookup is 500 rather than the API, whose answer could be
+// wrong for the host.
 type hostRouter struct {
 	registry *registry.Registry
 	api      http.Handler
@@ -26,7 +27,7 @@ type hostRouter struct {
 }
 
 func (h *hostRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	name, ok := h.agentName(r.Host)
+	name, ok := hostName(r.Host)
 	if !ok {
 		h.api.ServeHTTP(w, r)
 		return
@@ -36,26 +37,22 @@ func (h *hostRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		h.agent.ServeHTTP(w, r.WithContext(withAgent(r.Context(), agent)))
 	case errors.Is(err, registry.ErrAgentNotFound):
-		writeJSON(w, http.StatusNotFound, noAgent(name))
+		h.api.ServeHTTP(w, r)
 	default:
 		responseError(w, r, err)
 	}
 }
 
-// agentName returns the request's Host as a normalised name strictly
-// under the managed zone, and false for a host that is not one: empty,
-// an IP literal, not a DNS name, the zone itself, or outside the zone.
-func (h *hostRouter) agentName(host string) (string, bool) {
+// hostName returns the request's Host as a normalised DNS name, and
+// false for a host that cannot be an agent's: empty, an IP literal, or
+// not a DNS name.
+func hostName(host string) (string, bool) {
 	host = stripPort(host)
 	if host == "" || net.ParseIP(host) != nil {
 		return "", false
 	}
 	name, err := dnsid.NormalizeFQDN(host)
 	if err != nil {
-		return "", false
-	}
-	zone := h.registry.Zone()
-	if name == zone || !strings.HasSuffix(name, "."+zone) {
 		return "", false
 	}
 	return name, true

@@ -48,6 +48,11 @@ type Agent struct {
 	// key live.
 	FQDN string
 
+	// Zone is the managed zone the agent was registered under, which the
+	// registry sets at create and the caller never does. Whatever publishes
+	// for the agent reads its zone from here, not from configuration.
+	Zone string
+
 	// CreatedAt is when the agent was registered. A store keeps the value
 	// it was created with and ignores it on update; the reference API
 	// reports it as created_at.

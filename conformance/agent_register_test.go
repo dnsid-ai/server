@@ -47,15 +47,16 @@ const (
 	jwksURL      = "https://" + stubFQDN + jwksPath
 	created      = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","domain_display":"` + stubFQDN + `","status":"VERIFICATION","status_url":"http://registry.test/api/v1/agent/` + stubFQDN + `/status","publication_config":{}}`
 	notFound     = `{"error":"not_found","message":"no agent at this name"}`
-	unknownHost  = `{"error":"not_found","message":"no agent is registered as this host"}`
+	noDocument   = `{"error":"not_found","message":"no such document on this host"}`
 	provisioning = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},` +
 		`"publication_config":{"ku_url":"` + jwksURL + `"},"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
 	badRequest = `{"error":"bad_request","message":"the body is not the request shape"}`
 )
 
 // stubRegistrar answers the routes agent-register and agent-jwks use
-// with canned answers, routing a host the way a registry does, and
-// records what it was sent. Zero fields take the passing answers: a
+// with canned answers, routing a host the way a registry does (the
+// registered agent's name reaches its documents, every other host the
+// API), and records what it was sent. Zero fields take the passing answers: a
 // registration gets the status registrationStatus gives it or create,
 // and the operational key document is the registered key completed with
 // a kid and an alg, unless one of the fields says otherwise.
@@ -65,15 +66,14 @@ type stubRegistrar struct {
 	lenient         bool   // accept every registration
 	status          answer // the registered agent's status
 	unknown         answer // any other agent's status
-	unknownHost     answer // a request on a host under the zone that names no agent
 	anyHost         bool   // serve the documents on every host, as a registry that ignores Host would
-	exactHost       bool   // serve them on the name as registered only, refusing every other spelling
+	exactHost       bool   // serve them on the name as registered only, sending every other spelling to the API
 	jwks            answer // the operational key document, built from the registered key when zero
 	jwksEdit        func(key map[string]any)
 	jwksContentType string
 	got             createRequest
 	bodies          [][]byte // every registration body, as received
-	gotHost         string   // the last host under the zone a request came in on
+	gotHost         string   // the last host a request for the agent's documents came in on
 	hosts           []string // the Host header of every request, as sent
 }
 
@@ -134,18 +134,13 @@ func registrationStatus(raw []byte) int {
 	return 0
 }
 
-// agentHost returns host as a registry looks it up, a name under the
-// zone in lower case without its port or trailing dot, and "" for a host
-// that names no agent: an IP literal, the zone apex or a name outside it.
+// agentHost returns host as a registry looks it up: in lower case
+// without its port or trailing dot.
 func agentHost(host string) string {
 	if name, _, err := net.SplitHostPort(host); err == nil {
 		host = name
 	}
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	if net.ParseIP(host) != nil || !strings.HasSuffix(host, "."+stubZone) {
-		return ""
-	}
-	return host
+	return strings.ToLower(strings.TrimSuffix(host, "."))
 }
 
 // servedJWKS is the operational key document the stub serves for the
@@ -182,9 +177,6 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	if s.unknown.status == 0 {
 		s.unknown = answer{http.StatusNotFound, notFound}
 	}
-	if s.unknownHost.status == 0 {
-		s.unknownHost = answer{http.StatusNotFound, unknownHost}
-	}
 	if s.jwksContentType == "" {
 		s.jwksContentType = "application/json"
 	}
@@ -197,25 +189,21 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	}
 	// The API's routes and the documents on an agent's host are two muxes,
 	// so that the documents are absent on the API's host and the API on an
-	// agent's, as a registry serves them.
+	// agent's, as a registry serves them. A host that is no agent's
+	// reaches the API, whatever it is.
 	api, docs := http.NewServeMux(), http.NewServeMux()
 	byHost := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.hosts = append(s.hosts, r.Host)
-		host := agentHost(r.Host)
+		spelled := r.Host
+		if !s.exactHost {
+			spelled = agentHost(r.Host)
+		}
 		switch {
-		case s.anyHost && r.URL.Path == jwksPath:
+		case s.anyHost && r.URL.Path == jwksPath, spelled == stubFQDN:
+			s.gotHost = r.Host
 			docs.ServeHTTP(w, r)
-		case host == "":
-			api.ServeHTTP(w, r)
-		case s.exactHost && r.Host != stubFQDN:
-			s.gotHost = r.Host
-			write(w, s.unknownHost)
-		case host != stubFQDN:
-			s.gotHost = r.Host
-			write(w, s.unknownHost)
 		default:
-			s.gotHost = r.Host
-			docs.ServeHTTP(w, r)
+			api.ServeHTTP(w, r)
 		}
 	})
 	// The handlers assert and return rather than require: they run on the

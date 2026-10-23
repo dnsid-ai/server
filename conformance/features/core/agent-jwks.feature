@@ -4,8 +4,7 @@ Feature: agent-jwks
   _dnsid record names, and the agent's operator hosts nothing. The
   agent's status reports the operational key URL. The document there is
   a JWKS with exactly one current key, carrying kid and alg as the draft
-  requires. A name under the registry's zone that no agent holds has no
-  documents.
+  requires.
 
   A DNS name is the same in any case and with or without its trailing
   dot, and a Host header can carry a port, so the document is served
@@ -45,9 +44,3 @@ Feature: agent-jwks
       | with a trailing dot | {name}.    | 200    |
       | an IP literal       | 127.0.0.1  | 404    |
       | the zone apex       | {zone}     | 404    |
-
-  @host-unknown
-  Scenario: a name under the zone that no agent holds has no documents
-    Given it has registered a managed agent with that key
-    When it fetches /.well-known/jwks.json on a name under the zone that no agent holds
-    Then the registry refuses with 404 "not_found"
