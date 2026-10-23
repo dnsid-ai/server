@@ -34,9 +34,9 @@ type PublicJWK struct {
 	kid string
 }
 
-// newPublicJWK completes key, already checked to hold pub, with its RFC
-// 7638 thumbprint as kid when it has none and EdDSA as alg when it has
-// none, since the draft requires both of a served key.
+// newPublicJWK completes key, which the caller has already checked
+// holds pub, giving it its RFC 7638 thumbprint as kid and EdDSA as alg
+// where key lacks them, since the draft requires both of a served key.
 func newPublicJWK(key jwk.Key, pub ed25519.PublicKey) (PublicJWK, error) {
 	kid, ok := key.KeyID()
 	if !ok || kid == "" {
@@ -61,14 +61,14 @@ func newPublicJWK(key jwk.Key, pub ed25519.PublicKey) (PublicJWK, error) {
 	return PublicJWK{raw: out, pub: pub, kid: kid}, nil
 }
 
-// IsZero reports whether k is the zero value, no key.
+// IsZero reports whether k is the zero value: no key.
 func (k PublicJWK) IsZero() bool { return k.raw == nil }
 
-// Public returns the Ed25519 public key, nil for the zero value. It is
-// what signatures are verified against.
+// Public returns the Ed25519 public key, or nil for the zero value. It
+// is what signatures are verified against.
 func (k PublicJWK) Public() ed25519.PublicKey { return k.pub }
 
-// KID returns the key's kid, "" only for the zero value.
+// KID returns the key's kid, which is "" only for the zero value.
 func (k PublicJWK) KID() string { return k.kid }
 
 // Equal reports whether k and other are the same key with the same JWK.
