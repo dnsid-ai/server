@@ -1,0 +1,1 @@
+{"managed":false,"domain":"agent.example.invalid","public_key":{"kty":"OKP","crv":"Ed25519","x":"3XLrSZMNxtog0A81ijI9Qg48-Lzf2Q1zJYADAcURpc0","kid":"NIV8SCAecvlYKIUNxEsjBdIUyIj_YXbcVcwOeb4lgt0","alg":"EdDSA","use":"sig"}}

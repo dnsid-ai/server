@@ -21,6 +21,13 @@ import (
 //go:embed features
 var Features embed.FS
 
+// corpus holds the request fixtures under testdata/requests, which the
+// step "it registers with the payload" posts as the file holds them.
+// testdata/README.md describes each file.
+//
+//go:embed testdata/requests
+var corpus embed.FS
+
 // Suite is a named group of scenarios a registry implementation adopts as
 // a unit: spec for what the draft requires, the others for compatibility
 // with this server's reference contract. A suite's feature files are the
@@ -68,10 +75,12 @@ func Steps(sc *godog.ScenarioContext) {
 
 	sc.When(`^the runner reads (/\S+)$`, w.read)
 	sc.When(`^it registers a managed agent with that key and no domain$`, w.register)
+	sc.When(`^it registers with the payload "([^"]+)"$`, w.registerPayload)
 	sc.When(`^it reads the status of that agent$`, w.readOwnStatus)
 	sc.When(`^it reads the status of "([^"]+)"$`, w.readStatus)
 	sc.When(`^it fetches (/\S+) on a name under the zone that no agent holds$`, w.fetchOnUnknownHost)
 	sc.When(`^it fetches the operational key document its status names$`, w.fetchOperationalKey)
+	sc.When(`^it fetches the operational key document its status names on the host "([^"]+)"$`, w.fetchOperationalKeyOn)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)

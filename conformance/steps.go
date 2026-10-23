@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -66,7 +67,11 @@ func (w *world) register(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	status, header, raw, err := TargetFrom(ctx).Post(ctx, registerPath, body)
+	data, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("encoding the registration: %w", err)
+	}
+	status, header, raw, err := TargetFrom(ctx).Post(ctx, registerPath, data)
 	if err := w.sent("POST "+registerPath, status, header, raw, err); err != nil {
 		return err
 	}
@@ -75,6 +80,20 @@ func (w *world) register(ctx context.Context) error {
 		w.agent.domain, _ = w.body["domain"].(string)
 	}
 	return nil
+}
+
+// registerPayload posts the file of that name under testdata/requests as
+// it is, so a body the runner could not build itself reaches the registry
+// unchanged. The request is named by the file, so the skip that answers
+// grants a self_managed_disabled registration does not apply: the outline
+// says what each payload must get.
+func (w *world) registerPayload(ctx context.Context, name string) error {
+	body, err := corpus.ReadFile("testdata/requests/" + name)
+	if err != nil {
+		return fmt.Errorf("no payload %q under conformance/testdata/requests", name)
+	}
+	status, header, raw, err := TargetFrom(ctx).Post(ctx, registerPath, body)
+	return w.sent("POST "+registerPath+" with "+name, status, header, raw, err)
 }
 
 // registered is the Given that brings the agent to the registered state:
@@ -106,21 +125,63 @@ func (w *world) readStatus(ctx context.Context, fqdn string) error {
 // key document by the URL it reports under publication_config.ku_url. A
 // status that does not answer or names no URL ends the step here.
 func (w *world) fetchOperationalKey(ctx context.Context) error {
-	if err := w.readOwnStatus(ctx); err != nil {
+	rawURL, err := w.operationalKeyURL(ctx)
+	if err != nil {
 		return err
+	}
+	return w.fetch(ctx, rawURL)
+}
+
+// fetchOperationalKeyOn fetches the operational key document the status
+// names with its host spelled as host says, which spellHost expands.
+func (w *world) fetchOperationalKeyOn(ctx context.Context, host string) error {
+	rawURL, err := w.operationalKeyURL(ctx)
+	if err != nil {
+		return err
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Hostname() == "" {
+		return fmt.Errorf("%q is not a URL the runner can fetch", rawURL)
+	}
+	if u.Host, err = spellHost(host, u.Hostname()); err != nil {
+		return err
+	}
+	return w.fetch(ctx, u.String())
+}
+
+// spellHost expands a host spelling from a feature file: {name} is name,
+// the host a document is served on, {NAME} the same in upper case and
+// {zone} the zone it is under. Any other brace is a fault in the feature.
+func spellHost(spelling, name string) (string, error) {
+	_, zone, ok := strings.Cut(name, ".")
+	if !ok {
+		return "", fmt.Errorf("the document's host %q has no zone above it", name)
+	}
+	host := strings.NewReplacer("{name}", name, "{NAME}", strings.ToUpper(name), "{zone}", zone).Replace(spelling)
+	if strings.ContainsAny(host, "{}") {
+		return "", fmt.Errorf("unknown host spelling %q: the placeholders are {name}, {NAME} and {zone}", spelling)
+	}
+	return host, nil
+}
+
+// operationalKeyURL reads the agent's status and returns the URL it
+// reports under publication_config.ku_url.
+func (w *world) operationalKeyURL(ctx context.Context) (string, error) {
+	if err := w.readOwnStatus(ctx); err != nil {
+		return "", err
 	}
 	if err := w.answers(http.StatusOK); err != nil {
-		return err
+		return "", err
 	}
 	if w.bodyErr != nil {
-		return fmt.Errorf("%s body is not the expected JSON: %w", w.what, w.bodyErr)
+		return "", fmt.Errorf("%s body is not the expected JSON: %w", w.what, w.bodyErr)
 	}
 	v, ok := w.field("publication_config.ku_url")
 	s, _ := v.(string)
 	if !ok || s == "" {
-		return fmt.Errorf("%s returned no publication_config.ku_url", w.what)
+		return "", fmt.Errorf("%s returned no publication_config.ku_url", w.what)
 	}
-	return w.fetch(ctx, s)
+	return s, nil
 }
 
 // fetch gets a document by the URL the registry published it at. Every

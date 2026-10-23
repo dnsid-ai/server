@@ -34,7 +34,9 @@ func init() {
 // row is one scenario as the reports show it.
 type row struct {
 	// suite is the directory of the feature's path; feature the feature's
-	// name; name the scenario's tag, or its title when it has none.
+	// name; name the scenario's tag, or its title when it has none, with
+	// the first cell of its Examples row appended for a Scenario Outline,
+	// whose rows share the tag.
 	suite, feature, name, title string
 	// status is PASS, FAIL, SKIPPED or, for a scenario the run never
 	// reached under --stop-on-failure, NOT RUN; step and detail say what
@@ -47,10 +49,35 @@ type row struct {
 func rows(f *godog.BaseFmt) (out []row, tally map[string]int) {
 	tally = map[string]int{}
 	for _, feat := range f.Storage.MustGetFeatures() {
+		// exampleCase returns the first cell of the Examples row a pickle
+		// came from, which names the case by convention, and "" for a
+		// plain scenario, whose pickle names one AST node rather than two.
+		// It walks the document by field, so no import is needed for it.
+		exampleCase := func(astNodeIDs []string) string {
+			if len(astNodeIDs) < 2 {
+				return ""
+			}
+			for _, child := range feat.Feature.Children {
+				if child.Scenario == nil {
+					continue
+				}
+				for _, examples := range child.Scenario.Examples {
+					for _, row := range examples.TableBody {
+						if row.Id == astNodeIDs[1] && len(row.Cells) > 0 {
+							return row.Cells[0].Value
+						}
+					}
+				}
+			}
+			return ""
+		}
 		for _, pickle := range f.Storage.MustGetPickles(feat.Uri) {
 			r := row{suite: path.Base(path.Dir(feat.Uri)), feature: feat.Feature.Name, name: pickle.Name, title: pickle.Name, status: "PASS"}
 			if len(pickle.Tags) > 0 {
 				r.name = strings.TrimPrefix(pickle.Tags[0].Name, "@")
+			}
+			if c := exampleCase(pickle.AstNodeIds); c != "" {
+				r.name += ": " + c
 			}
 			// godog loads every selected scenario before it runs any, and
 			// --stop-on-failure leaves the later ones without step results.

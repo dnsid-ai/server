@@ -7,6 +7,15 @@ Feature: agent-jwks
   requires. A name under the registry's zone that no agent holds has no
   documents.
 
+  A DNS name is the same in any case and with or without its trailing
+  dot, and a Host header can carry a port, so the document is served
+  under those spellings of the name too. An IP literal and the zone
+  itself name no agent. What a registry answers there is its own choice,
+  since the draft says nothing about hosts that are no agent's; this
+  server answers 404. In the outline, {name} is the host the status
+  names for the document, {NAME} the same in upper case and {zone} the
+  zone it is under.
+
   Background:
     Given the runner holds a fresh operational key
 
@@ -22,6 +31,20 @@ Feature: agent-jwks
     And it has registered a managed agent with that key
     When it fetches the operational key document its status names
     Then the registry answers 200 with a JWKS holding exactly the key it registered
+
+  @jwks-host
+  Scenario Outline: the document is on the agent's name and nowhere else: <case>
+    Given it has registered a managed agent with that key
+    When it fetches the operational key document its status names on the host "<host>"
+    Then the registry answers <status>
+
+    Examples:
+      | case                | host       | status |
+      | with a port         | {name}:443 | 200    |
+      | in upper case       | {NAME}     | 200    |
+      | with a trailing dot | {name}.    | 200    |
+      | an IP literal       | 127.0.0.1  | 404    |
+      | the zone apex       | {zone}     | 404    |
 
   @host-unknown
   Scenario: a name under the zone that no agent holds has no documents
