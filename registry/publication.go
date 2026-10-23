@@ -34,7 +34,7 @@ type Publication struct {
 	CapabilitiesURL string
 }
 
-// Publication returns what agent's record carries. The entity key is one
+// Publication returns what the agent's record carries. The entity key is one
 // for the whole registry, so gi and ek do not depend on the agent's zone;
 // ku is on the agent's name, su and lr on the base URL.
 func (r *Registry) Publication(agent *Agent) Publication {

@@ -210,7 +210,7 @@ func (w *world) publishedURL(ctx context.Context, field string) (string, error) 
 }
 
 // fetch gets a document by the URL the registry published it at. Every
-// step that reads a document on an agent's or the zone's host goes
+// step that reads a document on an agent's or the entity's host goes
 // through it.
 func (w *world) fetch(ctx context.Context, rawURL string) error {
 	status, header, raw, err := TargetFrom(ctx).Fetch(ctx, rawURL)

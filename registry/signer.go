@@ -20,8 +20,8 @@ import (
 
 // EntitySigner holds the entity key: the key that signs every record this
 // registry publishes and whose public half is served as the entity key
-// document. It is a replaceable part, defined here because the registry
-// is its consumer; FileSigner and MemorySigner are the two shipped.
+// document. It is defined here because the registry is its consumer;
+// FileSigner and MemorySigner are the two shipped.
 type EntitySigner interface {
 	// PublicJWK returns the public key as the JWK the entity key document
 	// serves: kty OKP, crv Ed25519, x, kid and alg EdDSA. The kid is what

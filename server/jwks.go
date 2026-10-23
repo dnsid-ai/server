@@ -49,7 +49,7 @@ func (s *server) entityKeyDocument(w http.ResponseWriter, r *http.Request) {
 
 // keyDocument answers a key document holding one key on GET or HEAD,
 // cacheable for five minutes, and any other method 405 in the error
-// shape. which names the document in the 405 message.
+// shape, naming the document as which says.
 func keyDocument(w http.ResponseWriter, r *http.Request, which string, key json.RawMessage) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
