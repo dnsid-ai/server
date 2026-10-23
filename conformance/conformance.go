@@ -85,6 +85,8 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it fetches the entity key document its status names$`, w.fetchEntityKey)
 	sc.When(`^it asks for the canonical record naming that entity key$`, w.askCanonicalRecord)
 	sc.When(`^it asks for the record's signature$`, w.askSignature)
+	sc.When(`^it fetches the status document its status names$`, w.fetchStatusDocument)
+	sc.When(`^it fetches the status document for "([^"]+)" at the place its status names$`, w.fetchStatusDocumentFor)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)
@@ -92,5 +94,6 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^the registry answers (\d+) with a JWKS holding one entity key$`, w.answersEntityJWKS)
 	sc.Then(`^the registry answers (\d+) with the canonical record of that agent$`, w.answersCanonicalRecord)
 	sc.Then(`^the registry answers (\d+) with one signed TXT record for that agent$`, w.answersSignedRecord)
+	sc.Then(`^the registry answers (\d+) with a status document in state (\S+)$`, w.answersStatusDocument)
 	sc.Then(`^the registry refuses with (\d+)(?: "([^"]+)")?$`, w.refuses)
 }
