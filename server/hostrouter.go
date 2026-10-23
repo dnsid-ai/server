@@ -17,9 +17,9 @@ import (
 // hostRouter routes on the request's Host: a registered agent's name
 // reaches the agent handler with the agent in the context, and every
 // other host reaches the API. Every DNS name is looked up, since without
-// a zone list nothing tells a name under a zone from any other host, and
-// a failed lookup is 500 rather than the API, whose answer could be
-// wrong for the host.
+// a zone list nothing tells a name under a zone from any other host. A
+// failed lookup is 500 rather than the API, whose answer could be wrong
+// for the host.
 type hostRouter struct {
 	registry *registry.Registry
 	api      http.Handler

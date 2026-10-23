@@ -72,8 +72,8 @@ func TestHostRoutingAgentHost(t *testing.T) {
 }
 
 // TestHostRoutingAPIHosts checks that every host that is not a
-// registered agent's reaches the API, a name under the zone that no
-// agent holds included: the router has no zone list to tell it from any
+// registered agent's reaches the API, including a name under the zone
+// that no agent holds: the router has no zone list to tell it from any
 // other host.
 func TestHostRoutingAPIHosts(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
