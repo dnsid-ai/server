@@ -17,9 +17,9 @@ type Deps struct {
 	// every /api/v1 request with 401, which is the deployment default.
 	Authenticator Authenticator
 	// Registry registers agents and drives them through the lifecycle,
-	// and its zone is what the host router routes by. A server built
-	// without one answers the agent routes 500 and routes every host to
-	// the API.
+	// and the agents it holds are what the host router routes by. A
+	// server built without one answers the agent routes 500 and routes
+	// every host to the API.
 	Registry *registry.Registry
 }
 

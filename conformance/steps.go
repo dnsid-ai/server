@@ -192,17 +192,6 @@ func (w *world) fetch(ctx context.Context, rawURL string) error {
 	return w.sent("GET "+rawURL, status, header, raw, err)
 }
 
-// fetchOnUnknownHost fetches path on no-such-agent under the zone of the
-// registered agent, its name with the first label dropped. Assigned
-// names are sixteen hex characters, so nothing is registered there.
-func (w *world) fetchOnUnknownHost(ctx context.Context, path string) error {
-	_, zone, ok := strings.Cut(w.agent.domain, ".")
-	if !ok {
-		return fmt.Errorf("the registered domain %q has no zone to name a host under", w.agent.domain)
-	}
-	return w.fetch(ctx, "https://no-such-agent."+zone+path)
-}
-
 // answersJWKS checks the operational key document. The status is want,
 // the body is JSON that dnsid-go parses as a relying party would, and
 // the set holds exactly one signing key, with a kid and the alg EdDSA.

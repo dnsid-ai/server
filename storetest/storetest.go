@@ -49,6 +49,7 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"ended context", testEndedContext},
 		{"agent keeps its name, capabilities URL and key", testAgentFields},
 		{"agent keeps its creation time", testAgentCreatedAt},
+		{"agent keeps its zone", testAgentZone},
 		{"transactions on one agent are serialised", testTransactionsSerialised},
 	}
 	for _, tc := range cases {
@@ -86,7 +87,8 @@ func equal(a, b *registry.Agent) bool {
 		a.RevocationReason == b.RevocationReason &&
 		a.Name == b.Name &&
 		a.CapabilitiesURL == b.CapabilitiesURL &&
-		a.OperationalKey.Equal(b.OperationalKey)
+		a.OperationalKey.Equal(b.OperationalKey) &&
+		a.Zone == b.Zone
 }
 
 func wantEqual(t *testing.T, got, want *registry.Agent) {
@@ -396,6 +398,35 @@ func testAgentCreatedAt(t *testing.T, s registry.Store) {
 	assert.WithinDuration(t, t1, got.LastTransitionAt, 0, "LastTransitionAt after a transition")
 	moved.CreatedAt = want.CreatedAt
 	wantEqual(t, got, moved)
+}
+
+// testAgentZone checks that the zone the agent was registered under
+// round-trips through create, get, update and list, and that an agent
+// stored without one has none.
+func testAgentZone(t *testing.T, s registry.Store) {
+	want := agent("a.example.test")
+	want.Zone = "example.test"
+	require.NoError(t, s.CreateAgent(context.Background(), want))
+	got := mustGet(t, s, want.FQDN)
+	assert.Equal(t, "example.test", got.Zone)
+	wantEqual(t, got, want)
+
+	// Update writes the zone with the other fields; the registry never
+	// changes it, but the store stores what it is given.
+	changed := mustGet(t, s, want.FQDN)
+	require.NoError(t, changed.Transition(dnsidlog.AgentStateProvisioning, t1))
+	changed.Zone = "other.example.test"
+	require.NoError(t, s.UpdateAgent(context.Background(), changed))
+	got = mustGet(t, s, want.FQDN)
+	assert.Equal(t, "other.example.test", got.Zone, "Zone after an update")
+	wantEqual(t, got, changed)
+
+	mustCreate(t, s, "b.example.test")
+	all, err := s.ListAgents(context.Background())
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	assert.Equal(t, "other.example.test", all[0].Zone)
+	assert.Empty(t, all[1].Zone, "an agent stored without a zone has none")
 }
 
 // testTransactionsSerialised is the guarantee the registry's activation

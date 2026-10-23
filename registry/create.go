@@ -48,11 +48,11 @@ type CreateRequest struct {
 const labelBytes = 8
 
 // Create registers a managed agent (ADR 0001): it validates the request
-// and stores the agent in PROVISIONING with its key, in one insert. It
-// returns the agent as stored. The agent stays PROVISIONING until the
-// ISSUANCE entry it countersigns (step 7.3) makes it ACTIVE; nothing
-// else moves it there. It returns ErrAgentExists when the name is taken,
-// ErrInvalidDomain or ErrDomainOutsideZone for the domain,
+// and stores the agent in PROVISIONING with its key and its zone, in one
+// insert. It returns the agent as stored. The agent stays PROVISIONING
+// until the ISSUANCE entry it countersigns (step 7.3) makes it ACTIVE;
+// nothing else moves it there. It returns ErrAgentExists when the name
+// is taken, ErrInvalidDomain or ErrDomainOutsideZone for the domain,
 // ErrInvalidCapabilitiesURL for the URL, and ErrInvalidOperationalKey
 // when the request carries no key.
 func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error) {
@@ -69,6 +69,7 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error
 
 	now := r.now()
 	agent := NewAgent(fqdn, now)
+	agent.Zone = r.zone
 	agent.Name = req.Name
 	agent.CapabilitiesURL = req.CapabilitiesURL
 	agent.OperationalKey = req.OperationalKey

@@ -1,18 +1,16 @@
 package conformance_test
 
 import (
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-const jwksTags = "@host-unknown"
 
 // fixture returns the JWK under testdata/keys by file name. The runner
 // imports nothing of the server's, so it keeps its own copies.
@@ -68,8 +66,8 @@ func TestAgentJWKSFails(t *testing.T) {
 		"relative ku_url":     {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, jwksURL, jwksPath)}}, `"` + jwksPath + `" is not a URL the runner can fetch`},
 		"ku_url without path": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, jwksURL, "https://"+stubFQDN)}}, "GET https://" + stubFQDN + " returned HTTP 404"},
 		"ku_url on another host": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, jwksURL, "https://other."+stubZone+jwksPath)}},
-			"GET https://other." + stubZone + jwksPath + " returned HTTP 404 not_found"},
-		"document missing":         {stubRegistrar{jwks: answer{http.StatusNotFound, unknownHost}}, "returned HTTP 404 not_found: no agent is registered as this host, want 200"},
+			"GET https://other." + stubZone + jwksPath + " returned HTTP 404 with no error code in the body, want 200"},
+		"document missing":         {stubRegistrar{jwks: answer{http.StatusNotFound, noDocument}}, "returned HTTP 404 not_found: no such document on this host, want 200"},
 		"wrong content type":       {stubRegistrar{jwksContentType: "text/plain"}, `Content-Type "text/plain", want application/json`},
 		"no content type":          {stubRegistrar{jwksContentType: " "}, `Content-Type "", want application/json`},
 		"not json":                 {stubRegistrar{jwks: answer{http.StatusOK, `keys`}}, "not a JWKS"},
@@ -101,49 +99,6 @@ func TestAgentJWKSNamesTheRequest(t *testing.T) {
 	assert.Contains(t, out, jwksURL+" returned 0 signing keys, want exactly one")
 }
 
-// TestAgentJWKSUnknownHostPasses checks the passing shape and that the
-// runner asked the host it meant: a name under the zone of the agent it
-// registered, sent as the Host header to the base URL.
-func TestAgentJWKSUnknownHostPasses(t *testing.T) {
-	stub := &stubRegistrar{}
-	status, out := runCore(t, stub.target(t), jwksTags)
-	require.Equalf(t, 0, status, "report:\n%s", out)
-	assert.Contains(t, out, "1 scenarios (1 passed)")
-	assert.Equal(t, "no-such-agent."+stubZone, stub.gotHost)
-}
-
-// TestAgentJWKSUnknownHostFails gives the registry one wrong answer at a
-// time and checks the run fails with a detail naming the fault.
-func TestAgentJWKSUnknownHostFails(t *testing.T) {
-	cases := map[string]struct {
-		stub   stubRegistrar
-		detail string
-	}{
-		"host found":     {stubRegistrar{unknownHost: answer{http.StatusOK, `{"keys":[]}`}}, "HTTP 200, want 404"},
-		"text not found": {stubRegistrar{unknownHost: answer{http.StatusNotFound, "404 page not found\n"}}, "not the expected JSON"},
-		"other code":     {stubRegistrar{unknownHost: answer{http.StatusNotFound, `{"error":"gone","message":"no"}`}}, `code "gone"`},
-		"no code":        {stubRegistrar{unknownHost: answer{http.StatusNotFound, `{"message":"no"}`}}, "no error code"},
-		"domain has no zone": {stubRegistrar{create: answer{http.StatusCreated,
-			`{"id":"solo","domain":"solo","status":"VERIFICATION","status_url":"u"}`}}, `"solo" has no zone`},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			status, out := runCore(t, tc.stub.target(t), jwksTags)
-			assert.Equalf(t, 1, status, "report:\n%s", out)
-			assert.Contains(t, out, tc.detail)
-			assert.Contains(t, out, "1 scenarios (1 failed)")
-		})
-	}
-}
-
-// TestAgentJWKSUnknownHostNamesTheHost checks that a failure names the
-// request the way a reader can replay it: the path and the host.
-func TestAgentJWKSUnknownHostNamesTheHost(t *testing.T) {
-	stub := stubRegistrar{unknownHost: answer{http.StatusOK, `{"keys":[]}`}}
-	_, out := runCore(t, stub.target(t), jwksTags)
-	assert.Contains(t, out, fmt.Sprintf("GET https://no-such-agent.%s/.well-known/jwks.json returned HTTP 200, want 404", stubZone))
-}
-
 // TestAgentJWKSHostPasses checks that every host spelling of the outline
 // passes against a registry that routes hosts as a registry does, and
 // that the runner asked the hosts it meant: the name with a port, in
@@ -167,14 +122,14 @@ func TestAgentJWKSHostFails(t *testing.T) {
 		failed int
 	}{
 		"serves the document on every host": {stubRegistrar{anyHost: true}, "GET https://127.0.0.1/.well-known/jwks.json returned HTTP 200 with no error code in the body, want 404", 2},
-		"serves it on one spelling only":    {stubRegistrar{exactHost: true}, "GET https://" + strings.ToUpper(stubFQDN) + jwksPath + " returned HTTP 404 not_found: no agent is registered as this host, want 200", 3},
+		"serves it on one spelling only":    {stubRegistrar{exactHost: true}, "GET https://" + strings.ToUpper(stubFQDN) + jwksPath + " returned HTTP 404 with no error code in the body, want 200", 3},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			status, out := runCore(t, tc.stub.target(t), "@jwks-host")
 			assert.Equalf(t, 1, status, "report:\n%s", out)
 			assert.Contains(t, out, tc.detail)
-			assert.Contains(t, out, fmt.Sprintf("5 scenarios (%d passed, %d failed)", 5-tc.failed, tc.failed))
+			assert.Contains(t, out, "5 scenarios ("+strconv.Itoa(5-tc.failed)+" passed, "+strconv.Itoa(tc.failed)+" failed)")
 		})
 	}
 }
