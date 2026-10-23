@@ -14,7 +14,7 @@ Every scenario belongs to exactly one suite, the directory its feature file is i
 | Suite | Covers | Needs |
 |---|---|---|
 | `spec` | TXT record, operational key, entity key, status service, log checkpoint and tiles | `--agent-fqdn`, `--resolver` |
-| `core` | health, register, status, operational key on the agent's name, entity key, record, events, revoke, list | `--base-url` |
+| `core` | health, register, status, operational key on the agent's name, entity key, record and its signature, events, revoke, list | `--base-url` |
 | `auth` | API keys, admin and member roles, reject | `--base-url`, an admin key |
 | `lifecycle` | retire, key rotation | `--base-url` |
 | `oidc` | discovery, token exchange | `--base-url` |

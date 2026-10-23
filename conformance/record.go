@@ -1,0 +1,215 @@
+package conformance
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"math"
+	"net/http"
+	"net/url"
+	"strings"
+
+	dnsid "github.com/dnsid-ai/dnsid-go"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+)
+
+// recordPath is the reference API's canonical record route for an agent,
+// and signaturePath its signature route.
+func recordPath(fqdn string) string {
+	return "/api/v1/agent/" + url.PathEscape(fqdn) + "/record"
+}
+
+func signaturePath(fqdn string) string {
+	return "/api/v1/agent/" + url.PathEscape(fqdn) + "/signature"
+}
+
+// learnedEntityKey is the Given that fetches the entity key document and
+// keeps the key it holds: its kid, which the record names as the signing
+// key, and its public key, which the record's signature verifies against.
+func (w *world) learnedEntityKey(ctx context.Context) error {
+	if err := w.fetchEntityKey(ctx); err != nil {
+		return err
+	}
+	key, err := w.entityJWKS(http.StatusOK)
+	if err != nil {
+		return err
+	}
+	var pub ed25519.PublicKey
+	if err := jwk.Export(key.Raw(), &pub); err != nil {
+		return fmt.Errorf("%s returned an entity key that is not an Ed25519 key: %w", w.what, err)
+	}
+	w.entityKid, w.entityKey = key.Kid(), pub
+	return nil
+}
+
+// askCanonicalRecord posts the record request the way dnsid-go's client
+// does, naming the entity key as the key that signs.
+func (w *world) askCanonicalRecord(ctx context.Context) error {
+	body, err := json.Marshal(map[string]string{"signingKid": w.entityKid})
+	if err != nil {
+		return fmt.Errorf("encoding the record request: %w", err)
+	}
+	path := recordPath(w.agent.domain)
+	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, body)
+	return w.sent("POST "+path, status, header, raw, err)
+}
+
+// fetchedCanonicalRecord is the Given that asks for the canonical record
+// and keeps it, so the signature scenario can compare the signed record
+// to it.
+func (w *world) fetchedCanonicalRecord(ctx context.Context) error {
+	if err := w.askCanonicalRecord(ctx); err != nil {
+		return err
+	}
+	return w.answersCanonicalRecord(http.StatusOK)
+}
+
+// askSignature posts the signature request. The registry holds the
+// entity key and signs, so the signature sent is a placeholder.
+func (w *world) askSignature(ctx context.Context) error {
+	path := signaturePath(w.agent.domain)
+	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, []byte(`{"signature":""}`))
+	return w.sent("POST "+path, status, header, raw, err)
+}
+
+// answersCanonicalRecord checks the record answer: the agent's fqdn, the
+// entity key's kid as signingKid, canonical content that dnsid-go parses
+// as an unsigned record of the current profile, tags equal to that
+// record's, and the record's gi, ek, ku, su and lr equal to what the
+// status published, with no cu since the runner registered none.
+func (w *world) answersCanonicalRecord(want int) error {
+	if err := w.answers(want); err != nil {
+		return err
+	}
+	if w.bodyErr != nil {
+		return fmt.Errorf("%s body is not the expected JSON: %w", w.what, w.bodyErr)
+	}
+	if fqdn, _ := w.body["fqdn"].(string); fqdn != w.agent.domain {
+		return fmt.Errorf("%s returned fqdn %q, want %q as registered", w.what, fqdn, w.agent.domain)
+	}
+	if kid, _ := w.body["signingKid"].(string); kid != w.entityKid {
+		return fmt.Errorf("%s returned signingKid %q, want the entity key's %q", w.what, kid, w.entityKid)
+	}
+	canonical, _ := w.body["canonicalContent"].(string)
+	if canonical == "" {
+		return fmt.Errorf("%s returned no canonicalContent", w.what)
+	}
+	rec, err := dnsid.ParseUnsignedCanonical(canonical)
+	if err != nil {
+		return fmt.Errorf("%s returned canonicalContent that dnsid-go does not parse: %w", w.what, err)
+	}
+	tags := stringMap(w.body["tags"])
+	if tags == nil {
+		return fmt.Errorf("%s returned no tags", w.what)
+	}
+	if !maps.Equal(tags, rec.Tags()) {
+		return fmt.Errorf("%s returned tags %v, want the canonical content's %v", w.what, tags, rec.Tags())
+	}
+	if rec.Version != dnsid.DefaultPublishProfile {
+		return fmt.Errorf("%s returned a record with v %q, want %q", w.what, rec.Version, dnsid.DefaultPublishProfile)
+	}
+	for _, tag := range []struct{ name, field, got string }{
+		{"gi", "governance_id", rec.GovernanceID},
+		{"ek", "ek_url", rec.EntityKeyURI},
+		{"ku", "ku_url", rec.KeyURI},
+		{"su", "status_url", rec.StatusURI},
+		{"lr", "log_ref", rec.LogRef},
+	} {
+		want, _ := w.publication[tag.field].(string)
+		if want == "" {
+			return fmt.Errorf("the status published no publication_config.%s to check %s against", tag.field, tag.name)
+		}
+		if tag.got != want {
+			return fmt.Errorf("%s returned a record with %s %q, want the published publication_config.%s %q", w.what, tag.name, tag.got, tag.field, want)
+		}
+	}
+	if rec.Capabilities != "" {
+		return fmt.Errorf("%s returned a record with cu %q, want none: the runner registered no capabilities URL", w.what, rec.Capabilities)
+	}
+	w.canonical = canonical
+	return nil
+}
+
+// answersSignedRecord checks the signature answer: the agent's fqdn,
+// status publishing, and exactly one TXT record at _dnsid.<agent>. with
+// a positive TTL whose value dnsid-go parses and validates for the
+// agent, whose unsigned content is the canonical content fetched before,
+// and whose sg is a bare Ed25519 signature over that content by the
+// entity key, as dnsid-go verifies one.
+func (w *world) answersSignedRecord(want int) error {
+	if err := w.answers(want); err != nil {
+		return err
+	}
+	if w.bodyErr != nil {
+		return fmt.Errorf("%s body is not the expected JSON: %w", w.what, w.bodyErr)
+	}
+	if fqdn, _ := w.body["fqdn"].(string); fqdn != w.agent.domain {
+		return fmt.Errorf("%s returned fqdn %q, want %q as registered", w.what, fqdn, w.agent.domain)
+	}
+	if status, _ := w.body["status"].(string); status != "publishing" {
+		return fmt.Errorf("%s returned status %q, want \"publishing\"", w.what, status)
+	}
+	records, _ := w.body["records"].([]any)
+	if len(records) == 0 {
+		return fmt.Errorf("%s returned no records", w.what)
+	}
+	if len(records) != 1 {
+		return fmt.Errorf("%s returned %d records, want exactly one", w.what, len(records))
+	}
+	record, _ := records[0].(map[string]any)
+	name := "_dnsid." + w.agent.domain + "."
+	if got, _ := record["name"].(string); got != name {
+		return fmt.Errorf("%s returned a record named %q, want %q", w.what, got, name)
+	}
+	if typ, _ := record["type"].(string); typ != "TXT" {
+		return fmt.Errorf("%s returned a record of type %q, want TXT", w.what, typ)
+	}
+	if ttl, _ := record["ttl"].(float64); ttl <= 0 || ttl != math.Trunc(ttl) {
+		return fmt.Errorf("%s returned a record with ttl %v, want a positive integer", w.what, record["ttl"])
+	}
+	value, _ := record["value"].(string)
+	rec, err := dnsid.ParseTXTRecord(value)
+	if err != nil {
+		return fmt.Errorf("%s returned a record value that dnsid-go does not parse: %w", w.what, err)
+	}
+	if err := rec.Validate(w.agent.domain); err != nil {
+		return fmt.Errorf("%s returned a record that does not validate for %s: %w", w.what, w.agent.domain, err)
+	}
+	if got := string(rec.CanonicalContent()); got != w.canonical {
+		return fmt.Errorf("%s returned a record whose unsigned content is %q, want the canonical content %q", w.what, got, w.canonical)
+	}
+	if strings.ContainsAny(rec.Signature, ":=") {
+		return fmt.Errorf("%s returned sg %q, want bare base64url without padding", w.what, rec.Signature)
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(rec.Signature)
+	if err != nil {
+		return fmt.Errorf("%s returned sg that is not base64url: %w", w.what, err)
+	}
+	if len(sig) != ed25519.SignatureSize {
+		return fmt.Errorf("%s returned a %d-byte signature, want %d", w.what, len(sig), ed25519.SignatureSize)
+	}
+	if !ed25519.Verify(w.entityKey, rec.CanonicalContent(), sig) {
+		return fmt.Errorf("%s returned a signature that does not verify against the entity key %s", w.what, w.entityKid)
+	}
+	return nil
+}
+
+// stringMap reads a JSON object of strings, nil when v is not one.
+func stringMap(v any) map[string]string {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		s, ok := v.(string)
+		if !ok {
+			return nil
+		}
+		out[k] = s
+	}
+	return out
+}

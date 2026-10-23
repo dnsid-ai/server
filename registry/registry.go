@@ -56,7 +56,8 @@ type Registry struct {
 
 // New returns a Registry over store for the zone and entity in opts. It
 // returns an error when the zone is missing, either name is not a valid
-// DNS name, or the base URL is not an https origin.
+// DNS name, the base URL is not an https origin, or the signer serves
+// no key.
 func New(store Store, opts Options) (*Registry, error) {
 	if store == nil {
 		return nil, errors.New("registry: a store is required")
@@ -85,6 +86,9 @@ func New(store Store, opts Options) (*Registry, error) {
 		if signer, err = NewMemorySigner(); err != nil {
 			return nil, err
 		}
+	}
+	if signer.PublicJWK().IsZero() {
+		return nil, errors.New("registry: entity key: the signer serves no key")
 	}
 	r := &Registry{
 		store:   store,
@@ -117,6 +121,11 @@ func (r *Registry) BaseURL() string { return r.baseURL }
 // EntityKey is the entity's public key as the JWK the entity key
 // document serves, with kid and alg.
 func (r *Registry) EntityKey() PublicJWK { return r.signer.PublicJWK() }
+
+// SigningKID is the kid of the entity key, the key that signs every
+// record: what the record route reports and what a relying party
+// matches the record's signature to in the entity key document.
+func (r *Registry) SigningKID() string { return r.signer.PublicJWK().KID() }
 
 // parseOrigin checks that raw is an absolute https URL with a host and
 // nothing else, and returns it as "https://host"; http is refused because

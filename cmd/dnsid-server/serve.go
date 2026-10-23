@@ -68,6 +68,11 @@ func loadConfig(path string) (*config.File, error) {
 // environment names its agents directly under it.
 const localZone = "test"
 
+// localEntity is the entity of the local profile. It has two labels
+// because dnsid-go refuses a record whose gi is a bare top-level domain,
+// so the zone itself cannot be the entity here.
+const localEntity = "registry." + localZone
+
 // localProfile is what runs with no configuration file: the memory store
 // and the memory signer, so nothing is written and nothing survives
 // exit, the anonymous authenticator, so a client needs no credential,
@@ -77,7 +82,7 @@ func localProfile() *config.File {
 		Listen:  config.DefaultListen,
 		Data:    config.DefaultData,
 		Zone:    localZone,
-		Entity:  localZone,
+		Entity:  localEntity,
 		BaseURL: "https://" + localZone,
 		Store: config.Plugin{
 			Name:   "sqlite",

@@ -39,7 +39,7 @@ Later steps of the implementation plan add `dns` and `log`. Until a field lands,
 
 ## Without a file
 
-With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the zone `test` with itself as the entity and `https://test` as the base URL, the sqlite plugin at `:memory:`, the anonymous authenticator and the memory signer. Nothing is written to disk, nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
+With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the zone `test` with `registry.test` as the entity and `https://test` as the base URL, the sqlite plugin at `:memory:`, the anonymous authenticator and the memory signer. Nothing is written to disk, nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
 
 ## The managed zone
 
@@ -47,7 +47,7 @@ A managed agent is named under the zone: `POST /api/v1/agent` assigns `<label>.<
 
 A file must name its zone. There is no default, for the same reason the `store` block's default is a file: a file means a deployment, and a deployment does not register agents under a zone it never chose. The local profile uses `test`, the top-level domain reserved for testing (RFC 6761), under which nothing resolves on the public Internet.
 
-The entity is who answers for the agents: the `gi` tag of their records, and the host of the entity key. It defaults to the zone, so one name serves both; an operator whose organisation's name differs from the zone it hands out agents under, such as `example.com` over `agents.example.com`, sets it. There is one entity, and one entity key, for every zone the registry publishes into.
+The entity is who answers for the agents: the `gi` tag of their records, and the host of the entity key. It defaults to the zone, so one name serves both; an operator whose organisation's name differs from the zone it hands out agents under, such as `example.com` over `agents.example.com`, sets it. The entity needs at least two labels, since dnsid-go refuses a record whose `gi` is a bare top-level domain; that is why the local profile's entity is `registry.test` rather than its zone. There is one entity, and one entity key, for every zone the registry publishes into.
 
 ## The record's hosts
 

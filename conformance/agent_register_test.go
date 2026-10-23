@@ -52,8 +52,11 @@ const (
 	created       = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","domain_display":"` + stubFQDN + `","status":"VERIFICATION","status_url":"http://registry.test/api/v1/agent/` + stubFQDN + `/status","publication_config":{}}`
 	notFound      = `{"error":"not_found","message":"no agent at this name"}`
 	noDocument    = `{"error":"not_found","message":"no such document on this host"}`
+	statusURL     = "https://registry.test/.well-known/dnsid/status/" + stubFQDN
+	logRef        = "c2sp-tlog:https://registry.test/log"
 	provisioning  = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},` +
-		`"publication_config":{"ku_url":"` + jwksURL + `","ek_url":"` + entityKeyURL + `","governance_id":"` + stubEntity + `"},"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
+		`"publication_config":{"publish_profile":"dnsid-draft-01","ku_url":"` + jwksURL + `","ek_url":"` + entityKeyURL + `","governance_id":"` + stubEntity + `","status_url":"` + statusURL + `","log_ref":"` + logRef + `"},` +
+		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
 	badRequest = `{"error":"bad_request","message":"the body is not the request shape"}`
 )
 
@@ -75,9 +78,11 @@ type stubRegistrar struct {
 	jwks            answer // the operational key document, built from the registered key when zero
 	jwksEdit        func(key map[string]any)
 	jwksContentType string
-	entityJWKS      answer   // the entity key document, the ed25519-b fixture when zero
+	entityJWKS      answer   // the entity key document, the ed25519-a fixture when zero
 	entityHosts     []string // the hosts the entity key document is served on; nil means every API host
 	entityIsAgent   bool     // serve the registered operational key as the entity key
+	record          answer   // the record route's answer, built from the stub's record when zero
+	signature       answer   // the signature route's answer, the stub's record signed by its entity key when zero
 	got             createRequest
 	bodies          [][]byte // every registration body, as received
 	gotHost         string   // the last host a request for the agent's documents came in on
@@ -243,8 +248,29 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 		write(w, s.status)
 	})
 	// The entity key is one for the registry, served on every host that
-	// reaches the API unless the stub is told which hosts carry it.
-	entityKey := fixture(t, "ed25519-b")
+	// reaches the API unless the stub is told which hosts carry it. Its
+	// private half signs the stub's record.
+	entityKey := fixture(t, "ed25519-a")
+	if s.record.status == 0 {
+		s.record = answer{http.StatusOK, stubRecord(t).canonicalAnswer()}
+	}
+	if s.signature.status == 0 {
+		s.signature = answer{http.StatusAccepted, stubRecord(t).signedAnswer(t)}
+	}
+	api.HandleFunc("POST /api/v1/agent/{fqdn}/record", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("fqdn") != stubFQDN {
+			write(w, s.unknown)
+			return
+		}
+		write(w, s.record)
+	})
+	api.HandleFunc("POST /api/v1/agent/{fqdn}/signature", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("fqdn") != stubFQDN {
+			write(w, s.unknown)
+			return
+		}
+		write(w, s.signature)
+	})
 	api.HandleFunc("GET "+entityKeyPath, func(w http.ResponseWriter, r *http.Request) {
 		if s.entityHosts != nil && !slices.Contains(s.entityHosts, agentHost(r.Host)) {
 			http.NotFound(w, r)

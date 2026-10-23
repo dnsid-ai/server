@@ -171,8 +171,11 @@ paths:
       operationId: getIdentityRecord
       summary: Canonical record content to sign
       description: |
-        Returns the canonical `_dnsid` record content. A self-managed agent
-        signs it with its entity key and submits the signature to the
+        Returns the canonical `_dnsid` record content and the `kid` of the
+        key that signs it. For a managed agent that is the registry's
+        entity key, and a request naming another `kid` is refused with
+        422 `signing_kid_mismatch`. A self-managed agent signs the content
+        with its own entity key and submits the signature to the
         signature route.
       tags: [agents]
       parameters:
@@ -207,6 +210,11 @@ paths:
     post:
       operationId: submitSignature
       summary: Submit the entity signature over the record
+      description: |
+        For a managed agent the registry holds the entity key and signs
+        the record itself; the body's `signature` is ignored and the
+        answer is 202 with the TXT record the registry publishes. A
+        second call answers the same record.
       tags: [agents]
       parameters:
         - $ref: "#/components/parameters/fqdn"
@@ -1045,12 +1053,15 @@ components:
           description: The `kid` of the entity key expected to sign.
         expiresAt:
           type: string
+          description: |
+            When the record expires, for a registry that renews records.
+            Absent from a registry whose records do not expire.
         tags:
           type: object
           additionalProperties:
             type: string
           description: The record's tags by name.
-      required: [fqdn, canonicalContent, signingKid, expiresAt, tags]
+      required: [fqdn, canonicalContent, signingKid, tags]
 
     SignatureRequest:
       type: object

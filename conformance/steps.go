@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"mime"
@@ -18,8 +19,16 @@ import (
 type world struct {
 	agent *agent
 	// entity is the governance_id the agent's status reported, the host
-	// the entity key document must be on or under.
-	entity string
+	// the entity key document must be on or under, and publication the
+	// whole publication_config, which the record's tags must match.
+	entity      string
+	publication map[string]any
+	// entityKid and entityKey are the entity key the registry serves, as
+	// learnedEntityKey read it, and canonical the record's canonical
+	// content as the record route answered it.
+	entityKid string
+	entityKey ed25519.PublicKey
+	canonical string
 	// what names the last request, for messages: "GET /health".
 	what   string
 	status int
@@ -190,7 +199,8 @@ func (w *world) operationalKeyURL(ctx context.Context) (string, error) {
 
 // publishedURL reads the agent's status and returns the URL it reports
 // under the given field, such as publication_config.ku_url. The status
-// stays as the last answer, so a caller can read its other fields.
+// stays as the last answer, so a caller can read its other fields, and
+// its publication_config is kept for the record's tags.
 func (w *world) publishedURL(ctx context.Context, field string) (string, error) {
 	if err := w.readOwnStatus(ctx); err != nil {
 		return "", err
@@ -206,6 +216,7 @@ func (w *world) publishedURL(ctx context.Context, field string) (string, error) 
 	if !ok || s == "" {
 		return "", fmt.Errorf("%s returned no %s", w.what, field)
 	}
+	w.publication, _ = w.body["publication_config"].(map[string]any)
 	return s, nil
 }
 
@@ -222,7 +233,7 @@ func (w *world) fetch(ctx context.Context, rawURL string) error {
 // agent registered by RFC 7638 thumbprint, so the kid the registry
 // serves need not be one the agent chose.
 func (w *world) answersJWKS(want int) error {
-	got, err := w.answersSingleKeyJWKS(want)
+	_, got, err := w.answersSingleKeyJWKS(want)
 	if err != nil {
 		return err
 	}
@@ -236,66 +247,73 @@ func (w *world) answersJWKS(want int) error {
 	return nil
 }
 
-// answersEntityJWKS checks the entity key document: a JWKS with one
-// signing key, as answersSingleKeyJWKS reads it, on the governance_id
-// host or a name under it, as the draft requires of ek, and a key other
-// than the agent's operational key, since the draft keeps the two apart.
+// answersEntityJWKS checks the entity key document as entityJWKS does.
 func (w *world) answersEntityJWKS(want int) error {
-	got, err := w.answersSingleKeyJWKS(want)
+	_, err := w.entityJWKS(want)
+	return err
+}
+
+// entityJWKS checks the entity key document and returns its key: a JWKS
+// with one signing key, as answersSingleKeyJWKS reads it, on the
+// governance_id host or a name under it, as the draft requires of ek,
+// and a key other than the agent's operational key, since the draft
+// keeps the two apart.
+func (w *world) entityJWKS(want int) (*dnsid.JWK, error) {
+	key, got, err := w.answersSingleKeyJWKS(want)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	u, err := url.Parse(strings.TrimPrefix(w.what, "GET "))
 	if err != nil {
-		return fmt.Errorf("%s is not a URL: %w", w.what, err)
+		return nil, fmt.Errorf("%s is not a URL: %w", w.what, err)
 	}
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	if host != w.entity && !strings.HasSuffix(host, "."+w.entity) {
-		return fmt.Errorf("%s is on host %q, want the governance_id %q or a name under it", w.what, host, w.entity)
+		return nil, fmt.Errorf("%s is on host %q, want the governance_id %q or a name under it", w.what, host, w.entity)
 	}
 	operational, err := w.agent.thumbprint()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if got == operational {
-		return fmt.Errorf("%s returned the agent's operational key %s, want a separate entity key", w.what, got)
+		return nil, fmt.Errorf("%s returned the agent's operational key %s, want a separate entity key", w.what, got)
 	}
-	return nil
+	return key, nil
 }
 
 // answersSingleKeyJWKS checks a key document the way a relying party
-// reads one and returns its key's RFC 7638 thumbprint. The status is
-// want, the body is JSON that dnsid-go parses, and the set holds exactly
-// one signing key, with a kid and the alg EdDSA.
-func (w *world) answersSingleKeyJWKS(want int) (string, error) {
+// reads one and returns its key and the key's RFC 7638 thumbprint. The
+// status is want, the body is JSON that dnsid-go parses, and the set
+// holds exactly one signing key, with a kid and the alg EdDSA.
+func (w *world) answersSingleKeyJWKS(want int) (*dnsid.JWK, string, error) {
 	if err := w.answers(want); err != nil {
-		return "", err
+		return nil, "", err
 	}
 	if ct, _, err := mime.ParseMediaType(w.header.Get("Content-Type")); err != nil || ct != "application/json" {
-		return "", fmt.Errorf("%s returned Content-Type %q, want application/json", w.what, w.header.Get("Content-Type"))
+		return nil, "", fmt.Errorf("%s returned Content-Type %q, want application/json", w.what, w.header.Get("Content-Type"))
 	}
 	set, err := dnsid.ParseJWKS(w.raw)
 	if err != nil {
-		return "", fmt.Errorf("%s returned a body that is not a JWKS: %w", w.what, err)
+		return nil, "", fmt.Errorf("%s returned a body that is not a JWKS: %w", w.what, err)
 	}
 	keys := set.SigningKeys()
 	if len(keys) != 1 {
-		return "", fmt.Errorf("%s returned %d signing keys, want exactly one", w.what, len(keys))
+		return nil, "", fmt.Errorf("%s returned %d signing keys, want exactly one", w.what, len(keys))
 	}
 	key := keys[0]
 	if key.Kid() == "" {
-		return "", fmt.Errorf("%s returned a key with no kid", w.what)
+		return nil, "", fmt.Errorf("%s returned a key with no kid", w.what)
 	}
 	if alg, ok := key.Raw().Algorithm(); !ok || alg.String() == "" {
-		return "", fmt.Errorf("%s returned a key with no alg", w.what)
+		return nil, "", fmt.Errorf("%s returned a key with no alg", w.what)
 	} else if alg.String() != string(dnsid.JoseAlgEdDSA) {
-		return "", fmt.Errorf("%s returned a key with alg %q, want %q", w.what, alg, dnsid.JoseAlgEdDSA)
+		return nil, "", fmt.Errorf("%s returned a key with alg %q, want %q", w.what, alg, dnsid.JoseAlgEdDSA)
 	}
 	got, err := key.Thumbprint()
 	if err != nil {
-		return "", fmt.Errorf("%s returned a key whose thumbprint cannot be computed: %w", w.what, err)
+		return nil, "", fmt.Errorf("%s returned a key whose thumbprint cannot be computed: %w", w.what, err)
 	}
-	return got, nil
+	return key, got, nil
 }
 
 // answers checks the status of the last answer. A registration refused

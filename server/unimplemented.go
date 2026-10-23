@@ -29,10 +29,6 @@ func (unimplemented) GetAgentEvents(context.Context, generated.GetAgentEventsReq
 	return generated.GetAgentEventsdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
 }
 
-func (unimplemented) GetIdentityRecord(context.Context, generated.GetIdentityRecordRequestObject) (generated.GetIdentityRecordResponseObject, error) {
-	return generated.GetIdentityRecorddefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
-}
-
 func (unimplemented) RejectAgent(context.Context, generated.RejectAgentRequestObject) (generated.RejectAgentResponseObject, error) {
 	return generated.RejectAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
 }
@@ -43,10 +39,6 @@ func (unimplemented) RetireAgent(context.Context, generated.RetireAgentRequestOb
 
 func (unimplemented) RevokeAgent(context.Context, generated.RevokeAgentRequestObject) (generated.RevokeAgentResponseObject, error) {
 	return generated.RevokeAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
-}
-
-func (unimplemented) SubmitSignature(context.Context, generated.SubmitSignatureRequestObject) (generated.SubmitSignatureResponseObject, error) {
-	return generated.SubmitSignaturedefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
 }
 
 func (unimplemented) SubmitPreparedEvent(context.Context, generated.SubmitPreparedEventRequestObject) (generated.SubmitPreparedEventResponseObject, error) {
