@@ -10,12 +10,10 @@ on:
 permissions:
   contents: read
 
-# Each job keeps its own module and build cache, saved on every run, instead
-# of setup-go's built-in cache. That cache is keyed on go.sum alone and shared
-# by every workflow, so the repo-hygiene job saves it first with no race build
-# in it, and no later job ever saves again. Go also trims build-cache entries
-# unused for five days, so a cache saved once goes cold; the commit in the key
-# refreshes it each run and restore-keys pick the newest when it misses.
+# Each job keeps its own module and build cache instead of setup-go's, which is
+# keyed on go.sum alone and shared by every workflow, so the repo-hygiene job
+# saved it first without a race build. The commit in the key saves a fresh
+# cache each run, since Go trims build-cache entries unused for five days.
 
 jobs:
   lint:
