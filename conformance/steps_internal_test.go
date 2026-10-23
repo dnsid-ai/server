@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSpellHost checks the host spellings a feature file may ask for,
+// TestSpellHost checks the host spellings a feature file can ask for,
 // and that an unknown placeholder or a host with no zone is a fault.
 func TestSpellHost(t *testing.T) {
 	const name = "a1b2.agents.example.test"

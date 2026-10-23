@@ -8,8 +8,8 @@ Feature: agent-register
   posted as they are. The registration route is this server's reference
   contract, so the statuses are its choices: 400 for a body it cannot
   use, 403 for a self-managed agent, which it does not register. The
-  error code and message are not checked; a second implementation may
-  word them differently.
+  error code and message are not checked, since a second implementation
+  might word them differently.
 
   Background:
     Given the runner holds a fresh operational key

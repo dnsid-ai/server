@@ -151,7 +151,7 @@ func (w *world) fetchOperationalKeyOn(ctx context.Context, host string) error {
 
 // spellHost expands a host spelling from a feature file: {name} is name,
 // the host a document is served on, {NAME} the same in upper case and
-// {zone} the zone above it. Any other brace is a fault in the feature.
+// {zone} the zone it is under. Any other brace is a fault in the feature.
 func spellHost(spelling, name string) (string, error) {
 	_, zone, ok := strings.Cut(name, ".")
 	if !ok {

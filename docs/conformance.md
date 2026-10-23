@@ -29,7 +29,7 @@ A scenario is one behaviour of a registry, written in Gherkin in a feature file 
 
 Scenarios are independent. A Background brings the agent to the state the feature starts from, and each scenario registers its own agent, so none depends on another having run. Each scenario carries a tag that names it, such as `@register`, which `--tags` selects (`--tags=@register`) or excludes (`--tags=~@register`). Within a suite, features run in file-name order and scenarios in file order.
 
-A Scenario Outline runs once per row of its Examples table, whose first column names the case; the reports name a row by the tag and that cell, as `register-malformed: a private key`. The malformed registrations are a corpus under `conformance/testdata/requests`, one file per request, which the runner posts exactly as the file holds it; `conformance/testdata/README.md` describes each file and the outline says what each must get.
+A Scenario Outline runs once per row of its Examples table, whose first column names the case; the reports name a row by the tag and that cell, as `register-malformed: a private key`. The malformed registrations are a corpus under `conformance/testdata/requests`, one file per request, which the runner posts exactly as the file holds it. `conformance/testdata/README.md` describes each file and the outline says what each must get.
 
 ## Outcomes
 

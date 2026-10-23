@@ -8,13 +8,13 @@ Feature: agent-jwks
   documents.
 
   A DNS name is the same in any case and with or without its trailing
-  dot, and a Host header may carry a port, so the document is served
+  dot, and a Host header can carry a port, so the document is served
   under those spellings of the name too. An IP literal and the zone
   itself name no agent. What a registry answers there is its own choice,
   since the draft says nothing about hosts that are no agent's; this
   server answers 404. In the outline, {name} is the host the status
   names for the document, {NAME} the same in upper case and {zone} the
-  zone above it.
+  zone it is under.
 
   Background:
     Given the runner holds a fresh operational key

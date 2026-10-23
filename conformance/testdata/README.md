@@ -1,6 +1,6 @@
 # Conformance corpus
 
-Fixtures the conformance runner and its tests load by file name. `requests/` holds registration bodies that the step `it registers with the payload "<file>"` posts exactly as the file holds them, so a body the runner would never build itself, such as one that is not JSON or that carries a private key, reaches the registry unchanged. The outline in `features/core/agent-register.feature` says what each one must get. `keys/` mirrors `testkeys/keys/`, since the runner imports nothing of the server's; `TestCorpusKeysMirrorTestkeys` keeps the two directories identical, and `TestCorpusRequestsCarryTheirKeys` checks that each request carries the key its row here names.
+Fixtures the conformance runner and its tests load by file name. `requests/` holds registration bodies that the step `it registers with the payload "<file>"` posts exactly as the file holds them. A body the runner does not build itself, such as one that is not JSON or that carries a private key, therefore reaches the registry unchanged. The outline in `features/core/agent-register.feature` says what each one must get. `keys/` mirrors `testkeys/keys/`, since the runner imports nothing of the server's; `TestCorpusKeysMirrorTestkeys` keeps the two directories identical, and `TestCorpusRequestsCarryTheirKeys` checks that each request carries the key its row here names.
 
 To add a request, put the file here, describe it in the table, and give it a row in the outline. A file nobody posts fails `TestAgentRegisterCorpusPasses`.
 
@@ -35,7 +35,7 @@ The files of `testkeys/keys/`, copied as they are. That directory's README says 
 | `ed25519-a-private.json` | The same key with its seed in `d`. |
 | `ed25519-b.json` | A second key in the same shape. |
 | `ed25519-bare.json` | A public Ed25519 key with only `kty`, `crv` and `x`. |
-| `rfc8037-public.json`, `rfc8037-private.json` | The example key of RFC 8037 appendix A, public and private. The public one is the key that is not the runner's in the JWKS tests. |
+| `rfc8037-public.json`, `rfc8037-private.json` | The example key of RFC 8037 appendix A, public and private. The JWKS tests serve the public one as a key that is not the runner's. |
 | `ed25519-identity.json` | The identity point, a small-order key for which a zero signature verifies over any message. |
 | `ed25519-noncanonical.json` | The point y = 0 encoded as y = p, an encoding Ed25519 rejects as non-canonical. |
 | `x25519.json` | The X25519 key of RFC 8037 appendix A: an OKP key on the wrong curve. |

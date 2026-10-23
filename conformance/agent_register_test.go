@@ -58,7 +58,7 @@ const (
 // records what it was sent. Zero fields take the passing answers: a
 // registration gets the status registrationStatus gives it or create,
 // and the operational key document is the registered key completed with
-// a kid and an alg, unless a field below says otherwise.
+// a kid and an alg, unless one of the fields says otherwise.
 type stubRegistrar struct {
 	create          answer
 	refuse          answer // every refused registration, when set

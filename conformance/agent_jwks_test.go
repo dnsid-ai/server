@@ -145,9 +145,9 @@ func TestAgentJWKSUnknownHostNamesTheHost(t *testing.T) {
 }
 
 // TestAgentJWKSHostPasses checks that every host spelling of the outline
-// passes against a registry that routes hosts as one should, and that
-// the runner asked the hosts it meant: the name with a port, in upper
-// case, with a trailing dot, an IP literal and the zone apex.
+// passes against a registry that routes hosts as a registry does, and
+// that the runner asked the hosts it meant: the name with a port, in
+// upper case, with a trailing dot, an IP literal and the zone apex.
 func TestAgentJWKSHostPasses(t *testing.T) {
 	stub := &stubRegistrar{}
 	status, out := runCore(t, stub.target(t), "@jwks-host")
