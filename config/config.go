@@ -64,8 +64,8 @@ type File struct {
 	// Entity is the accountable entity, the gi of every record this
 	// registry publishes. Empty means the zone.
 	Entity string `yaml:"entity"`
-	// BaseURL is the origin the operator serves the API at, such as
-	// https://registry.example.com, where the status document and the
+	// BaseURL is the https origin the operator serves the API at, such
+	// as https://registry.example.com, where the status document and the
 	// log live. Empty means https://<zone>; the registry checks the form.
 	BaseURL string `yaml:"base_url"`
 	// Store selects and configures the registry's Store.

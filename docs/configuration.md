@@ -30,7 +30,7 @@ The top level is closed. A field that is not in the following table fails the st
 | `data` | `/data` | The directory on the persistent volume for the store, the log and key material. The container has one volume, at `/data`. |
 | `zone` | required | The managed zone: the DNS zone every managed agent is named under. See [The managed zone](#the-managed-zone). |
 | `entity` | the zone | The accountable entity, the `gi` of every record this registry publishes and the host of the entity key. |
-| `base_url` | `https://<zone>` | The origin the operator serves the API at, such as `https://registry.example.com`: the host of every agent's status document and of the log, the `su` and `lr` of its record. An absolute `http` or `https` URL with a host and nothing else; the loader takes any string, the server checks the form at start. See [The record's hosts](#the-records-hosts). |
+| `base_url` | `https://<zone>` | The origin the operator serves the API at, such as `https://registry.example.com`: the host of every agent's status document and of the log, the `su` and `lr` of its record. An absolute `https` URL with a host and nothing else; `http` is refused, since the draft requires `su` over HTTPS and a relying party rejects a record without it. The loader takes any string, the server checks the form at start. See [The record's hosts](#the-records-hosts). |
 | `store` | the sqlite plugin | The registry's store. See [Blocks](#blocks). |
 | `auth` | none: every `/api/v1` request is refused | The server's authenticator, which establishes who a `/api/v1` request comes from. See [Blocks](#blocks). |
 | `signer` | the file plugin | The entity key, which signs every record. See [Blocks](#blocks). |

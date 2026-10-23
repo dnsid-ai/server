@@ -49,14 +49,14 @@ func TestPublication(t *testing.T) {
 				LogRef:            "c2sp-tlog:https://registry.example.test/log",
 			},
 		},
-		"base URL over http with a port": {
-			registry.Options{Zone: "agents.example.test", BaseURL: "http://localhost:8080"},
+		"base URL with a port": {
+			registry.Options{Zone: "agents.example.test", BaseURL: "https://localhost:8443"},
 			registry.Publication{
 				GovernanceID:      "agents.example.test",
 				EntityKeyURL:      "https://agents.example.test/.well-known/dnsid/entity.jwks",
 				OperationalKeyURL: "https://" + fqdn + "/.well-known/jwks.json",
-				StatusURL:         "http://localhost:8080/.well-known/dnsid/status/" + fqdn,
-				LogRef:            "c2sp-tlog:http://localhost:8080/log",
+				StatusURL:         "https://localhost:8443/.well-known/dnsid/status/" + fqdn,
+				LogRef:            "c2sp-tlog:https://localhost:8443/log",
 			},
 		},
 	}
@@ -80,12 +80,15 @@ func TestPublicationCarriesCapabilitiesURL(t *testing.T) {
 	assert.Equal(t, "https://alice.example.test/caps", r.Publication(agent).CapabilitiesURL)
 }
 
-// TestNewRefusesBaseURL checks that a base URL that is not an http or
-// https origin fails New.
+// TestNewRefusesBaseURL checks that a base URL that is not an https
+// origin fails New. http is refused because dnsid-go refuses a record
+// whose su is not https.
 func TestNewRefusesBaseURL(t *testing.T) {
 	for _, raw := range []string{
 		"registry.example.test",
 		"ftp://registry.example.test",
+		"http://registry.example.test",
+		"http://localhost:8080",
 		"https://",
 		"https://user@registry.example.test",
 		"https://registry.example.test/api",
