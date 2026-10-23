@@ -49,6 +49,7 @@ listen: 127.0.0.1:9090
 data: /srv/dnsid
 zone: agents.example.test
 entity: example.test
+base_url: https://registry.example.test
 store:
   name: sqlite
   config:
@@ -56,18 +57,29 @@ store:
     busy_timeout: 5
 auth:
   name: anonymous
+signer:
+  name: file
+  config:
+    path: /srv/dnsid/entity.jwk
 `,
 			want: config.File{
-				Listen: "127.0.0.1:9090",
-				Data:   "/srv/dnsid",
-				Zone:   "agents.example.test",
-				Entity: "example.test",
+				Listen:  "127.0.0.1:9090",
+				Data:    "/srv/dnsid",
+				Zone:    "agents.example.test",
+				Entity:  "example.test",
+				BaseURL: "https://registry.example.test",
 				Store: config.Plugin{
 					Name:   "sqlite",
 					Config: map[string]any{"path": "/srv/dnsid/registry.db", "busy_timeout": 5},
 				},
-				Auth: config.Plugin{Name: "anonymous"},
+				Auth:   config.Plugin{Name: "anonymous"},
+				Signer: config.Plugin{Name: "file", Config: map[string]any{"path": "/srv/dnsid/entity.jwk"}},
 			},
+		},
+		{
+			name: "the base URL is a string the loader does not check",
+			doc:  "zone: agents.example.test\nbase_url: not a url\n",
+			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Zone: "agents.example.test", Entity: "agents.example.test", BaseURL: "not a url"},
 		},
 		{
 			name: "no auth block leaves the part unselected",
@@ -86,6 +98,7 @@ listen: ${HOST}:8080
 data: ${DIR}
 zone: agents.${TLD}
 entity: ${TLD}
+base_url: https://registry.${TLD}
 store:
   name: ${STORE}
   config:
@@ -97,13 +110,18 @@ auth:
   name: ${AUTH}
   config:
     bootstrap_key: ${PASSWORD}
+signer:
+  name: ${SIGNER}
+  config:
+    path: ${DIR}/entity.jwk
 `,
-			env: map[string]string{"HOST": "10.0.0.1", "DIR": "/data", "TLD": "example.test", "STORE": "sqlite", "USER": "u", "PASSWORD": "p w", "AUTH": "anonymous"},
+			env: map[string]string{"HOST": "10.0.0.1", "DIR": "/data", "TLD": "example.test", "STORE": "sqlite", "USER": "u", "PASSWORD": "p w", "AUTH": "anonymous", "SIGNER": "file"},
 			want: config.File{
-				Listen: "10.0.0.1:8080",
-				Data:   "/data",
-				Zone:   "agents.example.test",
-				Entity: "example.test",
+				Listen:  "10.0.0.1:8080",
+				Data:    "/data",
+				Zone:    "agents.example.test",
+				Entity:  "example.test",
+				BaseURL: "https://registry.example.test",
 				Store: config.Plugin{
 					Name: "sqlite",
 					Config: map[string]any{
@@ -116,7 +134,21 @@ auth:
 					Name:   "anonymous",
 					Config: map[string]any{"bootstrap_key": "p w"},
 				},
+				Signer: config.Plugin{
+					Name:   "file",
+					Config: map[string]any{"path": "/data/entity.jwk"},
+				},
 			},
+		},
+		{
+			name:    "an unset variable in the signer block is an error",
+			doc:     "zone: agents.example.test\nsigner:\n  name: ${DNSID_TEST_UNSET}\n",
+			wantErr: "environment variable DNSID_TEST_UNSET is not set",
+		},
+		{
+			name:    "an unset variable in the base URL is an error",
+			doc:     "zone: agents.example.test\nbase_url: ${DNSID_TEST_UNSET}\n",
+			wantErr: "environment variable DNSID_TEST_UNSET is not set",
 		},
 		{
 			name:    "an unset variable in the auth block is an error",
@@ -142,6 +174,16 @@ auth:
 			name:    "an unknown top-level field is refused",
 			doc:     "listen: :8080\nstor:\n  name: sqlite\n",
 			wantErr: "field stor not found",
+		},
+		{
+			name:    "a misspelt base_url is refused",
+			doc:     "zone: agents.example.test\nbase-url: https://registry.example.test\n",
+			wantErr: "field base-url not found",
+		},
+		{
+			name:    "a misspelt signer block is refused",
+			doc:     "zone: agents.example.test\nsigners:\n  name: file\n",
+			wantErr: "field signers not found",
 		},
 		{
 			name:    "an unknown key under a block is refused",

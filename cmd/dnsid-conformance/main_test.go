@@ -80,11 +80,16 @@ func agentHost(host string) string {
 	return strings.ToLower(strings.TrimSuffix(host, "."))
 }
 
+// entityKey is the entity key the stub serves, a public Ed25519 JWK that
+// is not the one the runner registers.
+const entityKey = `{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","kid":"rfc8037","alg":"EdDSA"}`
+
 // stub is a registry that passes the core suite: health, version, one
 // agent at a fixed name in PROVISIONING whose registered key it serves as
-// a JWKS with a kid and an alg on every spelling of its name, and refusal
-// of the malformed registrations. Every other host reaches the API.
-// With healthy false the health route answers 503.
+// a JWKS with a kid and an alg on every spelling of its name, the entity
+// key on the zone, and refusal of the malformed registrations. Every
+// other host reaches the API. With healthy false the health route
+// answers 503.
 func stub(t *testing.T, healthy bool) string {
 	t.Helper()
 	var key map[string]any // the registered key, as sent
@@ -130,7 +135,11 @@ func stub(t *testing.T, healthy bool) string {
 			refuse(w, http.StatusNotFound, "not_found")
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"id":%q,"domain":%q,"status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING"},"publication_config":{"ku_url":"https://%s/.well-known/jwks.json"}}`, fqdn, fqdn, fqdn)
+		_, _ = fmt.Fprintf(w, `{"id":%q,"domain":%q,"status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING"},"publication_config":{"ku_url":"https://%s/.well-known/jwks.json","ek_url":"https://%s/.well-known/dnsid/entity.jwks","governance_id":%q}}`, fqdn, fqdn, fqdn, zone, zone)
+	})
+	mux.HandleFunc("GET /.well-known/dnsid/entity.jwks", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"keys":[` + entityKey + `]}`))
 	})
 	docs.HandleFunc("GET /.well-known/jwks.json", func(w http.ResponseWriter, _ *http.Request) {
 		served := make(map[string]any, len(key)+2)
@@ -213,7 +222,7 @@ func TestReport(t *testing.T) {
 		assert.Contains(t, stdout, "    jwks-host: the zone apex                                PASS\n  agent-register\n    register                                                PASS\n")
 		assert.Contains(t, stdout, "    register-malformed: a private key                       PASS\n")
 		assert.Contains(t, stdout, "  server-health\n    health                                                  PASS\n    version                                                 PASS\n")
-		assert.Contains(t, stdout, "\n28 passed, 0 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\n29 passed, 0 failed, 0 skipped\n")
 	})
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
@@ -247,21 +256,23 @@ func TestReport(t *testing.T) {
 			} `json:"elements"`
 		}
 		require.NoErrorf(t, json.Unmarshal([]byte(stdout), &features), "stdout:\n%s", stdout)
-		require.Len(t, features, 3)
+		require.Len(t, features, 4)
 		assert.Equal(t, "agent-jwks", features[0].Name)
 		assert.Len(t, features[0].Elements, 7, "two scenarios and the five rows of the host outline")
 		assert.Equal(t, "agent-register", features[1].Name)
 		assert.Len(t, features[1].Elements, 19, "three scenarios and the sixteen rows of the malformed outline")
+		assert.Equal(t, "identity-record", features[2].Name)
+		assert.Len(t, features[2].Elements, 1, "the entity key scenario")
 	})
 
 	t.Run("dnsid-markdown beside dnsid-pretty", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
 		code, stdout, _ := runArgs(t, "--base-url", url, "--format", "dnsid-pretty,dnsid-markdown:"+path)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "28 passed, 0 failed, 0 skipped")
+		assert.Contains(t, stdout, "29 passed, 0 failed, 0 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Contains(t, string(md), "28 scenarios: 28 passed, 0 failed, 0 skipped")
+		assert.Contains(t, string(md), "29 scenarios: 29 passed, 0 failed, 0 skipped")
 		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 		assert.Contains(t, string(md), "| agent-register | a malformed registration is refused: a private key | PASS | - | - |")
 	})

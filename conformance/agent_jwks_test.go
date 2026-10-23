@@ -61,7 +61,7 @@ func TestAgentJWKSFails(t *testing.T) {
 	}{
 		"status not found":    {stubRegistrar{status: answer{http.StatusNotFound, notFound}}, "HTTP 404 not_found: no agent at this name, want 200"},
 		"status not json":     {stubRegistrar{status: answer{http.StatusOK, `agent`}}, "not the expected JSON"},
-		"no ku_url":           {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `"publication_config":{"ku_url":"`+jwksURL+`"},`, ``)}}, "no publication_config.ku_url"},
+		"no ku_url":           {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `"ku_url":"`+jwksURL+`",`, ``)}}, "no publication_config.ku_url"},
 		"empty ku_url":        {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, jwksURL, ``)}}, "no publication_config.ku_url"},
 		"relative ku_url":     {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, jwksURL, jwksPath)}}, `"` + jwksPath + `" is not a URL the runner can fetch`},
 		"ku_url without path": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, jwksURL, "https://"+stubFQDN)}}, "GET https://" + stubFQDN + " returned HTTP 404"},

@@ -120,6 +120,32 @@ func TestCreateAgent(t *testing.T) {
 	assert.WithinDuration(t, t0, agent.CreatedAt, 0)
 }
 
+// TestCreateAgentPublicationWithBaseURL checks that publication_config
+// carries the registry's derivation when the entity and the base URL
+// are names other than the zone: the agent, the entity and the API on
+// three different hosts.
+func TestCreateAgentPublicationWithBaseURL(t *testing.T) {
+	signer, err := registry.NewMemorySigner()
+	require.NoError(t, err)
+	r := newRegistryWithSigner(t, "agents.example.test", "example.test", "https://registry.example.test", signer)
+	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	resp := create(t, h, `{"managed":true,"domain":"alice.agents.example.test","public_key":`+string(publicJWK(t))+`}`)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+	var created generated.CreatedAgent
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&created))
+	pc := created.PublicationConfig
+	assert.Equal(t, "example.test", pc.GovernanceId)
+	assert.Equal(t, "https://alice.agents.example.test/.well-known/jwks.json", pc.KuUrl)
+	assert.Equal(t, "https://example.test/.well-known/dnsid/entity.jwks", pc.EkUrl)
+	assert.Equal(t, "https://registry.example.test/.well-known/dnsid/status/alice.agents.example.test", pc.StatusUrl)
+	assert.Equal(t, "c2sp-tlog:https://registry.example.test/log", pc.LogRef)
+	assert.Nil(t, pc.CapabilitiesUrl)
+
+	detail, _ := decodeDetail(t, getStatus(t, h, "alice.agents.example.test"))
+	assert.Equal(t, pc, detail.PublicationConfig, "the status reports the same derivation")
+}
+
 // TestCreateAgentMinimal sends what dnsid-go sends at the least: managed
 // and a key. The name is absent from the answer, not empty.
 func TestCreateAgentMinimal(t *testing.T) {

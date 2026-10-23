@@ -10,7 +10,7 @@ The draft defines these by semantics and required properties, and names them onl
 |---|---|---|---|
 | `_dnsid` TXT record | tags `v`, `gi`, `ek`, `ku`, `lr`, `su`, `sg`; canonical form and signature per dnsid-go | built and signed by the `registry` package, published through `DNSProvider` | `spec` |
 | Operational key (`ku`) | JWKS on the agent's own host, exactly one current key, `kid` and `alg`, HTTPS | served on the agent's FQDN by host routing, at the path `publication_config.ku_url` reports, cacheable for five minutes; a key registered without a `kid` gets its RFC 7638 thumbprint and one without an `alg` gets `EdDSA`, so the record and the log entries name the same `kid` as the document | `spec` |
-| Entity key (`ek`) | JWKS on the `gi` host or under it | served on the configured entity's host, the managed zone by default | `spec` |
+| Entity key (`ek`) | JWKS on the `gi` host or under it | one Ed25519 key for the whole registry, served at the path `publication_config.ek_url` reports on every host that reaches the API, the configured entity's among them, since every host no agent holds reaches the API; exactly one key with its RFC 7638 thumbprint as `kid` and `alg` `EdDSA`, cacheable for five minutes | `spec` |
 | Status service (`su`) | current state, last transition timestamp, reason code when REVOKED, HTTPS | JSON document per agent | `spec` |
 | Log (`lr`) | C2SP tiled log: `checkpoint`, `tile/{L}/{N}`, `tile/entries/{N}`, optional `dnsid-policy`; Ed25519 checkpoint signature | tessera on posix storage under the data directory | `spec` |
 | States and events | PENDING, PROVISIONING, VERIFYING, ACTIVE, RETIRED, REVOKED; ISSUANCE, KEY_ROTATION, REVOCATION, RETIREMENT, MIGRATION | `registry` state machine | `spec` |
@@ -40,7 +40,8 @@ Each replaceable part is an interface defined in the package that consumes it, w
 | `Store` | `registry` | SQLite at `:memory:` | SQLite on a file under `/data` |
 | `DNSProvider` | `registry` | memory | CoreDNS zone files, Route 53, Name.com |
 | `Authenticator` | `server` | none: every `/api/v1` request is refused; the local profile selects anonymous | API keys |
-| `Signer` for the entity key and the log key | `registry`, `tlog` | Ed25519 keys as files in the data directory | |
+| `EntitySigner` for the entity key | `registry` | `file`: an Ed25519 private JWK in a file under the data directory, generated on first start | `memory`: a fresh key per start, the local profile's |
+| Signer for the log key | `tlog` | Ed25519 key as a file in the data directory (slice 7) | |
 | Log storage | `tlog` | tessera posix driver under the data directory | |
 | `Observer` of lifecycle events | `registry` | no-op; the event store records every transition regardless | |
 | Routes | `server` | the surfaces above | an option on `server.New` mounts extra handlers on the same mux |

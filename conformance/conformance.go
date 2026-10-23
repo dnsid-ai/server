@@ -80,9 +80,11 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it reads the status of "([^"]+)"$`, w.readStatus)
 	sc.When(`^it fetches the operational key document its status names$`, w.fetchOperationalKey)
 	sc.When(`^it fetches the operational key document its status names on the host "([^"]+)"$`, w.fetchOperationalKeyOn)
+	sc.When(`^it fetches the entity key document its status names$`, w.fetchEntityKey)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)
 	sc.Then(`^the registry answers (\d+) with a JWKS holding exactly the key it registered$`, w.answersJWKS)
+	sc.Then(`^the registry answers (\d+) with a JWKS holding one entity key$`, w.answersEntityJWKS)
 	sc.Then(`^the registry refuses with (\d+)(?: "([^"]+)")?$`, w.refuses)
 }
