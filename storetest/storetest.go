@@ -324,9 +324,9 @@ func testEndedContext(t *testing.T, s registry.Store) {
 	assert.ErrorIs(t, err, registry.ErrAgentNotFound, "GetAgent(b)")
 }
 
-// operationalKey is the key fixture name as the registry holds it,
-// completed where the fixture is bare. The store keeps its JSON; it does
-// not read it.
+// operationalKey parses the fixture called name the way the registry
+// does, so a bare fixture comes back completed. The store keeps the key's
+// JSON; it does not read it.
 func operationalKey(t *testing.T, name string) registry.OperationalKey {
 	t.Helper()
 	key, err := registry.ParseOperationalKey(testkeys.JWK(t, name))

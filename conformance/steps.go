@@ -20,10 +20,10 @@ type world struct {
 	what   string
 	status int
 	header http.Header
-	// raw is the last answer's body as it came; body is it decoded, nil
-	// with bodyErr set when it was not JSON. A scenario decides whether
-	// that matters: every document it reads is JSON, so an assertion on a
-	// field fails on bodyErr.
+	// raw is the last answer's body as it came and body is the same
+	// decoded, nil with bodyErr set when it was not JSON. A scenario
+	// decides whether that matters: every document it reads is JSON, so
+	// an assertion on a field fails on bodyErr.
 	raw     []byte
 	body    map[string]any
 	bodyErr error
@@ -48,7 +48,7 @@ func (w *world) freshKey() error {
 }
 
 // stripKID makes the agent send its key without a kid, so the scenario
-// sees what the registry names a key the agent did not.
+// sees the kid the registry gives a key the agent did not name.
 func (w *world) stripKID() error {
 	w.agent.noKID = true
 	return nil
@@ -142,11 +142,12 @@ func (w *world) fetchOnUnknownHost(ctx context.Context, path string) error {
 	return w.fetch(ctx, "https://no-such-agent."+zone+path)
 }
 
-// answersJWKS checks the operational key document: the status is want
-// and the body is JSON, parsed by dnsid-go as a relying party parses it,
-// with exactly one signing key, which carries a kid and the alg EdDSA
-// and is the key the agent registered, matched by RFC 7638 thumbprint so
-// that the kid the registry serves need not be one the agent chose.
+// answersJWKS checks the operational key document. The status is want,
+// the body is JSON that dnsid-go parses as a relying party would, and
+// the set holds exactly one signing key, with a kid and the alg EdDSA.
+// The key is matched to the one the agent registered by RFC 7638
+// thumbprint, so the kid the registry serves need not be one the agent
+// chose.
 func (w *world) answersJWKS(want int) error {
 	if err := w.answers(want); err != nil {
 		return err

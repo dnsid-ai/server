@@ -76,9 +76,9 @@ func (t *Target) Get(ctx context.Context, path string) (int, http.Header, []byte
 
 // Fetch gets a document by the URL the registry published it at, such as
 // an agent's operational key URL, and returns the status, the response
-// headers and the whole body. The runner has no resolver yet, so the request goes to BaseURL
-// with the URL's host in the Host header; this is the one place that
-// changes when it gains one.
+// headers and the whole body. The runner has no resolver yet, so the
+// request goes to BaseURL with the URL's host in the Host header; this is
+// the one place that changes when it gains one.
 func (t *Target) Fetch(ctx context.Context, rawURL string) (int, http.Header, []byte, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" {

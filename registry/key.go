@@ -28,8 +28,8 @@ var ErrInvalidOperationalKey = errors.New("registry: invalid operational key")
 // point passed crypto.CheckEd25519Point, and the JSON it carries is the key
 // re-encoded from the parsed form, so what is stored and served is what
 // was accepted, completed with a kid and an alg when the agent sent none.
-// Every reader of the key, the operational key document, the record and
-// the log entries, then names the same kid. The zero value is no key.
+// The operational key document, the record and the log entries then all
+// name the same kid. The zero value is no key.
 type OperationalKey struct {
 	raw []byte
 	pub ed25519.PublicKey
@@ -112,7 +112,7 @@ func (k OperationalKey) IsZero() bool { return k.raw == nil }
 func (k OperationalKey) Public() ed25519.PublicKey { return k.pub }
 
 // KID returns the key's kid: the one the agent sent, or its RFC 7638
-// thumbprint when it sent none. "" only for the zero value.
+// thumbprint when it sent none. It is "" only for the zero value.
 func (k OperationalKey) KID() string { return k.kid }
 
 // Equal reports whether k and other are the same key with the same JWK.

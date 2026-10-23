@@ -17,7 +17,8 @@ import (
 // hostRouter routes on the request's Host: a registered agent's name
 // reaches the agent handler with the agent in the context, and every
 // other host reaches the API. A name under the zone that the registry
-// does not hold is 404, and a failed lookup is 500, never the API.
+// does not hold gets 404 and a failed lookup gets 500; neither falls
+// through to the API, whose answer would be wrong for the host.
 type hostRouter struct {
 	registry *registry.Registry
 	api      http.Handler
@@ -41,8 +42,9 @@ func (h *hostRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// agentName returns the normalised name a request's Host names strictly
-// under the managed zone, and whether it names one.
+// agentName returns the request's Host as a normalised name strictly
+// under the managed zone, and false for a host that is not one: empty,
+// an IP literal, not a DNS name, the zone itself, or outside the zone.
 func (h *hostRouter) agentName(host string) (string, bool) {
 	host = stripPort(host)
 	if host == "" || net.ParseIP(host) != nil {
