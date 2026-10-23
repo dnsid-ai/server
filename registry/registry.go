@@ -29,8 +29,8 @@ type Options struct {
 	// Entity is the accountable entity, the gi of every record this
 	// registry publishes. Empty means the zone.
 	Entity string
-	// BaseURL is the origin the operator serves the API at, such as
-	// https://registry.example.com, where the status document and the
+	// BaseURL is the https origin the operator serves the API at, such
+	// as https://registry.example.com, where the status document and the
 	// log live. Empty means https://<zone>.
 	BaseURL string
 	// Signer holds the entity key. Nil means a key generated for this
@@ -57,7 +57,7 @@ type Registry struct {
 
 // New returns a Registry over store for the zone and entity in opts. It
 // returns an error when the zone is missing, either name is not a valid
-// DNS name, or the base URL is not an http or https origin.
+// DNS name, or the base URL is not an https origin.
 func New(store Store, opts Options) (*Registry, error) {
 	if store == nil {
 		return nil, errors.New("registry: a store is required")
@@ -119,16 +119,17 @@ func (r *Registry) BaseURL() string { return r.baseURL }
 // document serves, with kid and alg.
 func (r *Registry) EntityKey() json.RawMessage { return r.signer.PublicJWK() }
 
-// parseOrigin checks that raw is an absolute http or https URL with a
-// host and nothing else, and returns it as "scheme://host". A trailing
-// slash alone is allowed and dropped.
+// parseOrigin checks that raw is an absolute https URL with a host and
+// nothing else, and returns it as "https://host"; http is refused because
+// dnsid-go refuses a record whose su is not https. A trailing slash alone
+// is allowed and dropped.
 func parseOrigin(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "", err
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return "", fmt.Errorf("%q is not an http or https URL", raw)
+	if u.Scheme != "https" {
+		return "", fmt.Errorf("%q is not an https URL; the record's su and lr must be https", raw)
 	}
 	if u.Host == "" || u.Hostname() == "" {
 		return "", fmt.Errorf("%q has no host", raw)
