@@ -28,22 +28,25 @@ The top level is closed. A field that is not in the following table fails the st
 |---|---|---|
 | `listen` | `:8080` | The address the HTTP server binds. The default binds every interface, since the container does not terminate TLS and runs behind the operator's ingress. |
 | `data` | `/data` | The directory on the persistent volume for the store, the log and key material. The container has one volume, at `/data`. |
-| `zone` | required | The managed zone: the DNS zone every managed agent is named under. See [The managed zone](#the-managed-zone). |
+| `zone` | required | The default managed zone: the one an agent that requested no name is named under. See [Managed zones](#managed-zones). |
 | `entity` | the zone | The accountable entity, the `gi` of every record this registry publishes and the host of the entity key. |
 | `base_url` | `https://<zone>` | The origin the operator serves the API at, such as `https://registry.example.com`: the host of every agent's status document and of the log, the `su` and `lr` of its record. An absolute `https` URL with a host and nothing else; `http` is refused, since the draft requires `su` over HTTPS and a relying party rejects a record without it. The loader takes any string, the server checks the form at start. See [The record's hosts](#the-records-hosts). |
 | `store` | the sqlite plugin | The registry's store. See [Blocks](#blocks). |
 | `auth` | none: every `/api/v1` request is refused | The server's authenticator, which establishes who a `/api/v1` request comes from. See [Blocks](#blocks). |
 | `signer` | the file plugin | The entity key, which signs every record. See [Blocks](#blocks). |
+| `dns` | the memory plugin holding `zone`, with no nameserver | The registry's DNS provider, which says which zones exist and publishes the records. See [Blocks](#blocks). |
 
-Later steps of the implementation plan add `dns` and `log`. Until a field lands, the loader refuses it.
+A later step of the implementation plan adds `log`. Until a field lands, the loader refuses it.
 
 ## Without a file
 
-With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the zone `test` with `registry.test` as the entity and `https://test` as the base URL, the sqlite plugin at `:memory:`, the anonymous authenticator and the memory signer. Nothing is written to disk, nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
+With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the zone `test` with `registry.test` as the entity and `https://test` as the base URL, the sqlite plugin at `:memory:`, the anonymous authenticator, the memory signer and the memory DNS provider holding `test` with no nameserver. Nothing is written to disk, nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
 
-## The managed zone
+## Managed zones
 
-A managed agent is named under the zone: `POST /api/v1/agent` assigns `<label>.<zone>` when the request names no `domain`, and accepts a `domain` under the zone when it does. A `domain` anywhere else is refused with `domain_outside_zone`. The zone and the entity are DNS names; the loader does not check them, the server normalises them at start and fails on one that is not a name.
+The DNS provider is the source of truth for zones: a zone exists when the provider holds it, and the server keeps no list of its own. `POST /api/v1/agent` with a `domain` walks the name's parents, longest first, and asks the provider for each until one is held; that zone is the agent's, and a name under no held zone is refused with `domain_outside_zone`. The walk stops at the public suffix, so a provider is never asked about `com`; a suffix the public list has no rule for, such as `test`, is asked, which is how the local profile holds it. A request without a `domain` gets `<label>.<zone>`, so `zone` is the default for an agent that asked for no name and nothing more. The provider must hold it, and the server fails the start when it does not.
+
+The zone and the entity are DNS names; the loader does not check them, the server normalises them at start and fails on one that is not a name.
 
 A file must name its zone. There is no default, for the same reason the `store` block's default is a file: a file means a deployment, and a deployment does not register agents under a zone it never chose. The local profile uses `test`, the top-level domain reserved for testing (RFC 6761), under which nothing resolves on the public Internet.
 
@@ -97,6 +100,24 @@ The `anonymous` plugin accepts every request as the principal named `anonymous`,
 The signer holds the entity key: the Ed25519 key that signs every record this registry publishes and whose public half is the entity key document. A file with no `signer` block runs the `file` plugin. It reads the private key from its file at start and, when there is no file, generates one and writes it there with mode `0600`. The file is a private JWK (`kty` OKP, `crv` Ed25519, `x`, `d`, and the `kid` and `alg` the document serves), so the same key signs across restarts. A file that is not such a key fails the start rather than being replaced. Back the file up with the store: a registry that loses its entity key starts with a new one, and every record signed with the old key stops verifying until it is signed again. A key that leaks lets anyone sign records in the entity's name.
 
 The `memory` plugin generates a key at start and keeps it in the process alone, so every start has a different key. It is what the no-file profile runs, since that profile writes nothing to disk.
+
+### The `dns` block
+
+| Plugin | `config` keys | Default |
+|---|---|---|
+| `memory` | `zones`: the zones the provider holds besides `zone`; `listen`: the address of the local nameserver, UDP and TCP | no extra zones, no nameserver |
+
+The DNS provider says which zones exist and publishes each agent's records into its zone. The `memory` plugin keeps both in memory: it always holds `zone`, and `zones` lists the others, so an agent registers under a second zone with nothing else configured. A file with no `dns` block, and the no-file profile, run it holding `zone` alone.
+
+```yaml
+dns:
+  name: memory
+  config:
+    zones: [other.example.test]
+    listen: 127.0.0.1:5353
+```
+
+With `listen` set, the server starts a nameserver on that address that answers from the memory provider's records: authoritative for the zones it holds, NXDOMAIN for a name under one of them with nothing at it, and REFUSED for a name outside them all. Port `0` picks a free port, which the start-up log reports. The nameserver is for a developer's machine or a CI job, where a resolver pointed at it completes a DNSid environment with no external DNS; it is off by default and the plan's developer environment (step 12.1) is what turns it on. The providers that publish into real DNS land with slice 11.
 
 ## Environment references
 

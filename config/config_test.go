@@ -82,6 +82,38 @@ signer:
 			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", BaseURL: "not a url"},
 		},
 		{
+			name: "the dns block",
+			doc: `
+zone: agents.example.test
+dns:
+  name: memory
+  config:
+    zones: [other.example.test, "${EXTRA}"]
+    listen: ${HOST}:5353
+`,
+			env: map[string]string{"EXTRA": "third.example.test", "HOST": "127.0.0.1"},
+			want: config.File{
+				Listen:  config.DefaultListen,
+				DataDir: config.DefaultDataDir,
+				Zone:    "agents.example.test",
+				Entity:  "agents.example.test",
+				DNS: config.Plugin{
+					Name:   "memory",
+					Config: map[string]any{"zones": []any{"other.example.test", "third.example.test"}, "listen": "127.0.0.1:5353"},
+				},
+			},
+		},
+		{
+			name:    "an unset variable in the dns block is an error",
+			doc:     "zone: agents.example.test\ndns:\n  config:\n    listen: ${DNSID_TEST_UNSET}\n",
+			wantErr: "environment variable DNSID_TEST_UNSET is not set",
+		},
+		{
+			name:    "an unknown key under the dns block is refused",
+			doc:     "zone: agents.example.test\ndns:\n  listen: 127.0.0.1:5353\n",
+			wantErr: "field listen not found",
+		},
+		{
 			name: "no auth block leaves the part unselected",
 			doc:  "zone: agents.example.test\nstore:\n  name: sqlite\n",
 			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Name: "sqlite"}},

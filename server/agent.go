@@ -74,7 +74,7 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 		return refuseCreate(http.StatusConflict, codeAgentExists, "an agent with this name already exists"), nil
 	case errors.Is(err, registry.ErrDomainOutsideZone):
 		return refuseCreate(http.StatusBadRequest, codeDomainOutsideZone,
-			fmt.Sprintf("domain must be under the managed zone %s", s.deps.Registry.Zone())), nil
+			fmt.Sprintf("no zone this registry holds covers %s", deref(body.Domain))), nil
 	case errors.Is(err, registry.ErrInvalidDomain):
 		return refuseCreate(http.StatusBadRequest, codeInvalidDomain, err.Error()), nil
 	case errors.Is(err, registry.ErrInvalidCapabilitiesURL):

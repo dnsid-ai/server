@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/dnsid-ai/server/config"
+	"github.com/dnsid-ai/server/dnsserver"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server"
 	"github.com/dnsid-ai/server/sqlite"
@@ -166,6 +167,69 @@ func openSigner(file *config.File) (registry.EntitySigner, error) {
 		return nil, fmt.Errorf("signer: %w", err)
 	}
 	return s, nil
+}
+
+// dnsPart is what a dns constructor returns: the registry's DNSProvider
+// and, for the memory plugin with a listen address, the nameserver that
+// serves it, which serve stops on shutdown.
+type dnsPart struct {
+	provider   registry.DNSProvider
+	nameserver *dnsserver.Server
+}
+
+func (d dnsPart) Close() error {
+	if d.nameserver == nil {
+		return nil
+	}
+	return d.nameserver.Close()
+}
+
+// dnsConstructor builds the provider a dns block selects. zone is the
+// configured zone, which every provider must hold.
+type dnsConstructor func(plugin config.Plugin, zone string) (dnsPart, error)
+
+// dnsProviderMemory is the memory plugin, the default when a file has no
+// dns block.
+const dnsProviderMemory = "memory"
+
+var dnsProviders = map[string]dnsConstructor{
+	dnsProviderMemory: openMemoryDNS,
+}
+
+// openMemoryDNS builds the memory provider holding the configured zone
+// and the block's zones, and starts the nameserver when the block names a
+// listen address.
+func openMemoryDNS(plugin config.Plugin, zone string) (dnsPart, error) {
+	var c registry.MemoryDNSConfig
+	if err := plugin.Decode(&c); err != nil {
+		return dnsPart{}, err
+	}
+	provider := registry.NewMemoryDNSProvider(append([]string{zone}, c.Zones...)...)
+	part := dnsPart{provider: provider}
+	if c.Listen == "" {
+		return part, nil
+	}
+	ns, err := dnsserver.Listen(c.Listen, provider)
+	if err != nil {
+		return dnsPart{}, fmt.Errorf("nameserver: %w", err)
+	}
+	part.nameserver = ns
+	return part, nil
+}
+
+// openDNS builds the DNS provider the file selects.
+func openDNS(file *config.File) (dnsPart, error) {
+	plugin := file.DNS
+	plugin.Name = cmp.Or(plugin.Name, dnsProviderMemory)
+	open, err := pick("dns", plugin.Name, dnsProviders)
+	if err != nil {
+		return dnsPart{}, err
+	}
+	d, err := open(plugin, file.Zone)
+	if err != nil {
+		return dnsPart{}, fmt.Errorf("dns: %w", err)
+	}
+	return d, nil
 }
 
 // pick returns table's entry for the plugin name, or an error naming the

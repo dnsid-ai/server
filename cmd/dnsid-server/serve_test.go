@@ -12,14 +12,17 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
+	"github.com/miekg/dns"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dnsid-ai/server/config"
+	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
 )
 
@@ -63,10 +66,28 @@ func getAPI(t *testing.T, addr, path string) (int, generated.ErrorResponse) {
 	return resp.StatusCode, body
 }
 
+// syncBuffer is a buffer the serve goroutine writes while the test reads.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // captureLog routes the standard logger to a buffer for the test.
-func captureLog(t *testing.T) *bytes.Buffer {
+func captureLog(t *testing.T) *syncBuffer {
 	t.Helper()
-	var buf bytes.Buffer
+	var buf syncBuffer
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	return &buf
@@ -220,6 +241,7 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Contains(t, logs.String(), "anonymous")
 	assert.Contains(t, logs.String(), "zone=test entity=registry.test base_url=https://test")
 	assert.Contains(t, logs.String(), "signer=memory")
+	assert.Contains(t, logs.String(), "dns=memory")
 }
 
 // entityKeyKID fetches the entity key document on host through the
@@ -431,4 +453,193 @@ func TestUnknownTopLevelFieldFromFile(t *testing.T) {
 	err := newApp().Run(context.Background(), []string{"dnsid-server", "serve", "--config", path})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "field store_name not found")
+}
+
+// serveFile runs the command on the file at path until the test's
+// checks are done, then stops it and returns the log.
+func serveFile(t *testing.T, path string, check func(logs *syncBuffer)) *syncBuffer {
+	t.Helper()
+	logs := captureLog(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--config", path})
+	}()
+	check(logs)
+	cancel()
+	require.NoError(t, <-done)
+	return logs
+}
+
+// createAgentNamed registers a managed agent under the requested domain
+// and returns the status and the decoded answer.
+func createAgentNamed(t *testing.T, addr, domain string) (int, generated.CreatedAgent) {
+	t.Helper()
+	key, err := json.Marshal(dnsid.GenerateEd25519KeyProvider().JWK())
+	require.NoError(t, err)
+	resp, err := http.Post("http://"+addr+"/api/v1/agent", "application/json",
+		strings.NewReader(`{"managed":true,"domain":"`+domain+`","public_key":`+string(key)+`}`))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	var created generated.CreatedAgent
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&created))
+	return resp.StatusCode, created
+}
+
+// TestServeWithSecondZone is the done-when check: a file that gives the
+// memory provider a second zone registers an agent under it with no other
+// change, and the status answer names it.
+func TestServeWithSecondZone(t *testing.T) {
+	addr := freeAddr(t)
+	path := writeConfig(t, `
+listen: `+addr+`
+data: `+t.TempDir()+`
+zone: agents.example.test
+auth:
+  name: anonymous
+dns:
+  name: memory
+  config:
+    zones: [other.example.test]
+`)
+	var (
+		createStatus, outsideStatus, detailStatus int
+		created                                   generated.CreatedAgent
+		detail                                    generated.AgentDetail
+		outside                                   generated.ErrorResponse
+	)
+	logs := serveFile(t, path, func(*syncBuffer) {
+		waitHealthy(t, addr)
+		createStatus, created = createAgentNamed(t, addr, "agent.other.example.test")
+		detailStatus, detail = getStatus(t, addr, "agent.other.example.test")
+		outsideStatus, outside = postAPI(t, addr, "agent.example.test")
+	})
+	assert.Equal(t, http.StatusCreated, createStatus)
+	assert.Equal(t, "agent.other.example.test", created.Domain)
+	assert.Equal(t, http.StatusOK, detailStatus)
+	assert.Equal(t, "agent.other.example.test", detail.Domain)
+	assert.Equal(t, http.StatusBadRequest, outsideStatus)
+	assert.Equal(t, "domain_outside_zone", outside.Error)
+	assert.Contains(t, outside.Message, "agent.example.test")
+	assert.Contains(t, logs.String(), "dns=memory")
+	assert.NotContains(t, logs.String(), "nameserver", "no listen, no nameserver")
+}
+
+// postAPI registers an agent under domain with a fresh key and returns the
+// status and the error body.
+func postAPI(t *testing.T, addr, domain string) (int, generated.ErrorResponse) {
+	t.Helper()
+	key, err := json.Marshal(dnsid.GenerateEd25519KeyProvider().JWK())
+	require.NoError(t, err)
+	resp, err := http.Post("http://"+addr+"/api/v1/agent", "application/json",
+		strings.NewReader(`{"managed":true,"domain":"`+domain+`","public_key":`+string(key)+`}`))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	var body generated.ErrorResponse
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	return resp.StatusCode, body
+}
+
+// TestServeWithNameserver: a file with a listen address under the memory
+// provider starts the nameserver, port 0 picks a port, the log says which,
+// and a query for a name under the zone is answered from it.
+func TestServeWithNameserver(t *testing.T) {
+	addr := freeAddr(t)
+	path := writeConfig(t, `
+listen: `+addr+`
+data: `+t.TempDir()+`
+zone: agents.example.test
+dns:
+  name: memory
+  config:
+    listen: 127.0.0.1:0
+`)
+	var (
+		nsAddr string
+		rcode  int
+	)
+	logs := serveFile(t, path, func(logs *syncBuffer) {
+		waitHealthy(t, addr)
+		nsAddr = nameserverAddr(t, logs)
+		rcode = queryRcode(t, nsAddr, "nobody.agents.example.test")
+	})
+	assert.NotEmpty(t, nsAddr)
+	assert.NotEqual(t, "127.0.0.1:0", nsAddr, "port 0 picked a port")
+	assert.Equal(t, dns.RcodeNameError, rcode, "the nameserver is authoritative for the zone")
+	assert.Contains(t, logs.String(), "nameserver listening on "+nsAddr)
+
+	pc, err := net.ListenPacket("udp", nsAddr)
+	if assert.NoError(t, err, "the nameserver stopped with the server") {
+		pc.Close()
+	}
+}
+
+// nameserverAddr reads the nameserver's address out of the log.
+func nameserverAddr(t *testing.T, logs *syncBuffer) string {
+	t.Helper()
+	const prefix = "nameserver listening on "
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, after, ok := strings.Cut(logs.String(), prefix); ok {
+			return strings.Fields(after)[0]
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no nameserver address logged")
+	return ""
+}
+
+func queryRcode(t *testing.T, addr, name string) int {
+	t.Helper()
+	m := new(dns.Msg)
+	m.SetQuestion(dns.Fqdn(name), dns.TypeTXT)
+	in, _, err := (&dns.Client{Timeout: 5 * time.Second}).Exchange(m, addr)
+	require.NoError(t, err)
+	return in.Rcode
+}
+
+func TestServeRejectsUnknownDNSProvider(t *testing.T) {
+	file := localProfile()
+	file.DNS = config.Plugin{Name: "route53"}
+	err := serve(context.Background(), file)
+	require.Error(t, err)
+	assert.Equal(t, `unknown dns.name "route53" (known: memory)`, err.Error())
+}
+
+func TestServeRejectsUnknownDNSField(t *testing.T) {
+	file := localProfile()
+	file.DNS.Config = map[string]any{"zoens": []string{"other.example.test"}}
+	err := serve(context.Background(), file)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "field zoens not found")
+}
+
+func TestServeRejectsNameserverOnABadAddress(t *testing.T) {
+	file := localProfile()
+	file.DNS = config.Plugin{Name: dnsProviderMemory, Config: map[string]any{"listen": "not an address"}}
+	err := serve(context.Background(), file)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nameserver")
+}
+
+// emptyProvider holds no zone at all.
+type emptyProvider struct{ registry.DNSProvider }
+
+func (emptyProvider) HasZone(context.Context, string) (bool, error) { return false, nil }
+
+// TestServeRejectsZoneTheProviderDoesNotHold: assigned names go under
+// the configured zone, so a provider that does not hold it fails the
+// start with the zone and the provider named.
+func TestServeRejectsZoneTheProviderDoesNotHold(t *testing.T) {
+	dnsProviders["empty"] = func(config.Plugin, string) (dnsPart, error) {
+		return dnsPart{provider: emptyProvider{}}, nil
+	}
+	t.Cleanup(func() { delete(dnsProviders, "empty") })
+	file := localProfile()
+	file.Zone = "Agents.Example.Test"
+	file.DNS = config.Plugin{Name: "empty"}
+	err := serve(context.Background(), file)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "agents.example.test")
+	assert.Contains(t, err.Error(), `"empty"`)
 }

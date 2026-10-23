@@ -11,6 +11,7 @@ import (
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"golang.org/x/net/publicsuffix"
 )
 
 // ErrInvalidDomain reports a requested domain that is not a valid DNS
@@ -18,9 +19,9 @@ import (
 var ErrInvalidDomain = errors.New("registry: invalid domain")
 
 // ErrDomainOutsideZone reports a requested domain that is not strictly
-// below the managed zone. A managed agent lives under the zone and
-// nowhere else.
-var ErrDomainOutsideZone = errors.New("registry: domain is not under the managed zone")
+// below a zone the DNS provider holds. A managed agent lives under a
+// managed zone and nowhere else.
+var ErrDomainOutsideZone = errors.New("registry: no zone this registry holds covers the domain")
 
 // ErrInvalidCapabilitiesURL reports a capabilities URL the record cannot
 // carry: not an absolute https URL, with userinfo or a fragment, or with
@@ -29,8 +30,9 @@ var ErrInvalidCapabilitiesURL = errors.New("registry: invalid capabilities URL")
 
 // CreateRequest is what a caller gives to register a managed agent.
 type CreateRequest struct {
-	// Domain is the name the caller asks for, which must be under the
-	// managed zone. Empty means the registry assigns one.
+	// Domain is the name the caller asks for, which must be under a zone
+	// the DNS provider holds. Empty means the registry assigns one under
+	// the default zone.
 	Domain string
 	// Name is an optional display name. Metadata only.
 	Name string
@@ -56,7 +58,7 @@ const labelBytes = 8
 // ErrInvalidCapabilitiesURL for the URL, and ErrInvalidOperationalKey
 // when the request carries no key.
 func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error) {
-	fqdn, err := r.domain(req.Domain)
+	fqdn, zone, err := r.domain(ctx, req.Domain)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +71,7 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error
 
 	now := r.now()
 	agent := NewAgent(fqdn, now)
-	agent.Zone = r.zone
+	agent.Zone = zone
 	agent.Name = req.Name
 	agent.CapabilitiesURL = req.CapabilitiesURL
 	agent.OperationalKey = req.OperationalKey
@@ -84,32 +86,65 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error
 	return agent, nil
 }
 
-// domain returns the agent's FQDN: the requested domain, normalised and
-// checked to be under the zone, or a fresh label under the zone when none
-// was requested.
-func (r *Registry) domain(requested string) (string, error) {
+// domain returns the agent's FQDN and its zone: the requested domain,
+// normalised, under the first zone the provider holds, or a fresh label
+// under the default zone when none was requested.
+func (r *Registry) domain(ctx context.Context, requested string) (string, string, error) {
 	if requested == "" {
 		var b [labelBytes]byte
 		if _, err := io.ReadFull(r.rand, b[:]); err != nil {
-			return "", fmt.Errorf("registry: assigning a name: %w", err)
+			return "", "", fmt.Errorf("registry: assigning a name: %w", err)
 		}
 		// The zone was normalised at construction, but the label can push
 		// the name past the limit. The fault is then the operator's zone,
 		// so the error is a plain one rather than ErrInvalidDomain.
 		fqdn, err := dnsid.NormalizeFQDN(hex.EncodeToString(b[:]) + "." + r.zone)
 		if err != nil {
-			return "", fmt.Errorf("registry: assigning a name under %s: %w", r.zone, err)
+			return "", "", fmt.Errorf("registry: assigning a name under %s: %w", r.zone, err)
 		}
-		return fqdn, nil
+		return fqdn, r.zone, nil
 	}
 	fqdn, err := dnsid.NormalizeFQDN(requested)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrInvalidDomain, err)
+		return "", "", fmt.Errorf("%w: %w", ErrInvalidDomain, err)
 	}
-	if !strings.HasSuffix(fqdn, "."+r.zone) {
-		return "", fmt.Errorf("%w: %s is not under %s", ErrDomainOutsideZone, fqdn, r.zone)
+	zone, err := r.zoneOf(ctx, fqdn)
+	if err != nil {
+		return "", "", err
 	}
-	return fqdn, nil
+	return fqdn, zone, nil
+}
+
+// zoneOf returns the first of fqdn's parents, longest first, that the
+// provider holds, or ErrDomainOutsideZone; the name itself is never a
+// candidate. The walk stops at the public suffix, itself a candidate only
+// when the list has no ICANN rule for it, so nobody is asked about com
+// but test can be a zone.
+func (r *Registry) zoneOf(ctx context.Context, fqdn string) (string, error) {
+	suffix, icann := publicsuffix.PublicSuffix(fqdn)
+	for candidate := fqdn; ; {
+		var found bool
+		if _, candidate, found = strings.Cut(candidate, "."); !found {
+			break
+		}
+		if candidate == suffix && icann {
+			break
+		}
+		if candidate != suffix && !strings.HasSuffix(candidate, "."+suffix) {
+			break
+		}
+		held, err := r.zones.hasZone(ctx, candidate)
+		if err != nil {
+			return "", fmt.Errorf("registry: looking up the zone of %s: %w", fqdn, err)
+		}
+		if held {
+			return candidate, nil
+		}
+		if candidate == suffix {
+			break
+		}
+	}
+	return "", fmt.Errorf("%w: %s", ErrDomainOutsideZone, fqdn)
 }
 
 // checkCapabilitiesURL returns ErrInvalidCapabilitiesURL unless raw is

@@ -21,6 +21,11 @@
 //	  name: anonymous
 //	signer:
 //	  name: file
+//	dns:
+//	  name: memory
+//	  config:
+//	    zones: [other.example.com]
+//	    listen: 127.0.0.1:5353
 //
 // Every string value can reference an environment variable as ${NAME}.
 // The loader replaces the reference and refuses an unset variable, so a
@@ -58,8 +63,9 @@ type File struct {
 	// DataDir is the directory on the persistent volume for the store, the
 	// log and key material.
 	DataDir string `yaml:"data"`
-	// Zone is the managed zone: the DNS zone every managed agent is named
-	// under and the registry publishes into. Required.
+	// Zone is the default managed zone: the one an agent that requested no
+	// name is named under. The DNS provider says which zones exist.
+	// Required.
 	Zone string `yaml:"zone"`
 	// Entity is the accountable entity, the gi of every record this
 	// registry publishes. Empty means the zone.
@@ -75,6 +81,9 @@ type File struct {
 	Auth Plugin `yaml:"auth"`
 	// Signer selects and configures the entity key.
 	Signer Plugin `yaml:"signer"`
+	// DNS selects and configures the registry's DNSProvider. No block
+	// means the memory provider holding the zone, with no nameserver.
+	DNS Plugin `yaml:"dns"`
 }
 
 // Plugin is one block of the file: the implementation of a replaceable
@@ -172,7 +181,7 @@ func expand(file File, lookup func(string) (string, bool)) (File, error) {
 		}
 		*s = v
 	}
-	for _, p := range []*Plugin{&file.Store, &file.Auth, &file.Signer} {
+	for _, p := range []*Plugin{&file.Store, &file.Auth, &file.Signer, &file.DNS} {
 		if err := expandPlugin(p, lookup); err != nil {
 			return File{}, err
 		}
