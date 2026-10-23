@@ -51,9 +51,10 @@ var _ generated.StrictServerInterface = (*server)(nil)
 
 // New returns the server's handler: a registered agent's host reaches
 // the agent's handlers, and every other host reaches the API, a ServeMux
-// with every contract route plus whatever the options mount. Under
-// /api/v1 a request needs a principal first, and a contract route is
-// validated against the document before its handler runs.
+// with every contract route, the entity key document and whatever the
+// options mount. Under /api/v1 a request needs a principal first, and a
+// contract route is validated against the document before its handler
+// runs.
 func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
@@ -68,6 +69,10 @@ func New(deps Deps, opts ...Option) http.Handler {
 		Middlewares:      []generated.MiddlewareFunc{requestValidator()},
 		ErrorHandlerFunc: requestError,
 	})
+	// The entity key is spec surface, hand-written and outside /api/v1, so
+	// it is mounted here rather than generated, and no principal guards
+	// it. It is registered without a method so that it answers 405 itself.
+	s.mux.HandleFunc(registry.EntityKeyPath, s.entityKeyDocument)
 	for _, opt := range opts {
 		opt(s)
 	}

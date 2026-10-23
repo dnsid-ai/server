@@ -1,0 +1,119 @@
+package registry_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dnsid-ai/server/registry"
+)
+
+// TestPublication checks the derivation of the record's hosts: gi is
+// the entity, ek on the entity's host, ku on the agent's name, su and lr
+// on the base URL, which defaults to the zone.
+func TestPublication(t *testing.T) {
+	const fqdn = "abababababababab.agents.example.test"
+	cases := map[string]struct {
+		opts registry.Options
+		want registry.Publication
+	}{
+		"entity equal to the zone": {
+			registry.Options{Zone: "agents.example.test"},
+			registry.Publication{
+				GovernanceID:      "agents.example.test",
+				EntityKeyURL:      "https://agents.example.test/.well-known/dnsid/entity.jwks",
+				OperationalKeyURL: "https://" + fqdn + "/.well-known/jwks.json",
+				StatusURL:         "https://agents.example.test/.well-known/dnsid/status/" + fqdn,
+				LogRef:            "c2sp-tlog:https://agents.example.test/log",
+			},
+		},
+		"entity another name": {
+			registry.Options{Zone: "agents.example.test", Entity: "Example.Test"},
+			registry.Publication{
+				GovernanceID:      "example.test",
+				EntityKeyURL:      "https://example.test/.well-known/dnsid/entity.jwks",
+				OperationalKeyURL: "https://" + fqdn + "/.well-known/jwks.json",
+				StatusURL:         "https://agents.example.test/.well-known/dnsid/status/" + fqdn,
+				LogRef:            "c2sp-tlog:https://agents.example.test/log",
+			},
+		},
+		"base URL set": {
+			registry.Options{Zone: "agents.example.test", Entity: "example.test", BaseURL: "https://Registry.Example.Test/"},
+			registry.Publication{
+				GovernanceID:      "example.test",
+				EntityKeyURL:      "https://example.test/.well-known/dnsid/entity.jwks",
+				OperationalKeyURL: "https://" + fqdn + "/.well-known/jwks.json",
+				StatusURL:         "https://registry.example.test/.well-known/dnsid/status/" + fqdn,
+				LogRef:            "c2sp-tlog:https://registry.example.test/log",
+			},
+		},
+		"base URL over http with a port": {
+			registry.Options{Zone: "agents.example.test", BaseURL: "http://localhost:8080"},
+			registry.Publication{
+				GovernanceID:      "agents.example.test",
+				EntityKeyURL:      "https://agents.example.test/.well-known/dnsid/entity.jwks",
+				OperationalKeyURL: "https://" + fqdn + "/.well-known/jwks.json",
+				StatusURL:         "http://localhost:8080/.well-known/dnsid/status/" + fqdn,
+				LogRef:            "c2sp-tlog:http://localhost:8080/log",
+			},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRegistry(t, memoryStore(t), tc.opts)
+			key, _ := publicJWK(t)
+			agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+			require.NoError(t, err)
+			require.Equal(t, fqdn, agent.FQDN)
+			assert.Equal(t, tc.want, r.Publication(agent))
+		})
+	}
+}
+
+func TestPublicationCarriesCapabilitiesURL(t *testing.T) {
+	r := newRegistry(t, memoryStore(t), registry.Options{})
+	key, _ := publicJWK(t)
+	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key, CapabilitiesURL: "https://alice.example.test/caps"})
+	require.NoError(t, err)
+	assert.Equal(t, "https://alice.example.test/caps", r.Publication(agent).CapabilitiesURL)
+}
+
+// TestNewRefusesBaseURL checks that a base URL that is not an http or
+// https origin fails New.
+func TestNewRefusesBaseURL(t *testing.T) {
+	for _, raw := range []string{
+		"registry.example.test",
+		"ftp://registry.example.test",
+		"https://",
+		"https://user@registry.example.test",
+		"https://registry.example.test/api",
+		"https://registry.example.test?x=1",
+		"https://registry.example.test#frag",
+		"://bad",
+	} {
+		_, err := registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test", BaseURL: raw})
+		assert.ErrorContainsf(t, err, "base URL", "%q", raw)
+	}
+	r, err := registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test", BaseURL: "https://registry.example.test/"})
+	require.NoError(t, err)
+	assert.Equal(t, "https://registry.example.test", r.BaseURL(), "a trailing slash alone is dropped")
+	r, err = registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test"})
+	require.NoError(t, err)
+	assert.Equal(t, "https://agents.example.test", r.BaseURL(), "the default is the zone")
+}
+
+// TestNewSignerDefault checks that a registry built without a signer has
+// a key of its own and one built with a signer serves that key.
+func TestNewSignerDefault(t *testing.T) {
+	r, err := registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test"})
+	require.NoError(t, err)
+	assert.NotEmpty(t, r.EntityKey())
+
+	signer, err := registry.NewMemorySigner()
+	require.NoError(t, err)
+	r, err = registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test", Signer: signer})
+	require.NoError(t, err)
+	assert.Equal(t, string(signer.PublicJWK()), string(r.EntityKey()))
+}

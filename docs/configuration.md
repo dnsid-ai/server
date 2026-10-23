@@ -11,12 +11,15 @@ listen: :8080
 data: /data
 zone: agents.example.com
 entity: example.com
+base_url: https://registry.example.com
 store:
   name: sqlite
   config:
     path: /data/registry.db
 auth:
   name: anonymous
+signer:
+  name: file
 ```
 
 The top level is closed. A field that is not in the following table fails the start with the field named, so a misspelt key cannot fall back to a default unnoticed.
@@ -27,14 +30,16 @@ The top level is closed. A field that is not in the following table fails the st
 | `data` | `/data` | The directory on the persistent volume for the store, the log and key material. The container has one volume, at `/data`. |
 | `zone` | required | The managed zone: the DNS zone every managed agent is named under. See [The managed zone](#the-managed-zone). |
 | `entity` | the zone | The accountable entity, the `gi` of every record this registry publishes and the host of the entity key. |
+| `base_url` | `https://<zone>` | The origin the operator serves the API at, such as `https://registry.example.com`: the host of every agent's status document and of the log, the `su` and `lr` of its record. An absolute `http` or `https` URL with a host and nothing else; the loader takes any string, the server checks the form at start. See [The record's hosts](#the-records-hosts). |
 | `store` | the sqlite plugin | The registry's store. See [Blocks](#blocks). |
 | `auth` | none: every `/api/v1` request is refused | The server's authenticator, which establishes who a `/api/v1` request comes from. See [Blocks](#blocks). |
+| `signer` | the file plugin | The entity key, which signs every record. See [Blocks](#blocks). |
 
-Later steps of the implementation plan add `dns`, `signer` and `log`. Until a field lands, the loader refuses it.
+Later steps of the implementation plan add `dns` and `log`. Until a field lands, the loader refuses it.
 
 ## Without a file
 
-With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the zone `test` with itself as the entity, the sqlite plugin at `:memory:` and the anonymous authenticator. Nothing is written to disk, nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
+With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the zone `test` with itself as the entity and `https://test` as the base URL, the sqlite plugin at `:memory:`, the anonymous authenticator and the memory signer. Nothing is written to disk, nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
 
 ## The managed zone
 
@@ -42,7 +47,11 @@ A managed agent is named under the zone: `POST /api/v1/agent` assigns `<label>.<
 
 A file must name its zone. There is no default, for the same reason the `store` block's default is a file: a file means a deployment, and a deployment does not register agents under a zone it never chose. The local profile uses `test`, the top-level domain reserved for testing (RFC 6761), under which nothing resolves on the public Internet.
 
-The entity is who answers for the agents: the `gi` tag of their records, and the host of the entity key. It defaults to the zone, so one name serves both; an operator whose organisation's name differs from the zone it hands out agents under, such as `example.com` over `agents.example.com`, sets it.
+The entity is who answers for the agents: the `gi` tag of their records, and the host of the entity key. It defaults to the zone, so one name serves both; an operator whose organisation's name differs from the zone it hands out agents under, such as `example.com` over `agents.example.com`, sets it. There is one entity, and one entity key, for every zone the registry publishes into.
+
+## The record's hosts
+
+Every agent's `_dnsid` record names four documents by URL, and the server derives their hosts from three settings: the operational key (`ku`) is on the agent's own name, the entity key (`ek`) is on the `entity`, and the status document (`su`) and the log (`lr`) are on the `base_url`. An operator who sets only `zone` gets them all on the zone, which then has to be the host the API is reached at. An operator whose API is on another name, such as `registry.example.com`, sets `base_url` to that origin, so `su` and `lr` point where the documents are served. The entity key is served on every host that reaches the API, so the entity's name has to reach the server too. One ingress in front of every name is the simplest way.
 
 ## Blocks
 
@@ -77,6 +86,17 @@ The authenticator establishes the principal of every request under `/api/v1`; `/
 A file with no `auth` block configures no authenticator, and the server refuses every `/api/v1` request. This is the deployment default, for the same reason the `store` block's default is a file: a file means a deployment, and a deployment does not accept anonymous callers by omission. A block with `config` but no `name` fails the start.
 
 The `anonymous` plugin accepts every request as the principal named `anonymous`, so anyone who can reach the server has the whole of the API. It is what the no-file profile runs, and `serve` logs a warning at start whenever it is selected. Select it in a file only behind something that has already decided who can reach the server, such as the conformance workflow's [sqlite profile](../.github/conformance/sqlite.yaml). The API key authenticator lands with slice 6 of the implementation plan.
+
+### The `signer` block
+
+| Plugin | `config` keys | Default |
+|---|---|---|
+| `file` | `path`: the key file | `entity.jwk` under `data` |
+| `memory` | none | |
+
+The signer holds the entity key: the Ed25519 key that signs every record this registry publishes and whose public half is the entity key document. A file with no `signer` block runs the `file` plugin. It reads the private key from its file at start and, when there is no file, generates one and writes it there with mode `0600`. The file is a private JWK (`kty` OKP, `crv` Ed25519, `x`, `d`, and the `kid` and `alg` the document serves), so the same key signs across restarts. A file that is not such a key fails the start rather than being replaced. Back the file up with the store: a registry that loses its entity key starts with a new one, and every record signed with the old key stops verifying until it is signed again. A key that leaks lets anyone sign records in the entity's name.
+
+The `memory` plugin generates a key at start and keeps it in the process alone, so every start has a different key. It is what the no-file profile runs, since that profile writes nothing to disk.
 
 ## Environment references
 

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/testkeys"
 )
 
@@ -32,7 +33,7 @@ func jwkMembers(t *testing.T, raw json.RawMessage) map[string]any {
 // it, through dnsid-go.
 func fetchJWKS(t *testing.T, h http.Handler, host string) (*http.Response, *dnsid.JWK, map[string]any) {
 	t.Helper()
-	resp := serveOn(t, h, host, operationalKeyPath)
+	resp := serveOn(t, h, host, registry.OperationalKeyPath)
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
@@ -74,7 +75,7 @@ func TestOperationalKeyDocument(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			resp, key, members := fetchJWKS(t, h, host)
 			assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
-			assert.Equal(t, operationalKeyCacheControl, resp.Header.Get("Cache-Control"))
+			assert.Equal(t, keyDocumentCacheControl, resp.Header.Get("Cache-Control"))
 			assert.Equal(t, sentMembers["kid"], members["kid"], "a kid the agent sent is kept")
 			assert.Equal(t, sentMembers["kid"], key.Kid())
 			assert.Equal(t, "EdDSA", members["alg"])
@@ -95,7 +96,7 @@ func TestOperationalKeyDocument(t *testing.T) {
 	})
 
 	t.Run("HEAD is answered like GET", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodHead, operationalKeyPath, nil)
+		req := httptest.NewRequest(http.MethodHead, registry.OperationalKeyPath, nil)
 		req.Host = fqdn
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -174,7 +175,7 @@ func TestOperationalKeyDocumentRefusals(t *testing.T) {
 
 	t.Run("not on the API host", func(t *testing.T) {
 		for _, host := range []string{"localhost", "no-such-agent.agents.example.test"} {
-			resp := serveOn(t, h, host, operationalKeyPath)
+			resp := serveOn(t, h, host, registry.OperationalKeyPath)
 			defer resp.Body.Close()
 			assert.Equalf(t, http.StatusNotFound, resp.StatusCode, "the API's mux has no such route for %q", host)
 			assert.NotEqualf(t, "application/json", resp.Header.Get("Content-Type"), "%q got a JSON answer, want the API mux's", host)
@@ -182,7 +183,7 @@ func TestOperationalKeyDocumentRefusals(t *testing.T) {
 	})
 
 	t.Run("POST is not allowed", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, operationalKeyPath, nil)
+		req := httptest.NewRequest(http.MethodPost, registry.OperationalKeyPath, nil)
 		req.Host = fqdn
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)

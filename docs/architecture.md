@@ -19,9 +19,10 @@ server/
 │                            point that the standard library leaves to the
 │                            caller; the only edwards25519 import
 ├── registry/                the domain: Agent, states, transitions,
-│                            record build and sign, events, executor,
-│                            Store and DNSProvider interfaces,
-│                            memory DNSProvider
+│                            record build and sign, the record's hosts,
+│                            events, executor, Store, DNSProvider and
+│                            EntitySigner interfaces, memory DNSProvider,
+│                            file and memory signers
 ├── server/                  HTTP: ServeMux, host routing, auth middleware,
 │   │                        API handlers, agent and zone host handlers,
 │   │                        log read handlers, OIDC, API keys,
@@ -74,7 +75,7 @@ conformance ──► godog, dnsid-go               (never server or registry)
 
 ## Rules
 
-- **`registry` is the only package with domain logic.** It defines the two interfaces it consumes, `Store` and `DNSProvider`, and ships the memory `DNSProvider`. `Store` has one implementation, `sqlite`: the local profile opens it at `:memory:` and a persistent deployment at a file under the data directory, so the memory store is the same code as the durable one and not a test double, and a `registry` test that needs a store opens it at `:memory:` too. `storetest.Run` is the one suite every `Store` passes; only test files import it, so it sits beside `registry` without joining the runtime graph. `testkeys` is the same kind of package: the JWKs tests share, pre-generated under `testkeys/keys/` and loaded by file name, so a test reads as `ed25519-bare` rather than as base64 and every package checks the same keys. A test generates a key only when freshness is the point, as the conformance runner's agent does; the runner cannot import `testkeys`, so it keeps the copies it needs under `conformance/testdata/keys/`.
+- **`registry` is the only package with domain logic.** It defines the interfaces it consumes, `Store`, `DNSProvider` and `EntitySigner`, and ships the memory `DNSProvider` and the file and memory signers, which need no package of their own since they isolate no dependency. `Store` has one implementation, `sqlite`: the local profile opens it at `:memory:` and a persistent deployment at a file under the data directory, so the memory store is the same code as the durable one and not a test double, and a `registry` test that needs a store opens it at `:memory:` too. `storetest.Run` is the one suite every `Store` passes; only test files import it, so it sits beside `registry` without joining the runtime graph. `testkeys` is the same kind of package: the JWKs tests share, pre-generated under `testkeys/keys/` and loaded by file name, so a test reads as `ed25519-bare` rather than as base64 and every package checks the same keys. A test generates a key only when freshness is the point, as the conformance runner's agent does; the runner cannot import `testkeys`, so it keeps the copies it needs under `conformance/testdata/keys/`.
 - **`server` is HTTP only.** It translates requests to `registry` calls and back, and serves the log's read surface from `tlog`. `Authenticator` lives here because `server` is its only consumer. API keys stay here until they outgrow it. The reference contract's types, `StrictServerInterface` and route registration are generated from `api/openapi.yaml` into `server/generated`, the one package nested under another. The handlers are the methods of the struct `New` builds; each contract route validates its request against the document before its handler runs; the spec surface is hand-written (ADR 0002).
 - **`server/generated` is exported for importers.** Nothing in it is written by hand. It depends on nothing else of ours and not on dnsid-go, so a program that imports the module can implement the contract with its own handlers and register them on its own mux, or add routes beside the server's. No client is generated. The conformance runner never uses it.
 - **A package exists only to isolate a dependency or to implement an interface.** `tlog` isolates tessera, `sqlite` the driver, `dnsserver` the DNS library, each provider its client, `config` the YAML library. None of them know about `server`.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -118,6 +119,30 @@ func TestServeRejectsAuthConfigWithoutName(t *testing.T) {
 	assert.Contains(t, err.Error(), "auth.name")
 }
 
+func TestServeRejectsUnknownSigner(t *testing.T) {
+	file := localProfile()
+	file.Signer = config.Plugin{Name: "kms"}
+	err := serve(context.Background(), file)
+	require.Error(t, err)
+	assert.Equal(t, `unknown signer.name "kms" (known: file, memory)`, err.Error())
+}
+
+func TestServeRejectsUnknownSignerField(t *testing.T) {
+	file := localProfile()
+	file.Signer = config.Plugin{Name: "file", Config: map[string]any{"paht": "x"}}
+	err := serve(context.Background(), file)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "field paht not found")
+}
+
+func TestServeRejectsBaseURL(t *testing.T) {
+	file := localProfile()
+	file.BaseURL = "registry.example.test"
+	err := serve(context.Background(), file)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "base URL")
+}
+
 func TestServeStopsOnContextCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	file := localProfile()
@@ -193,7 +218,82 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Equal(t, generated.ProtocolStatusPROVISIONING, detail.ProtocolStatus.State)
 	assert.Contains(t, logs.String(), "WARNING")
 	assert.Contains(t, logs.String(), "anonymous")
-	assert.Contains(t, logs.String(), "zone=test entity=test")
+	assert.Contains(t, logs.String(), "zone=test entity=test base_url=https://test")
+	assert.Contains(t, logs.String(), "signer=memory")
+}
+
+// entityKeyKID fetches the entity key document on host through the
+// running server and returns the kid of its one key.
+func entityKeyKID(t *testing.T, addr, host string) string {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/.well-known/dnsid/entity.jwks", nil)
+	require.NoError(t, err)
+	req.Host = host
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
+	set, err := dnsid.ParseJWKS(body)
+	require.NoError(t, err)
+	key, err := set.CurrentRecordSigningKey(dnsid.DefaultPublishProfile)
+	require.NoError(t, err)
+	return key.Kid()
+}
+
+// serveOnce runs the command with the file at path until fn has used
+// the server, then stops it.
+func serveOnce(t *testing.T, addr, path string, fn func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--config", path, "--listen", addr})
+	}()
+	waitHealthy(t, addr)
+	fn()
+	cancel()
+	require.NoError(t, <-done)
+}
+
+// TestEntityKeySurvivesRestart is the done-when check of step 4.1 at the
+// command: a file selecting the file signer serves the same entity key
+// after a restart on the same data directory, from a key file with mode
+// 0600; the memory signer gives a different key each start.
+func TestEntityKeySurvivesRestart(t *testing.T) {
+	data := t.TempDir()
+	addr := freeAddr(t)
+	path := writeConfig(t, "data: "+data+"\nzone: agents.example.test\nentity: example.test\nbase_url: https://registry.example.test\nauth:\n  name: anonymous\n")
+
+	var first, second string
+	serveOnce(t, addr, path, func() {
+		first = entityKeyKID(t, addr, "example.test")
+		_, created := createAgent(t, addr)
+		assert.Equal(t, "https://example.test/.well-known/dnsid/entity.jwks", created.PublicationConfig.EkUrl)
+		assert.Equal(t, "https://registry.example.test/.well-known/dnsid/status/"+created.Domain, created.PublicationConfig.StatusUrl)
+	})
+	info, err := os.Stat(filepath.Join(data, entityKeyFile))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	serveOnce(t, addr, path, func() { second = entityKeyKID(t, addr, "example.test") })
+	assert.Equal(t, first, second, "the key survives a restart")
+
+	t.Run("the file block names the path", func(t *testing.T) {
+		keyPath := filepath.Join(t.TempDir(), "keys", "entity.jwk")
+		path := writeConfig(t, "data: "+t.TempDir()+"\nzone: agents.example.test\nsigner:\n  name: file\n  config:\n    path: "+keyPath+"\n")
+		serveOnce(t, addr, path, func() { entityKeyKID(t, addr, "agents.example.test") })
+		assert.FileExists(t, keyPath)
+	})
+
+	t.Run("memory signer", func(t *testing.T) {
+		path := writeConfig(t, "data: "+t.TempDir()+"\nzone: agents.example.test\nsigner:\n  name: memory\n")
+		var first, second string
+		serveOnce(t, addr, path, func() { first = entityKeyKID(t, addr, "agents.example.test") })
+		serveOnce(t, addr, path, func() { second = entityKeyKID(t, addr, "agents.example.test") })
+		assert.NotEqual(t, first, second, "a memory key is fresh each start")
+		assert.NoFileExists(t, filepath.Join(data, "memory"))
+	})
 }
 
 // TestServeRejectsFileWithoutZone is the deployment half: a file with no

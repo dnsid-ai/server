@@ -35,6 +35,16 @@ func Public(tb testing.TB, name string) ed25519.PublicKey {
 	return pub
 }
 
+// PublicFromX returns the Ed25519 public key an x member holds, for a key
+// a test got from somewhere other than a fixture.
+func PublicFromX(tb testing.TB, x string) ed25519.PublicKey {
+	tb.Helper()
+	pub, err := base64.RawURLEncoding.DecodeString(x)
+	require.NoError(tb, err, "x is not base64url")
+	require.Len(tb, pub, ed25519.PublicKeySize, "x is not an Ed25519 public key")
+	return pub
+}
+
 // Private returns the Ed25519 private key a fixture carries in d, checked
 // against its x.
 func Private(tb testing.TB, name string) ed25519.PrivateKey {

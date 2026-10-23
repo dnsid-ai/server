@@ -17,6 +17,9 @@ import (
 // the last request sent and what the target answered to it.
 type world struct {
 	agent *agent
+	// entity is the governance_id the agent's status reported, the host
+	// the entity key document must be on or under.
+	entity string
 	// what names the last request, for messages: "GET /health".
 	what   string
 	status int
@@ -132,6 +135,21 @@ func (w *world) fetchOperationalKey(ctx context.Context) error {
 	return w.fetch(ctx, rawURL)
 }
 
+// fetchEntityKey reads the agent's status and fetches the entity key
+// document by the URL it reports under publication_config.ek_url, keeping
+// the governance_id beside it for the check on the document's host.
+func (w *world) fetchEntityKey(ctx context.Context) error {
+	rawURL, err := w.publishedURL(ctx, "publication_config.ek_url")
+	if err != nil {
+		return err
+	}
+	entity, _ := w.field("publication_config.governance_id")
+	if w.entity, _ = entity.(string); w.entity == "" {
+		return fmt.Errorf("%s returned no publication_config.governance_id", w.what)
+	}
+	return w.fetch(ctx, rawURL)
+}
+
 // fetchOperationalKeyOn fetches the operational key document the status
 // names with its host spelled as host says, which spellHost expands.
 func (w *world) fetchOperationalKeyOn(ctx context.Context, host string) error {
@@ -167,6 +185,13 @@ func spellHost(spelling, name string) (string, error) {
 // operationalKeyURL reads the agent's status and returns the URL it
 // reports under publication_config.ku_url.
 func (w *world) operationalKeyURL(ctx context.Context) (string, error) {
+	return w.publishedURL(ctx, "publication_config.ku_url")
+}
+
+// publishedURL reads the agent's status and returns the URL it reports
+// under the given field, such as publication_config.ku_url. The status
+// stays as the last answer, so a caller can read its other fields.
+func (w *world) publishedURL(ctx context.Context, field string) (string, error) {
 	if err := w.readOwnStatus(ctx); err != nil {
 		return "", err
 	}
@@ -176,55 +201,30 @@ func (w *world) operationalKeyURL(ctx context.Context) (string, error) {
 	if w.bodyErr != nil {
 		return "", fmt.Errorf("%s body is not the expected JSON: %w", w.what, w.bodyErr)
 	}
-	v, ok := w.field("publication_config.ku_url")
+	v, ok := w.field(field)
 	s, _ := v.(string)
 	if !ok || s == "" {
-		return "", fmt.Errorf("%s returned no publication_config.ku_url", w.what)
+		return "", fmt.Errorf("%s returned no %s", w.what, field)
 	}
 	return s, nil
 }
 
 // fetch gets a document by the URL the registry published it at. Every
-// step that reads a document on an agent's or the zone's host goes
+// step that reads a document on an agent's or the entity's host goes
 // through it.
 func (w *world) fetch(ctx context.Context, rawURL string) error {
 	status, header, raw, err := TargetFrom(ctx).Fetch(ctx, rawURL)
 	return w.sent("GET "+rawURL, status, header, raw, err)
 }
 
-// answersJWKS checks the operational key document. The status is want,
-// the body is JSON that dnsid-go parses as a relying party would, and
-// the set holds exactly one signing key, with a kid and the alg EdDSA.
-// The key is matched to the one the agent registered by RFC 7638
-// thumbprint, so the kid the registry serves need not be one the agent
-// chose.
+// answersJWKS checks the operational key document: a JWKS with one
+// signing key, as answersSingleKeyJWKS reads it, matched to the one the
+// agent registered by RFC 7638 thumbprint, so the kid the registry
+// serves need not be one the agent chose.
 func (w *world) answersJWKS(want int) error {
-	if err := w.answers(want); err != nil {
+	got, err := w.answersSingleKeyJWKS(want)
+	if err != nil {
 		return err
-	}
-	if ct, _, err := mime.ParseMediaType(w.header.Get("Content-Type")); err != nil || ct != "application/json" {
-		return fmt.Errorf("%s returned Content-Type %q, want application/json", w.what, w.header.Get("Content-Type"))
-	}
-	set, err := dnsid.ParseJWKS(w.raw)
-	if err != nil {
-		return fmt.Errorf("%s returned a body that is not a JWKS: %w", w.what, err)
-	}
-	keys := set.SigningKeys()
-	if len(keys) != 1 {
-		return fmt.Errorf("%s returned %d signing keys, want exactly one", w.what, len(keys))
-	}
-	key := keys[0]
-	if key.Kid() == "" {
-		return fmt.Errorf("%s returned a key with no kid", w.what)
-	}
-	if alg, ok := key.Raw().Algorithm(); !ok || alg.String() == "" {
-		return fmt.Errorf("%s returned a key with no alg", w.what)
-	} else if alg.String() != string(dnsid.JoseAlgEdDSA) {
-		return fmt.Errorf("%s returned a key with alg %q, want %q", w.what, alg, dnsid.JoseAlgEdDSA)
-	}
-	got, err := key.Thumbprint()
-	if err != nil {
-		return fmt.Errorf("%s returned a key whose thumbprint cannot be computed: %w", w.what, err)
 	}
 	registered, err := w.agent.thumbprint()
 	if err != nil {
@@ -234,6 +234,68 @@ func (w *world) answersJWKS(want int) error {
 		return fmt.Errorf("%s returned a key with thumbprint %s, want the registered key's %s", w.what, got, registered)
 	}
 	return nil
+}
+
+// answersEntityJWKS checks the entity key document: a JWKS with one
+// signing key, as answersSingleKeyJWKS reads it, on the governance_id
+// host or a name under it, as the draft requires of ek, and a key other
+// than the agent's operational key, since the draft keeps the two apart.
+func (w *world) answersEntityJWKS(want int) error {
+	got, err := w.answersSingleKeyJWKS(want)
+	if err != nil {
+		return err
+	}
+	u, err := url.Parse(strings.TrimPrefix(w.what, "GET "))
+	if err != nil {
+		return fmt.Errorf("%s is not a URL: %w", w.what, err)
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host != w.entity && !strings.HasSuffix(host, "."+w.entity) {
+		return fmt.Errorf("%s is on host %q, want the governance_id %q or a name under it", w.what, host, w.entity)
+	}
+	operational, err := w.agent.thumbprint()
+	if err != nil {
+		return err
+	}
+	if got == operational {
+		return fmt.Errorf("%s returned the agent's operational key %s, want a separate entity key", w.what, got)
+	}
+	return nil
+}
+
+// answersSingleKeyJWKS checks a key document the way a relying party
+// reads one and returns its key's RFC 7638 thumbprint. The status is
+// want, the body is JSON that dnsid-go parses, and the set holds exactly
+// one signing key, with a kid and the alg EdDSA.
+func (w *world) answersSingleKeyJWKS(want int) (string, error) {
+	if err := w.answers(want); err != nil {
+		return "", err
+	}
+	if ct, _, err := mime.ParseMediaType(w.header.Get("Content-Type")); err != nil || ct != "application/json" {
+		return "", fmt.Errorf("%s returned Content-Type %q, want application/json", w.what, w.header.Get("Content-Type"))
+	}
+	set, err := dnsid.ParseJWKS(w.raw)
+	if err != nil {
+		return "", fmt.Errorf("%s returned a body that is not a JWKS: %w", w.what, err)
+	}
+	keys := set.SigningKeys()
+	if len(keys) != 1 {
+		return "", fmt.Errorf("%s returned %d signing keys, want exactly one", w.what, len(keys))
+	}
+	key := keys[0]
+	if key.Kid() == "" {
+		return "", fmt.Errorf("%s returned a key with no kid", w.what)
+	}
+	if alg, ok := key.Raw().Algorithm(); !ok || alg.String() == "" {
+		return "", fmt.Errorf("%s returned a key with no alg", w.what)
+	} else if alg.String() != string(dnsid.JoseAlgEdDSA) {
+		return "", fmt.Errorf("%s returned a key with alg %q, want %q", w.what, alg, dnsid.JoseAlgEdDSA)
+	}
+	got, err := key.Thumbprint()
+	if err != nil {
+		return "", fmt.Errorf("%s returned a key whose thumbprint cannot be computed: %w", w.what, err)
+	}
+	return got, nil
 }
 
 // answers checks the status of the last answer. A registration refused

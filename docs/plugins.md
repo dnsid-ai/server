@@ -4,7 +4,7 @@ How to add an implementation of one of the server's replaceable parts. When you 
 
 ## What a plugin is
 
-A replaceable part is an interface defined in the package that consumes it, with a working default, so the server runs with nothing configured. [Surface](surface.md) lists the parts. The `Store` and the `Authenticator` are wired through the file; `DNSProvider`, the signer and the log are wired the same way as their steps in the [implementation plan](implementation-plan.md) land.
+A replaceable part is an interface defined in the package that consumes it, with a working default, so the server runs with nothing configured. [Surface](surface.md) lists the parts. The `Store`, the `Authenticator` and the `EntitySigner` are wired through the file; `DNSProvider` and the log are wired the same way as their steps in the [implementation plan](implementation-plan.md) land.
 
 A plugin is one implementation of a part. It consists of:
 
@@ -18,7 +18,7 @@ A plugin does not register itself from `init`, satisfies no interface beyond the
 
 Make a package named for what it is, one level deep. It imports the package that defines the interface and the plugin's own dependency, and nothing else of ours. The `sqlite` package imports `registry` and the driver; `dnsprovider/route53` imports `registry` and the AWS SDK and is the only package that does. The package knows nothing about `server`, `config` or `main`.
 
-A plugin with no dependency of its own needs no package: the anonymous authenticator is one type in `server`, beside the interface it implements, and its `Config` struct is `server.AnonymousConfig`, named for the plugin because the package holds more than one.
+A plugin with no dependency of its own needs no package: the anonymous authenticator is one type in `server`, beside the interface it implements, and its `Config` struct is `server.AnonymousConfig`, named for the plugin because the package holds more than one. The two signers are the same: `registry.FileSigner` and `registry.MemorySigner` sit beside `registry.EntitySigner`, with `FileSignerConfig` and `MemorySignerConfig`.
 
 Pass the part's contract test. For a `Store` that is `storetest.Run`, which drives any `Store` through what `registry` relies on. A store's test file calls it once for each way the store can be opened. The plan adds a part's contract test before its second implementation.
 

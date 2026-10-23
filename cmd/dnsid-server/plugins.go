@@ -116,6 +116,58 @@ func openAuthenticator(file *config.File) (server.Authenticator, error) {
 	return a, nil
 }
 
+// signerConstructor opens the entity key a signer block selects. dataDir
+// is the data directory, for the file plugin's default location.
+type signerConstructor func(plugin config.Plugin, dataDir string) (registry.EntitySigner, error)
+
+// The signer plugins: file keeps the key under the data directory and is
+// selected when a file has no signer block; memory is the local
+// profile's, a fresh key per start.
+const (
+	defaultSigner = "file"
+	signerMemory  = "memory"
+)
+
+// entityKeyFile is the key file under the data directory when the file
+// block names no path.
+const entityKeyFile = "entity.jwk"
+
+var signers = map[string]signerConstructor{
+	defaultSigner: openFileSigner,
+	signerMemory:  newMemorySigner,
+}
+
+func openFileSigner(plugin config.Plugin, dataDir string) (registry.EntitySigner, error) {
+	var c registry.FileSignerConfig
+	if err := plugin.Decode(&c); err != nil {
+		return nil, err
+	}
+	return registry.OpenFileSigner(cmp.Or(c.Path, filepath.Join(dataDir, entityKeyFile)))
+}
+
+func newMemorySigner(plugin config.Plugin, _ string) (registry.EntitySigner, error) {
+	var c registry.MemorySignerConfig
+	if err := plugin.Decode(&c); err != nil {
+		return nil, err
+	}
+	return registry.NewMemorySigner()
+}
+
+// openSigner opens the entity key the file selects.
+func openSigner(file *config.File) (registry.EntitySigner, error) {
+	plugin := file.Signer
+	plugin.Name = cmp.Or(plugin.Name, defaultSigner)
+	open, err := pick("signer", plugin.Name, signers)
+	if err != nil {
+		return nil, err
+	}
+	s, err := open(plugin, file.Data)
+	if err != nil {
+		return nil, fmt.Errorf("signer: %w", err)
+	}
+	return s, nil
+}
+
 // pick returns table's entry for the plugin name, or an error naming the
 // block and listing the names the table knows.
 func pick[T any](block, name string, table map[string]T) (T, error) {

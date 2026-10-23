@@ -68,21 +68,23 @@ func loadConfig(path string) (*config.File, error) {
 // environment names its agents directly under it.
 const localZone = "test"
 
-// localProfile is what runs with no configuration file: the memory store,
-// so nothing is written and nothing survives exit, the anonymous
-// authenticator, so a client needs no credential, and the test zone, so
-// an agent can be registered without choosing one.
+// localProfile is what runs with no configuration file: the memory store
+// and the memory signer, so nothing is written and nothing survives
+// exit, the anonymous authenticator, so a client needs no credential,
+// and the test zone, so an agent can be registered without choosing one.
 func localProfile() *config.File {
 	return &config.File{
-		Listen: config.DefaultListen,
-		Data:   config.DefaultData,
-		Zone:   localZone,
-		Entity: localZone,
+		Listen:  config.DefaultListen,
+		Data:    config.DefaultData,
+		Zone:    localZone,
+		Entity:  localZone,
+		BaseURL: "https://" + localZone,
 		Store: config.Plugin{
 			Name:   "sqlite",
 			Config: map[string]any{"path": sqlite.Memory},
 		},
-		Auth: config.Plugin{Name: authenticatorAnonymous},
+		Auth:   config.Plugin{Name: authenticatorAnonymous},
+		Signer: config.Plugin{Name: signerMemory},
 	}
 }
 
@@ -99,12 +101,16 @@ func serve(ctx context.Context, file *config.File) error {
 	if file.Auth.Name == authenticatorAnonymous {
 		log.Printf("WARNING: auth is anonymous: every request under /api/v1 is accepted without a credential")
 	}
-	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity})
+	signer, err := openSigner(file)
+	if err != nil {
+		return err
+	}
+	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity, BaseURL: file.BaseURL, Signer: signer})
 	if err != nil {
 		return err
 	}
 
-	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s store=%s auth=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), cmp.Or(file.Store.Name, defaultStore), cmp.Or(file.Auth.Name, "none"))
+	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s base_url=%s store=%s auth=%s signer=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), reg.BaseURL(), cmp.Or(file.Store.Name, defaultStore), cmp.Or(file.Auth.Name, "none"), cmp.Or(file.Signer.Name, defaultSigner))
 	httpSrv := &http.Server{
 		Addr:              file.Listen,
 		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg}),

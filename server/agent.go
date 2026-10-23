@@ -209,37 +209,23 @@ func registryStatus(state dnsidlog.AgentState) generated.RegistryStatus {
 	}
 }
 
-// The paths of the spec surface on the hosts that serve them. They are
-// this server's choice, not the draft's, and provisional: slice 3 lands
-// the operational key document, slice 4 the entity key and status
-// documents and the record's hosts, slice 7 the log.
-const (
-	operationalKeyPath = "/.well-known/jwks.json"
-	entityKeyPath      = "/.well-known/dnsid/entity.jwks"
-	statusDocumentPath = "/.well-known/dnsid/status/"
-	logPath            = "/log"
-)
-
 // publicationConfig is what the record will carry for the agent, in the
-// SDK's shape: the operational key on the agent's own name, the entity key
-// on the entity's host, the status document and the log on the zone, all
-// over HTTPS because the draft requires it and the operator's ingress
-// terminates TLS. Slice 4 derives the hosts from configuration; this is
-// its default, an operator who sets nothing. The log reference names the
-// method and the log's prefix; slice 7 adds the scope and the agent's
-// stream once a log exists.
+// SDK's shape: the registry's derivation of the hosts, all over HTTPS
+// because the draft requires it and the operator's ingress terminates
+// TLS. Slice 7 adds the log's scope and the agent's stream to the log
+// reference once a log exists.
 func (s *server) publicationConfig(agent *registry.Agent) generated.PublicationConfig {
-	zone, entity := s.deps.Registry.Zone(), s.deps.Registry.Entity()
+	pub := s.deps.Registry.Publication(agent)
 	cfg := generated.PublicationConfig{
 		PublishProfile: dnsid.DefaultPublishProfile,
-		GovernanceId:   entity,
-		KuUrl:          "https://" + agent.FQDN + operationalKeyPath,
-		EkUrl:          "https://" + entity + entityKeyPath,
-		StatusUrl:      "https://" + zone + statusDocumentPath + url.PathEscape(agent.FQDN),
-		LogRef:         "c2sp-tlog:https://" + zone + logPath,
+		GovernanceId:   pub.GovernanceID,
+		KuUrl:          pub.OperationalKeyURL,
+		EkUrl:          pub.EntityKeyURL,
+		StatusUrl:      pub.StatusURL,
+		LogRef:         pub.LogRef,
 	}
-	if agent.CapabilitiesURL != "" {
-		cfg.CapabilitiesUrl = &agent.CapabilitiesURL
+	if pub.CapabilitiesURL != "" {
+		cfg.CapabilitiesUrl = &pub.CapabilitiesURL
 	}
 	return cfg
 }

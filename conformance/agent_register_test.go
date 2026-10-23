@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,15 +42,18 @@ type answer struct {
 // The name the stub registers every agent under, its zone, the path of
 // its operational key document, and the passing answers.
 const (
-	stubZone     = "agents.test"
-	stubFQDN     = "a1b2." + stubZone
-	jwksPath     = "/.well-known/jwks.json"
-	jwksURL      = "https://" + stubFQDN + jwksPath
-	created      = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","domain_display":"` + stubFQDN + `","status":"VERIFICATION","status_url":"http://registry.test/api/v1/agent/` + stubFQDN + `/status","publication_config":{}}`
-	notFound     = `{"error":"not_found","message":"no agent at this name"}`
-	noDocument   = `{"error":"not_found","message":"no such document on this host"}`
-	provisioning = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},` +
-		`"publication_config":{"ku_url":"` + jwksURL + `"},"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
+	stubZone      = "agents.test"
+	stubEntity    = "example.test"
+	stubFQDN      = "a1b2." + stubZone
+	jwksPath      = "/.well-known/jwks.json"
+	jwksURL       = "https://" + stubFQDN + jwksPath
+	entityKeyPath = "/.well-known/dnsid/entity.jwks"
+	entityKeyURL  = "https://" + stubEntity + entityKeyPath
+	created       = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","domain_display":"` + stubFQDN + `","status":"VERIFICATION","status_url":"http://registry.test/api/v1/agent/` + stubFQDN + `/status","publication_config":{}}`
+	notFound      = `{"error":"not_found","message":"no agent at this name"}`
+	noDocument    = `{"error":"not_found","message":"no such document on this host"}`
+	provisioning  = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},` +
+		`"publication_config":{"ku_url":"` + jwksURL + `","ek_url":"` + entityKeyURL + `","governance_id":"` + stubEntity + `"},"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
 	badRequest = `{"error":"bad_request","message":"the body is not the request shape"}`
 )
 
@@ -71,6 +75,9 @@ type stubRegistrar struct {
 	jwks            answer // the operational key document, built from the registered key when zero
 	jwksEdit        func(key map[string]any)
 	jwksContentType string
+	entityJWKS      answer   // the entity key document, the ed25519-b fixture when zero
+	entityHosts     []string // the hosts the entity key document is served on; nil means every API host
+	entityIsAgent   bool     // serve the registered operational key as the entity key
 	got             createRequest
 	bodies          [][]byte // every registration body, as received
 	gotHost         string   // the last host a request for the agent's documents came in on
@@ -234,6 +241,28 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 			return
 		}
 		write(w, s.status)
+	})
+	// The entity key is one for the registry, served on every host that
+	// reaches the API unless the stub is told which hosts carry it.
+	entityKey := fixture(t, "ed25519-b")
+	api.HandleFunc("GET "+entityKeyPath, func(w http.ResponseWriter, r *http.Request) {
+		if s.entityHosts != nil && !slices.Contains(s.entityHosts, agentHost(r.Host)) {
+			http.NotFound(w, r)
+			return
+		}
+		switch {
+		case s.entityJWKS.status != 0:
+			write(w, s.entityJWKS)
+		case s.entityIsAgent:
+			doc, err := s.servedJWKS()
+			if !assert.NoError(t, err) {
+				write(w, answer{http.StatusInternalServerError, `{"error":"internal","message":"stub"}`})
+				return
+			}
+			write(w, answer{http.StatusOK, doc})
+		default:
+			write(w, answer{http.StatusOK, `{"keys":[` + entityKey + `]}`})
+		}
 	})
 	docs.HandleFunc("GET "+jwksPath, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", s.jwksContentType)

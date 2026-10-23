@@ -12,12 +12,15 @@
 //	data: /data
 //	zone: agents.example.com
 //	entity: example.com
+//	base_url: https://registry.example.com
 //	store:
 //	  name: sqlite
 //	  config:
 //	    path: /data/registry.db
 //	auth:
 //	  name: anonymous
+//	signer:
+//	  name: file
 //
 // Every string value can reference an environment variable as ${NAME}.
 // The loader replaces the reference and refuses an unset variable, so a
@@ -61,11 +64,17 @@ type File struct {
 	// Entity is the accountable entity, the gi of every record this
 	// registry publishes. Empty means the zone.
 	Entity string `yaml:"entity"`
+	// BaseURL is the origin the operator serves the API at, such as
+	// https://registry.example.com, where the status document and the
+	// log live. Empty means https://<zone>; the registry checks the form.
+	BaseURL string `yaml:"base_url"`
 	// Store selects and configures the registry's Store.
 	Store Plugin `yaml:"store"`
 	// Auth selects and configures the server's Authenticator. No block
 	// means no authenticator: the server refuses every /api/v1 request.
 	Auth Plugin `yaml:"auth"`
+	// Signer selects and configures the entity key.
+	Signer Plugin `yaml:"signer"`
 }
 
 // Plugin is one block of the file: the implementation of a replaceable
@@ -156,14 +165,14 @@ var reference = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 // expand replaces every ${NAME} in the file's string values, at the top
 // level and anywhere inside a plugin's settings.
 func expand(file File, lookup func(string) (string, bool)) (File, error) {
-	for _, s := range []*string{&file.Listen, &file.Data, &file.Zone, &file.Entity} {
+	for _, s := range []*string{&file.Listen, &file.Data, &file.Zone, &file.Entity, &file.BaseURL} {
 		v, err := expandString(*s, lookup)
 		if err != nil {
 			return File{}, err
 		}
 		*s = v
 	}
-	for _, p := range []*Plugin{&file.Store, &file.Auth} {
+	for _, p := range []*Plugin{&file.Store, &file.Auth, &file.Signer} {
 		if err := expandPlugin(p, lookup); err != nil {
 			return File{}, err
 		}

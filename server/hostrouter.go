@@ -89,7 +89,7 @@ func agentFrom(ctx context.Context) (agent *registry.Agent, ok bool) {
 // the catch-all would call a POST a missing document.
 func newAgentMux() *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc(operationalKeyPath, operationalKeyDocument)
+	mux.HandleFunc(registry.OperationalKeyPath, operationalKeyDocument)
 	mux.HandleFunc("/", noDocument)
 	return mux
 }
