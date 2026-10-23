@@ -40,11 +40,11 @@ An agent that hosts its own operational key and the registry verifies by fetchin
 
 ## Managed zone
 
-A DNS zone the registry publishes into and serves documents for. An operator configures one.
+A DNS zone the registry publishes into and serves documents for. The DNS provider says which zones it holds; the operator configures one as the default for an agent that requested no name.
 
 ## Entity key
 
-The key of the accountable entity named by `gi`, which signs the `_dnsid` record. Here, one per managed zone. _Avoid_: owner key, org key.
+The key of the accountable entity named by `gi`, which signs the `_dnsid` record. Here, one for the registry, answering for every managed zone. _Avoid_: owner key, org key.
 
 ## Operational key
 
