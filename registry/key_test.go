@@ -1,8 +1,6 @@
 package registry_test
 
 import (
-	"crypto/ed25519"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"testing"
@@ -11,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dnsid-ai/server/registry"
+	"github.com/dnsid-ai/server/testkeys"
 )
 
 // TestOperationalKeyJSON is the round trip a store relies on: the key
@@ -49,25 +48,24 @@ func TestOperationalKeyJSON(t *testing.T) {
 // agent sent is kept. The completed JSON is what the key marshals to, so
 // a store holds it and a reader never sees a key without them.
 func TestOperationalKeyCompletion(t *testing.T) {
-	pub, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
+	bare := testkeys.JWK(t, "ed25519-bare")
+	pub := testkeys.Public(t, "ed25519-bare")
 	x := base64.RawURLEncoding.EncodeToString(pub)
-	sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + x + `"}`))
-	thumbprint := base64.RawURLEncoding.EncodeToString(sum[:])
+	thumbprint := testkeys.Thumbprint(t, "ed25519-bare")
 
 	for name, tc := range map[string]struct {
-		raw     string
+		raw     json.RawMessage
 		wantKID string
 	}{
-		"bare key":         {`{"kty":"OKP","crv":"Ed25519","x":"` + x + `"}`, thumbprint},
-		"kid only":         {`{"kty":"OKP","crv":"Ed25519","x":"` + x + `","kid":"mine"}`, "mine"},
-		"alg only":         {`{"kty":"OKP","crv":"Ed25519","x":"` + x + `","alg":"EdDSA"}`, thumbprint},
-		"kid and alg":      {`{"kty":"OKP","crv":"Ed25519","x":"` + x + `","kid":"mine","alg":"EdDSA"}`, "mine"},
-		"empty kid":        {`{"kty":"OKP","crv":"Ed25519","x":"` + x + `","kid":""}`, thumbprint},
-		"with use and ops": {`{"kty":"OKP","crv":"Ed25519","x":"` + x + `","use":"sig","key_ops":["verify"]}`, thumbprint},
+		"bare key":         {bare, thumbprint},
+		"kid only":         {testkeys.Set(t, bare, "kid", "mine"), "mine"},
+		"alg only":         {testkeys.Set(t, bare, "alg", "EdDSA"), thumbprint},
+		"kid and alg":      {testkeys.Set(t, testkeys.Set(t, bare, "kid", "mine"), "alg", "EdDSA"), "mine"},
+		"empty kid":        {testkeys.Set(t, bare, "kid", ""), thumbprint},
+		"with use and ops": {testkeys.Set(t, testkeys.Set(t, bare, "use", "sig"), "key_ops", []string{"verify"}), thumbprint},
 	} {
 		t.Run(name, func(t *testing.T) {
-			key, err := registry.ParseOperationalKey(json.RawMessage(tc.raw))
+			key, err := registry.ParseOperationalKey(tc.raw)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantKID, key.KID())
 			assert.Equal(t, pub, key.Public())
@@ -80,7 +78,7 @@ func TestOperationalKeyCompletion(t *testing.T) {
 			assert.Equal(t, "EdDSA", members["alg"], "the stored JSON carries the alg")
 			assert.Equal(t, x, members["x"], "the key itself is unchanged")
 			var sent map[string]any
-			require.NoError(t, json.Unmarshal([]byte(tc.raw), &sent))
+			require.NoError(t, json.Unmarshal(tc.raw, &sent))
 			for member, value := range sent {
 				if member != "kid" || value != "" {
 					assert.Equalf(t, value, members[member], "member %s is as sent", member)
@@ -118,14 +116,14 @@ func TestOperationalKeyZero(t *testing.T) {
 // TestOperationalKeyUnmarshalChecks: a stored value that fails the checks
 // is refused on the way back, so a store cannot hand out a bad key.
 func TestOperationalKeyUnmarshalChecks(t *testing.T) {
-	for name, raw := range map[string]string{
-		"not a key":   `{"hello":"world"}`,
-		"private":     `{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","d":"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A"}`,
-		"small order": `{"kty":"OKP","crv":"Ed25519","x":"AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`,
+	for name, raw := range map[string]json.RawMessage{
+		"not a key":   json.RawMessage(`{"hello":"world"}`),
+		"private":     testkeys.JWK(t, "rfc8037-private"),
+		"small order": testkeys.JWK(t, "ed25519-identity"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			var key registry.OperationalKey
-			assert.ErrorIs(t, json.Unmarshal([]byte(raw), &key), registry.ErrInvalidOperationalKey)
+			assert.ErrorIs(t, json.Unmarshal(raw, &key), registry.ErrInvalidOperationalKey)
 			assert.True(t, key.IsZero())
 		})
 	}

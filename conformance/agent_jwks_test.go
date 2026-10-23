@@ -3,6 +3,9 @@ package conformance_test
 import (
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,9 +14,14 @@ import (
 
 const jwksTags = "@host-unknown"
 
-// A fixed Ed25519 public key that is not the one the runner holds, for
-// the shapes where the registry serves the wrong key.
-const otherKey = `{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","kid":"other","alg":"EdDSA"}`
+// fixture returns the JWK under testdata/keys by file name. The runner
+// imports nothing of the server's, so it keeps its own copies.
+func fixture(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "keys", name+".json"))
+	require.NoError(t, err)
+	return strings.TrimSpace(string(raw))
+}
 
 // TestAgentJWKSPasses checks the passing shape of the two document
 // scenarios and that the runner fetched where the status pointed: the
@@ -46,6 +54,9 @@ func TestAgentJWKSPasses(t *testing.T) {
 // checks the run fails with a detail naming the fault. Each shape fails
 // both document scenarios the same way, so one tag is enough.
 func TestAgentJWKSFails(t *testing.T) {
+	// A public key that is not the one the runner holds, for the shapes
+	// where the registry serves the wrong key.
+	otherKey := fixture(t, "rfc8037-public")
 	cases := map[string]struct {
 		stub   stubRegistrar
 		detail string
@@ -64,7 +75,7 @@ func TestAgentJWKSFails(t *testing.T) {
 		"not json":                 {stubRegistrar{jwks: answer{http.StatusOK, `keys`}}, "not a JWKS"},
 		"not a key set":            {stubRegistrar{jwks: answer{http.StatusOK, `{"kty":"OKP"}`}}, "0 signing keys, want exactly one"},
 		"no keys":                  {stubRegistrar{jwks: answer{http.StatusOK, `{"keys":[]}`}}, "0 signing keys, want exactly one"},
-		"two keys":                 {stubRegistrar{jwks: answer{http.StatusOK, `{"keys":[` + otherKey + `,` + replace(otherKey, `"kid":"other"`, `"kid":"second"`) + `]}`}}, "2 signing keys, want exactly one"},
+		"two keys":                 {stubRegistrar{jwks: answer{http.StatusOK, `{"keys":[` + otherKey + `,` + replace(otherKey, `"kid":"rfc8037"`, `"kid":"second"`) + `]}`}}, "2 signing keys, want exactly one"},
 		"other key":                {stubRegistrar{jwks: answer{http.StatusOK, `{"keys":[` + otherKey + `]}`}}, "want the registered key's"},
 		"no kid":                   {stubRegistrar{jwksEdit: func(key map[string]any) { delete(key, "kid") }}, "a key with no kid"},
 		"empty kid":                {stubRegistrar{jwksEdit: func(key map[string]any) { key["kid"] = "" }}, "a key with no kid"},

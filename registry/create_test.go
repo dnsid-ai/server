@@ -3,7 +3,6 @@ package registry_test
 import (
 	"context"
 	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"strings"
@@ -18,22 +17,14 @@ import (
 
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/sqlite"
+	"github.com/dnsid-ai/server/testkeys"
 )
 
-// rawJWK is a fresh Ed25519 operational key as dnsid-go sends it, and
-// the raw public key it holds.
+// rawJWK is the operational key fixture as dnsid-go sends it, and the
+// public key it holds.
 func rawJWK(t *testing.T) (json.RawMessage, ed25519.PublicKey) {
 	t.Helper()
-	kp := dnsid.GenerateEd25519KeyProvider()
-	raw, err := json.Marshal(kp.JWK())
-	require.NoError(t, err)
-	var decoded struct {
-		X string `json:"x"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &decoded))
-	pub, err := base64.RawURLEncoding.DecodeString(decoded.X)
-	require.NoError(t, err)
-	return raw, pub
+	return testkeys.JWK(t, "ed25519-a"), testkeys.Public(t, "ed25519-a")
 }
 
 // publicJWK is rawJWK parsed, as a CreateRequest carries it.
@@ -160,10 +151,6 @@ func TestCreateWithDomain(t *testing.T) {
 func TestCreateRefusesBadKeys(t *testing.T) {
 	store := memoryStore(t)
 	r := newRegistry(t, store, registry.Options{})
-	_, priv, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
-	private := `{"kty":"OKP","crv":"Ed25519","x":"` + base64.RawURLEncoding.EncodeToString(priv.Public().(ed25519.PublicKey)) +
-		`","d":"` + base64.RawURLEncoding.EncodeToString(priv.Seed()) + `"}`
 	es256, err := json.Marshal(dnsid.GenerateES256KeyProvider().JWK())
 	require.NoError(t, err)
 	okp, _ := rawJWK(t)
@@ -175,19 +162,16 @@ func TestCreateRefusesBadKeys(t *testing.T) {
 		"empty":          json.RawMessage(``),
 		"not json":       json.RawMessage(`nope`),
 		"not a jwk":      json.RawMessage(`{"hello":"world"}`),
-		"private key":    json.RawMessage(private),
+		"private key":    testkeys.JWK(t, "ed25519-a-private"),
 		"ES256":          es256,
 		"wrong alg":      json.RawMessage(wrongAlg),
-		"wrong curve":    json.RawMessage(`{"kty":"OKP","crv":"X25519","x":"hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo"}`),
+		"wrong curve":    testkeys.JWK(t, "x25519"),
 		"symmetric":      json.RawMessage(`{"kty":"oct","k":"AAAA"}`),
 		"short x":        json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"AAAA"}`),
 		"x not base64":   json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"!!!"}`),
 		"a set, not key": json.RawMessage(`{"keys":[` + string(okp) + `]}`),
-		// The identity point: a key for which a zero signature verifies
-		// over any message (crypto.CheckEd25519Point).
-		"small order": json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`),
-		// y = p, an encoding of the point y = 0 that is not its canonical one.
-		"non-canonical": json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"7f_______________________________________38"}`),
+		"small order":    testkeys.JWK(t, "ed25519-identity"),
+		"non-canonical":  testkeys.JWK(t, "ed25519-noncanonical"),
 		// A key declared for something other than verifying signatures.
 		"use enc":           json.RawMessage(withMember(okp, `"use":"enc"`)),
 		"use unknown":       json.RawMessage(withMember(okp, `"use":"whatever"`)),
@@ -295,10 +279,9 @@ func TestParseOperationalKeyUsage(t *testing.T) {
 // names a key the sender did not.
 func TestCreateAcceptsMinimalKey(t *testing.T) {
 	r := newRegistry(t, memoryStore(t), registry.Options{})
-	pub, _, err := ed25519.GenerateKey(nil)
+	minimal, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-bare"))
 	require.NoError(t, err)
-	minimal, err := registry.ParseOperationalKey(json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"` + base64.RawURLEncoding.EncodeToString(pub) + `"}`))
-	require.NoError(t, err)
+	pub := testkeys.Public(t, "ed25519-bare")
 	assert.NotEmpty(t, minimal.KID(), "a key sent without a kid is given one")
 	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: minimal})
 	require.NoError(t, err)

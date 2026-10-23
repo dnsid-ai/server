@@ -23,3 +23,4 @@ The open-source server half of the DNSid protocol. Module path `github.com/dnsid
 - The container does not terminate TLS, has one HTTP port, one volume at `/data`, and is a single writer.
 - Pre-1.0: a breaking change is a minor bump with no shim.
 - Commit messages carry no `Co-Authored-By` trailer for an agent.
+- Tests load key material from `testkeys` by file name (`testkeys/keys/README.md` lists the keys) rather than generating or inlining it; a test generates a key only when freshness is the point.

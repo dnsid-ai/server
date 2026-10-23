@@ -2,7 +2,6 @@ package server
 
 import (
 	"crypto/ed25519"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -15,6 +14,8 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dnsid-ai/server/testkeys"
 )
 
 // jwkMembers decodes a JWK into its members, for checks on which are
@@ -110,15 +111,11 @@ func TestOperationalKeyDocument(t *testing.T) {
 func TestOperationalKeyDocumentCompletesKey(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
-	pub, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
-	x := base64.RawURLEncoding.EncodeToString(pub)
-	resp := create(t, h, `{"managed":true,"domain":"bare.agents.example.test","public_key":{"kty":"OKP","crv":"Ed25519","x":"`+x+`"}}`)
+	bare := testkeys.JWK(t, "ed25519-bare")
+	resp := create(t, h, `{"managed":true,"domain":"bare.agents.example.test","public_key":`+string(bare)+`}`)
 	resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
-
-	sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + x + `"}`))
-	thumbprint := base64.RawURLEncoding.EncodeToString(sum[:])
+	thumbprint := testkeys.Thumbprint(t, "ed25519-bare")
 
 	_, key, members := fetchJWKS(t, h, "bare.agents.example.test")
 	assert.Equal(t, thumbprint, members["kid"], "the kid is the RFC 7638 thumbprint")
@@ -127,7 +124,7 @@ func TestOperationalKeyDocumentCompletesKey(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, got, key.Kid(), "dnsid-go computes the same thumbprint")
 	assert.Equal(t, "EdDSA", members["alg"])
-	assert.Equal(t, x, members["x"])
+	assert.Equal(t, jwkMembers(t, bare)["x"], members["x"])
 	assert.NotContains(t, members, "use", "a use the agent did not send is not added")
 }
 
