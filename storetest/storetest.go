@@ -5,8 +5,6 @@ package storetest
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -17,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dnsid-ai/server/registry"
+	"github.com/dnsid-ai/server/testkeys"
 )
 
 var (
@@ -325,14 +324,12 @@ func testEndedContext(t *testing.T, s registry.Store) {
 	assert.ErrorIs(t, err, registry.ErrAgentNotFound, "GetAgent(b)")
 }
 
-// operationalKey is a fresh public Ed25519 key as the registry holds it.
-// The store keeps its JSON; it does not read it.
-func operationalKey(t *testing.T) registry.OperationalKey {
+// operationalKey parses the fixture called name the way the registry
+// does, so a bare fixture comes back completed. The store keeps the key's
+// JSON; it does not read it.
+func operationalKey(t *testing.T, name string) registry.OperationalKey {
 	t.Helper()
-	pub, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
-	raw := `{"kty":"OKP","crv":"Ed25519","x":"` + base64.RawURLEncoding.EncodeToString(pub) + `","kid":"k1","alg":"EdDSA","use":"sig"}`
-	key, err := registry.ParseOperationalKey(json.RawMessage(raw))
+	key, err := registry.ParseOperationalKey(testkeys.JWK(t, name))
 	require.NoError(t, err)
 	return key
 }
@@ -341,19 +338,19 @@ func testAgentFields(t *testing.T, s registry.Store) {
 	want := agent("a.example.test")
 	want.Name = "Alice's agent"
 	want.CapabilitiesURL = "https://alice.example.test/capabilities"
-	want.OperationalKey = operationalKey(t)
+	want.OperationalKey = operationalKey(t, "ed25519-a")
 	require.NoError(t, s.CreateAgent(context.Background(), want))
 	got := mustGet(t, s, want.FQDN)
 	wantEqual(t, got, want)
-	assert.Equal(t, "k1", got.OperationalKey.KID(), "the key comes back with its kid")
+	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), got.OperationalKey.KID(), "the key comes back with its kid")
 	assert.Equal(t, want.OperationalKey.Public(), got.OperationalKey.Public())
 
 	// Update replaces every field, the key with a rotated one.
 	changed := mustGet(t, s, want.FQDN)
 	changed.Name = "renamed"
 	changed.CapabilitiesURL = ""
-	changed.OperationalKey = operationalKey(t)
-	require.False(t, changed.OperationalKey.Equal(want.OperationalKey), "a fresh key differs")
+	changed.OperationalKey = operationalKey(t, "ed25519-b")
+	require.False(t, changed.OperationalKey.Equal(want.OperationalKey), "the rotated key differs")
 	require.NoError(t, s.UpdateAgent(context.Background(), changed))
 	wantEqual(t, mustGet(t, s, want.FQDN), changed)
 
@@ -364,6 +361,19 @@ func testAgentFields(t *testing.T, s registry.Store) {
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 	wantEqual(t, all[0], changed)
+
+	// A key the registry completed comes back with the kid and alg it was
+	// given, since the store holds the completed JSON.
+	bare := agent("c.example.test")
+	bare.OperationalKey = operationalKey(t, "ed25519-bare")
+	require.NotEmpty(t, bare.OperationalKey.KID(), "the registry names a key sent without a kid")
+	require.NoError(t, s.CreateAgent(context.Background(), bare))
+	got = mustGet(t, s, bare.FQDN)
+	wantEqual(t, got, bare)
+	assert.Equal(t, bare.OperationalKey.KID(), got.OperationalKey.KID(), "the completed kid survives the store")
+	stored, err := json.Marshal(got.OperationalKey)
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), `"alg":"EdDSA"`, "the completed alg survives the store")
 }
 
 // testAgentCreatedAt checks that the creation time is its own column: it

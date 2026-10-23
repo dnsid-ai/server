@@ -27,6 +27,7 @@ const (
 	codeInvalidCapabilities = "invalid_capabilities_url"
 	codeAgentExists         = "agent_exists"
 	codeNotFound            = "not_found"
+	codeMethodNotAllowed    = "method_not_allowed"
 )
 
 // errNoRegistry is what the agent routes return from a server built with

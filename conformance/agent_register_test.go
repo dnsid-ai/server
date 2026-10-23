@@ -1,6 +1,8 @@
 package conformance_test
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -27,30 +29,61 @@ type answer struct {
 	body   string
 }
 
-// The name the stub registers every agent under, its zone, and the
-// passing answers.
+// The name the stub registers every agent under, its zone, the path of
+// its operational key document, and the passing answers.
 const (
 	stubZone     = "agents.test"
 	stubFQDN     = "a1b2." + stubZone
+	jwksPath     = "/.well-known/jwks.json"
+	jwksURL      = "https://" + stubFQDN + jwksPath
 	created      = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","domain_display":"` + stubFQDN + `","status":"VERIFICATION","status_url":"http://registry.test/api/v1/agent/` + stubFQDN + `/status","publication_config":{}}`
 	notFound     = `{"error":"not_found","message":"no agent at this name"}`
 	unknownHost  = `{"error":"not_found","message":"no agent is registered as this host"}`
 	provisioning = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},` +
-		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
+		`"publication_config":{"ku_url":"` + jwksURL + `"},"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
 	badRequest = `{"error":"bad_request","message":"the body is not the request shape"}`
 )
 
 // stubRegistrar answers the routes agent-register and agent-jwks use
 // with canned answers, routing a host under its zone the way a registry
 // does, and records the last registration and the last agent host asked
-// for. Zero fields take the passing answers.
+// for. Zero fields take the passing answers, the operational key document
+// being the registered key completed with a kid and an alg; jwks replaces
+// it, jwksEdit changes the key first and jwksContentType replaces its
+// Content-Type.
 type stubRegistrar struct {
-	create      answer
-	status      answer // the registered agent's status
-	unknown     answer // any other agent's status
-	unknownHost answer // a request on a host under the zone that names no agent
-	got         createRequest
-	gotHost     string // the last host under the zone a request came in on
+	create          answer
+	status          answer // the registered agent's status
+	unknown         answer // any other agent's status
+	unknownHost     answer // a request on a host under the zone that names no agent
+	jwks            answer // the operational key document, built from the registered key when zero
+	jwksEdit        func(key map[string]any)
+	jwksContentType string
+	got             createRequest
+	gotHost         string // the last host under the zone a request came in on
+}
+
+// servedJWKS is the operational key document the stub serves for the
+// registered key: the JWK as sent, with its RFC 7638 thumbprint as kid
+// and EdDSA as alg when it carried none, as the registry completes it.
+func (s *stubRegistrar) servedJWKS() (string, error) {
+	key := make(map[string]any, len(s.got.PublicKey)+2)
+	for k, v := range s.got.PublicKey {
+		key[k] = v
+	}
+	if kid, _ := key["kid"].(string); kid == "" {
+		x, _ := key["x"].(string)
+		sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + x + `"}`))
+		key["kid"] = base64.RawURLEncoding.EncodeToString(sum[:])
+	}
+	if _, ok := key["alg"]; !ok {
+		key["alg"] = "EdDSA"
+	}
+	if s.jwksEdit != nil {
+		s.jwksEdit(key)
+	}
+	doc, err := json.Marshal(map[string]any{"keys": []any{key}})
+	return string(doc), err
 }
 
 func (s *stubRegistrar) target(t *testing.T) conformance.Target {
@@ -67,8 +100,13 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	if s.unknownHost.status == 0 {
 		s.unknownHost = answer{http.StatusNotFound, unknownHost}
 	}
+	if s.jwksContentType == "" {
+		s.jwksContentType = "application/json"
+	}
 	write := func(w http.ResponseWriter, a answer) {
-		w.Header().Set("Content-Type", "application/json")
+		if w.Header().Get("Content-Type") == "" {
+			w.Header().Set("Content-Type", "application/json")
+		}
 		w.WriteHeader(a.status)
 		_, _ = w.Write([]byte(a.body))
 	}
@@ -101,6 +139,19 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 			return
 		}
 		write(w, s.status)
+	})
+	mux.HandleFunc("GET "+jwksPath, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", s.jwksContentType)
+		if s.jwks.status != 0 {
+			write(w, s.jwks)
+			return
+		}
+		doc, err := s.servedJWKS()
+		if !assert.NoError(t, err) {
+			write(w, answer{http.StatusInternalServerError, `{"error":"internal","message":"stub"}`})
+			return
+		}
+		write(w, answer{http.StatusOK, doc})
 	})
 	srv := httptest.NewServer(byHost)
 	t.Cleanup(srv.Close)

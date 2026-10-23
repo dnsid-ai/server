@@ -46,7 +46,7 @@ func TestIsUnreachable(t *testing.T) {
 func TestFetchNeedsAURL(t *testing.T) {
 	target := &Target{BaseURL: "http://registry.test"}
 	for _, raw := range []string{"", "/.well-known/jwks.json", "not a url", "https://"} {
-		_, _, err := target.Fetch(context.Background(), raw)
+		_, _, _, err := target.Fetch(context.Background(), raw)
 		assert.ErrorContainsf(t, err, "not a URL", "Fetch(%q)", raw)
 	}
 }

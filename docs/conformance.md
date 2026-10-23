@@ -14,14 +14,14 @@ Every scenario belongs to exactly one suite, the directory its feature file is i
 | Suite | Covers | Needs |
 |---|---|---|
 | `spec` | TXT record, operational key, entity key, status service, log checkpoint and tiles | `--agent-fqdn`, `--resolver` |
-| `core` | health, register, status, record, events, revoke, list | `--base-url` |
+| `core` | health, register, status, operational key on the agent's name, record, events, revoke, list | `--base-url` |
 | `auth` | API keys, admin and member roles, reject | `--base-url`, an admin key |
 | `lifecycle` | retire, key rotation | `--base-url` |
 | `oidc` | discovery, token exchange | `--base-url` |
 | `tlog-write` | issuance prepare and signed event submission | `--base-url` |
 | `self-managed` | registration where the agent hosts its own keys | `--base-url`, the runner hosts the agent |
 
-Against this server the `core` suite creates an agent and passes its name to the `spec` suite, so one invocation can run both. The `core` suite also fetches an agent's documents on the agent's own name, since that is where the registry serves them. The runner has no resolver yet (it arrives with the `spec` suite's harness), so it sends such a request to `--base-url` with the URL's host in the `Host` header, which is what the registry routes on; the feature file reads as if the runner had fetched the URL.
+Against this server the `core` suite creates an agent and passes its name to the `spec` suite, so one invocation can run both. The `core` suite also fetches an agent's documents on the agent's own name, where the registry serves them. The runner has no resolver until the `spec` suite's harness lands, so it sends such a request to `--base-url` with the URL's host in the `Host` header, which is what the registry routes on. The feature file reads as if the runner had fetched the URL.
 
 ## Scenarios
 

@@ -1,6 +1,8 @@
 package conformance
 
 import (
+	"crypto"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -40,8 +42,11 @@ func refusal(status int, body map[string]any) *apiError {
 
 // agent is the runner playing one agent: the operational key it holds
 // through dnsid-go and what the registry called it once it is registered.
+// With noKID set, the key is sent without its kid, the way a client that
+// does not name its keys would send it; the registry then names it.
 type agent struct {
 	keys   *dnsid.LocalKeyProvider
+	noKID  bool
 	id     string
 	domain string
 }
@@ -52,7 +57,8 @@ func newAgent() *agent {
 	return &agent{keys: dnsid.GenerateEd25519KeyProvider()}
 }
 
-// publicJWK is the operational public key as the request carries it.
+// publicJWK is the operational public key as the request carries it:
+// dnsid-go's JWK, with its kid removed when the agent sends none.
 func (a *agent) publicJWK() (json.RawMessage, error) {
 	key := a.keys.JWK()
 	if key == nil {
@@ -62,7 +68,33 @@ func (a *agent) publicJWK() (json.RawMessage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encoding the public JWK: %w", err)
 	}
+	if !a.noKID {
+		return raw, nil
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &members); err != nil {
+		return nil, fmt.Errorf("decoding the public JWK: %w", err)
+	}
+	delete(members, "kid")
+	if raw, err = json.Marshal(members); err != nil {
+		return nil, fmt.Errorf("encoding the public JWK without its kid: %w", err)
+	}
 	return raw, nil
+}
+
+// thumbprint is the RFC 7638 SHA-256 thumbprint of the operational key,
+// base64url without padding: how a served key is matched to the one the
+// agent holds, whatever kid either carries.
+func (a *agent) thumbprint() (string, error) {
+	key := a.keys.JWK()
+	if key == nil {
+		return "", fmt.Errorf("the key provider has no active key")
+	}
+	sum, err := key.Thumbprint(crypto.SHA256)
+	if err != nil {
+		return "", fmt.Errorf("computing the operational key's thumbprint: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(sum), nil
 }
 
 // registerBody is the registration request the way dnsid-go sends it:

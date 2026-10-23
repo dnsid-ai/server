@@ -1,0 +1,17 @@
+# Test keys
+
+Pre-generated JWKs the tests load by file name through the `testkeys` package. None of them is used outside tests. A test generates a key only when freshness is the point, such as the conformance runner's agent, which registers a new agent every scenario.
+
+| File | What it is |
+|---|---|
+| `ed25519-a.json` | A public Ed25519 key as dnsid-go sends it: `kid` is its RFC 7638 thumbprint, `alg` is `EdDSA`, `use` is `sig`. The default operational key. |
+| `ed25519-a-private.json` | The same key with its seed in `d`, for a test that signs or that sends a private key by mistake. |
+| `ed25519-b.json` | A second key in the same shape, for a rotation or a key that is not the agent's. |
+| `ed25519-bare.json` | A public Ed25519 key with only `kty`, `crv` and `x`, which the registry completes with a `kid` and an `alg`. |
+| `rfc8037-public.json`, `rfc8037-private.json` | The example key of RFC 8037 appendix A, public and private. |
+| `ed25519-identity.json` | The identity point, a small-order key for which a zero signature verifies over any message. |
+| `ed25519-noncanonical.json` | The point y = 0 encoded as y = p, an encoding Ed25519 rejects as non-canonical. |
+| `x25519.json` | The X25519 key of RFC 8037 appendix A: an OKP key on the wrong curve. |
+| `p256.json` | The EC P-256 key of RFC 7515 appendix A: a key of the wrong type. |
+
+To add a key, put the file here and describe it in the table. The `ed25519-*` keys were made once with `crypto/ed25519`; nothing regenerates them.

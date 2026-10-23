@@ -17,6 +17,7 @@ import (
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
 	"github.com/dnsid-ai/server/sqlite"
+	"github.com/dnsid-ai/server/testkeys"
 )
 
 var t0 = time.Date(2026, time.October, 14, 12, 0, 0, 0, time.UTC)
@@ -45,12 +46,10 @@ func newRegistryWithClock(t *testing.T, zone, entity string, now func() time.Tim
 	return r, store
 }
 
-// publicJWK is a fresh operational key as dnsid-go sends it.
+// publicJWK is the operational key fixture as dnsid-go sends it.
 func publicJWK(t *testing.T) json.RawMessage {
 	t.Helper()
-	raw, err := json.Marshal(dnsid.GenerateEd25519KeyProvider().JWK())
-	require.NoError(t, err)
-	return raw
+	return testkeys.JWK(t, "ed25519-a")
 }
 
 // create posts body to the create route and returns the response.
@@ -140,6 +139,7 @@ func TestCreateAgentRefusals(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
 	key := string(publicJWK(t))
+	p256 := string(testkeys.JWK(t, "p256"))
 	taken := create(t, h, `{"domain":"taken.agents.example.test","public_key":`+key+`}`)
 	taken.Body.Close()
 	require.Equal(t, http.StatusCreated, taken.StatusCode)
@@ -156,7 +156,7 @@ func TestCreateAgentRefusals(t *testing.T) {
 		{"missing key", `{"managed":true}`, http.StatusBadRequest, "invalid_public_key", "public_key is required"},
 		{"empty body", `{}`, http.StatusBadRequest, "invalid_public_key", "public_key is required"},
 		{"key is not a JWK", `{"public_key":{"hello":"world"}}`, http.StatusBadRequest, "invalid_public_key", "invalid operational key"},
-		{"key is ES256", `{"public_key":{"kty":"EC","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}}`, http.StatusBadRequest, "invalid_public_key", "not OKP"},
+		{"key is ES256", `{"public_key":` + p256 + `}`, http.StatusBadRequest, "invalid_public_key", "not OKP"},
 		{"domain outside the zone", `{"domain":"alice.example.test","public_key":` + key + `}`, http.StatusBadRequest, "domain_outside_zone", "agents.example.test"},
 		{"domain is the zone", `{"domain":"agents.example.test","public_key":` + key + `}`, http.StatusBadRequest, "domain_outside_zone", "agents.example.test"},
 		{"domain is not a name", `{"domain":"not a name.agents.example.test","public_key":` + key + `}`, http.StatusBadRequest, "invalid_domain", "invalid"},

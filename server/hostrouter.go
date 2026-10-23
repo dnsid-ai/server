@@ -17,7 +17,8 @@ import (
 // hostRouter routes on the request's Host: a registered agent's name
 // reaches the agent handler with the agent in the context, and every
 // other host reaches the API. A name under the zone that the registry
-// does not hold is 404, and a failed lookup is 500, never the API.
+// does not hold gets 404 and a failed lookup gets 500; neither falls
+// through to the API, whose answer would be wrong for the host.
 type hostRouter struct {
 	registry *registry.Registry
 	api      http.Handler
@@ -41,8 +42,9 @@ func (h *hostRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// agentName returns the normalised name a request's Host names strictly
-// under the managed zone, and whether it names one.
+// agentName returns the request's Host as a normalised name strictly
+// under the managed zone, and false for a host that is not one: empty,
+// an IP literal, not a DNS name, the zone itself, or outside the zone.
 func (h *hostRouter) agentName(host string) (string, bool) {
 	host = stripPort(host)
 	if host == "" || net.ParseIP(host) != nil {
@@ -84,10 +86,13 @@ func agentFrom(ctx context.Context) (agent *registry.Agent, ok bool) {
 }
 
 // newAgentMux returns the mux for requests on an agent's host, where the
-// agent's documents are served without a principal. It has no routes yet,
-// so every path answers 404 in the error shape.
+// agent's documents are served without a principal, and every other
+// path answers 404 in the error shape. A document is registered without
+// a method and answers 405 itself, since with a method in the pattern
+// the catch-all would call a POST a missing document.
 func newAgentMux() *http.ServeMux {
 	mux := http.NewServeMux()
+	mux.HandleFunc(operationalKeyPath, operationalKeyDocument)
 	mux.HandleFunc("/", noDocument)
 	return mux
 }
