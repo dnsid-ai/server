@@ -87,13 +87,33 @@ func TestMemoryDNSProviderRefusesOtherZones(t *testing.T) {
 	err = p.Publish(ctx, "agents.example.test", "alice.other.example.test", records)
 	require.Error(t, err, "an agent outside the zone")
 	assert.NotErrorIs(t, err, registry.ErrZoneNotHeld)
-	err = p.Publish(ctx, "agents.example.test", "agents.example.test", records)
-	require.Error(t, err, "the zone apex is not an agent")
 	err = p.Publish(ctx, "agents.example.test", "alice.agents.example.test", []registry.Record{txt("bob.agents.example.test", "v=1")})
 	require.Error(t, err, "a record owned by another name")
 	err = p.Publish(ctx, "agents.example.test", "alice.agents.example.test", nil)
 	require.Error(t, err, "no records")
 	assert.Empty(t, p.Lookup("_dnsid.alice.other.example.test"), "a refused publish stored nothing")
+}
+
+// TestMemoryDNSProviderApex: an agent with the zone's own name is at
+// its apex, and its records are published, replaced and withdrawn there
+// like any other agent's.
+func TestMemoryDNSProviderApex(t *testing.T) {
+	ctx := context.Background()
+	p := registry.NewMemoryDNSProvider("agents.example.test")
+	records := []registry.Record{txt("_dnsid.agents.example.test", "v=1"), {Name: "agents.example.test", Type: "A", Value: "192.0.2.1"}}
+
+	require.NoError(t, p.Publish(ctx, "agents.example.test", "Agents.Example.Test.", records))
+	assert.Len(t, p.Lookup("_dnsid.agents.example.test"), 1)
+	assert.Equal(t, "192.0.2.1", p.Lookup("agents.example.test")[0].Value)
+	assert.ErrorIs(t, p.Publish(ctx, "agents.example.test", "agents.example.test", records), registry.ErrRecordsExist)
+
+	require.NoError(t, p.Update(ctx, "agents.example.test", "agents.example.test", []registry.Record{txt("_dnsid.agents.example.test", "v=2")}))
+	assert.Equal(t, "v=2", p.Lookup("_dnsid.agents.example.test")[0].Value)
+	assert.Empty(t, p.Lookup("agents.example.test"))
+
+	require.NoError(t, p.Remove(ctx, "agents.example.test", "agents.example.test"))
+	assert.Empty(t, p.Lookup("_dnsid.agents.example.test"))
+	assert.ErrorIs(t, p.Remove(ctx, "agents.example.test", "agents.example.test"), registry.ErrNoRecords)
 }
 
 func TestMemoryDNSProviderHonoursContext(t *testing.T) {

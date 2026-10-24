@@ -23,6 +23,8 @@ const (
 	codeSelfManagedDisabled = "self_managed_disabled"
 	codeInvalidDomain       = "invalid_domain"
 	codeDomainOutsideZone   = "domain_outside_zone"
+	codeDomainReserved      = "domain_reserved"
+	codeApexNeedsAddress    = "apex_needs_address"
 	codeInvalidPublicKey    = "invalid_public_key"
 	codeInvalidCapabilities = "invalid_capabilities_url"
 	codeAgentExists         = "agent_exists"
@@ -40,7 +42,8 @@ var errNoRegistry = errors.New("server: no registry configured")
 // self_managed_disabled until
 // slice 13 lands the option. The body has passed the document's checks;
 // what the document cannot say, that a managed agent needs a key and that
-// a domain must sit under the zone, is checked here and in the registry.
+// a domain must sit at or under a held zone and not be the entity or the
+// API's host, is checked here and in the registry.
 func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentRequestObject) (generated.CreateAgentResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -75,6 +78,10 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 	case errors.Is(err, registry.ErrDomainOutsideZone):
 		return refuseCreate(http.StatusBadRequest, codeDomainOutsideZone,
 			fmt.Sprintf("no zone this registry holds covers %s", deref(body.Domain))), nil
+	case errors.Is(err, registry.ErrDomainReserved):
+		return refuseCreate(http.StatusBadRequest, codeDomainReserved, err.Error()), nil
+	case errors.Is(err, registry.ErrApexNeedsAddress):
+		return refuseCreate(http.StatusBadRequest, codeApexNeedsAddress, err.Error()), nil
 	case errors.Is(err, registry.ErrInvalidDomain):
 		return refuseCreate(http.StatusBadRequest, codeInvalidDomain, err.Error()), nil
 	case errors.Is(err, registry.ErrInvalidCapabilitiesURL):

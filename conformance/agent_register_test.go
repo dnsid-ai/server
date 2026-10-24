@@ -404,6 +404,36 @@ func TestAgentRegisterFails(t *testing.T) {
 	}
 }
 
+// TestRegisterEntity: the runner reads the governance_id from the status
+// and asks for an agent of that name; a registry that creates it fails,
+// as does a status that names no governance_id.
+func TestRegisterEntity(t *testing.T) {
+	stub := &stubRegistrar{}
+	status, out := runCore(t, stub.target(t), "@register-entity")
+	require.Equalf(t, 0, status, "report:\n%s", out)
+	assert.Contains(t, out, "1 scenarios (1 passed)")
+	require.Len(t, stub.bodies, 2, "the registration and then the entity's name")
+	var second createRequest
+	require.NoError(t, json.Unmarshal(stub.bodies[1], &second))
+	assert.Equal(t, stubEntity, second.Domain, "the second registration asks for the governance_id")
+
+	cases := map[string]struct {
+		stub   stubRegistrar
+		detail string
+	}{
+		"created":          {stubRegistrar{lenient: true}, "HTTP 201, want 400"},
+		"no governance_id": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `,"governance_id":"`+stubEntity+`"`, ``)}}, "no publication_config.governance_id to register"},
+		"no status":        {stubRegistrar{status: answer{http.StatusNotFound, `{"error":"not_found","message":"no"}`}}, "HTTP 404 not_found: no, want 200"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			status, out := runCore(t, tc.stub.target(t), "@register-entity")
+			assert.Equalf(t, 1, status, "report:\n%s", out)
+			assert.Contains(t, out, tc.detail)
+		})
+	}
+}
+
 const statusServiceTags = "@status-service,@status-service-unknown"
 
 // TestStatusServicePasses checks the passing shape of both status

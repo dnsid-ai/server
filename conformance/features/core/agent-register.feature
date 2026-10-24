@@ -2,6 +2,9 @@ Feature: agent-register
   A registry creates a managed agent from an operational key alone and
   names it under its zone. The agent stays provisioning until the ISSUANCE
   entry it countersigns makes it active. The status route shows which.
+  The entity the status names as the governance_id answers for every
+  agent and serves the entity key document on its own host, so its name
+  is never an agent's.
 
   A registration the registry cannot use is refused, and nothing is
   stored. The payloads are files under conformance/testdata/requests,
@@ -37,6 +40,12 @@ Feature: agent-register
   Scenario: an agent the registry does not hold has no status
     When it reads the status of "no-such-agent.invalid"
     Then the registry refuses with 404 "not_found"
+
+  @register-entity
+  Scenario: the entity's name is not an agent
+    Given it has registered a managed agent with that key
+    When it registers the governance_id its status names as the domain
+    Then the registry refuses with 400
 
   @register-malformed
   Scenario Outline: a malformed registration is refused: <case>

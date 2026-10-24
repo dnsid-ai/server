@@ -358,15 +358,16 @@ func split(value string) []string {
 
 // check normalises the arguments of Publish and Update and refuses what
 // no zone file could carry: a context that has ended, an agent that is
-// not strictly under the zone, no records, or a record whose owner is
-// not the agent's name or under it.
+// neither the zone nor under it, no records, a record whose owner is
+// not the agent's name or under it, or a CNAME at the apex, where the
+// SOA and NS already are.
 func check(ctx context.Context, zoneName, fqdn string, records []registry.Record) (string, string, []registry.Record, error) {
 	if err := ctx.Err(); err != nil {
 		return "", "", nil, err
 	}
 	zoneName, fqdn = normalize(zoneName), normalize(fqdn)
-	if !strings.HasSuffix(fqdn, "."+zoneName) {
-		return "", "", nil, fmt.Errorf("zonefile: %s is not under %s", fqdn, zoneName)
+	if fqdn != zoneName && !strings.HasSuffix(fqdn, "."+zoneName) {
+		return "", "", nil, fmt.Errorf("zonefile: %s is not at or under %s", fqdn, zoneName)
 	}
 	if len(records) == 0 {
 		return "", "", nil, fmt.Errorf("zonefile: no records for %s", fqdn)
@@ -378,6 +379,9 @@ func check(ctx context.Context, zoneName, fqdn string, records []registry.Record
 			return "", "", nil, fmt.Errorf("zonefile: record %s is not at or under %s", r.Name, fqdn)
 		}
 		r.Type = strings.ToUpper(r.Type)
+		if r.Type == "CNAME" && r.Name == zoneName {
+			return "", "", nil, fmt.Errorf("zonefile: a CNAME cannot sit at the apex of %s beside its SOA and NS", zoneName)
+		}
 		out[i] = r
 	}
 	return zoneName, fqdn, out, nil

@@ -113,6 +113,34 @@ func (w *world) registerPayload(ctx context.Context, name string) error {
 	return w.sent("POST "+registerPath+" with "+name, status, header, raw, err)
 }
 
+// registerEntity reads the agent's status and asks for a second agent
+// named as the governance_id it reports, with the same key. A status
+// that does not answer or names no governance_id ends the step here.
+func (w *world) registerEntity(ctx context.Context) error {
+	if err := w.readOwnStatus(ctx); err != nil {
+		return err
+	}
+	if err := w.answers(http.StatusOK); err != nil {
+		return err
+	}
+	entity, _ := w.field("publication_config.governance_id")
+	name, _ := entity.(string)
+	if name == "" {
+		return fmt.Errorf("%s reported no publication_config.governance_id to register", w.what)
+	}
+	body, err := w.agent.registerBody()
+	if err != nil {
+		return err
+	}
+	body["domain"] = name
+	data, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("encoding the registration: %w", err)
+	}
+	status, header, raw, err := TargetFrom(ctx).Post(ctx, registerPath, data)
+	return w.sent("POST "+registerPath+" with domain "+name, status, header, raw, err)
+}
+
 // registered is the Given that brings the agent to the registered state:
 // it registers and fails if the registry did not create the agent, so a
 // scenario's own steps start from where they say.

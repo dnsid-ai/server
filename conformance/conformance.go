@@ -78,6 +78,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^the runner reads (/\S+)$`, w.read)
 	sc.When(`^it registers a managed agent with that key and no domain$`, w.register)
 	sc.When(`^it registers with the payload "([^"]+)"$`, w.registerPayload)
+	sc.When(`^it registers the governance_id its status names as the domain$`, w.registerEntity)
 	sc.When(`^it reads the status of that agent$`, w.readOwnStatus)
 	sc.When(`^it reads the status of "([^"]+)"$`, w.readStatus)
 	sc.When(`^it fetches the operational key document its status names$`, w.fetchOperationalKey)
