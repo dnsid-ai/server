@@ -70,21 +70,18 @@ type MemoryDNSConfig struct {
 	// Zones are the zones the provider holds besides the configured zone,
 	// which is always held.
 	Zones []string `yaml:"zones"`
-	// Listen is the address of the local nameserver that answers from the
-	// provider's records, UDP and TCP. Empty means no nameserver.
-	Listen string `yaml:"listen"`
 }
 
-// MemoryDNSProvider is the DNSProvider of the local profile: a set of
-// zones given at construction and the records published into them, kept
-// in memory. The dnsserver package answers queries from it. It is safe
-// for concurrent use.
+// MemoryDNSProvider is the DNSProvider of the local profile and of
+// tests: a set of zones given at construction and the records published
+// into them, kept in memory where nothing resolves them. It is safe for
+// concurrent use.
 type MemoryDNSProvider struct {
 	mu    sync.RWMutex
 	zones map[string]struct{}
 	// agents holds each agent's records by zone, then by agent name.
 	agents map[string]map[string][]Record
-	// names holds the records at each owner name, for lookups.
+	// names holds the records at each owner name, for Lookup.
 	names map[string][]Record
 }
 
@@ -175,39 +172,12 @@ func (p *MemoryDNSProvider) Remove(ctx context.Context, zone, fqdn string) error
 	return nil
 }
 
-// Lookup returns the records at name, and whether the name exists: a name
-// with records, a name with records below it, or a held zone's apex.
-func (p *MemoryDNSProvider) Lookup(name string) (records []Record, exists bool) {
-	name = normalizeName(name)
+// Lookup returns the records at the owner name, so a test can see what
+// the registry published.
+func (p *MemoryDNSProvider) Lookup(name string) []Record {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	if records, ok := p.names[name]; ok {
-		return slices.Clone(records), true
-	}
-	if _, ok := p.zones[name]; ok {
-		return nil, true
-	}
-	for owner := range p.names {
-		if strings.HasSuffix(owner, "."+name) {
-			return nil, true
-		}
-	}
-	return nil, false
-}
-
-// ZoneOf returns the held zone that name is at or under, or "" when there
-// is none; with nested zones it is the longest.
-func (p *MemoryDNSProvider) ZoneOf(name string) string {
-	name = normalizeName(name)
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	for candidate := name; candidate != ""; {
-		if _, ok := p.zones[candidate]; ok {
-			return candidate
-		}
-		_, candidate, _ = strings.Cut(candidate, ".")
-	}
-	return ""
+	return slices.Clone(p.names[normalizeName(name)])
 }
 
 // check normalises the arguments of Publish and Update and refuses what

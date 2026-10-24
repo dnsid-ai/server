@@ -22,10 +22,9 @@
 //	signer:
 //	  name: file
 //	dns:
-//	  name: memory
+//	  name: zonefile
 //	  config:
 //	    zones: [other.example.com]
-//	    listen: 127.0.0.1:5353
 //
 // Every string value can reference an environment variable as ${NAME}.
 // The loader replaces the reference and refuses an unset variable, so a
@@ -82,7 +81,7 @@ type File struct {
 	// Signer selects and configures the entity key.
 	Signer Plugin `yaml:"signer"`
 	// DNS selects and configures the registry's DNSProvider. No block
-	// means the memory provider holding the zone, with no nameserver.
+	// means the memory provider holding the zone alone.
 	DNS Plugin `yaml:"dns"`
 }
 

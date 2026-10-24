@@ -1,0 +1,288 @@
+package zonefile_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/miekg/dns"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dnsid-ai/server/dnsprovider/zonefile"
+	"github.com/dnsid-ai/server/registry"
+)
+
+const zone, fqdn = "agents.example.test", "alice.agents.example.test"
+
+func txt(name, value string) registry.Record {
+	return registry.Record{Name: name, Type: "TXT", TTL: time.Minute, Value: value}
+}
+
+func open(t *testing.T, dir string, zones ...string) *zonefile.Provider {
+	t.Helper()
+	p, err := zonefile.Open(dir, zones, "")
+	require.NoError(t, err)
+	return p
+}
+
+// parse loads the zone's file with the DNS library's own parser, as a
+// nameserver would, and returns its records in order.
+func parse(t *testing.T, p *zonefile.Provider, zone string) []dns.RR {
+	t.Helper()
+	f, err := os.Open(p.Path(zone))
+	require.NoError(t, err)
+	defer f.Close()
+	var rrs []dns.RR
+	zp := dns.NewZoneParser(f, dns.Fqdn(zone), f.Name())
+	for rr, ok := zp.Next(); ok; rr, ok = zp.Next() {
+		rrs = append(rrs, rr)
+	}
+	require.NoError(t, zp.Err())
+	return rrs
+}
+
+func serial(t *testing.T, rrs []dns.RR) uint32 {
+	t.Helper()
+	for _, rr := range rrs {
+		if soa, ok := rr.(*dns.SOA); ok {
+			return soa.Serial
+		}
+	}
+	t.Fatal("no SOA")
+	return 0
+}
+
+func ofType(rrs []dns.RR, name string, rrtype uint16) []dns.RR {
+	var out []dns.RR
+	for _, rr := range rrs {
+		if rr.Header().Rrtype == rrtype && rr.Header().Name == dns.Fqdn(name) {
+			out = append(out, rr)
+		}
+	}
+	return out
+}
+
+func TestOpenCreatesTheZones(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "zones")
+	p := open(t, dir, "Agents.Example.Test.", "other.example.test")
+
+	assert.Equal(t, dir, p.Dir())
+	assert.FileExists(t, filepath.Join(dir, "db.agents.example.test"))
+	assert.FileExists(t, filepath.Join(dir, "db.other.example.test"))
+	rrs := parse(t, p, zone)
+	assert.Equal(t, uint32(1), serial(t, rrs))
+	require.Len(t, ofType(rrs, zone, dns.TypeSOA), 1)
+	soa := ofType(rrs, zone, dns.TypeSOA)[0].(*dns.SOA)
+	assert.Equal(t, "ns.agents.example.test.", soa.Ns, "the nameserver defaults to ns under the zone")
+	assert.Equal(t, "hostmaster.agents.example.test.", soa.Mbox)
+	require.Len(t, ofType(rrs, zone, dns.TypeNS), 1)
+	assert.Equal(t, "ns.agents.example.test.", ofType(rrs, zone, dns.TypeNS)[0].(*dns.NS).Ns)
+
+	for name, want := range map[string]bool{
+		"agents.example.test":   true,
+		"Agents.Example.Test.":  true,
+		"other.example.test":    true,
+		"example.test":          false,
+		"x.agents.example.test": false,
+		"test":                  false,
+	} {
+		held, err := p.HasZone(context.Background(), name)
+		require.NoError(t, err)
+		assert.Equalf(t, want, held, "HasZone(%q)", name)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := p.HasZone(ctx, zone)
+	assert.ErrorIs(t, err, context.Canceled)
+
+	t.Run("a second open keeps the file", func(t *testing.T) {
+		before, err := os.ReadFile(p.Path(zone))
+		require.NoError(t, err)
+		open(t, dir, zone)
+		after, err := os.ReadFile(p.Path(zone))
+		require.NoError(t, err)
+		assert.Equal(t, string(before), string(after))
+	})
+
+	t.Run("the nameserver can be named", func(t *testing.T) {
+		q, err := zonefile.Open(t.TempDir(), []string{zone}, "ns1.example.test")
+		require.NoError(t, err)
+		rrs := parse(t, q, zone)
+		assert.Equal(t, "ns1.example.test.", ofType(rrs, zone, dns.TypeSOA)[0].(*dns.SOA).Ns)
+		assert.Equal(t, "ns1.example.test.", ofType(rrs, zone, dns.TypeNS)[0].(*dns.NS).Ns)
+	})
+
+	_, err = zonefile.Open("", []string{zone}, "")
+	assert.Error(t, err, "a directory is required")
+	_, err = zonefile.Open(t.TempDir(), []string{""}, "")
+	assert.Error(t, err, "an empty zone is refused")
+}
+
+// TestRecords is the publish, update and remove contract on the file: the
+// records as a nameserver parses them, the serial advancing on every
+// write, the three refusals, and names compared normalised.
+func TestRecords(t *testing.T) {
+	ctx := context.Background()
+	p := open(t, t.TempDir(), zone)
+	long := strings.Repeat("x", 300)
+	first := []registry.Record{
+		txt("_dnsid."+fqdn, long),
+		{Name: fqdn, Type: "a", TTL: time.Minute, Value: "192.0.2.1"},
+		{Name: "www." + fqdn, Type: "CNAME", Value: fqdn + "."},
+	}
+
+	assert.ErrorIs(t, p.Update(ctx, zone, fqdn, first), registry.ErrNoRecords, "update before publish")
+	assert.ErrorIs(t, p.Remove(ctx, zone, fqdn), registry.ErrNoRecords, "remove before publish")
+
+	require.NoError(t, p.Publish(ctx, zone, fqdn, first))
+	rrs := parse(t, p, zone)
+	assert.Equal(t, uint32(2), serial(t, rrs), "a publish advances the serial")
+	txts := ofType(rrs, "_dnsid."+fqdn, dns.TypeTXT)
+	require.Len(t, txts, 1)
+	assert.Equal(t, []string{long[:255], long[255:]}, txts[0].(*dns.TXT).Txt, "a long value is split into character-strings")
+	assert.Equal(t, uint32(60), txts[0].Header().Ttl)
+	as := ofType(rrs, fqdn, dns.TypeA)
+	require.Len(t, as, 1)
+	assert.Equal(t, "192.0.2.1", as[0].(*dns.A).A.String())
+	cnames := ofType(rrs, "www."+fqdn, dns.TypeCNAME)
+	require.Len(t, cnames, 1)
+	assert.Equal(t, uint32(zonefile.DefaultTTL/time.Second), cnames[0].Header().Ttl, "a record with no TTL gets the default")
+
+	assert.ErrorIs(t, p.Publish(ctx, zone, fqdn, first), registry.ErrRecordsExist, "a second publish")
+	assert.ErrorIs(t, p.Publish(ctx, "Agents.Example.Test.", "Alice.Agents.Example.Test.", first), registry.ErrRecordsExist, "the same agent spelt differently")
+
+	updated := []registry.Record{txt("_dnsid."+fqdn, "v=2")}
+	require.NoError(t, p.Update(ctx, "Agents.Example.Test", "ALICE.agents.example.test.", updated))
+	rrs = parse(t, p, zone)
+	assert.Equal(t, uint32(3), serial(t, rrs))
+	txts = ofType(rrs, "_dnsid."+fqdn, dns.TypeTXT)
+	require.Len(t, txts, 1)
+	assert.Equal(t, []string{"v=2"}, txts[0].(*dns.TXT).Txt, "update replaces the agent's records")
+	assert.Empty(t, ofType(rrs, fqdn, dns.TypeA), "a record the update left out is gone")
+
+	require.NoError(t, p.Remove(ctx, zone, fqdn))
+	rrs = parse(t, p, zone)
+	assert.Equal(t, uint32(4), serial(t, rrs))
+	assert.Empty(t, ofType(rrs, "_dnsid."+fqdn, dns.TypeTXT), "remove withdraws every record")
+	assert.Len(t, rrs, 2, "only the SOA and NS remain")
+	assert.ErrorIs(t, p.Remove(ctx, zone, fqdn), registry.ErrNoRecords, "a second remove")
+	require.NoError(t, p.Publish(ctx, zone, fqdn, first), "publish after remove is a first publish again")
+}
+
+// TestReopenKnowsTheAgents: a provider opened over files another wrote
+// knows which agent each record belongs to, so the refusals still hold.
+func TestReopenKnowsTheAgents(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	p := open(t, dir, zone)
+	alice := []registry.Record{txt("_dnsid."+fqdn, "v=1"), {Name: fqdn, Type: "A", Value: "192.0.2.1"}}
+	bob := []registry.Record{txt("_dnsid.bob."+zone, "v=1")}
+	require.NoError(t, p.Publish(ctx, zone, fqdn, alice))
+	require.NoError(t, p.Publish(ctx, zone, "bob."+zone, bob))
+
+	q := open(t, dir, zone)
+	assert.ErrorIs(t, q.Publish(ctx, zone, fqdn, alice), registry.ErrRecordsExist)
+	require.NoError(t, q.Remove(ctx, zone, fqdn))
+	rrs := parse(t, q, zone)
+	assert.Equal(t, uint32(4), serial(t, rrs), "the serial continues from the file")
+	assert.Empty(t, ofType(rrs, fqdn, dns.TypeA))
+	assert.Len(t, ofType(rrs, "_dnsid.bob."+zone, dns.TypeTXT), 1, "the other agent's records stay")
+	require.NoError(t, q.Update(ctx, zone, "bob."+zone, []registry.Record{txt("_dnsid.bob."+zone, "v=2")}))
+}
+
+// TestFileDroppedInIsAZone: a zone file the operator wrote is a held zone
+// without a restart, and the records it carries survive every write.
+func TestFileDroppedInIsAZone(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	p := open(t, dir, zone)
+	held, err := p.HasZone(ctx, "other.example.test")
+	require.NoError(t, err)
+	require.False(t, held)
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "db.other.example.test"), []byte(
+		"$ORIGIN other.example.test.\n$TTL 300\n@ IN SOA ns.other.example.test. hostmaster.other.example.test. 41 7200 3600 1209600 60\n@ IN NS ns.other.example.test.\nns IN A 192.0.2.53\n"), 0o644))
+	held, err = p.HasZone(ctx, "other.example.test")
+	require.NoError(t, err)
+	assert.True(t, held)
+
+	require.NoError(t, p.Publish(ctx, "other.example.test", "carol.other.example.test", []registry.Record{txt("_dnsid.carol.other.example.test", "v=1")}))
+	rrs := parse(t, p, "other.example.test")
+	assert.Equal(t, uint32(42), serial(t, rrs), "the serial continues from the operator's")
+	assert.Len(t, ofType(rrs, "ns.other.example.test", dns.TypeA), 1, "the operator's record is kept")
+	assert.Len(t, ofType(rrs, "_dnsid.carol.other.example.test", dns.TypeTXT), 1)
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "db.broken.example.test"), []byte("not a zone\n"), 0o644))
+	_, err = p.HasZone(ctx, "broken.example.test")
+	assert.Error(t, err, "a file that is not a zone is an error, not a held zone")
+}
+
+func TestRefusals(t *testing.T) {
+	ctx := context.Background()
+	p := open(t, t.TempDir(), zone)
+	before, err := os.ReadFile(p.Path(zone))
+	require.NoError(t, err)
+	records := []registry.Record{txt("_dnsid.alice.other.example.test", "v=1")}
+
+	assert.ErrorIs(t, p.Publish(ctx, "other.example.test", "alice.other.example.test", records), registry.ErrZoneNotHeld)
+	assert.ErrorIs(t, p.Update(ctx, "other.example.test", "alice.other.example.test", records), registry.ErrZoneNotHeld)
+	assert.ErrorIs(t, p.Remove(ctx, "other.example.test", "alice.other.example.test"), registry.ErrZoneNotHeld)
+
+	err = p.Publish(ctx, zone, "alice.other.example.test", records)
+	require.Error(t, err, "an agent outside the zone")
+	assert.NotErrorIs(t, err, registry.ErrZoneNotHeld)
+	assert.Error(t, p.Publish(ctx, zone, zone, records), "the zone apex is not an agent")
+	assert.Error(t, p.Publish(ctx, zone, fqdn, []registry.Record{txt("bob."+zone, "v=1")}), "a record owned by another name")
+	assert.Error(t, p.Publish(ctx, zone, fqdn, nil), "no records")
+	assert.Error(t, p.Publish(ctx, zone, fqdn, []registry.Record{{Name: fqdn, Type: "A", Value: "not an address"}}), "a value no nameserver could load")
+	assert.Error(t, p.Publish(ctx, zone, fqdn, []registry.Record{{Name: fqdn, Type: "NOPE", Value: "x"}}), "a type that does not exist")
+
+	after, err := os.ReadFile(p.Path(zone))
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after), "a refused call wrote nothing")
+	assert.NoFileExists(t, p.Path(zone)+".tmp")
+}
+
+func TestEndedContextChangesNothing(t *testing.T) {
+	p := open(t, t.TempDir(), zone)
+	records := []registry.Record{txt("_dnsid."+fqdn, "v=1")}
+	require.NoError(t, p.Publish(context.Background(), zone, fqdn, records))
+	before, err := os.ReadFile(p.Path(zone))
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	assert.ErrorIs(t, p.Publish(ctx, zone, "bob."+zone, records), context.Canceled)
+	assert.ErrorIs(t, p.Update(ctx, zone, fqdn, []registry.Record{txt("_dnsid."+fqdn, "v=2")}), context.Canceled)
+	assert.ErrorIs(t, p.Remove(ctx, zone, fqdn), context.Canceled)
+
+	after, err := os.ReadFile(p.Path(zone))
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after))
+}
+
+func TestConcurrentUse(t *testing.T) {
+	ctx := context.Background()
+	p := open(t, t.TempDir(), zone)
+	var wg sync.WaitGroup
+	for i := range 16 {
+		agent := string(rune('a'+i)) + "." + zone
+		wg.Go(func() {
+			records := []registry.Record{txt("_dnsid."+agent, "v=1")}
+			assert.NoError(t, p.Publish(ctx, zone, agent, records))
+			assert.NoError(t, p.Update(ctx, zone, agent, records))
+			_, err := p.HasZone(ctx, zone)
+			assert.NoError(t, err)
+			assert.NoError(t, p.Remove(ctx, zone, agent))
+		})
+	}
+	wg.Wait()
+	rrs := parse(t, p, zone)
+	assert.Equal(t, uint32(1+16*3), serial(t, rrs), "every write advanced the serial once")
+	assert.Len(t, rrs, 2)
+}

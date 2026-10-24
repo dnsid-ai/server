@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/dnsid-ai/server/config"
-	"github.com/dnsid-ai/server/dnsserver"
+	"github.com/dnsid-ai/server/dnsprovider/zonefile"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server"
 	"github.com/dnsid-ai/server/sqlite"
@@ -169,65 +169,55 @@ func openSigner(file *config.File) (registry.EntitySigner, error) {
 	return s, nil
 }
 
-// dnsPart is what a dns constructor returns: the registry's DNSProvider
-// and, for the memory plugin with a listen address, the nameserver that
-// serves it, which serve stops on shutdown.
-type dnsPart struct {
-	provider   registry.DNSProvider
-	nameserver *dnsserver.Server
-}
-
-func (d dnsPart) Close() error {
-	if d.nameserver == nil {
-		return nil
-	}
-	return d.nameserver.Close()
-}
-
 // dnsConstructor builds the provider a dns block selects. zone is the
-// configured zone, which every provider must hold.
-type dnsConstructor func(plugin config.Plugin, zone string) (dnsPart, error)
+// configured zone, which every provider must hold; dataDir is the data
+// directory, for the zonefile plugin's default location.
+type dnsConstructor func(plugin config.Plugin, zone, dataDir string) (registry.DNSProvider, error)
 
-// dnsProviderMemory is the memory plugin, the default when a file has no
-// dns block.
-const dnsProviderMemory = "memory"
+// The DNS provider plugins: memory holds the zones in the process and is
+// the default, zonefile writes a master file per zone for a nameserver
+// to load.
+const (
+	dnsProviderMemory   = "memory"
+	dnsProviderZonefile = "zonefile"
+)
+
+// zonesDir is the zonefile plugin's directory under the data directory
+// when its block names none.
+const zonesDir = "zones"
 
 var dnsProviders = map[string]dnsConstructor{
-	dnsProviderMemory: openMemoryDNS,
+	dnsProviderMemory:   openMemoryDNS,
+	dnsProviderZonefile: openZonefileDNS,
 }
 
-// openMemoryDNS builds the memory provider holding the configured zone
-// and the block's zones, and starts the nameserver when the block names a
-// listen address.
-func openMemoryDNS(plugin config.Plugin, zone string) (dnsPart, error) {
+func openMemoryDNS(plugin config.Plugin, zone, _ string) (registry.DNSProvider, error) {
 	var c registry.MemoryDNSConfig
 	if err := plugin.Decode(&c); err != nil {
-		return dnsPart{}, err
+		return nil, err
 	}
-	provider := registry.NewMemoryDNSProvider(append([]string{zone}, c.Zones...)...)
-	part := dnsPart{provider: provider}
-	if c.Listen == "" {
-		return part, nil
+	return registry.NewMemoryDNSProvider(append([]string{zone}, c.Zones...)...), nil
+}
+
+func openZonefileDNS(plugin config.Plugin, zone, dataDir string) (registry.DNSProvider, error) {
+	var c zonefile.Config
+	if err := plugin.Decode(&c); err != nil {
+		return nil, err
 	}
-	ns, err := dnsserver.Listen(c.Listen, provider)
-	if err != nil {
-		return dnsPart{}, fmt.Errorf("nameserver: %w", err)
-	}
-	part.nameserver = ns
-	return part, nil
+	return zonefile.Open(cmp.Or(c.Dir, filepath.Join(dataDir, zonesDir)), append([]string{zone}, c.Zones...), c.Nameserver)
 }
 
 // openDNS builds the DNS provider the file selects.
-func openDNS(file *config.File) (dnsPart, error) {
+func openDNS(file *config.File) (registry.DNSProvider, error) {
 	plugin := file.DNS
 	plugin.Name = cmp.Or(plugin.Name, dnsProviderMemory)
 	open, err := pick("dns", plugin.Name, dnsProviders)
 	if err != nil {
-		return dnsPart{}, err
+		return nil, err
 	}
-	d, err := open(plugin, file.Zone)
+	d, err := open(plugin, file.Zone, file.DataDir)
 	if err != nil {
-		return dnsPart{}, fmt.Errorf("dns: %w", err)
+		return nil, fmt.Errorf("dns: %w", err)
 	}
 	return d, nil
 }

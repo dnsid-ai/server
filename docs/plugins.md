@@ -16,7 +16,7 @@ A plugin does not register itself from `init`, satisfies no interface beyond the
 
 ## Implement the part
 
-Make a package named for what it is, one level deep. It imports the package that defines the interface and the plugin's own dependency, and nothing else of ours. The `sqlite` package imports `registry` and the driver; `dnsprovider/route53` imports `registry` and the AWS SDK and is the only package that does. The package knows nothing about `server`, `config` or `main`.
+Make a package named for what it is, one level deep. It imports the package that defines the interface and the plugin's own dependency, and nothing else of ours. The `sqlite` package imports `registry` and the driver; `dnsprovider/zonefile` imports `registry` and the DNS library and is the only package that does, as `dnsprovider/route53` will be for the AWS SDK. The package knows nothing about `server`, `config` or `main`.
 
 A plugin with no dependency of its own needs no package: the anonymous authenticator is one type in `server`, beside the interface it implements, and its `Config` struct is `server.AnonymousConfig`, named for the plugin because the package holds more than one. The two signers are the same: `registry.FileSigner` and `registry.MemorySigner` sit beside `registry.EntitySigner`, with `FileSignerConfig` and `MemorySignerConfig`. So is the memory DNS provider: `registry.MemoryDNSProvider` beside the `DNSProvider` interface, with `registry.MemoryDNSConfig` as its block.
 
@@ -73,7 +73,7 @@ func (s *Store) Close() error { return nil }
 
 An authenticator constructor takes only the block and returns `server.Authenticator`, since no authenticator has anything to close yet. A file with no `auth` block selects no authenticator rather than a default one, and the server refuses every `/api/v1` request.
 
-A DNS provider constructor takes the block and the configured zone, which every provider must hold, since assigned names go under it; `serve` checks that once at start and fails naming the zone and the plugin. It returns the provider and, for the memory plugin with a `listen` address, the nameserver `serve` stops on shutdown. A file with no `dns` block selects the memory plugin holding the zone alone.
+A DNS provider constructor takes the block, the configured zone and the data directory, and returns `registry.DNSProvider`. Every provider must hold the configured zone, since assigned names go under it; `serve` checks that once at start and fails naming the zone and the plugin. The data directory is for a default location, as the `zonefile` plugin's `zones` directory. A file with no `dns` block selects the memory plugin holding the zone alone.
 
 The name is the operator's contract with the plugin. Keep it lowercase, short and stable: `sqlite`, `postgres`, `route53`, `namecom`. Renaming one is a breaking change, which before 1.0 is a minor bump with no shim.
 
@@ -81,7 +81,7 @@ The name is the operator's contract with the plugin. Keep it lowercase, short an
 
 - The plugin's package passes the part's contract test for each way it can be opened.
 - A `cmd/dnsid-server` test selects the plugin from a file and reaches health, as `TestServeWithSQLiteFile` does for sqlite and `TestServeWithAnonymousFile` for the anonymous authenticator.
-- For a store, CI runs every conformance suite once per store profile. Add a file under `.github/conformance/` that selects the plugin, and a step in `.github/workflows/conformance.yml` that passes it as `DNSID_CONFORMANCE_CONFIG`. A part that needs a service, as a DNS provider does, gets a fake and the contract test instead.
+- For a store, CI runs every conformance suite once per store profile. Add a file under `.github/conformance/` that selects the plugin, and a step in `.github/workflows/conformance.yml` that passes it as `DNSID_CONFORMANCE_CONFIG`. A DNS provider that publishes to a service gets a fake and the contract test instead; the `zonefile` plugin runs in CI under `compose.yaml`, with CoreDNS serving what it writes.
 - Add the plugin to the part's row in [Surface](surface.md), its block to [Configuration](configuration.md), and its package to the map in [Package map](architecture.md).
 - Run `make notices` after adding the dependency. CI fails when `NOTICE.txt` is stale.
 

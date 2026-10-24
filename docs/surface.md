@@ -38,7 +38,7 @@ Each replaceable part is an interface defined in the package that consumes it, w
 | Replaceable part | Consumed by | Default plugin | Also here |
 |---|---|---|---|
 | `Store` | `registry` | SQLite at `:memory:` | SQLite on a file under `/data` |
-| `DNSProvider` | `registry` | memory: holds the configured zone and any the `dns` block lists; the `dnsserver` package serves its records as a local nameserver | CoreDNS zone files, Route 53, Name.com |
+| `DNSProvider` | `registry` | memory: holds the configured zone and any the `dns` block lists, where nothing resolves them | `zonefile`: a master file per zone for CoreDNS, BIND, NSD or Knot to serve; Route 53, Name.com |
 | `Authenticator` | `server` | none: every `/api/v1` request is refused; the local profile selects anonymous | API keys |
 | `EntitySigner` for the entity key | `registry` | `file`: an Ed25519 private JWK in a file under the data directory, generated on first start | `memory`: a fresh key per start, the local profile's |
 | Signer for the log key | `tlog` | Ed25519 key as a file in the data directory (slice 7) | |

@@ -1,0 +1,31 @@
+# The server beside CoreDNS, for a developer's machine and the conformance
+# workflow. The server writes a master file per zone under /data/zones
+# through the zonefile plugin; CoreDNS serves them from the same volume
+# and forwards everything else. make up and make down run it; see
+# docs/configuration.md, "Serve the zones locally".
+services:
+  dnsid-server:
+    image: ${DNSID_SERVER_IMAGE:-dnsid-server:dev}
+    build: .
+    environment:
+      DNSID_CONFIG: /etc/dnsid/config.yaml
+    ports:
+      - "127.0.0.1:${DNSID_PORT:-8080}:8080"
+    volumes:
+      - data:/data
+      - ./dev/config.yaml:/etc/dnsid/config.yaml:ro
+
+  coredns:
+    image: coredns/coredns:1.13.1
+    command: ["-conf", "/etc/coredns/Corefile"]
+    ports:
+      - "127.0.0.1:${DNSID_DNS_PORT:-5353}:53/udp"
+      - "127.0.0.1:${DNSID_DNS_PORT:-5353}:53/tcp"
+    volumes:
+      - data:/data:ro
+      - ./dev/Corefile:/etc/coredns/Corefile:ro
+    depends_on:
+      - dnsid-server
+
+volumes:
+  data:

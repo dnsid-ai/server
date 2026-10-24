@@ -17,7 +17,6 @@ import (
 	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
-	"github.com/miekg/dns"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -522,7 +521,6 @@ dns:
 	assert.Equal(t, "domain_outside_zone", outside.Error)
 	assert.Contains(t, outside.Message, "agent.example.test")
 	assert.Contains(t, logs.String(), "dns=memory")
-	assert.NotContains(t, logs.String(), "nameserver", "no listen, no nameserver")
 }
 
 // postAPI registers an agent under domain with a fresh key and returns the
@@ -540,62 +538,50 @@ func postAPI(t *testing.T, addr, domain string) (int, generated.ErrorResponse) {
 	return resp.StatusCode, body
 }
 
-// TestServeWithNameserver: a file with a listen address under the memory
-// provider starts the nameserver, port 0 picks a port, the log says which,
-// and a query for a name under the zone is answered from it.
-func TestServeWithNameserver(t *testing.T) {
+// TestServeWithZonefile: a file selecting the zonefile plugin writes a
+// zone file for the configured zone and each listed one under the data
+// directory, and an agent registers under the second zone.
+func TestServeWithZonefile(t *testing.T) {
 	addr := freeAddr(t)
+	data := t.TempDir()
 	path := writeConfig(t, `
 listen: `+addr+`
-data: `+t.TempDir()+`
+data: `+data+`
 zone: agents.example.test
+auth:
+  name: anonymous
 dns:
-  name: memory
+  name: zonefile
   config:
-    listen: 127.0.0.1:0
+    zones: [other.example.test]
 `)
 	var (
-		nsAddr string
-		rcode  int
+		createStatus int
+		created      generated.CreatedAgent
 	)
-	logs := serveFile(t, path, func(logs *syncBuffer) {
+	logs := serveFile(t, path, func(*syncBuffer) {
 		waitHealthy(t, addr)
-		nsAddr = nameserverAddr(t, logs)
-		rcode = queryRcode(t, nsAddr, "nobody.agents.example.test")
+		createStatus, created = createAgentNamed(t, addr, "agent.other.example.test")
 	})
-	assert.NotEmpty(t, nsAddr)
-	assert.NotEqual(t, "127.0.0.1:0", nsAddr, "port 0 picked a port")
-	assert.Equal(t, dns.RcodeNameError, rcode, "the nameserver is authoritative for the zone")
-	assert.Contains(t, logs.String(), "nameserver listening on "+nsAddr)
-
-	pc, err := net.ListenPacket("udp", nsAddr)
-	if assert.NoError(t, err, "the nameserver stopped with the server") {
-		pc.Close()
-	}
-}
-
-// nameserverAddr reads the nameserver's address out of the log.
-func nameserverAddr(t *testing.T, logs *syncBuffer) string {
-	t.Helper()
-	const prefix = "nameserver listening on "
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, after, ok := strings.Cut(logs.String(), prefix); ok {
-			return strings.Fields(after)[0]
+	assert.Equal(t, http.StatusCreated, createStatus)
+	assert.Equal(t, "agent.other.example.test", created.Domain)
+	assert.Contains(t, logs.String(), "dns=zonefile")
+	for _, zone := range []string{"agents.example.test", "other.example.test"} {
+		body, err := os.ReadFile(filepath.Join(data, zonesDir, "db."+zone))
+		if assert.NoError(t, err) {
+			assert.Contains(t, string(body), "$ORIGIN "+zone+".")
+			assert.Contains(t, string(body), "IN\tSOA\tns."+zone+".")
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatal("no nameserver address logged")
-	return ""
-}
 
-func queryRcode(t *testing.T, addr, name string) int {
-	t.Helper()
-	m := new(dns.Msg)
-	m.SetQuestion(dns.Fqdn(name), dns.TypeTXT)
-	in, _, err := (&dns.Client{Timeout: 5 * time.Second}).Exchange(m, addr)
-	require.NoError(t, err)
-	return in.Rcode
+	t.Run("the block names the directory", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "zones")
+		path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nzone: agents.example.test\ndns:\n  name: zonefile\n  config:\n    dir: "+dir+"\n    nameserver: ns1.example.test\n")
+		serveFile(t, path, func(*syncBuffer) { waitHealthy(t, addr) })
+		body, err := os.ReadFile(filepath.Join(dir, "db.agents.example.test"))
+		require.NoError(t, err)
+		assert.Contains(t, string(body), "IN\tNS\tns1.example.test.")
+	})
 }
 
 func TestServeRejectsUnknownDNSProvider(t *testing.T) {
@@ -603,7 +589,7 @@ func TestServeRejectsUnknownDNSProvider(t *testing.T) {
 	file.DNS = config.Plugin{Name: "route53"}
 	err := serve(context.Background(), file)
 	require.Error(t, err)
-	assert.Equal(t, `unknown dns.name "route53" (known: memory)`, err.Error())
+	assert.Equal(t, `unknown dns.name "route53" (known: memory, zonefile)`, err.Error())
 }
 
 func TestServeRejectsUnknownDNSField(t *testing.T) {
@@ -612,14 +598,6 @@ func TestServeRejectsUnknownDNSField(t *testing.T) {
 	err := serve(context.Background(), file)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "field zoens not found")
-}
-
-func TestServeRejectsNameserverOnABadAddress(t *testing.T) {
-	file := localProfile()
-	file.DNS = config.Plugin{Name: dnsProviderMemory, Config: map[string]any{"listen": "not an address"}}
-	err := serve(context.Background(), file)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "nameserver")
 }
 
 // emptyProvider holds no zone at all.
@@ -631,8 +609,8 @@ func (emptyProvider) HasZone(context.Context, string) (bool, error) { return fal
 // the configured zone, so a provider that does not hold it fails the
 // start with the zone and the provider named.
 func TestServeRejectsZoneTheProviderDoesNotHold(t *testing.T) {
-	dnsProviders["empty"] = func(config.Plugin, string) (dnsPart, error) {
-		return dnsPart{provider: emptyProvider{}}, nil
+	dnsProviders["empty"] = func(config.Plugin, string, string) (registry.DNSProvider, error) {
+		return emptyProvider{}, nil
 	}
 	t.Cleanup(func() { delete(dnsProviders, "empty") })
 	file := localProfile()

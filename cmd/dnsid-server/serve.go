@@ -119,8 +119,7 @@ func serve(ctx context.Context, file *config.File) error {
 	if err != nil {
 		return err
 	}
-	defer dns.Close()
-	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity, BaseURL: file.BaseURL, Signer: signer, DNSProvider: dns.provider})
+	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity, BaseURL: file.BaseURL, Signer: signer, DNSProvider: dns})
 	if err != nil {
 		return err
 	}
@@ -128,7 +127,7 @@ func serve(ctx context.Context, file *config.File) error {
 	// hold it; registry.New takes no context, so the check is here.
 	dnsName := cmp.Or(file.DNS.Name, dnsProviderMemory)
 	checkCtx, cancel := context.WithTimeout(context.Background(), startupTimeout)
-	held, err := dns.provider.HasZone(checkCtx, reg.Zone())
+	held, err := dns.HasZone(checkCtx, reg.Zone())
 	cancel()
 	if err != nil {
 		return fmt.Errorf("dns: checking zone %s: %w", reg.Zone(), err)
@@ -138,9 +137,6 @@ func serve(ctx context.Context, file *config.File) error {
 	}
 
 	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s base_url=%s store=%s auth=%s signer=%s dns=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), reg.BaseURL(), cmp.Or(file.Store.Name, defaultStore), cmp.Or(file.Auth.Name, "none"), cmp.Or(file.Signer.Name, defaultSigner), dnsName)
-	if dns.nameserver != nil {
-		log.Printf("nameserver listening on %s (zones: %s)", dns.nameserver.Addr(), dns.nameserver)
-	}
 	httpSrv := &http.Server{
 		Addr:              file.Listen,
 		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg}),

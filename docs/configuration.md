@@ -34,13 +34,13 @@ The top level is closed. A field that is not in the following table fails the st
 | `store` | the sqlite plugin | The registry's store. See [Blocks](#blocks). |
 | `auth` | none: every `/api/v1` request is refused | The server's authenticator, which establishes who a `/api/v1` request comes from. See [Blocks](#blocks). |
 | `signer` | the file plugin | The entity key, which signs every record. See [Blocks](#blocks). |
-| `dns` | the memory plugin holding `zone`, with no nameserver | The registry's DNS provider, which says which zones exist and publishes the records. See [Blocks](#blocks). |
+| `dns` | the memory plugin holding `zone` | The registry's DNS provider, which says which zones exist and publishes the records. See [Blocks](#blocks). |
 
 A later step of the implementation plan adds `log`. Until a field lands, the loader refuses it.
 
 ## Without a file
 
-With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the zone `test` with `registry.test` as the entity and `https://test` as the base URL, the sqlite plugin at `:memory:`, the anonymous authenticator, the memory signer and the memory DNS provider holding `test` with no nameserver. Nothing is written to disk, nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
+With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the zone `test` with `registry.test` as the entity and `https://test` as the base URL, the sqlite plugin at `:memory:`, the anonymous authenticator, the memory signer and the memory DNS provider holding `test`. Nothing is written to disk, nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
 
 ## Managed zones
 
@@ -105,19 +105,38 @@ The `memory` plugin generates a key at start and keeps it in the process alone, 
 
 | Plugin | `config` keys | Default |
 |---|---|---|
-| `memory` | `zones`: the zones the provider holds besides `zone`; `listen`: the address of the local nameserver, UDP and TCP | no extra zones, no nameserver |
+| `memory` | `zones`: the zones the provider holds besides `zone` | no extra zones |
+| `zonefile` | `dir`: the directory of the zone files; `zones`: the zones created at start besides `zone`; `nameserver`: the name in each zone's SOA and NS | `zones` under `data`; no extra zones; `ns.<zone>` |
 
-The DNS provider says which zones exist and publishes each agent's records into its zone. The `memory` plugin keeps both in memory: it always holds `zone`, and `zones` lists the others, so an agent registers under a second zone with nothing else configured. A file with no `dns` block, and the no-file profile, run it holding `zone` alone.
+The DNS provider says which zones exist and publishes each agent's records into its zone. The server never answers a DNS query itself: a nameserver the operator runs serves what the provider wrote. A file with no `dns` block, and the no-file profile, run the `memory` plugin holding `zone` alone.
+
+The `memory` plugin keeps the zones and the records in the process, where nothing resolves them. It always holds `zone`, and `zones` lists the others, so an agent registers under a second zone with nothing else configured. It is for tests and the local profile.
+
+The `zonefile` plugin writes one master file per zone (RFC 1035, the format BIND, NSD, Knot and CoreDNS's `file` and `auto` plugins load) under its directory, named `db.<zone>`. A zone is held when its file exists: the plugin creates a file with an SOA and an NS for `zone` and each entry of `zones` at start, and a file the operator drops into the directory is a zone from the next request on. Every publish, update and remove rewrites the zone's file in one rename with the SOA serial advanced, which is what a nameserver reloads on. Records the file carries that the plugin did not write, such as an address for the nameserver, are kept. Give the nameserver the directory read-only; the server is the only writer under `data`.
 
 ```yaml
 dns:
-  name: memory
+  name: zonefile
   config:
     zones: [other.example.test]
-    listen: 127.0.0.1:5353
+    nameserver: ns1.example.test
 ```
 
-With `listen` set, the server starts a nameserver on that address that answers from the memory provider's records: authoritative for the zones it holds, NXDOMAIN for a name under one of them with nothing at it, and REFUSED for a name outside them all. Port `0` picks a free port, which the start-up log reports. The nameserver is for a developer's machine or a CI job, where a resolver pointed at it completes a DNSid environment with no external DNS; it is off by default and the plan's developer environment (step 12.1) is what turns it on. The providers that publish into real DNS land with slice 11.
+The providers that publish into hosted DNS land with slice 11 of the implementation plan.
+
+### Serve the zones locally
+
+`compose.yaml` at the repository root runs the server beside CoreDNS, for a developer's machine and the conformance workflow. The server runs [`dev/config.yaml`](../dev/config.yaml), the zone `test` with the `zonefile` plugin writing under the `/data` volume; CoreDNS mounts the same volume read-only and runs [`dev/Corefile`](../dev/Corefile), which loads every `db.*` file under `/data/zones`, picks up a new or changed one within two seconds, and forwards every other name, so one resolver serves the whole machine. `make up` builds the image and starts both; `make down` stops them and keeps the volume, and `docker compose down -v` starts over.
+
+```sh
+make up
+dig @127.0.0.1 -p 5353 test SOA                   # the zone the server created
+dig @127.0.0.1 -p 5353 _dnsid.agent.test TXT      # an agent's record, once one is published
+docker compose logs coredns                       # every query CoreDNS answered
+go run ./cmd/dnsid-conformance --base-url http://127.0.0.1:8080
+```
+
+The API is on `127.0.0.1:8080` and the resolver on `127.0.0.1:5353`; `DNSID_PORT` and `DNSID_DNS_PORT` move them. The developer environment of step 12.1 adds a private CA and TLS in front of this stack.
 
 ## Environment references
 
