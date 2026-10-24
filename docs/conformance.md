@@ -55,6 +55,30 @@ Suites are positional, in the order to run them. The other flags are godog's: `-
 
 CI runs every suite against the built image once per store profile through `scripts/conformance-image.sh`, which waits for `/health` first, and posts the Markdown report on the pull request.
 
+## Step through a run
+
+`--tui` runs the same scenarios but pauses before each step until you advance it, and shows what the step sent, what the registry answered, and what the registry's own surface reports in between.
+
+```
+dnsid-conformance --base-url http://localhost:8080 --tui core
+```
+
+The `steps` pane lists every scenario of the run under its suite and feature with its steps, marked as they pass, fail or are skipped. Beside it, the `exchanges` pane lists the requests the selected step sent and the `exchange` pane shows one of them in full: method, URL, the `Host` header when the request set one, headers and body either way, JSON indented. The `server state` pane takes their place on `v`. It reads, through HTTP as the steps do, `/health`, `/version`, the current agent's status, the documents the status names under `publication_config` (`ku` on the agent's name, `ek` on the entity's, `su` and the `lr` checkpoint on the base URL) and the record route. It shows the record's TXT value with its tags (`v`, `gi`, `ku`, `ek`, `su`, `lr`, `sg`) as dnsid-go parses them. The TUI reads the state at each pause and on `R`. The current agent is the one the last successful registration named.
+
+| Key | Does |
+|---|---|
+| `n`, enter, space | run the step the runner is paused before |
+| `s` | run to the first step of the next scenario |
+| `c` | run to the end without pausing |
+| `v` | show the server's state in place of the exchanges |
+| `R` | read the server's state again |
+| tab, shift+tab | move between panes; `j`, `k`, page up and down, `g`, `G` move within one |
+| `f` | follow the running step again after moving the cursor |
+| `?` | the keys |
+| `q` | leave; the run finishes without pausing |
+
+The TUI changes nothing about what the run checks: the report in the chosen `--format` is printed after the screen closes, and the exit code is godog's, whatever was stepped through. `--concurrency` is 1 under `--tui`, since stepping is sequential. The TUI knows only what a client knows: it reads the server's state through the server's HTTP surface, so it runs against any registry the runner does.
+
 ## The runner plays the agent
 
 The runner holds the agent's private key, generated with dnsid-go, and signs log entries and token assertions with it. For the `self-managed` suite it also hosts the agent's JWKS over HTTPS with a throwaway CA, which the target must be told to trust.

@@ -8,6 +8,7 @@ The runner reaches the target the way a client does: over HTTP, with nothing sha
 
 - `conformance` holds the feature files under `features/<suite>/`, embedded as `Features`; `Steps`, which binds their sentences to the code that plays the agent; `Target`, the HTTP client the steps reach the registry with; and the `dnsid-pretty` and `dnsid-markdown` report formats. It imports godog and dnsid-go and nothing else.
 - `cmd/dnsid-conformance`, this directory, hands `Features` and `Steps` to [godog](https://github.com/cucumber/godog) with the target in the context, and exposes godog's flags as its own.
+- `conformance/tui` is the `--tui` flag: it attaches to godog's scenario and step hooks to pause before each step, records every exchange through an `http.RoundTripper` on the `Target`, and reads the server's state through a `StateSource`, whose default is the server's own HTTP surface. The terminal library lives only there, so a program that imports `conformance` does not pull it in.
 
 A depguard rule in `.golangci.yml` refuses an import of any other package of ours from under `conformance`, so a step cannot borrow a type from the server. That is what makes the runner a black-box test.
 
@@ -35,8 +36,11 @@ dnsid-conformance --base-url http://localhost:8080                  # every suit
 dnsid-conformance --base-url http://localhost:8080 core             # one suite
 dnsid-conformance --base-url http://localhost:8080 --tags=@register # one scenario
 dnsid-conformance --base-url http://localhost:8080 --format dnsid-pretty,dnsid-markdown:report.md
+dnsid-conformance --base-url http://localhost:8080 --tui core       # step through, see each request and the server's state
 dnsid-conformance --definitions                                     # the sentences a feature file may use
 ```
+
+`--tui` pauses before each step until you advance it and shows the requests, the answers and the server's state; [docs/conformance.md](../../docs/conformance.md#step-through-a-run) lists the keys. The report is printed when the screen closes and the exit code is the run's.
 
 `--format` takes `dnsid-pretty` (the default: one line per scenario under its suite, coloured unless `--no-colors`), `dnsid-markdown` (the tables CI posts on a pull request), or godog's `pretty` (step by step), `progress`, `cucumber`, `events` and `junit`. `name:file` sends a format to a file, and a comma runs several at once. Run `dnsid-conformance -h` for every flag.
 
