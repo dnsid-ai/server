@@ -1,0 +1,110 @@
+package tui
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"sync"
+	"time"
+)
+
+// Exchange is one request a step sent and what the target answered.
+type Exchange struct {
+	// Seq numbers the exchanges of the run from 1, in the order sent.
+	Seq int
+	// StepID is the godog step that sent the request, "" when none did.
+	StepID string
+	Method string
+	URL    string
+	// Host is the Host header when the request set one apart from the
+	// URL's, as Target.Fetch does for a published document.
+	Host           string
+	RequestHeader  http.Header
+	RequestBody    []byte
+	Status         int
+	ResponseHeader http.Header
+	ResponseBody   []byte
+	// Err is the transport failure when there was no response.
+	Err      error
+	Started  time.Time
+	Duration time.Duration
+}
+
+// stepKey is the context key the step's ID travels under.
+type stepKey struct{}
+
+// WithStep returns a context carrying the step's ID, so a request made
+// with it is attributed to that step.
+func WithStep(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, stepKey{}, id)
+}
+
+// StepFrom returns the step ID in the context, or "".
+func StepFrom(ctx context.Context) string {
+	id, _ := ctx.Value(stepKey{}).(string)
+	return id
+}
+
+// Recorder is an http.RoundTripper that records every exchange and hands
+// it to Observe, attributed to the step in the request's context. It
+// reads each body whole and gives the transport and the caller a copy.
+type Recorder struct {
+	// Next sends the request. Nil means http.DefaultTransport.
+	Next http.RoundTripper
+	// Observe receives each exchange once the response has been read,
+	// on the goroutine that sent the request. Nil drops them.
+	Observe func(Exchange)
+
+	mu  sync.Mutex
+	seq int
+}
+
+// RoundTrip implements http.RoundTripper.
+func (r *Recorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	ex := Exchange{StepID: StepFrom(req.Context()), Method: req.Method, URL: req.URL.String(), RequestHeader: req.Header.Clone(), Started: time.Now()}
+	if req.Host != "" && req.Host != req.URL.Host {
+		ex.Host = req.Host
+	}
+	if req.Body != nil && req.Body != http.NoBody {
+		body, err := io.ReadAll(req.Body)
+		_ = req.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		ex.RequestBody = body
+		req = req.Clone(req.Context())
+		req.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	next := r.Next
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	resp, err := next.RoundTrip(req)
+	ex.Duration = time.Since(ex.Started)
+	if err != nil {
+		ex.Err = err
+		r.record(ex)
+		return nil, err
+	}
+	ex.Status = resp.StatusCode
+	ex.ResponseHeader = resp.Header.Clone()
+	body, readErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	ex.ResponseBody = body
+	ex.Err = readErr
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	r.record(ex)
+	return resp, nil
+}
+
+func (r *Recorder) record(ex Exchange) {
+	r.mu.Lock()
+	r.seq++
+	ex.Seq = r.seq
+	observe := r.Observe
+	r.mu.Unlock()
+	if observe != nil {
+		observe(ex)
+	}
+}
