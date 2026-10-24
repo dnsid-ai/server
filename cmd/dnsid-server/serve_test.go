@@ -155,12 +155,12 @@ func TestServeRejectsUnknownSignerField(t *testing.T) {
 	assert.Contains(t, err.Error(), "field paht not found")
 }
 
-func TestServeRejectsBaseURL(t *testing.T) {
+func TestServeRejectsExternalURL(t *testing.T) {
 	file := localProfile()
-	file.BaseURL = "registry.example.test"
+	file.ExternalURL = "registry.example.test"
 	err := serve(context.Background(), file)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "base URL")
+	assert.Contains(t, err.Error(), "external URL")
 }
 
 func TestServeStopsOnContextCancel(t *testing.T) {
@@ -238,11 +238,9 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Equal(t, generated.ProtocolStatusPROVISIONING, detail.ProtocolStatus.State)
 	assert.Contains(t, logs.String(), "WARNING")
 	assert.Contains(t, logs.String(), "anonymous")
-	assert.Contains(t, logs.String(), "zone=test entity=registry.test base_url=https://test")
+	assert.Contains(t, logs.String(), "zone=test entity=registry.test external_url=https://test")
 	assert.Contains(t, logs.String(), "signer=memory")
 	assert.Contains(t, logs.String(), "dns=memory")
-	assert.Contains(t, logs.String(), "ingress=127.0.0.1")
-	assert.NotContains(t, logs.String(), "no ingress is configured")
 }
 
 // entityKeyKID fetches the entity key document on host through the
@@ -287,7 +285,7 @@ func serveOnce(t *testing.T, addr, path string, fn func()) {
 func TestEntityKeySurvivesRestart(t *testing.T) {
 	data := t.TempDir()
 	addr := freeAddr(t)
-	path := writeConfig(t, "data: "+data+"\nzone: agents.example.test\nentity: example.test\nbase_url: https://registry.example.test\nauth:\n  name: anonymous\n")
+	path := writeConfig(t, "data: "+data+"\nzone: agents.example.test\nentity: example.test\nexternal_url: https://registry.example.test\nauth:\n  name: anonymous\n")
 
 	var first, second string
 	serveOnce(t, addr, path, func() {
@@ -616,54 +614,40 @@ func signatureRecords(t *testing.T, addr, fqdn string) (int, []generated.DNSReco
 	return resp.StatusCode, body.Records
 }
 
-// TestServeIngress: a file without an ingress publishes the TXT record
-// alone and says so at start, one naming an ingress publishes the
-// address record beside it, and one that is neither an address nor a
-// name fails the start.
-func TestServeIngress(t *testing.T) {
+// TestServeAddressRecord: each agent's name resolves to the external
+// URL's host: a CNAME to it when it is a name, an A when it is an IPv4
+// literal, and a CNAME to the zone apex when no external URL is set.
+func TestServeAddressRecord(t *testing.T) {
 	addr := freeAddr(t)
-	t.Run("none", func(t *testing.T) {
-		path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nzone: agents.example.test\nauth:\n  name: anonymous\n")
-		var (
-			status  int
-			records []generated.DNSRecord
-			detail  generated.AgentDetail
-		)
-		logs := serveFile(t, path, func(*syncBuffer) {
-			waitHealthy(t, addr)
-			createStatus, _ := createAgentNamed(t, addr, "agent.agents.example.test")
-			require.Equal(t, http.StatusCreated, createStatus)
-			_, detail = getStatus(t, addr, "agent.agents.example.test")
-			status, records = signatureRecords(t, addr, "agent.agents.example.test")
+	for name, tc := range map[string]struct {
+		externalURL string
+		record      generated.DNSRecord
+	}{
+		"a name":   {"external_url: https://Registry.Example.Test:8443\n", generated.DNSRecord{Name: "agent.agents.example.test.", Type: "CNAME", Ttl: 300, Value: "registry.example.test."}},
+		"an IP":    {"external_url: https://192.0.2.10\n", generated.DNSRecord{Name: "agent.agents.example.test.", Type: "A", Ttl: 300, Value: "192.0.2.10"}},
+		"the zone": {"", generated.DNSRecord{Name: "agent.agents.example.test.", Type: "CNAME", Ttl: 300, Value: "agents.example.test."}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nzone: agents.example.test\n"+tc.externalURL+"auth:\n  name: anonymous\n")
+			var (
+				status  int
+				records []generated.DNSRecord
+				detail  generated.AgentDetail
+			)
+			serveFile(t, path, func(*syncBuffer) {
+				waitHealthy(t, addr)
+				createStatus, _ := createAgentNamed(t, addr, "agent.agents.example.test")
+				require.Equal(t, http.StatusCreated, createStatus)
+				_, detail = getStatus(t, addr, "agent.agents.example.test")
+				status, records = signatureRecords(t, addr, "agent.agents.example.test")
+			})
+			assert.True(t, detail.DnsPublished)
+			assert.Equal(t, http.StatusAccepted, status)
+			require.Len(t, records, 2)
+			assert.Equal(t, "TXT", records[0].Type)
+			assert.Equal(t, tc.record, records[1])
 		})
-		assert.True(t, detail.DnsPublished)
-		assert.Equal(t, http.StatusAccepted, status)
-		require.Len(t, records, 1, "the TXT record alone")
-		assert.Equal(t, "TXT", records[0].Type)
-		assert.Contains(t, logs.String(), "ingress=none")
-		assert.Contains(t, logs.String(), "no ingress is configured")
-	})
-	t.Run("a name", func(t *testing.T) {
-		path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nzone: agents.example.test\ningress: Ingress.Example.Test\nauth:\n  name: anonymous\n")
-		var records []generated.DNSRecord
-		logs := serveFile(t, path, func(*syncBuffer) {
-			waitHealthy(t, addr)
-			createStatus, _ := createAgentNamed(t, addr, "agent.agents.example.test")
-			require.Equal(t, http.StatusCreated, createStatus)
-			_, records = signatureRecords(t, addr, "agent.agents.example.test")
-		})
-		require.Len(t, records, 2)
-		assert.Equal(t, generated.DNSRecord{Name: "agent.agents.example.test.", Type: "CNAME", Ttl: 300, Value: "ingress.example.test."}, records[1])
-		assert.Contains(t, logs.String(), "ingress=ingress.example.test.")
-	})
-	t.Run("refused", func(t *testing.T) {
-		file := localProfile()
-		file.Ingress = "not an ingress!"
-		err := serve(context.Background(), file)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "ingress")
-		assert.Contains(t, err.Error(), "not an ingress!")
-	})
+	}
 }
 
 func TestServeRejectsUnknownDNSProvider(t *testing.T) {

@@ -42,8 +42,7 @@ listen: 127.0.0.1:9090
 data: /srv/dnsid
 zone: agents.example.test
 entity: example.test
-base_url: https://registry.example.test
-ingress: 192.0.2.10
+external_url: https://registry.example.test
 store:
   name: sqlite
   config:
@@ -57,12 +56,11 @@ signer:
     path: /srv/dnsid/entity.jwk
 `,
 			want: config.File{
-				Listen:  "127.0.0.1:9090",
-				DataDir: "/srv/dnsid",
-				Zone:    "agents.example.test",
-				Entity:  "example.test",
-				BaseURL: "https://registry.example.test",
-				Ingress: "192.0.2.10",
+				Listen:      "127.0.0.1:9090",
+				DataDir:     "/srv/dnsid",
+				Zone:        "agents.example.test",
+				Entity:      "example.test",
+				ExternalURL: "https://registry.example.test",
 				Store: config.Plugin{
 					Name:   "sqlite",
 					Config: map[string]any{"path": "/srv/dnsid/registry.db", "busy_timeout": 5},
@@ -72,14 +70,9 @@ signer:
 			},
 		},
 		{
-			name: "the base URL is a string the loader does not check",
-			doc:  "zone: agents.example.test\nbase_url: not a url\n",
-			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", BaseURL: "not a url"},
-		},
-		{
-			name: "the ingress is a string the loader does not check",
-			doc:  "zone: agents.example.test\ningress: ingress.example.test\n",
-			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", Ingress: "ingress.example.test"},
+			name: "the external URL is a string the loader does not check",
+			doc:  "zone: agents.example.test\nexternal_url: not a url\n",
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ExternalURL: "not a url"},
 		},
 		{
 			name: "the zone cache TTL is a duration",
@@ -127,14 +120,9 @@ dns:
 			wantErr: "field stor not found",
 		},
 		{
-			name:    "a misspelt base_url is refused",
-			doc:     "zone: agents.example.test\nbase-url: https://registry.example.test\n",
-			wantErr: "field base-url not found",
-		},
-		{
-			name:    "a misspelt ingress is refused",
-			doc:     "zone: agents.example.test\ningress_target: 192.0.2.10\n",
-			wantErr: "field ingress_target not found",
+			name:    "a misspelt external_url is refused",
+			doc:     "zone: agents.example.test\nexternal-url: https://registry.example.test\n",
+			wantErr: "field external-url not found",
 		},
 		{
 			name:    "a misspelt signer block is refused",

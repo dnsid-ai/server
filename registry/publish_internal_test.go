@@ -99,7 +99,7 @@ func transitionRegistry(t *testing.T) (*Registry, *countingProvider, *fakeStore)
 	t.Helper()
 	provider := &countingProvider{MemoryDNSProvider: NewMemoryDNSProvider("agents.example.test")}
 	store := &fakeStore{agents: make(map[string]*Agent)}
-	r, err := New(store, Options{Zone: "agents.example.test", DNSProvider: provider, Ingress: "192.0.2.10", Now: func() time.Time { return t0 }})
+	r, err := New(store, Options{Zone: "agents.example.test", DNSProvider: provider, Now: func() time.Time { return t0 }})
 	require.NoError(t, err)
 	key, err := ParseOperationalKey([]byte(`{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}`))
 	require.NoError(t, err)

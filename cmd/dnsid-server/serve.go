@@ -74,22 +74,17 @@ const localZone = "test"
 // so the zone itself cannot be the entity here.
 const localEntity = "registry." + localZone
 
-// localIngress is where the local profile's agent names resolve to: the
-// machine the server runs on.
-const localIngress = "127.0.0.1"
-
 // localProfile is what runs with no configuration file: the memory store
 // and the memory signer, so nothing is written and nothing survives
 // exit, the anonymous authenticator, so a client needs no credential,
 // and the test zone, so an agent can be registered without choosing one.
 func localProfile() *config.File {
 	return &config.File{
-		Listen:  config.DefaultListen,
-		DataDir: config.DefaultDataDir,
-		Zone:    localZone,
-		Entity:  localEntity,
-		BaseURL: "https://" + localZone,
-		Ingress: localIngress,
+		Listen:      config.DefaultListen,
+		DataDir:     config.DefaultDataDir,
+		Zone:        localZone,
+		Entity:      localEntity,
+		ExternalURL: "https://" + localZone,
 		Store: config.Plugin{
 			Name:   "sqlite",
 			Config: map[string]any{"path": sqlite.Memory},
@@ -132,12 +127,9 @@ func serve(ctx context.Context, file *config.File) error {
 	if file.DNS.Name == dnsProviderMemory {
 		log.Printf("WARNING: dns is memory: records are published nowhere a resolver can see")
 	}
-	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity, BaseURL: file.BaseURL, Signer: signer, DNSProvider: dns, Ingress: file.Ingress, ZoneCacheTTL: file.ZoneCacheTTL})
+	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity, ExternalURL: file.ExternalURL, Signer: signer, DNSProvider: dns, ZoneCacheTTL: file.ZoneCacheTTL})
 	if err != nil {
 		return err
-	}
-	if reg.Ingress() == "" {
-		log.Printf("no ingress is configured: agents get a _dnsid record and no address record, so their names resolve only if the operator serves them otherwise")
 	}
 	// Assigned names go under the configured zone, so the provider must
 	// hold it; registry.New takes no context, so the check is here.
@@ -151,7 +143,7 @@ func serve(ctx context.Context, file *config.File) error {
 		return fmt.Errorf("dns: zone %s is not held by the %q provider", reg.Zone(), file.DNS.Name)
 	}
 
-	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s base_url=%s ingress=%s store=%s auth=%s signer=%s dns=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), reg.BaseURL(), cmp.Or(reg.Ingress(), "none"), file.Store.Name, cmp.Or(file.Auth.Name, "none"), file.Signer.Name, file.DNS.Name)
+	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s external_url=%s store=%s auth=%s signer=%s dns=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), reg.ExternalURL(), file.Store.Name, cmp.Or(file.Auth.Name, "none"), file.Signer.Name, file.DNS.Name)
 	httpSrv := &http.Server{
 		Addr:              file.Listen,
 		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg}),

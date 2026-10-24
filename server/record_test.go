@@ -37,7 +37,7 @@ func (p *updateCounter) Update(ctx context.Context, zone, fqdn string, records [
 }
 
 // recordServer is a server over a registry with the fixture entity key,
-// an IP ingress, a counting provider and one agent registered with a
+// a counting provider and one agent registered with a
 // capabilities URL. The store comes back so a test can put the agent in
 // another state.
 func recordServer(t *testing.T) (http.Handler, *registry.Registry, *sqlite.Store, *updateCounter) {
@@ -47,9 +47,9 @@ func recordServer(t *testing.T) (http.Handler, *registry.Registry, *sqlite.Store
 	t.Cleanup(func() { _ = store.Close() })
 	provider := &updateCounter{MemoryDNSProvider: registry.NewMemoryDNSProvider("agents.example.test")}
 	r, err := registry.New(store, registry.Options{
-		Zone: "agents.example.test", Entity: "example.test", BaseURL: "https://registry.example.test",
+		Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test",
 		Signer: fixtureSigner(t), Rand: strings.NewReader(strings.Repeat("\xab", 1024)),
-		DNSProvider: provider, Ingress: "192.0.2.10",
+		DNSProvider: provider,
 	})
 	require.NoError(t, err)
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
@@ -118,7 +118,7 @@ func TestSubmitSignature(t *testing.T) {
 	assert.Nil(t, body.ZoneFile, "a managed agent gets no zone file")
 	assert.Equal(t, 1, provider.updates, "the route republished")
 	require.Len(t, body.Records, 2)
-	assert.Equal(t, generated.DNSRecord{Name: recordFQDN + ".", Type: "A", Ttl: registry.RecordTTL, Value: "192.0.2.10"}, body.Records[1])
+	assert.Equal(t, generated.DNSRecord{Name: recordFQDN + ".", Type: "CNAME", Ttl: registry.RecordTTL, Value: "registry.example.test."}, body.Records[1], "the name resolves to the external URL's host")
 	record := body.Records[0]
 	assert.Equal(t, "_dnsid."+recordFQDN+".", record.Name)
 	assert.Equal(t, "TXT", record.Type)

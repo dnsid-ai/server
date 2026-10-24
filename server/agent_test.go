@@ -120,11 +120,11 @@ func TestCreateAgent(t *testing.T) {
 	assert.WithinDuration(t, t0, agent.CreatedAt, 0)
 }
 
-// TestCreateAgentPublicationWithBaseURL checks that publication_config
-// carries the registry's derivation when the entity and the base URL
+// TestCreateAgentPublicationWithExternalURL checks that publication_config
+// carries the registry's derivation when the entity and the external URL
 // are names other than the zone: the agent, the entity and the API on
 // three different hosts.
-func TestCreateAgentPublicationWithBaseURL(t *testing.T) {
+func TestCreateAgentPublicationWithExternalURL(t *testing.T) {
 	signer, err := registry.NewMemorySigner()
 	require.NoError(t, err)
 	r := newRegistryWithSigner(t, "agents.example.test", "example.test", "https://registry.example.test", signer)

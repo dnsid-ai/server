@@ -5,15 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
-
-// ErrInvalidIngress reports an ingress that is neither an IP address nor
-// a DNS name. The error wraps the reason.
-var ErrInvalidIngress = errors.New("registry: invalid ingress")
 
 // ErrNotPublished reports a Republish for an agent whose records are
 // withdrawn: one in a terminal state.
@@ -27,50 +24,49 @@ func Published(state dnsidlog.AgentState) bool {
 	return state == dnsidlog.AgentStateProvisioning || state == dnsidlog.AgentStateActive
 }
 
-// ingress is the configured ingress target as the address record
-// carries it: the record type and its value in presentation form. The
-// zero value means no address record.
-type ingress struct {
+// address is the agent's address record as published: the record type
+// and its value in presentation form, both derived from the external
+// URL's host.
+type address struct {
 	typ, value string
 }
 
-// parseIngress reads an ingress target: an IPv4 address gives an A
-// record, an IPv6 address an AAAA, and a DNS name a CNAME to the name
-// made absolute.
-func parseIngress(raw string) (ingress, error) {
-	if ip := net.ParseIP(raw); ip != nil {
-		if v4 := ip.To4(); v4 != nil {
-			return ingress{"A", v4.String()}, nil
-		}
-		return ingress{"AAAA", ip.String()}, nil
-	}
-	name, err := dnsid.NormalizeFQDN(raw)
+// addressFor reads the host of the external URL as an address record: an
+// IPv4 literal gives an A record, an IPv6 literal an AAAA, and a name a
+// CNAME to the name made absolute.
+func addressFor(externalURL string) (address, error) {
+	u, err := url.Parse(externalURL)
 	if err != nil {
-		return ingress{}, fmt.Errorf("%w: %q is neither an IP address nor a DNS name: %w", ErrInvalidIngress, raw, err)
+		return address{}, err
 	}
-	return ingress{"CNAME", name + "."}, nil
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil {
+		if v4 := ip.To4(); v4 != nil {
+			return address{"A", v4.String()}, nil
+		}
+		return address{"AAAA", ip.String()}, nil
+	}
+	name, err := dnsid.NormalizeFQDN(host)
+	if err != nil {
+		return address{}, fmt.Errorf("host %q is neither an IP address nor a DNS name: %w", host, err)
+	}
+	return address{"CNAME", name + "."}, nil
 }
 
-// Ingress is the configured ingress target as the address record carries
-// it: an IP address, a DNS name made absolute, or empty when no address
-// record is published.
-func (r *Registry) Ingress() string { return r.ingress.value }
-
 // Records returns the records the registry publishes for agent: the
-// signed TXT record at _dnsid.<fqdn> and, when an ingress is configured,
-// the address record at the agent's own name, both absolute and with
-// RecordTTL. An error means the record could not be signed.
+// signed TXT record at _dnsid.<fqdn> and the address record at the
+// agent's own name, pointing at the external URL's host, both absolute
+// and with RecordTTL. An error means the record could not be signed.
 func (r *Registry) Records(agent *Agent) ([]Record, error) {
 	value, err := r.SignedRecord(agent)
 	if err != nil {
 		return nil, err
 	}
 	const ttl = RecordTTL * time.Second
-	records := []Record{{Name: RecordName(agent.FQDN), Type: "TXT", TTL: ttl, Value: value}}
-	if r.ingress.typ != "" {
-		records = append(records, Record{Name: agent.FQDN + ".", Type: r.ingress.typ, TTL: ttl, Value: r.ingress.value})
-	}
-	return records, nil
+	return []Record{
+		{Name: RecordName(agent.FQDN), Type: "TXT", TTL: ttl, Value: value},
+		{Name: agent.FQDN + ".", Type: r.address.typ, TTL: ttl, Value: r.address.value},
+	}, nil
 }
 
 // Republish puts the agent's records in DNS again and returns them as

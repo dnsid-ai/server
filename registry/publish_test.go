@@ -51,15 +51,15 @@ func (p *recordingProvider) Remove(ctx context.Context, zone, fqdn string) error
 }
 
 // publishingRegistry is a registry over a memory store with the fixture
-// entity key, the given ingress and a recording provider holding the
-// default zone and other.example.test.
-func publishingRegistry(t *testing.T, ingress string) (*registry.Registry, *recordingProvider, registry.Store) {
+// entity key, the given external URL and a recording provider holding
+// the default zone and other.example.test.
+func publishingRegistry(t *testing.T, externalURL string) (*registry.Registry, *recordingProvider, registry.Store) {
 	t.Helper()
 	provider := &recordingProvider{MemoryDNSProvider: registry.NewMemoryDNSProvider("agents.example.test", "other.example.test")}
 	store := memoryStore(t)
 	r := newRegistry(t, store, registry.Options{
-		Zone: "agents.example.test", Entity: "example.test", BaseURL: "https://registry.example.test",
-		Signer: fixtureSigner(t), DNSProvider: provider, Ingress: ingress,
+		Zone: "agents.example.test", Entity: "example.test", ExternalURL: externalURL,
+		Signer: fixtureSigner(t), DNSProvider: provider,
 	})
 	return r, provider, store
 }
@@ -69,7 +69,7 @@ func publishingRegistry(t *testing.T, ingress string) (*registry.Registry, *reco
 // under the agent's zone, whichever zone that is, and the TXT value
 // verifies as a relying party verifies it.
 func TestCreatePublishes(t *testing.T) {
-	r, provider, _ := publishingRegistry(t, "192.0.2.10")
+	r, provider, _ := publishingRegistry(t, "https://registry.example.test")
 	key, _ := publicJWK(t)
 	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
@@ -90,13 +90,13 @@ func TestCreatePublishes(t *testing.T) {
 
 	address := provider.Lookup(recordFQDN)
 	require.Len(t, address, 1)
-	assert.Equal(t, registry.Record{Name: recordFQDN, Type: "A", TTL: 300 * time.Second, Value: "192.0.2.10"}, address[0])
+	assert.Equal(t, registry.Record{Name: recordFQDN, Type: "CNAME", TTL: 300 * time.Second, Value: "registry.example.test."}, address[0], "the name resolves to the external URL's host")
 
 	records, err := r.Records(agent)
 	require.NoError(t, err)
 	assert.Equal(t, []registry.Record{
 		{Name: "_dnsid." + recordFQDN + ".", Type: "TXT", TTL: 300 * time.Second, Value: txt[0].Value},
-		{Name: recordFQDN + ".", Type: "A", TTL: 300 * time.Second, Value: "192.0.2.10"},
+		{Name: recordFQDN + ".", Type: "CNAME", TTL: 300 * time.Second, Value: "registry.example.test."},
 	}, records, "Records is what was published, with absolute names")
 
 	t.Run("under a second held zone", func(t *testing.T) {
@@ -113,32 +113,28 @@ func TestCreatePublishes(t *testing.T) {
 	})
 }
 
-// TestAddressRecord checks the address record each kind of ingress
-// gives: an A for an IPv4 address, an AAAA for IPv6, a CNAME for a name,
-// and none at all when no ingress is configured.
+// TestAddressRecord checks the address record each kind of external URL
+// host gives: an A for an IPv4 literal, an AAAA for IPv6, a CNAME for a
+// name, and a CNAME to the zone when no external URL is set, since the
+// external URL then defaults to the zone.
 func TestAddressRecord(t *testing.T) {
 	for name, tc := range map[string]struct {
-		ingress string
-		typ     string
-		value   string
+		externalURL string
+		typ         string
+		value       string
 	}{
-		"an IPv4 address": {"192.0.2.10", "A", "192.0.2.10"},
-		"an IPv6 address": {"2001:db8::10", "AAAA", "2001:db8::10"},
-		"a name":          {"Ingress.Example.Test.", "CNAME", "ingress.example.test."},
-		"none":            {"", "", ""},
+		"an IPv4 literal": {"https://192.0.2.10", "A", "192.0.2.10"},
+		"an IPv6 literal": {"https://[2001:db8::10]:8443", "AAAA", "2001:db8::10"},
+		"a name":          {"https://Registry.Example.Test:8443", "CNAME", "registry.example.test."},
+		"none":            {"", "CNAME", "agents.example.test."},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r, provider, _ := publishingRegistry(t, tc.ingress)
-			assert.Equal(t, tc.value, r.Ingress())
+			r, provider, _ := publishingRegistry(t, tc.externalURL)
 			key, _ := publicJWK(t)
 			_, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 			require.NoError(t, err)
 			assert.Len(t, provider.Lookup("_dnsid."+recordFQDN), 1)
 			address := provider.Lookup(recordFQDN)
-			if tc.typ == "" {
-				assert.Empty(t, address, "no ingress, no address record")
-				return
-			}
 			require.Len(t, address, 1)
 			assert.Equal(t, tc.typ, address[0].Type)
 			assert.Equal(t, tc.value, address[0].Value)
@@ -146,18 +142,10 @@ func TestAddressRecord(t *testing.T) {
 	}
 }
 
-// TestNewRefusesIngress checks that an ingress that is neither an IP
-// address nor a name fails New.
-func TestNewRefusesIngress(t *testing.T) {
-	_, err := registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test", Ingress: "not an ingress!"})
-	assert.ErrorIs(t, err, registry.ErrInvalidIngress)
-	assert.ErrorContains(t, err, "not an ingress!")
-}
-
 // TestCreateRollsBackWhenPublishRefused: a provider that refuses leaves no
 // agent behind, since the publish runs inside the store transaction.
 func TestCreateRollsBackWhenPublishRefused(t *testing.T) {
-	r, provider, store := publishingRegistry(t, "192.0.2.10")
+	r, provider, store := publishingRegistry(t, "https://registry.example.test")
 	provider.refuse = errors.New("the DNS API is away")
 	key, _ := publicJWK(t)
 	_, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
@@ -176,7 +164,7 @@ func TestCreateRollsBackWhenPublishRefused(t *testing.T) {
 // update and the records come back as published; a name that is not held
 // or not a name, and an agent whose records are withdrawn, are refused.
 func TestRepublish(t *testing.T) {
-	r, provider, store := publishingRegistry(t, "ingress.example.test")
+	r, provider, store := publishingRegistry(t, "https://registry.example.test")
 	key, _ := publicJWK(t)
 	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
@@ -188,7 +176,7 @@ func TestRepublish(t *testing.T) {
 	assert.Equal(t, want, records)
 	assert.Equal(t, 1, provider.publishes)
 	assert.Equal(t, 1, provider.updates)
-	assert.Equal(t, "ingress.example.test.", provider.Lookup(recordFQDN)[0].Value)
+	assert.Equal(t, "registry.example.test.", provider.Lookup(recordFQDN)[0].Value)
 
 	_, err = r.Republish(context.Background(), "nobody.agents.example.test")
 	assert.ErrorIs(t, err, registry.ErrAgentNotFound)

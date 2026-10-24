@@ -39,13 +39,13 @@ func fixtureSigner(t *testing.T) *registry.FileSigner {
 	return s
 }
 
-// recordRegistry is a registry with the entity, the base URL and the
+// recordRegistry is a registry with the entity, the external URL and the
 // fixture entity key, and an agent registered in it, with the
 // capabilities URL when one is given.
 func recordRegistry(t *testing.T, signer registry.EntitySigner, capabilities string) (*registry.Registry, *registry.Agent) {
 	t.Helper()
 	r := newRegistry(t, memoryStore(t), registry.Options{
-		Zone: "agents.example.test", Entity: "example.test", BaseURL: "https://registry.example.test", Signer: signer,
+		Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test", Signer: signer,
 	})
 	key, _ := publicJWK(t)
 	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key, CapabilitiesURL: capabilities})
@@ -147,7 +147,7 @@ func TestSignedRecordSignerFailure(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			store := memoryStore(t)
 			r := newRegistry(t, store, registry.Options{
-				Zone: "agents.example.test", Entity: "example.test", BaseURL: "https://registry.example.test", Signer: signer,
+				Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test", Signer: signer,
 			})
 			_, err := r.SignedRecord(registry.NewAgent(recordFQDN, t0))
 			assert.ErrorContains(t, err, "signing the record for "+recordFQDN)
