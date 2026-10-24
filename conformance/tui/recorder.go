@@ -52,7 +52,7 @@ func StepFrom(ctx context.Context) string {
 type Recorder struct {
 	// Next sends the request. Nil means http.DefaultTransport.
 	Next http.RoundTripper
-	// Observe receives each exchange once the response has been read,
+	// Observe receives each exchange after the response has been read,
 	// on the goroutine that sent the request. Nil drops them.
 	Observe func(Exchange)
 

@@ -63,7 +63,7 @@ CI runs every suite against the built image once per store profile through `scri
 dnsid-conformance --base-url http://localhost:8080 --tui core
 ```
 
-The screen has a step pane on the left, listing every scenario of the run under its suite and feature with its steps, marked as they pass, fail or are skipped, and on the right the requests the selected step sent, one of them in full (method, URL, the `Host` header when the request set one, headers and body either way, JSON indented), or the server's state. The state view reads, through HTTP as the steps do, `/health`, `/version`, the current agent's status, the documents the status names under `publication_config` (`ku` on the agent's name, `ek` on the entity's, `su` and the `lr` checkpoint on the base URL) and the record route, and shows the record's TXT value with its tags (`v`, `gi`, `ku`, `ek`, `su`, `lr`, `sg`) as dnsid-go parses them. It is read at each pause and on `R`. The current agent is the one the last successful registration named.
+The `steps` pane lists every scenario of the run under its suite and feature with its steps, marked as they pass, fail or are skipped. Beside it, the `exchanges` pane lists the requests the selected step sent and the `exchange` pane shows one of them in full: method, URL, the `Host` header when the request set one, headers and body either way, JSON indented. The `server state` pane takes their place on `v`. It reads, through HTTP as the steps do, `/health`, `/version`, the current agent's status, the documents the status names under `publication_config` (`ku` on the agent's name, `ek` on the entity's, `su` and the `lr` checkpoint on the base URL) and the record route. It shows the record's TXT value with its tags (`v`, `gi`, `ku`, `ek`, `su`, `lr`, `sg`) as dnsid-go parses them. The TUI reads the state at each pause and on `R`. The current agent is the one the last successful registration named.
 
 | Key | Does |
 |---|---|
@@ -77,7 +77,7 @@ The screen has a step pane on the left, listing every scenario of the run under 
 | `?` | the keys |
 | `q` | leave; the run finishes without pausing |
 
-The TUI changes nothing about what the run checks: the report in the chosen `--format` is printed once the screen closes, and the exit code is godog's, whatever was stepped through. `--concurrency` is 1 under `--tui`, since stepping is sequential. The TUI knows only what a client knows: it reads the server's state through the server's HTTP surface, so it runs against any registry the runner does.
+The TUI changes nothing about what the run checks: the report in the chosen `--format` is printed after the screen closes, and the exit code is godog's, whatever was stepped through. `--concurrency` is 1 under `--tui`, since stepping is sequential. The TUI knows only what a client knows: it reads the server's state through the server's HTTP surface, so it runs against any registry the runner does.
 
 ## The runner plays the agent
 

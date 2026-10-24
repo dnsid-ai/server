@@ -18,7 +18,7 @@ import (
 // Options is what Run needs from the command.
 type Options struct {
 	// Godog is the run as the command assembled it. Its Output is
-	// replaced while the TUI is on screen and written to Stdout once it
+	// replaced while the TUI is on screen and written to Stdout after it
 	// has closed, and its Concurrency is 1, since stepping is sequential.
 	Godog godog.Options
 	// Target is the registry under test. Its HTTPClient is replaced with
