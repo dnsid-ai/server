@@ -42,12 +42,12 @@ func (s *server) entityKeyDocument(w http.ResponseWriter, r *http.Request) {
 	keyDocument(w, r, "entity", s.deps.Registry.EntityKey())
 }
 
-// keyDocument answers a key document holding one key on GET or HEAD,
-// cacheable for five minutes, and any other method 405 in the error
-// shape, naming the document as which says.
+// keyDocument answers a key document holding one key on GET, cacheable
+// for five minutes, and any other method 405 in the error shape, naming
+// the document as which says.
 func keyDocument(w http.ResponseWriter, r *http.Request, which string, key registry.PublicJWK) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
 		writeJSON(w, http.StatusMethodNotAllowed, generated.ErrorResponse{Error: codeMethodNotAllowed,
 			Message: "the " + which + " key document is read with GET"})
 		return

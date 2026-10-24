@@ -98,13 +98,13 @@ func TestEntityKeyDocument(t *testing.T) {
 		})
 	}
 
-	t.Run("HEAD is answered like GET", func(t *testing.T) {
+	t.Run("HEAD is not allowed", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodHead, registry.EntityKeyPath, nil)
 		req.Host = "example.test"
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
-		assert.Equal(t, http.StatusOK, rec.Code)
-		assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+		assert.Equal(t, http.StatusMethodNotAllowed, rec.Code)
+		assert.Equal(t, "GET", rec.Header().Get("Allow"))
 	})
 
 	t.Run("POST is not allowed", func(t *testing.T) {
@@ -115,7 +115,7 @@ func TestEntityKeyDocument(t *testing.T) {
 		resp := rec.Result()
 		defer resp.Body.Close()
 		require.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode)
-		assert.Equal(t, "GET, HEAD", resp.Header.Get("Allow"))
+		assert.Equal(t, "GET", resp.Header.Get("Allow"))
 		assert.Equal(t, "method_not_allowed", decodeError(t, resp).Error)
 	})
 
