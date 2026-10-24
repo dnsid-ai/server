@@ -155,12 +155,12 @@ func TestServeRejectsUnknownSignerField(t *testing.T) {
 	assert.Contains(t, err.Error(), "field paht not found")
 }
 
-func TestServeRejectsBaseURL(t *testing.T) {
+func TestServeRejectsExternalURL(t *testing.T) {
 	file := localProfile()
-	file.BaseURL = "registry.example.test"
+	file.ExternalURL = "registry.example.test"
 	err := serve(context.Background(), file)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "base URL")
+	assert.Contains(t, err.Error(), "external URL")
 }
 
 func TestServeStopsOnContextCancel(t *testing.T) {
@@ -238,7 +238,7 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Equal(t, generated.ProtocolStatusPROVISIONING, detail.ProtocolStatus.State)
 	assert.Contains(t, logs.String(), "WARNING")
 	assert.Contains(t, logs.String(), "anonymous")
-	assert.Contains(t, logs.String(), "zone=test entity=registry.test base_url=https://test")
+	assert.Contains(t, logs.String(), "zone=test entity=registry.test external_url=https://test")
 	assert.Contains(t, logs.String(), "signer=memory")
 	assert.Contains(t, logs.String(), "dns=memory")
 }
@@ -285,7 +285,7 @@ func serveOnce(t *testing.T, addr, path string, fn func()) {
 func TestEntityKeySurvivesRestart(t *testing.T) {
 	data := t.TempDir()
 	addr := freeAddr(t)
-	path := writeConfig(t, "data: "+data+"\nzone: agents.example.test\nentity: example.test\nbase_url: https://registry.example.test\nauth:\n  name: anonymous\n")
+	path := writeConfig(t, "data: "+data+"\nzone: agents.example.test\nentity: example.test\nexternal_url: https://registry.example.test\nauth:\n  name: anonymous\n")
 
 	var first, second string
 	serveOnce(t, addr, path, func() {
@@ -600,6 +600,54 @@ dns:
 		require.NoError(t, err)
 		assert.Contains(t, string(body), "IN\tNS\tns1.example.test.")
 	})
+}
+
+// signatureRecords posts to the agent's signature route and returns the
+// status and the records it answered.
+func signatureRecords(t *testing.T, addr, fqdn string) (int, []generated.DNSRecord) {
+	t.Helper()
+	resp, err := http.Post("http://"+addr+"/api/v1/agent/"+fqdn+"/signature", "application/json", strings.NewReader(`{"signature":""}`))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	var body generated.SignatureResponse
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	return resp.StatusCode, body.Records
+}
+
+// TestServeAddressRecord: each agent's name resolves to the external
+// URL's host: a CNAME to it when it is a name, an A when it is an IPv4
+// literal, and a CNAME to the zone apex when no external URL is set.
+func TestServeAddressRecord(t *testing.T) {
+	addr := freeAddr(t)
+	for name, tc := range map[string]struct {
+		externalURL string
+		record      generated.DNSRecord
+	}{
+		"a name":   {"external_url: https://Registry.Example.Test:8443\n", generated.DNSRecord{Name: "agent.agents.example.test.", Type: "CNAME", Ttl: 300, Value: "registry.example.test."}},
+		"an IP":    {"external_url: https://192.0.2.10\n", generated.DNSRecord{Name: "agent.agents.example.test.", Type: "A", Ttl: 300, Value: "192.0.2.10"}},
+		"the zone": {"", generated.DNSRecord{Name: "agent.agents.example.test.", Type: "CNAME", Ttl: 300, Value: "agents.example.test."}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nzone: agents.example.test\n"+tc.externalURL+"auth:\n  name: anonymous\n")
+			var (
+				status  int
+				records []generated.DNSRecord
+				detail  generated.AgentDetail
+			)
+			serveFile(t, path, func(*syncBuffer) {
+				waitHealthy(t, addr)
+				createStatus, _ := createAgentNamed(t, addr, "agent.agents.example.test")
+				require.Equal(t, http.StatusCreated, createStatus)
+				_, detail = getStatus(t, addr, "agent.agents.example.test")
+				status, records = signatureRecords(t, addr, "agent.agents.example.test")
+			})
+			assert.True(t, detail.DnsPublished)
+			assert.Equal(t, http.StatusAccepted, status)
+			require.Len(t, records, 2)
+			assert.Equal(t, "TXT", records[0].Type)
+			assert.Equal(t, tc.record, records[1])
+		})
+	}
 }
 
 func TestServeRejectsUnknownDNSProvider(t *testing.T) {

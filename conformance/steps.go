@@ -31,6 +31,9 @@ type world struct {
 	entityKid string
 	entityKey ed25519.PublicKey
 	canonical string
+	// records is the records list of the last signature answer that
+	// answersPublishedRecords checked, for the comparison on a second call.
+	records any
 	// what names the last request, for messages: "GET /health".
 	what   string
 	status int

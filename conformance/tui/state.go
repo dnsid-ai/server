@@ -73,10 +73,10 @@ type SignedRecord struct {
 	TTL   int
 	Value string
 	Tags  map[string]string
-	// Err is set when the answer did not carry exactly one record, when
-	// dnsid-go could not parse or validate the value for the agent, or
-	// when sg does not verify against the entity key the ek document
-	// serves.
+	// Err is set when the answer did not carry exactly one TXT record at
+	// _dnsid.<fqdn>, when dnsid-go could not parse or validate the value
+	// for the agent, or when sg does not verify against the entity key
+	// the ek document serves.
 	Err error
 }
 
@@ -220,8 +220,10 @@ func parseRecord(body []byte) *Record {
 }
 
 // parseSignedRecord reads the signature route's answer: the one record
-// under records, its value parsed and validated for agent with dnsid-go,
-// and its sg verified against entityKey when one was served.
+// named _dnsid.<fqdn>. under records, beside which a registry may
+// publish the agent's address record, its value parsed and validated
+// for agent with dnsid-go, and its sg verified against entityKey when
+// one was served.
 func parseSignedRecord(body []byte, agent string, entityKey ed25519.PublicKey) *SignedRecord {
 	var resp struct {
 		Records []struct {
@@ -233,10 +235,17 @@ func parseSignedRecord(body []byte, agent string, entityKey ed25519.PublicKey) *
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return &SignedRecord{Err: err}
 	}
-	if len(resp.Records) != 1 {
-		return &SignedRecord{Err: fmt.Errorf("%d records, want exactly one", len(resp.Records))}
+	name := "_dnsid." + agent + "."
+	var txt []int
+	for i, r := range resp.Records {
+		if r.Name == name {
+			txt = append(txt, i)
+		}
 	}
-	r := resp.Records[0]
+	if len(txt) != 1 {
+		return &SignedRecord{Err: fmt.Errorf("%d records named %s, want exactly one", len(txt), name)}
+	}
+	r := resp.Records[txt[0]]
 	signed := &SignedRecord{Name: r.Name, TTL: r.TTL, Value: r.Value}
 	rec, err := dnsid.ParseTXTRecord(r.Value)
 	if err != nil {

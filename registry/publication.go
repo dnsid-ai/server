@@ -5,7 +5,7 @@ import "net/url"
 // The paths of the spec surface on the hosts that serve them. They are
 // this server's choice, not the draft's: the operational key on the
 // agent's name, the entity key on the entity's host, the status document
-// and the log on the base URL.
+// and the log on the external URL.
 const (
 	OperationalKeyPath = "/.well-known/jwks.json"
 	EntityKeyPath      = "/.well-known/dnsid/entity.jwks"
@@ -25,9 +25,9 @@ type Publication struct {
 	// OperationalKeyURL is the record's ku: the operational key document
 	// on the agent's own name.
 	OperationalKeyURL string
-	// StatusURL is the record's su: the status document on the base URL.
+	// StatusURL is the record's su: the status document on the external URL.
 	StatusURL string
-	// LogRef is the record's lr: the log on the base URL, named by the
+	// LogRef is the record's lr: the log on the external URL, named by the
 	// c2sp-tlog method and the log's prefix.
 	LogRef string
 	// CapabilitiesURL is the record's cu, empty when the agent gave none.
@@ -36,14 +36,14 @@ type Publication struct {
 
 // Publication returns what the agent's record carries. The entity key is one
 // for the whole registry, so gi and ek do not depend on the agent's zone;
-// ku is on the agent's name, su and lr on the base URL.
+// ku is on the agent's name, su and lr on the external URL.
 func (r *Registry) Publication(agent *Agent) Publication {
 	return Publication{
 		GovernanceID:      r.entity,
 		EntityKeyURL:      "https://" + r.entity + EntityKeyPath,
 		OperationalKeyURL: "https://" + agent.FQDN + OperationalKeyPath,
-		StatusURL:         r.baseURL + StatusDocumentPath + url.PathEscape(agent.FQDN),
-		LogRef:            "c2sp-tlog:" + r.baseURL + LogPath,
+		StatusURL:         r.externalURL + StatusDocumentPath + url.PathEscape(agent.FQDN),
+		LogRef:            "c2sp-tlog:" + r.externalURL + LogPath,
 		CapabilitiesURL:   agent.CapabilitiesURL,
 	}
 }

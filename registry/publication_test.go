@@ -12,7 +12,7 @@ import (
 
 // TestPublication checks the derivation of the record's hosts: gi is
 // the entity, ek on the entity's host, ku on the agent's name, su and lr
-// on the base URL, which defaults to the zone.
+// on the external URL, which defaults to the zone.
 func TestPublication(t *testing.T) {
 	const fqdn = "abababababababab.agents.example.test"
 	cases := map[string]struct {
@@ -39,8 +39,8 @@ func TestPublication(t *testing.T) {
 				LogRef:            "c2sp-tlog:https://agents.example.test/log",
 			},
 		},
-		"base URL set": {
-			registry.Options{Zone: "agents.example.test", Entity: "example.test", BaseURL: "https://Registry.Example.Test/"},
+		"external URL set": {
+			registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://Registry.Example.Test/"},
 			registry.Publication{
 				GovernanceID:      "example.test",
 				EntityKeyURL:      "https://example.test/.well-known/dnsid/entity.jwks",
@@ -49,8 +49,8 @@ func TestPublication(t *testing.T) {
 				LogRef:            "c2sp-tlog:https://registry.example.test/log",
 			},
 		},
-		"base URL with a port": {
-			registry.Options{Zone: "agents.example.test", BaseURL: "https://localhost:8443"},
+		"external URL with a port": {
+			registry.Options{Zone: "agents.example.test", ExternalURL: "https://localhost:8443"},
 			registry.Publication{
 				GovernanceID:      "agents.example.test",
 				EntityKeyURL:      "https://agents.example.test/.well-known/dnsid/entity.jwks",
@@ -80,10 +80,10 @@ func TestPublicationCarriesCapabilitiesURL(t *testing.T) {
 	assert.Equal(t, "https://alice.example.test/caps", r.Publication(agent).CapabilitiesURL)
 }
 
-// TestNewRefusesBaseURL checks that a base URL that is not an https
+// TestNewRefusesExternalURL checks that an external URL that is not an https
 // origin fails New. http is refused because dnsid-go refuses a record
 // whose su is not https.
-func TestNewRefusesBaseURL(t *testing.T) {
+func TestNewRefusesExternalURL(t *testing.T) {
 	for _, raw := range []string{
 		"registry.example.test",
 		"ftp://registry.example.test",
@@ -96,15 +96,15 @@ func TestNewRefusesBaseURL(t *testing.T) {
 		"https://registry.example.test#frag",
 		"://bad",
 	} {
-		_, err := registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test", BaseURL: raw})
-		assert.ErrorContainsf(t, err, "base URL", "%q", raw)
+		_, err := registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test", ExternalURL: raw})
+		assert.ErrorContainsf(t, err, "external URL", "%q", raw)
 	}
-	r, err := registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test", BaseURL: "https://registry.example.test/"})
+	r, err := registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test", ExternalURL: "https://registry.example.test/"})
 	require.NoError(t, err)
-	assert.Equal(t, "https://registry.example.test", r.BaseURL(), "a trailing slash alone is dropped")
+	assert.Equal(t, "https://registry.example.test", r.ExternalURL(), "a trailing slash alone is dropped")
 	r, err = registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test"})
 	require.NoError(t, err)
-	assert.Equal(t, "https://agents.example.test", r.BaseURL(), "the default is the zone")
+	assert.Equal(t, "https://agents.example.test", r.ExternalURL(), "the default is the zone")
 }
 
 // TestNewSignerDefault checks that a registry built without a signer has

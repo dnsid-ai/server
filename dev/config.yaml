@@ -1,9 +1,12 @@
 # The server's configuration under compose.yaml: the zone and the entity
-# of the local profile, the sqlite store on the volume, the anonymous
-# authenticator since only this machine reaches it, and the zonefile
-# plugin writing under /data/zones for CoreDNS to serve.
+# of the local profile, this machine as the external URL so that each
+# agent's name gets an A record CoreDNS answers, the sqlite store on the
+# volume, the anonymous authenticator since only this machine reaches
+# it, and the zonefile plugin writing under /data/zones for CoreDNS to
+# serve.
 zone: test
 entity: registry.test
+external_url: https://127.0.0.1:8080
 store:
   name: sqlite
   config:

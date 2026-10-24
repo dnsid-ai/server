@@ -80,11 +80,11 @@ const localEntity = "registry." + localZone
 // and the test zone, so an agent can be registered without choosing one.
 func localProfile() *config.File {
 	return &config.File{
-		Listen:  config.DefaultListen,
-		DataDir: config.DefaultDataDir,
-		Zone:    localZone,
-		Entity:  localEntity,
-		BaseURL: "https://" + localZone,
+		Listen:      config.DefaultListen,
+		DataDir:     config.DefaultDataDir,
+		Zone:        localZone,
+		Entity:      localEntity,
+		ExternalURL: "https://" + localZone,
 		Store: config.Plugin{
 			Name:   "sqlite",
 			Config: map[string]any{"path": sqlite.Memory},
@@ -127,7 +127,7 @@ func serve(ctx context.Context, file *config.File) error {
 	if file.DNS.Name == dnsProviderMemory {
 		log.Printf("WARNING: dns is memory: records are published nowhere a resolver can see")
 	}
-	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity, BaseURL: file.BaseURL, Signer: signer, DNSProvider: dns, ZoneCacheTTL: file.ZoneCacheTTL})
+	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity, ExternalURL: file.ExternalURL, Signer: signer, DNSProvider: dns, ZoneCacheTTL: file.ZoneCacheTTL})
 	if err != nil {
 		return err
 	}
@@ -143,7 +143,7 @@ func serve(ctx context.Context, file *config.File) error {
 		return fmt.Errorf("dns: zone %s is not held by the %q provider", reg.Zone(), file.DNS.Name)
 	}
 
-	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s base_url=%s store=%s auth=%s signer=%s dns=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), reg.BaseURL(), file.Store.Name, cmp.Or(file.Auth.Name, "none"), file.Signer.Name, file.DNS.Name)
+	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s external_url=%s store=%s auth=%s signer=%s dns=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), reg.ExternalURL(), file.Store.Name, cmp.Or(file.Auth.Name, "none"), file.Signer.Name, file.DNS.Name)
 	httpSrv := &http.Server{
 		Addr:              file.Listen,
 		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg}),

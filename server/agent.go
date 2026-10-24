@@ -129,8 +129,8 @@ func noAgent(fqdn string) generated.NotFoundJSONResponse {
 // updated_at is the last transition, since a transition is the only
 // thing that changes a stored agent today.
 // managed is dnsid until slice 13 admits a self-managed agent, and
-// dns_published stays false until slice 4 publishes the record; the fields
-// the contract marks absent are left absent.
+// dns_published is whether the state is one whose records are in DNS;
+// the fields the contract marks absent are left absent.
 func (s *server) agentDetail(ctx context.Context, agent *registry.Agent) generated.AgentDetail {
 	detail := generated.AgentDetail{
 		Id:            agent.FQDN,
@@ -143,6 +143,7 @@ func (s *server) agentDetail(ctx context.Context, agent *registry.Agent) generat
 		},
 		StatusUrl:         requestOrigin(ctx) + statusPath(agent.FQDN),
 		Managed:           generated.ManagedModeDnsid,
+		DnsPublished:      registry.Published(agent.State),
 		PublicationConfig: s.publicationConfig(agent),
 		CreatedAt:         agent.CreatedAt,
 		UpdatedAt:         agent.LastTransitionAt,

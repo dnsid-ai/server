@@ -12,7 +12,7 @@
 //	data: /data
 //	zone: agents.example.com
 //	entity: example.com
-//	base_url: https://registry.example.com
+//	external_url: https://registry.example.com
 //	zone_cache_ttl: 1m
 //	store:
 //	  name: sqlite
@@ -69,10 +69,11 @@ type File struct {
 	// Entity is the accountable entity, the gi of every record this
 	// registry publishes. Empty means the zone.
 	Entity string `yaml:"entity"`
-	// BaseURL is the https origin the operator serves the API at, such
-	// as https://registry.example.com, where the status document and the
-	// log live. Empty means https://<zone>; the registry checks the form.
-	BaseURL string `yaml:"base_url"`
+	// ExternalURL is the origin written into the _dnsid records for the
+	// HTTP endpoints directed at this server, such as
+	// https://registry.example.com; every agent's name also resolves to
+	// its host. Empty means https://<zone>; the registry checks the form.
+	ExternalURL string `yaml:"external_url"`
 	// ZoneCacheTTL is how long the registry keeps the DNS provider's
 	// answer about whether a zone exists. Zero means the registry's
 	// default, a minute.

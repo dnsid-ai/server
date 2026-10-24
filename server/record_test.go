@@ -24,24 +24,39 @@ import (
 
 const recordFQDN = "abababababababab.agents.example.test"
 
-// recordServer is a server over a registry with the fixture entity key
-// and one agent registered with a capabilities URL. The store comes
-// back so a test can put the agent in another state.
-func recordServer(t *testing.T) (http.Handler, *registry.Registry, *sqlite.Store) {
+// updateCounter is the memory provider counting its updates, so a test
+// can see the signature route republish.
+type updateCounter struct {
+	*registry.MemoryDNSProvider
+	updates int
+}
+
+func (p *updateCounter) Update(ctx context.Context, zone, fqdn string, records []registry.Record) error {
+	p.updates++
+	return p.MemoryDNSProvider.Update(ctx, zone, fqdn, records)
+}
+
+// recordServer is a server over a registry with the fixture entity key,
+// a counting provider and one agent registered with a
+// capabilities URL. The store comes back so a test can put the agent in
+// another state.
+func recordServer(t *testing.T) (http.Handler, *registry.Registry, *sqlite.Store, *updateCounter) {
 	t.Helper()
 	store, err := sqlite.Open(sqlite.Memory)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
+	provider := &updateCounter{MemoryDNSProvider: registry.NewMemoryDNSProvider("agents.example.test")}
 	r, err := registry.New(store, registry.Options{
-		Zone: "agents.example.test", Entity: "example.test", BaseURL: "https://registry.example.test",
+		Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test",
 		Signer: fixtureSigner(t), Rand: strings.NewReader(strings.Repeat("\xab", 1024)),
+		DNSProvider: provider,
 	})
 	require.NoError(t, err)
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
 	resp := create(t, h, `{"managed":true,"public_key":`+string(publicJWK(t))+`,"capabilities_url":"https://alice.example.test/caps"}`)
 	resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
-	return h, r, store
+	return h, r, store, provider
 }
 
 // post sends body to the route of the agent named fqdn and returns the
@@ -57,7 +72,7 @@ func post(t *testing.T, h http.Handler, fqdn, route, body string) *http.Response
 // with the agent's fqdn, the entity key's kid, canonical content a
 // client parses and the record's tags, with no expiresAt.
 func TestGetIdentityRecord(t *testing.T) {
-	h, r, _ := recordServer(t)
+	h, r, _, _ := recordServer(t)
 	kid := testkeys.Thumbprint(t, "ed25519-a")
 	require.Equal(t, kid, r.SigningKID())
 
@@ -85,11 +100,12 @@ func TestGetIdentityRecord(t *testing.T) {
 }
 
 // TestSubmitSignature checks the signature route: 202, status
-// publishing, one TXT record at _dnsid.<fqdn>. with the registry's TTL
-// whose value verifies against the entity key, the same on a second
+// publishing, the TXT record at _dnsid.<fqdn>. with the registry's TTL
+// whose value verifies against the entity key and the address record
+// beside it, republished through the provider and the same on a second
 // call whatever the body's signature says.
 func TestSubmitSignature(t *testing.T) {
-	h, r, _ := recordServer(t)
+	h, r, _, provider := recordServer(t)
 	resp := post(t, h, recordFQDN, "signature", `{"signature":"placeholder"}`)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusAccepted, resp.StatusCode)
@@ -98,12 +114,16 @@ func TestSubmitSignature(t *testing.T) {
 	assert.Equal(t, recordFQDN, body.Fqdn)
 	assert.Equal(t, generated.PublicationStatusPublishing, body.Status)
 	require.NotNil(t, body.Message)
+	assert.Contains(t, *body.Message, "published")
 	assert.Nil(t, body.ZoneFile, "a managed agent gets no zone file")
-	require.Len(t, body.Records, 1)
+	assert.Equal(t, 1, provider.updates, "the route republished")
+	require.Len(t, body.Records, 2)
+	assert.Equal(t, generated.DNSRecord{Name: recordFQDN + ".", Type: "CNAME", Ttl: registry.RecordTTL, Value: "registry.example.test."}, body.Records[1], "the name resolves to the external URL's host")
 	record := body.Records[0]
 	assert.Equal(t, "_dnsid."+recordFQDN+".", record.Name)
 	assert.Equal(t, "TXT", record.Type)
 	assert.Equal(t, registry.RecordTTL, record.Ttl)
+	assert.Equal(t, record.Value, provider.Lookup("_dnsid." + recordFQDN)[0].Value, "the answer is what the provider holds")
 
 	rec, err := dnsid.ParseTXTRecord(record.Value)
 	require.NoError(t, err)
@@ -119,6 +139,7 @@ func TestSubmitSignature(t *testing.T) {
 	var second generated.SignatureResponse
 	require.NoError(t, json.NewDecoder(again.Body).Decode(&second))
 	assert.Equal(t, body.Records, second.Records, "the route is idempotent")
+	assert.Equal(t, 2, provider.updates, "and republished again")
 }
 
 // TestRecordRoutesRefuse checks each refusal of the two routes in the
@@ -152,7 +173,7 @@ func TestRecordRoutesRefuse(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			h, r, store := recordServer(t)
+			h, r, store, _ := recordServer(t)
 			if tc.state != "" {
 				putInState(t, r, store, recordFQDN, tc.state)
 			}

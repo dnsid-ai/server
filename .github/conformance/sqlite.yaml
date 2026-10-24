@@ -9,12 +9,12 @@
 # decided who can reach the server.
 #
 # A file must name its managed zone; the runner registers agents under
-# it. The entity and the base URL are other names here, so this run has
+# it. The entity and the external URL are other names here, so this run has
 # the agent, the entity and the API on three different hosts, where the
 # no-file profile has them all on test.
 zone: agents.example.test
 entity: example.test
-base_url: https://registry.example.test
+external_url: https://registry.example.test
 store:
   name: sqlite
   config:

@@ -32,20 +32,20 @@ func fixtureSigner(t *testing.T) *registry.FileSigner {
 	return s
 }
 
-// newRegistryWithSigner is newRegistry with the entity key and base URL
+// newRegistryWithSigner is newRegistry with the entity key and external URL
 // the test chooses.
-func newRegistryWithSigner(t *testing.T, zone, entity, baseURL string, signer registry.EntitySigner) *registry.Registry {
+func newRegistryWithSigner(t *testing.T, zone, entity, externalURL string, signer registry.EntitySigner) *registry.Registry {
 	t.Helper()
 	store, err := sqlite.Open(sqlite.Memory)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	r, err := registry.New(store, registry.Options{
-		Zone:    zone,
-		Entity:  entity,
-		BaseURL: baseURL,
-		Signer:  signer,
-		Now:     func() time.Time { return t0 },
-		Rand:    strings.NewReader(strings.Repeat("\xab", 1024)),
+		Zone:        zone,
+		Entity:      entity,
+		ExternalURL: externalURL,
+		Signer:      signer,
+		Now:         func() time.Time { return t0 },
+		Rand:        strings.NewReader(strings.Repeat("\xab", 1024)),
 	})
 	require.NoError(t, err)
 	return r

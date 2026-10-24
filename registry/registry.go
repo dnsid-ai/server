@@ -30,10 +30,11 @@ type Options struct {
 	// Entity is the accountable entity, the gi of every record this
 	// registry publishes. Empty means the zone.
 	Entity string
-	// BaseURL is the https origin the operator serves the API at, such
-	// as https://registry.example.com, where the status document and the
-	// log live. Empty means https://<zone>.
-	BaseURL string
+	// ExternalURL is the origin written into the records for the HTTP
+	// endpoints directed at this server, the status document and the
+	// log, such as https://registry.example.com; every agent's name also
+	// resolves to its host. Empty means https://<zone>.
+	ExternalURL string
 	// Signer holds the entity key. Nil means a key generated for this
 	// process alone.
 	Signer EntitySigner
@@ -54,21 +55,22 @@ type Options struct {
 // moves them through the lifecycle. The server translates HTTP into calls
 // on it.
 type Registry struct {
-	store   Store
-	zone    string
-	entity  string
-	baseURL string
-	signer  EntitySigner
-	dns     DNSProvider
-	zones   *zoneCache
-	now     func() time.Time
-	rand    io.Reader
+	store       Store
+	zone        string
+	entity      string
+	externalURL string
+	signer      EntitySigner
+	dns         DNSProvider
+	address     address
+	zones       *zoneCache
+	now         func() time.Time
+	rand        io.Reader
 }
 
 // New returns a Registry over store for the zone and entity in opts. It
 // returns an error when the zone is missing, either name is not a valid
-// DNS name, the base URL is not an https origin, or the signer serves
-// no key.
+// DNS name, the external URL is not an https origin, or the signer
+// serves no key.
 func New(store Store, opts Options) (*Registry, error) {
 	if store == nil {
 		return nil, errors.New("registry: a store is required")
@@ -86,10 +88,10 @@ func New(store Store, opts Options) (*Registry, error) {
 			return nil, fmt.Errorf("registry: entity: %w", err)
 		}
 	}
-	baseURL := "https://" + zone
-	if opts.BaseURL != "" {
-		if baseURL, err = parseOrigin(opts.BaseURL); err != nil {
-			return nil, fmt.Errorf("registry: base URL: %w", err)
+	externalURL := "https://" + zone
+	if opts.ExternalURL != "" {
+		if externalURL, err = parseOrigin(opts.ExternalURL); err != nil {
+			return nil, fmt.Errorf("registry: external URL: %w", err)
 		}
 	}
 	signer := opts.Signer
@@ -101,15 +103,20 @@ func New(store Store, opts Options) (*Registry, error) {
 	if signer.PublicJWK().IsZero() {
 		return nil, errors.New("registry: entity key: the signer serves no key")
 	}
+	addr, err := addressFor(externalURL)
+	if err != nil {
+		return nil, fmt.Errorf("registry: external URL: %w", err)
+	}
 	r := &Registry{
-		store:   store,
-		zone:    zone,
-		entity:  entity,
-		baseURL: baseURL,
-		signer:  signer,
-		dns:     opts.DNSProvider,
-		now:     opts.Now,
-		rand:    opts.Rand,
+		store:       store,
+		zone:        zone,
+		entity:      entity,
+		externalURL: externalURL,
+		signer:      signer,
+		dns:         opts.DNSProvider,
+		address:     addr,
+		now:         opts.Now,
+		rand:        opts.Rand,
 	}
 	if r.now == nil {
 		r.now = time.Now
@@ -136,9 +143,9 @@ func (r *Registry) Zone() string { return r.zone }
 // Entity is the accountable entity, normalised.
 func (r *Registry) Entity() string { return r.entity }
 
-// BaseURL is the origin the API is served at, as "https://host", with
+// ExternalURL is the origin the API is served at, as "https://host", with
 // no trailing slash.
-func (r *Registry) BaseURL() string { return r.baseURL }
+func (r *Registry) ExternalURL() string { return r.externalURL }
 
 // EntityKey is the entity's public key as the JWK the entity key
 // document serves, with kid and alg.

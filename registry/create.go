@@ -48,14 +48,17 @@ type CreateRequest struct {
 // the caller names no domain.
 const labelBytes = 8
 
-// Create registers a managed agent (ADR 0001): it validates the request
-// and stores the agent in PROVISIONING with its key and its zone, in one
-// insert. It returns the agent as stored. The agent stays PROVISIONING
-// until the ISSUANCE entry it countersigns (step 7.3) makes it ACTIVE;
-// nothing else moves it there. It returns ErrAgentExists when the name
-// is taken, ErrInvalidDomain or ErrDomainOutsideZone for the domain,
-// ErrInvalidCapabilitiesURL for the URL, and ErrInvalidOperationalKey
-// when the request carries no key.
+// Create registers a managed agent (ADR 0001): it validates the request,
+// stores the agent in PROVISIONING with its key and its zone, and
+// publishes its records into that zone, in one store transaction, so a
+// registration whose records cannot be published did not happen. It
+// returns the agent as stored. The agent stays PROVISIONING until the
+// ISSUANCE entry it countersigns (step 7.3) makes it ACTIVE; nothing
+// else moves it there. It returns ErrAgentExists when the name is taken,
+// ErrInvalidDomain or ErrDomainOutsideZone for the domain,
+// ErrInvalidCapabilitiesURL for the URL, ErrInvalidOperationalKey when
+// the request carries no key, and the provider's error, wrapped, when
+// the records cannot be published.
 func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error) {
 	fqdn, zone, err := r.domain(ctx, req.Domain)
 	if err != nil {
@@ -79,7 +82,13 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error
 	if err := agent.Transition(dnsidlog.AgentStateProvisioning, now); err != nil {
 		return nil, err
 	}
-	if err := r.store.CreateAgent(ctx, agent); err != nil {
+	err = r.store.InTransaction(ctx, func(tx Store) error {
+		if err := tx.CreateAgent(ctx, agent); err != nil {
+			return err
+		}
+		return r.publish(ctx, agent, dnsidlog.AgentStatePending)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return agent, nil

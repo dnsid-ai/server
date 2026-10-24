@@ -57,7 +57,7 @@ const (
 	noDocument    = `{"error":"not_found","message":"no such document on this host"}`
 	statusURL     = "https://registry.test/.well-known/dnsid/status/" + stubFQDN
 	logRef        = "c2sp-tlog:https://registry.test/log"
-	provisioning  = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},` +
+	provisioning  = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},"dns_published":true,` +
 		`"publication_config":{"publish_profile":"dnsid-draft-01","ku_url":"` + jwksURL + `","ek_url":"` + entityKeyURL + `","governance_id":"` + stubEntity + `","status_url":"` + statusURL + `","log_ref":"` + logRef + `"},` +
 		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
 	badRequest = `{"error":"bad_request","message":"the body is not the request shape"}`
@@ -90,6 +90,8 @@ type stubRegistrar struct {
 	document        answer   // the registered agent's status document
 	documentType    string   // its Content-Type
 	documentFor     string   // the name the last status document request named
+	signatureAgain  answer   // the signature route's answer from the second call on, the first's when zero
+	signatures      int      // how many times the signature route was called
 	got             createRequest
 	bodies          [][]byte // every registration body, as received
 	gotHost         string   // the last host a request for the agent's documents came in on
@@ -280,6 +282,11 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	api.HandleFunc("POST /api/v1/agent/{fqdn}/signature", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != stubFQDN {
 			write(w, s.unknown)
+			return
+		}
+		s.signatures++
+		if s.signatures > 1 && s.signatureAgain.status != 0 {
+			write(w, s.signatureAgain)
 			return
 		}
 		write(w, s.signature)
