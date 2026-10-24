@@ -8,7 +8,9 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
+	"time"
 
 	"github.com/cucumber/godog"
 	dnsid "github.com/dnsid-ai/dnsid-go"
@@ -197,6 +199,33 @@ func (w *world) operationalKeyURL(ctx context.Context) (string, error) {
 	return w.publishedURL(ctx, "publication_config.ku_url")
 }
 
+// fetchStatusDocument reads the agent's status and fetches the status
+// document by the URL it reports under publication_config.status_url.
+func (w *world) fetchStatusDocument(ctx context.Context) error {
+	rawURL, err := w.publishedURL(ctx, "publication_config.status_url")
+	if err != nil {
+		return err
+	}
+	return w.fetch(ctx, rawURL)
+}
+
+// fetchStatusDocumentFor fetches the status document of another name
+// where the agent's own is served: the reported URL with its last path
+// segment, the agent's name, swapped for fqdn.
+func (w *world) fetchStatusDocumentFor(ctx context.Context, fqdn string) error {
+	rawURL, err := w.publishedURL(ctx, "publication_config.status_url")
+	if err != nil {
+		return err
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Hostname() == "" {
+		return fmt.Errorf("%q is not a URL the runner can fetch", rawURL)
+	}
+	dir := path.Dir(u.EscapedPath())
+	u.Path, u.RawPath = path.Join(dir, fqdn), path.Join(dir, url.PathEscape(fqdn))
+	return w.fetch(ctx, u.String())
+}
+
 // publishedURL reads the agent's status and returns the URL it reports
 // under the given field, such as publication_config.ku_url. The status
 // stays as the last answer, so a caller can read its other fields, and
@@ -279,6 +308,40 @@ func (w *world) entityJWKS(want int) (*dnsid.JWK, error) {
 		return nil, fmt.Errorf("%s returned the agent's operational key %s, want a separate entity key", w.what, got)
 	}
 	return key, nil
+}
+
+// answersStatusDocument checks the status document the way dnsid-go does
+// when it verifies an agent: the status is want, the body is JSON of type
+// application/json that dnsid-go's AgentStatus decodes and whose Validate
+// accepts, the state is the one given, lastTransitionAt is not in the
+// future, and revocationReason is present only when the agent is REVOKED.
+func (w *world) answersStatusDocument(want int, state string) error {
+	if err := w.answers(want); err != nil {
+		return err
+	}
+	if ct, _, err := mime.ParseMediaType(w.header.Get("Content-Type")); err != nil || ct != "application/json" {
+		return fmt.Errorf("%s returned Content-Type %q, want application/json", w.what, w.header.Get("Content-Type"))
+	}
+	if w.bodyErr != nil {
+		return fmt.Errorf("%s returned a body that is not JSON: %w", w.what, w.bodyErr)
+	}
+	var doc dnsid.AgentStatus
+	if err := json.Unmarshal(w.raw, &doc); err != nil {
+		return fmt.Errorf("%s returned a body that is not a status document: %w", w.what, err)
+	}
+	if err := doc.Validate(); err != nil {
+		return fmt.Errorf("%s returned a status document dnsid-go rejects: %w", w.what, err)
+	}
+	if string(doc.State) != state {
+		return fmt.Errorf("%s returned state %q, want %q", w.what, doc.State, state)
+	}
+	if doc.LastTransitionAt.After(time.Now()) {
+		return fmt.Errorf("%s returned lastTransitionAt %s, which is in the future", w.what, doc.LastTransitionAt.Format(time.RFC3339))
+	}
+	if _, present := w.body["revocationReason"]; present && doc.State != dnsid.AgentStateRevoked {
+		return fmt.Errorf("%s returned a revocationReason for an agent in state %s", w.what, doc.State)
+	}
+	return nil
 }
 
 // answersSingleKeyJWKS checks a key document the way a relying party

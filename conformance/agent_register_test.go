@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"filippo.io/edwards25519"
 	dnsid "github.com/dnsid-ai/dnsid-go"
@@ -49,6 +50,8 @@ const (
 	jwksURL       = "https://" + stubFQDN + jwksPath
 	entityKeyPath = "/.well-known/dnsid/entity.jwks"
 	entityKeyURL  = "https://" + stubEntity + entityKeyPath
+	statusDir     = "/.well-known/dnsid/status/"
+	document      = `{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"}`
 	created       = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","domain_display":"` + stubFQDN + `","status":"VERIFICATION","status_url":"http://registry.test/api/v1/agent/` + stubFQDN + `/status","publication_config":{}}`
 	notFound      = `{"error":"not_found","message":"no agent at this name"}`
 	noDocument    = `{"error":"not_found","message":"no such document on this host"}`
@@ -60,7 +63,8 @@ const (
 	badRequest = `{"error":"bad_request","message":"the body is not the request shape"}`
 )
 
-// stubRegistrar answers the routes agent-register and agent-jwks use
+// stubRegistrar answers the routes agent-register, agent-jwks and
+// status-service use
 // with canned answers, routing a host the way a registry does (the
 // registered agent's name reaches its documents, every other host the
 // API), and records what it was sent. Zero fields take the passing answers: a
@@ -83,6 +87,9 @@ type stubRegistrar struct {
 	entityIsAgent   bool     // serve the registered operational key as the entity key
 	record          answer   // the record route's answer, built from the stub's record when zero
 	signature       answer   // the signature route's answer, the stub's record signed by its entity key when zero
+	document        answer   // the registered agent's status document
+	documentType    string   // its Content-Type
+	documentFor     string   // the name the last status document request named
 	got             createRequest
 	bodies          [][]byte // every registration body, as received
 	gotHost         string   // the last host a request for the agent's documents came in on
@@ -192,6 +199,12 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	if s.jwksContentType == "" {
 		s.jwksContentType = "application/json"
 	}
+	if s.document.status == 0 {
+		s.document = answer{http.StatusOK, document}
+	}
+	if s.documentType == "" {
+		s.documentType = "application/json"
+	}
 	write := func(w http.ResponseWriter, a answer) {
 		if w.Header().Get("Content-Type") == "" {
 			w.Header().Set("Content-Type", "application/json")
@@ -290,6 +303,15 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 			write(w, answer{http.StatusOK, `{"keys":[` + entityKey + `]}`})
 		}
 	})
+	api.HandleFunc("GET "+statusDir+"{fqdn}", func(w http.ResponseWriter, r *http.Request) {
+		s.documentFor = r.PathValue("fqdn")
+		if s.documentFor != stubFQDN {
+			write(w, s.unknown)
+			return
+		}
+		w.Header().Set("Content-Type", s.documentType)
+		write(w, s.document)
+	})
 	docs.HandleFunc("GET "+jwksPath, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", s.jwksContentType)
 		if s.jwks.status != 0 {
@@ -373,6 +395,71 @@ func TestAgentRegisterFails(t *testing.T) {
 			assert.Contains(t, out, fmt.Sprintf("3 scenarios (%d passed, %d failed)", tc.passed, 3-tc.passed))
 		})
 	}
+}
+
+const statusServiceTags = "@status-service,@status-service-unknown"
+
+// TestStatusServicePasses checks the passing shape of both status
+// document scenarios and that the runner fetched where the status
+// pointed, on the host the URL names, and swapped the name for the
+// unknown agent's.
+func TestStatusServicePasses(t *testing.T) {
+	stub := &stubRegistrar{}
+	status, out := runCore(t, stub.target(t), statusServiceTags)
+	require.Equalf(t, 0, status, "report:\n%s", out)
+	assert.Contains(t, out, "2 scenarios (2 passed)")
+	assert.Contains(t, stub.hosts, "registry.test", "the document is fetched on the host the URL names")
+	assert.Equal(t, "no-such-agent.invalid", stub.documentFor, "the unknown name replaces the agent's")
+}
+
+// TestStatusServiceFails gives the registry one wrong answer at a time
+// and checks the run fails with a detail naming the fault, while the
+// scenario that does not read that answer still passes.
+func TestStatusServiceFails(t *testing.T) {
+	future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	cases := map[string]struct {
+		stub   stubRegistrar
+		detail string
+		passed int
+	}{
+		"status not found": {stubRegistrar{status: answer{http.StatusNotFound, notFound}}, "HTTP 404 not_found", 0},
+		"no status_url":    {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `,"status_url":"`+statusURL+`"`, ``)}}, "no publication_config.status_url", 0},
+		"relative status_url": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, statusURL, statusDir+stubFQDN)}},
+			`"` + statusDir + stubFQDN + `" is not a URL the runner can fetch`, 0},
+		"document missing":   {stubRegistrar{document: answer{http.StatusNotFound, notFound}}, "returned HTTP 404 not_found: no agent at this name, want 200", 1},
+		"wrong content type": {stubRegistrar{documentType: "text/html"}, `Content-Type "text/html", want application/json`, 1},
+		"not json":           {stubRegistrar{document: answer{http.StatusOK, `provisioning`}}, "not JSON", 1},
+		"no state":           {stubRegistrar{document: answer{http.StatusOK, replace(document, `"state":"PROVISIONING",`, ``)}}, "missing state", 1},
+		"unknown state":      {stubRegistrar{document: answer{http.StatusOK, replace(document, `PROVISIONING`, `VERIFICATION`)}}, `unknown agent status state "VERIFICATION"`, 1},
+		"other state":        {stubRegistrar{document: answer{http.StatusOK, replace(document, `PROVISIONING`, `ACTIVE`)}}, `state "ACTIVE", want "PROVISIONING"`, 1},
+		"no lastTransitionAt": {stubRegistrar{document: answer{http.StatusOK, replace(document, `,"lastTransitionAt":"2026-10-14T12:00:00Z"`, ``)}},
+			"missing lastTransitionAt", 1},
+		"lastTransitionAt not a time": {stubRegistrar{document: answer{http.StatusOK, replace(document, `2026-10-14T12:00:00Z`, `yesterday`)}}, "not a status document", 1},
+		"lastTransitionAt in the future": {stubRegistrar{document: answer{http.StatusOK, replace(document, `2026-10-14T12:00:00Z`, future)}},
+			"lastTransitionAt " + future + ", which is in the future", 1},
+		"reason while provisioning": {stubRegistrar{document: answer{http.StatusOK, replace(document, `"state":"PROVISIONING",`, `"state":"PROVISIONING","revocationReason":"keyCompromise",`)}},
+			"a revocationReason for an agent in state PROVISIONING", 1},
+		"unknown found":      {stubRegistrar{unknown: answer{http.StatusOK, document}}, "HTTP 200", 1},
+		"unknown other code": {stubRegistrar{unknown: answer{http.StatusNotFound, `{"error":"gone","message":"no"}`}}, `code "gone"`, 1},
+		"unknown not json":   {stubRegistrar{unknown: answer{http.StatusNotFound, `missing`}}, "not the expected JSON", 1},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			status, out := runCore(t, tc.stub.target(t), statusServiceTags)
+			assert.Equalf(t, 1, status, "report:\n%s", out)
+			assert.Contains(t, out, tc.detail)
+			assert.Contains(t, out, tally(2, tc.passed))
+		})
+	}
+}
+
+// tally is godog's count line for total scenarios of which passed
+// passed, which omits a zero.
+func tally(total, passed int) string {
+	if passed == 0 {
+		return fmt.Sprintf("%d scenarios (%d failed)", total, total)
+	}
+	return fmt.Sprintf("%d scenarios (%d passed, %d failed)", total, passed, total-passed)
 }
 
 // replace swaps one substring of a fixture and fails loudly when the
