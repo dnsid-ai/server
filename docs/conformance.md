@@ -63,7 +63,7 @@ CI runs every suite against the built image once per store profile through `scri
 dnsid-conformance --base-url http://localhost:8080 --tui core
 ```
 
-The `steps` pane lists every scenario of the run under its suite and feature with its steps, marked as they pass, fail or are skipped. Beside it, the `exchanges` pane lists the requests the selected step sent and the `exchange` pane shows one of them in full: method, URL, the `Host` header when the request set one, headers and body either way, JSON indented. The `server state` pane takes their place on `v`. It reads, through HTTP as the steps do, `/health`, `/version`, the current agent's status, the documents the status names under `publication_config` (`ku` on the agent's name, `ek` on the entity's, `su` and the `lr` checkpoint on the base URL), the record route and the signature route. It shows the canonical record with its tags (`v`, `gi`, `ku`, `ek`, `su`, `lr`) as dnsid-go parses them. Under it is the signed TXT record the signature route answered: its owner name, TTL, `sg`, and whether `sg` verifies against the key the `ek` document serves. The TUI reads the state at each pause and on `R`. The current agent is the one the last successful registration named.
+The `steps` pane lists every scenario of the run under its suite and feature with its steps, marked as they pass, fail or are skipped. After each step runs, the TUI reads the registry's state and keeps it with the step, whether or not the run paused there, and the pane's right-hand column shows the agent's status after that step, highlighted where it differs from the step before, so a status flip reads down the column. The agent is named in the column when it is not the one the previous step was read for. Beside it, the `exchanges` pane lists the requests the selected step sent and the `exchange` pane shows one of them in full: method, URL, the `Host` header when the request set one, headers and body either way, JSON indented. The `server state` pane takes their place on `v`. It shows the state after the step under the cursor, or the latest when the cursor is elsewhere, as when it follows the run. Each state is read through HTTP as the steps do: `/health`, `/version`, the current agent's status, the documents the status names under `publication_config` (`ku` on the agent's name, `ek` on the entity's, `su` and the `lr` checkpoint on the base URL), the record route and the signature route. It shows the canonical record with its tags (`v`, `gi`, `ku`, `ek`, `su`, `lr`) as dnsid-go parses them. Under it is the signed TXT record the signature route answered: its owner name, TTL, `sg`, and whether `sg` verifies against the key the `ek` document serves. `R` reads the current state again and keeps it with the last step that ran. The current agent is the one the last successful registration named.
 
 | Key | Does |
 |---|---|
@@ -71,13 +71,13 @@ The `steps` pane lists every scenario of the run under its suite and feature wit
 | `s` | run to the first step of the next scenario |
 | `c` | run to the end without pausing |
 | `v` | show the server's state in place of the exchanges |
-| `R` | read the server's state again |
+| `R` | read the server's state again; it is read after every step |
 | tab, shift+tab | move between panes; `j`, `k`, page up and down, `g`, `G` move within one |
 | `f` | follow the running step again after moving the cursor |
 | `?` | the keys |
 | `q` | leave; the run finishes without pausing |
 
-The TUI changes nothing about what the run checks: the report in the chosen `--format` is printed after the screen closes, and the exit code is godog's, whatever was stepped through. `--concurrency` is 1 under `--tui`, since stepping is sequential. The TUI knows only what a client knows: it reads the server's state through the server's HTTP surface, so it runs against any registry the runner does.
+The TUI changes nothing about what the run checks: the report in the chosen `--format` is printed after the screen closes, and the exit code is godog's, whatever was stepped through. `--concurrency` is 1 under `--tui`, since stepping is sequential, and the read after each step adds a few requests per step to the run. The TUI knows only what a client knows: it reads the server's state through the server's HTTP surface, so it runs against any registry the runner does.
 
 ## The runner plays the agent
 

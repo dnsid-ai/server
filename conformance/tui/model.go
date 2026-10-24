@@ -2,9 +2,6 @@ package tui
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/url"
 	"path"
 	"strings"
 
@@ -23,14 +20,15 @@ type scenarioRow struct {
 	err                      error
 }
 
-// stepRow is one step of a scenario and the exchanges it made, as
-// indexes into the model's exchanges.
+// stepRow is one step of a scenario, the exchanges it made as indexes
+// into the model's exchanges, and the registry's state once it ran.
 type stepRow struct {
 	id, keyword, text string
 	scenario          *scenarioRow
 	status            string
 	err               error
 	exchanges         []int
+	snapshot          *Snapshot
 }
 
 // line is one row of the step pane: a suite or feature heading, a
@@ -57,8 +55,12 @@ const (
 // runFinished says godog's run returned with the exit code.
 type runFinished struct{ status int }
 
-// snapshotMsg carries a snapshot the state source took.
-type snapshotMsg struct{ snap Snapshot }
+// snapshotMsg carries a snapshot the state source took on request and
+// the step it was read after, nil before any.
+type snapshotMsg struct {
+	snap  Snapshot
+	after *stepRow
+}
 
 // The statuses the panes show, PASS, FAIL and SKIPPED as the reports
 // spell them.
@@ -70,8 +72,8 @@ const (
 )
 
 // model is the TUI's state: the scenarios and their steps, the exchanges
-// attributed to them, the last snapshot of the registry, and where the
-// runner is paused.
+// and snapshots attributed to them, the latest snapshot of the registry,
+// and where the runner is paused.
 type model struct {
 	stepper *Stepper
 	source  StateSource
@@ -88,7 +90,10 @@ type model struct {
 	selected  int
 	agent     string
 
+	// snapshot is the latest state read, and last the step it was read
+	// after, nil when it was read before any step finished.
 	snapshot   *Snapshot
+	last       *stepRow
 	refreshing bool
 
 	paused  *stepRow
@@ -263,15 +268,17 @@ func (m *model) move(n int) {
 
 func (m *model) Init() tea.Cmd { return nil }
 
-// refresh takes a snapshot of the registry off the event loop.
+// refresh reads the registry's state again off the event loop. The
+// Stepper reads it after each step; this is for the first pause, before
+// any step has run, and for R.
 func (m *model) refresh() tea.Cmd {
 	if m.source == nil || m.refreshing {
 		return nil
 	}
 	m.refreshing = true
-	source, agent := m.source, m.agent
+	source, agent, after := m.source, m.agent, m.last
 	return func() tea.Msg {
-		return snapshotMsg{snap: source.Snapshot(context.Background(), agent)}
+		return snapshotMsg{snap: source.Snapshot(context.Background(), agent), after: after}
 	}
 }
 
@@ -297,12 +304,18 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case Paused:
 		m.paused = m.step(msg.Scenario, msg.Step)
-		return m, m.refresh()
+		if m.snapshot == nil {
+			return m, m.refresh()
+		}
 	case StepFinished:
 		st := m.step(msg.Scenario, msg.Step)
 		st.status, st.err = stepStatus(msg.Status), msg.Err
 		if m.running == st {
 			m.running = nil
+		}
+		if msg.Snapshot != nil {
+			st.snapshot = msg.Snapshot
+			m.snapshot, m.last = msg.Snapshot, st
 		}
 	case ScenarioFinished:
 		sc := m.scenario(msg.Scenario)
@@ -311,12 +324,47 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.record(msg)
 	case runFinished:
 		m.done, m.status, m.paused, m.running = true, msg.status, nil, nil
-		return m, m.refresh()
 	case snapshotMsg:
+		m.refreshing = false
+		if msg.after != m.last {
+			break // a step finished meanwhile and brought a later read
+		}
 		snap := msg.snap
-		m.snapshot, m.refreshing = &snap, false
+		m.snapshot = &snap
+		if m.last != nil {
+			m.last.snapshot = &snap
+		}
 	}
 	return m, nil
+}
+
+// shown is the snapshot the state pane shows and the step it was read
+// after: the snapshot of the step under the cursor when it has one,
+// otherwise the latest. A step still to run has none, so with the
+// cursor following the run the pane shows the current state.
+func (m *model) shown() (*Snapshot, *stepRow) {
+	if st := m.selectedStep(); st != nil && st.snapshot != nil {
+		return st.snapshot, st
+	}
+	return m.snapshot, m.last
+}
+
+// statusBefore is the agent and status of the step's predecessor in the
+// step pane that has a snapshot, so a change can be marked.
+func (m *model) statusBefore(st *stepRow) (agent, status string, ok bool) {
+	var prev *stepRow
+	for _, l := range m.lines {
+		if l.step == st {
+			break
+		}
+		if l.step != nil && l.step.snapshot != nil {
+			prev = l.step
+		}
+	}
+	if prev == nil {
+		return "", "", false
+	}
+	return prev.snapshot.Agent, prev.snapshot.Status, true
 }
 
 // record files an exchange under its step and notices a registration
@@ -333,20 +381,6 @@ func (m *model) record(ex Exchange) {
 	if agent := registeredAgent(ex); agent != "" {
 		m.agent = agent
 	}
-}
-
-// registeredAgent returns the name a 201 to the registration route gave
-// the agent, "" for any other exchange.
-func registeredAgent(ex Exchange) string {
-	u, err := url.Parse(ex.URL)
-	if err != nil || ex.Method != http.MethodPost || ex.Status != http.StatusCreated || !strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/api/v1/agent") {
-		return ""
-	}
-	var body struct {
-		Domain string `json:"domain"`
-	}
-	_ = json.Unmarshal(ex.ResponseBody, &body)
-	return body.Domain
 }
 
 func stepStatus(s godog.StepResultStatus) string {

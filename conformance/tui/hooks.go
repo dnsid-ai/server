@@ -32,12 +32,14 @@ type Paused struct {
 	Step     *godog.Step
 }
 
-// StepFinished is reported after a step with godog's outcome for it.
+// StepFinished is reported after a step with godog's outcome for it and,
+// when the Stepper has a State, the registry's state once the step ran.
 type StepFinished struct {
 	Scenario *godog.Scenario
 	Step     *godog.Step
 	Status   godog.StepResultStatus
 	Err      error
+	Snapshot *Snapshot
 }
 
 // ScenarioFinished is reported after a scenario's last step, or after the
@@ -56,10 +58,17 @@ func (ScenarioFinished) event() {}
 // Stepper attaches to godog's scenario and step hooks from the
 // ScenarioInitializer, beside Steps. It reports each event and blocks
 // before each step until Next, NextScenario or Run releases it, except
-// before the steps a failure skips.
+// before the steps a failure skips. After each step it reads the
+// registry's state from State, so every StepFinished carries the state
+// the step left, whether or not the run paused before it.
 type Stepper struct {
 	// Report receives every event, on godog's goroutine. Nil drops them.
 	Report func(Event)
+	// State is read after each step, on godog's goroutine before the next
+	// step starts. Nil reads nothing.
+	State StateSource
+	// Agent names the agent State is read for. Nil means none.
+	Agent func() string
 
 	mu       sync.Mutex
 	current  *godog.Scenario
@@ -149,7 +158,16 @@ func (s *Stepper) afterStep(ctx context.Context, st *godog.Step, status godog.St
 		s.failed = true
 	}
 	s.mu.Unlock()
-	s.report(StepFinished{Scenario: sc, Step: st, Status: status, Err: err})
+	fin := StepFinished{Scenario: sc, Step: st, Status: status, Err: err}
+	if s.State != nil {
+		agent := ""
+		if s.Agent != nil {
+			agent = s.Agent()
+		}
+		snap := s.State.Snapshot(ctx, agent)
+		fin.Snapshot = &snap
+	}
+	s.report(fin)
 	return ctx, nil
 }
 

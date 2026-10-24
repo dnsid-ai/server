@@ -75,3 +75,25 @@ func TestRecorderRecordsTransportFailure(t *testing.T) {
 	assert.Error(t, got[0].Err)
 	assert.Zero(t, got[0].Status)
 }
+
+func TestRecorderNoticesTheRegisteredAgent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/agent" {
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"a.test","domain":"a.test"}`))
+			return
+		}
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"domain":"b.test"}`))
+	}))
+	t.Cleanup(srv.Close)
+	rec := &Recorder{}
+	target := conformance.Target{BaseURL: srv.URL, HTTPClient: &http.Client{Transport: rec}}
+	assert.Empty(t, rec.Agent())
+	_, _, _, err := target.Post(context.Background(), "/api/v1/agent", []byte(`{}`))
+	require.NoError(t, err)
+	assert.Equal(t, "a.test", rec.Agent())
+	_, _, _, err = target.Post(context.Background(), "/api/v1/agent/b.test/record", []byte(`{}`))
+	require.NoError(t, err)
+	assert.Equal(t, "a.test", rec.Agent(), "only a 201 to the registration route names an agent")
+}

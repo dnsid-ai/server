@@ -27,6 +27,7 @@ var (
 	styleHeading = lipgloss.NewStyle().Bold(true).Foreground(colourFocus)
 	styleCursor  = lipgloss.NewStyle().Reverse(true)
 	styleKey     = lipgloss.NewStyle().Bold(true)
+	styleChanged = lipgloss.NewStyle().Bold(true).Foreground(colourFocus)
 )
 
 // The order the record's tags are shown in: the draft's, then any other.
@@ -129,21 +130,25 @@ func (m *model) helpView() string {
 		"q, ctrl+c        leave; the run finishes without pausing and prints its report",
 		"",
 		"v                show the server's state in place of the exchanges",
-		"R                read the server's state again (it is read at each pause)",
+		"R                read the server's state again (it is read after each step)",
 		"tab, shift+tab   move between panes",
 		"j, k, pgup, pgdn, g, G  move in the focused pane",
 		"f                follow the running step again after moving the cursor",
 		"?                close this",
 		"",
-		"The step pane lists every scenario of the run, the exchange pane the",
-		"requests the selected step sent, the exchange pane under it one of them in",
-		"full. The state pane reads health, version, the agent's status, the",
-		"documents it names (ku, ek, su, lr), the record route and the signature",
-		"route, through HTTP, and checks the signed record's sg against ek.",
+		"The step pane lists every scenario of the run, with the agent's status",
+		"after each step that ran, marked where it changed. The exchange pane lists",
+		"the requests the selected step sent, the exchange pane under it one of them",
+		"in full. The state pane shows the server's state after the selected step,",
+		"or the latest: health, version, the agent's status, the documents it names",
+		"(ku, ek, su, lr), the record route and the signature route, read through",
+		"HTTP, with the signed record's sg checked against ek.",
 	}, "\n")
 }
 
-// stepsView renders the step pane with the cursor line visible.
+// stepsView renders the step pane with the cursor line visible. A step
+// that has run shows the agent's status after it in a right-hand
+// column, marked where it differs from the step before.
 func (m *model) stepsView() string {
 	width := m.steps.Width
 	rows := make([]string, len(m.lines))
@@ -158,7 +163,8 @@ func (m *model) stepsView() string {
 		if l.step != nil && l.step == m.paused {
 			mark = lipgloss.NewStyle().Foreground(colourSkipped).Render("‖")
 		}
-		text := strings.Repeat("  ", l.indent) + l.text
+		plainText := strings.Repeat("  ", l.indent) + l.text
+		text := plainText
 		if l.scenario == nil {
 			text = styleHeading.Render(text)
 		}
@@ -166,9 +172,18 @@ func (m *model) stepsView() string {
 		if status != "" && l.step == nil {
 			row += " " + statusStyle(status).Render(status)
 		}
+		plainRow := mark + " " + plainText
+		if col, changed := m.statusColumn(l.step); col != "" {
+			style := styleMuted
+			if changed {
+				style = styleChanged
+			}
+			row = columns(row, style.Render(col), width)
+			plainRow = columns(plainRow, col, width)
+		}
 		row = truncate(row, width)
 		if i == m.cursor {
-			row = styleCursor.Render(truncate(mark+" "+strings.Repeat("  ", l.indent)+l.text, width))
+			row = styleCursor.Render(truncate(plainRow, width))
 		}
 		rows[i] = row
 	}
@@ -179,6 +194,33 @@ func (m *model) stepsView() string {
 		m.steps.SetYOffset(m.cursor - m.steps.Height + 1)
 	}
 	return m.steps.View()
+}
+
+// statusColumn is the agent's status after the step for the step pane's
+// right-hand column, and whether it differs from the step before. The
+// agent is named when it is not the one the step before was read for.
+func (m *model) statusColumn(st *stepRow) (text string, changed bool) {
+	if st == nil || st.snapshot == nil || st.snapshot.Status == "" {
+		return "", false
+	}
+	snap := st.snapshot
+	agent, status, _ := m.statusBefore(st)
+	text = snap.Status
+	if agent != snap.Agent {
+		text = snap.Agent + " " + text
+	}
+	return text, status != snap.Status || agent != snap.Agent
+}
+
+// columns lays right at the right edge of width, cutting left to fit
+// with two cells between.
+func columns(left, right string, width int) string {
+	avail := width - lipgloss.Width(right) - 2
+	if avail < 8 {
+		return left
+	}
+	left = truncate(left, avail)
+	return left + strings.Repeat(" ", avail-lipgloss.Width(left)+2) + right
 }
 
 func statusMark(status string) string {
@@ -306,23 +348,32 @@ func (m *model) detailView() string {
 	return wrap(b.String(), m.detail.Width)
 }
 
-// stateView renders the last snapshot: the record's tags, then each
-// endpoint with its answer.
+// stateView renders a snapshot: whose it is, the record's tags, then
+// each endpoint with its answer.
 func (m *model) stateView() string {
 	var b strings.Builder
-	if m.snapshot == nil {
+	snap, after := m.shown()
+	if snap == nil {
 		if m.refreshing {
 			return styleMuted.Render("reading the server's state…")
 		}
 		return styleMuted.Render("no snapshot yet: R reads the server's state")
 	}
-	snap := m.snapshot
+	if after != nil {
+		fmt.Fprintf(&b, "%s %s %s\n", styleMuted.Render("after"), after.keyword, after.text)
+	} else {
+		b.WriteString(styleMuted.Render("before any step ran") + "\n")
+	}
 	agent := snap.Agent
 	if agent == "" {
 		agent = styleMuted.Render("none registered yet")
 	}
-	fmt.Fprintf(&b, "%s %s   %s %s", styleMuted.Render("agent"), agent, styleMuted.Render("read at"), snap.Taken.Format("15:04:05"))
-	if m.refreshing {
+	fmt.Fprintf(&b, "%s %s", styleMuted.Render("agent"), agent)
+	if snap.Status != "" {
+		fmt.Fprintf(&b, "   %s %s", styleMuted.Render("status"), styleKey.Render(snap.Status))
+	}
+	fmt.Fprintf(&b, "   %s %s", styleMuted.Render("read at"), snap.Taken.Format("15:04:05"))
+	if m.refreshing && snap == m.snapshot {
 		b.WriteString(styleMuted.Render("   reading again…"))
 	}
 	b.WriteString("\n\n")

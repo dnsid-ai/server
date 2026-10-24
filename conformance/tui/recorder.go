@@ -3,8 +3,11 @@ package tui
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
@@ -48,7 +51,8 @@ func StepFrom(ctx context.Context) string {
 
 // Recorder is an http.RoundTripper that records every exchange and hands
 // it to Observe, attributed to the step in the request's context. It
-// reads each body whole and gives the transport and the caller a copy.
+// reads each body whole and gives the transport and the caller a copy,
+// and notices the agent each successful registration creates.
 type Recorder struct {
 	// Next sends the request. Nil means http.DefaultTransport.
 	Next http.RoundTripper
@@ -56,8 +60,17 @@ type Recorder struct {
 	// on the goroutine that sent the request. Nil drops them.
 	Observe func(Exchange)
 
-	mu  sync.Mutex
-	seq int
+	mu    sync.Mutex
+	seq   int
+	agent string
+}
+
+// Agent is the name the last successful registration gave its agent, ""
+// before any.
+func (r *Recorder) Agent() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.agent
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -102,9 +115,26 @@ func (r *Recorder) record(ex Exchange) {
 	r.mu.Lock()
 	r.seq++
 	ex.Seq = r.seq
+	if agent := registeredAgent(ex); agent != "" {
+		r.agent = agent
+	}
 	observe := r.Observe
 	r.mu.Unlock()
 	if observe != nil {
 		observe(ex)
 	}
+}
+
+// registeredAgent returns the name a 201 to the registration route gave
+// the agent, "" for any other exchange.
+func registeredAgent(ex Exchange) string {
+	u, err := url.Parse(ex.URL)
+	if err != nil || ex.Method != http.MethodPost || ex.Status != http.StatusCreated || !strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/api/v1/agent") {
+		return ""
+	}
+	var body struct {
+		Domain string `json:"domain"`
+	}
+	_ = json.Unmarshal(ex.ResponseBody, &body)
+	return body.Domain
 }
