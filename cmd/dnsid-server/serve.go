@@ -80,7 +80,7 @@ const localEntity = "registry." + localZone
 func localProfile() *config.File {
 	return &config.File{
 		Listen:  config.DefaultListen,
-		Data:    config.DefaultData,
+		DataDir: config.DefaultDataDir,
 		Zone:    localZone,
 		Entity:  localEntity,
 		BaseURL: "https://" + localZone,

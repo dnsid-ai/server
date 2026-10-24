@@ -64,7 +64,7 @@ func openStore(file *config.File) (store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := open(plugin, file.Data)
+	s, err := open(plugin, file.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("store: %w", err)
 	}
@@ -161,7 +161,7 @@ func openSigner(file *config.File) (registry.EntitySigner, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := open(plugin, file.Data)
+	s, err := open(plugin, file.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("signer: %w", err)
 	}
