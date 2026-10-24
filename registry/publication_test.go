@@ -80,7 +80,7 @@ func TestPublicationCarriesCapabilitiesURL(t *testing.T) {
 	assert.Equal(t, "https://alice.example.test/caps", r.Publication(agent).CapabilitiesURL)
 }
 
-// TestNewRefusesExternalURL checks that a external URL that is not an https
+// TestNewRefusesExternalURL checks that an external URL that is not an https
 // origin fails New. http is refused because dnsid-go refuses a record
 // whose su is not https.
 func TestNewRefusesExternalURL(t *testing.T) {
