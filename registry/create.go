@@ -119,11 +119,9 @@ func (r *Registry) domain(ctx context.Context, requested string) (string, string
 // name itself is never a candidate. The registry keeps no list of public
 // suffixes: a provider that holds test makes agent.example.test a name.
 func (r *Registry) zoneOf(ctx context.Context, fqdn string) (string, error) {
-	for candidate := fqdn; ; {
-		var found bool
-		if _, candidate, found = strings.Cut(candidate, "."); !found {
-			break
-		}
+	labels := strings.Split(fqdn, ".")
+	for i := 1; i < len(labels); i++ {
+		candidate := strings.Join(labels[i:], ".")
 		held, err := r.zones.hasZone(ctx, candidate)
 		if err != nil {
 			return "", fmt.Errorf("registry: looking up the zone of %s: %w", fqdn, err)

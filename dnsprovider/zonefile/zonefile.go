@@ -8,6 +8,7 @@ package zonefile
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -41,6 +42,9 @@ type Config struct {
 
 // DefaultTTL is the TTL of a record published with none.
 const DefaultTTL = 60 * time.Second
+
+// defaultTTL is DefaultTTL as the file spells it, in seconds.
+const defaultTTL = uint32(DefaultTTL / time.Second)
 
 // apexTTL is the TTL of the SOA and NS records the provider writes.
 const apexTTL = 3600
@@ -98,9 +102,6 @@ func Open(dir string, zones []string, nameserver string) (*Provider, error) {
 	}
 	return p, nil
 }
-
-// Dir is the directory the zone files are in.
-func (p *Provider) Dir() string { return p.dir }
 
 // Path is the file of the zone, whether or not it exists.
 func (p *Provider) Path(zone string) string {
@@ -244,7 +245,7 @@ func (p *Provider) render(z *zone, serial uint32, agents map[string][]registry.R
 		ns = "ns." + origin
 	}
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "$ORIGIN %s\n$TTL %d\n", origin, uint32(DefaultTTL/time.Second))
+	fmt.Fprintf(&b, "$ORIGIN %s\n$TTL %d\n", origin, defaultTTL)
 	soa := &dns.SOA{
 		Hdr:     dns.RR_Header{Name: origin, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: apexTTL},
 		Ns:      ns,
@@ -253,7 +254,7 @@ func (p *Provider) render(z *zone, serial uint32, agents map[string][]registry.R
 		Refresh: 7200,
 		Retry:   3600,
 		Expire:  1209600,
-		Minttl:  uint32(DefaultTTL / time.Second),
+		Minttl:  defaultTTL,
 	}
 	fmt.Fprintln(&b, soa.String())
 	fmt.Fprintln(&b, (&dns.NS{Hdr: dns.RR_Header{Name: origin, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: apexTTL}, Ns: ns}).String())
@@ -302,10 +303,7 @@ func (p *Provider) load(name string) (*zone, error) {
 // is refused before it reaches the file. A TXT value is split into
 // character-strings of at most 255 bytes.
 func toRR(r registry.Record) (dns.RR, error) {
-	ttl := uint32(DefaultTTL / time.Second)
-	if r.TTL > 0 {
-		ttl = uint32(r.TTL / time.Second)
-	}
+	ttl := cmp.Or(seconds(r.TTL), defaultTTL)
 	hdr := dns.RR_Header{Name: dns.Fqdn(r.Name), Class: dns.ClassINET, Ttl: ttl}
 	if r.Type == "TXT" {
 		hdr.Rrtype = dns.TypeTXT
@@ -319,6 +317,12 @@ func toRR(r registry.Record) (dns.RR, error) {
 		return nil, fmt.Errorf("zonefile: %s %s %q: not a record", r.Name, r.Type, r.Value)
 	}
 	return rr, nil
+}
+
+// seconds is d as a DNS TTL, whole seconds rounded up, so a duration
+// under a second is one second and not nothing.
+func seconds(d time.Duration) uint32 {
+	return uint32((d + time.Second - 1) / time.Second)
 }
 
 // fromRR is the record as the registry handed it: a TXT's strings

@@ -64,7 +64,7 @@ config ──► yaml                                    (nothing of ours)
 
 server ──► registry, tlog, dnsid-go, server/generated, nethttp-middleware, kin-openapi
 server/generated ──► oapi-codegen/runtime, kin-openapi (nothing of ours)
-registry ──► crypto, tlog, dnsid-go
+registry ──► crypto, tlog, dnsid-go, go-freelru
 crypto ──► edwards25519                            (nothing of ours)
 tlog ──► tessera
 

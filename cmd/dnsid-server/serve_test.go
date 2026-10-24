@@ -577,15 +577,16 @@ dns:
 	}
 
 	t.Run("a zone dropped in is seen once the cache entry expires", func(t *testing.T) {
+		// A TTL under a millisecond is gone by the next lookup, so the test
+		// waits on nothing.
 		data := t.TempDir()
-		path := writeConfig(t, "listen: "+addr+"\ndata: "+data+"\nzone: agents.example.test\nzone_cache_ttl: 1ms\nauth:\n  name: anonymous\ndns:\n  name: zonefile\n")
+		path := writeConfig(t, "listen: "+addr+"\ndata: "+data+"\nzone: agents.example.test\nzone_cache_ttl: 1ns\nauth:\n  name: anonymous\ndns:\n  name: zonefile\n")
 		var before, after int
 		serveFile(t, path, func(*syncBuffer) {
 			waitHealthy(t, addr)
 			before, _ = postAPI(t, addr, "agent.third.example.test")
 			require.NoError(t, os.WriteFile(filepath.Join(data, zonesDir, "db.third.example.test"),
 				[]byte("$ORIGIN third.example.test.\n@ 3600 IN SOA ns hostmaster 1 7200 3600 1209600 60\n@ 3600 IN NS ns\n"), 0o644))
-			time.Sleep(5 * time.Millisecond)
 			after, _ = createAgentNamed(t, addr, "agent.third.example.test")
 		})
 		assert.Equal(t, http.StatusBadRequest, before)

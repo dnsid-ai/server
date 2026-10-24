@@ -9,6 +9,7 @@
 package registry
 
 import (
+	"cmp"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -40,7 +41,8 @@ type Options struct {
 	// means a memory provider holding only Zone.
 	DNSProvider DNSProvider
 	// ZoneCacheTTL is how long the provider's HasZone answers are kept,
-	// positive and negative. Zero means DefaultZoneCacheTTL.
+	// positive and negative, to the millisecond; under one, an answer is
+	// gone by the next lookup. Zero means DefaultZoneCacheTTL.
 	ZoneCacheTTL time.Duration
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
@@ -118,14 +120,12 @@ func New(store Store, opts Options) (*Registry, error) {
 	if r.dns == nil {
 		r.dns = NewMemoryDNSProvider(zone)
 	}
-	ttl := opts.ZoneCacheTTL
-	if ttl < 0 {
-		return nil, fmt.Errorf("registry: zone cache TTL %s is negative", ttl)
+	if opts.ZoneCacheTTL < 0 {
+		return nil, fmt.Errorf("registry: zone cache TTL %s is negative", opts.ZoneCacheTTL)
 	}
-	if ttl == 0 {
-		ttl = DefaultZoneCacheTTL
+	if r.zones, err = newZoneCache(r.dns, cmp.Or(opts.ZoneCacheTTL, DefaultZoneCacheTTL)); err != nil {
+		return nil, fmt.Errorf("registry: zone cache: %w", err)
 	}
-	r.zones = newZoneCache(r.dns, ttl, r.now)
 	return r, nil
 }
 

@@ -71,7 +71,6 @@ func TestOpenCreatesTheZones(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "zones")
 	p := open(t, dir, "Agents.Example.Test.", "other.example.test")
 
-	assert.Equal(t, dir, p.Dir())
 	assert.FileExists(t, filepath.Join(dir, "db.agents.example.test"))
 	assert.FileExists(t, filepath.Join(dir, "db.other.example.test"))
 	rrs := parse(t, p, zone)
@@ -132,7 +131,7 @@ func TestRecords(t *testing.T) {
 	long := strings.Repeat("x", 300)
 	first := []registry.Record{
 		txt("_dnsid."+fqdn, long),
-		{Name: fqdn, Type: "a", TTL: time.Minute, Value: "192.0.2.1"},
+		{Name: fqdn, Type: "a", TTL: 1500 * time.Millisecond, Value: "192.0.2.1"},
 		{Name: "www." + fqdn, Type: "CNAME", Value: fqdn + "."},
 	}
 
@@ -149,6 +148,7 @@ func TestRecords(t *testing.T) {
 	as := ofType(rrs, fqdn, dns.TypeA)
 	require.Len(t, as, 1)
 	assert.Equal(t, "192.0.2.1", as[0].(*dns.A).A.String())
+	assert.Equal(t, uint32(2), as[0].Header().Ttl, "a TTL is rounded up to whole seconds")
 	cnames := ofType(rrs, "www."+fqdn, dns.TypeCNAME)
 	require.Len(t, cnames, 1)
 	assert.Equal(t, uint32(zonefile.DefaultTTL/time.Second), cnames[0].Header().Ttl, "a record with no TTL gets the default")

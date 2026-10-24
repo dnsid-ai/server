@@ -455,8 +455,7 @@ func TestCreateZoneWalkReachesTheTopLevel(t *testing.T) {
 // zone asks nothing until the entry expires.
 func TestCreateCachesZoneAnswers(t *testing.T) {
 	provider := &countingProvider{MemoryDNSProvider: registry.NewMemoryDNSProvider("agents.example.test", "other.example.test")}
-	now := t0
-	r := newRegistry(t, memoryStore(t), registry.Options{DNSProvider: provider, Now: func() time.Time { return now }})
+	r := newRegistry(t, memoryStore(t), registry.Options{DNSProvider: provider})
 	key, _ := publicJWK(t)
 
 	_, err := r.Create(context.Background(), registry.CreateRequest{Domain: "a.deep.other.example.test", OperationalKey: key})
@@ -472,23 +471,18 @@ func TestCreateCachesZoneAnswers(t *testing.T) {
 	assert.ErrorIs(t, err, registry.ErrDomainOutsideZone)
 	assert.Equal(t, []string{"deep.other.example.test", "other.example.test", "example.test", "test"}, provider.calls(), "a negative answer is cached too")
 
-	now = now.Add(registry.DefaultZoneCacheTTL + time.Second)
-	_, err = r.Create(context.Background(), registry.CreateRequest{Domain: "c.deep.other.example.test", OperationalKey: key})
-	require.NoError(t, err)
-	assert.Len(t, provider.calls(), 6, "an expired entry is asked again")
-
 	t.Run("the TTL is a setting", func(t *testing.T) {
+		// Under a millisecond an entry is gone by the next lookup, so the
+		// same refusal twice walks the provider twice.
 		provider := &countingProvider{MemoryDNSProvider: registry.NewMemoryDNSProvider("agents.example.test")}
-		now := t0
-		r := newRegistry(t, memoryStore(t), registry.Options{DNSProvider: provider, ZoneCacheTTL: time.Second, Now: func() time.Time { return now }})
-		_, err := r.Create(context.Background(), registry.CreateRequest{Domain: "agent.other.example.test", OperationalKey: key})
-		assert.ErrorIs(t, err, registry.ErrDomainOutsideZone)
-		now = now.Add(time.Second)
-		_, err = r.Create(context.Background(), registry.CreateRequest{Domain: "agent.other.example.test", OperationalKey: key})
-		assert.ErrorIs(t, err, registry.ErrDomainOutsideZone)
-		assert.Len(t, provider.calls(), 6, "a one-second entry is gone after a second")
+		r := newRegistry(t, memoryStore(t), registry.Options{DNSProvider: provider, ZoneCacheTTL: time.Nanosecond})
+		for range 2 {
+			_, err := r.Create(context.Background(), registry.CreateRequest{Domain: "agent.other.example.test", OperationalKey: key})
+			assert.ErrorIs(t, err, registry.ErrDomainOutsideZone)
+		}
+		assert.Len(t, provider.calls(), 6, "an expired entry is asked again")
 
-		_, err = registry.New(memoryStore(t), registry.Options{Zone: "test", ZoneCacheTTL: -time.Second})
+		_, err := registry.New(memoryStore(t), registry.Options{Zone: "test", ZoneCacheTTL: -time.Second})
 		assert.ErrorContains(t, err, "negative")
 	})
 }
