@@ -390,15 +390,14 @@ func TestServeWithSQLiteFile(t *testing.T) {
 	data := t.TempDir()
 	addr := freeAddr(t)
 	dbPath := filepath.Join(data, "registry.db")
-	t.Setenv("DNSID_TEST_DATA", data)
 	path := writeConfig(t, `
 listen: `+addr+`
-data: ${DNSID_TEST_DATA}
+data: `+data+`
 zone: agents.example.test
 store:
   name: sqlite
   config:
-    path: ${DNSID_TEST_DATA}/registry.db
+    path: `+dbPath+`
 `)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

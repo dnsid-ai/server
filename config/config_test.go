@@ -13,18 +13,10 @@ import (
 	"github.com/dnsid-ai/server/config"
 )
 
-func env(vars map[string]string) func(string) (string, bool) {
-	return func(name string) (string, bool) {
-		v, ok := vars[name]
-		return v, ok
-	}
-}
-
 func TestParse(t *testing.T) {
 	tests := []struct {
 		name    string
 		doc     string
-		env     map[string]string
 		want    config.File
 		wantErr string
 	}{
@@ -94,10 +86,8 @@ zone: agents.example.test
 dns:
   name: memory
   config:
-    zones: [other.example.test, "${EXTRA}"]
-    listen: ${HOST}:5353
+    zones: [other.example.test, third.example.test]
 `,
-			env: map[string]string{"EXTRA": "third.example.test", "HOST": "127.0.0.1"},
 			want: config.File{
 				Listen:  config.DefaultListen,
 				DataDir: config.DefaultDataDir,
@@ -105,14 +95,9 @@ dns:
 				Entity:  "agents.example.test",
 				DNS: config.Plugin{
 					Name:   "memory",
-					Config: map[string]any{"zones": []any{"other.example.test", "third.example.test"}, "listen": "127.0.0.1:5353"},
+					Config: map[string]any{"zones": []any{"other.example.test", "third.example.test"}},
 				},
 			},
-		},
-		{
-			name:    "an unset variable in the dns block is an error",
-			doc:     "zone: agents.example.test\ndns:\n  config:\n    listen: ${DNSID_TEST_UNSET}\n",
-			wantErr: "environment variable DNSID_TEST_UNSET is not set",
 		},
 		{
 			name:    "an unknown key under the dns block is refused",
@@ -128,85 +113,6 @@ dns:
 			name: "a block with a name only",
 			doc:  "zone: agents.example.test\nstore:\n  name: sqlite\n",
 			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Name: "sqlite"}},
-		},
-		{
-			name: "references are expanded everywhere",
-			doc: `
-listen: ${HOST}:8080
-data: ${DIR}
-zone: agents.${TLD}
-entity: ${TLD}
-base_url: https://registry.${TLD}
-store:
-  name: ${STORE}
-  config:
-    path: ${DIR}/registry.db
-    nested:
-      dsn: user=${USER} password=${PASSWORD}
-    list: ["${USER}", plain, 3]
-auth:
-  name: ${AUTH}
-  config:
-    bootstrap_key: ${PASSWORD}
-signer:
-  name: ${SIGNER}
-  config:
-    path: ${DIR}/entity.jwk
-`,
-			env: map[string]string{"HOST": "10.0.0.1", "DIR": "/data", "TLD": "example.test", "STORE": "sqlite", "USER": "u", "PASSWORD": "p w", "AUTH": "anonymous", "SIGNER": "file"},
-			want: config.File{
-				Listen:  "10.0.0.1:8080",
-				DataDir: "/data",
-				Zone:    "agents.example.test",
-				Entity:  "example.test",
-				BaseURL: "https://registry.example.test",
-				Store: config.Plugin{
-					Name: "sqlite",
-					Config: map[string]any{
-						"path":   "/data/registry.db",
-						"nested": map[string]any{"dsn": "user=u password=p w"},
-						"list":   []any{"u", "plain", 3},
-					},
-				},
-				Auth: config.Plugin{
-					Name:   "anonymous",
-					Config: map[string]any{"bootstrap_key": "p w"},
-				},
-				Signer: config.Plugin{
-					Name:   "file",
-					Config: map[string]any{"path": "/data/entity.jwk"},
-				},
-			},
-		},
-		{
-			name:    "an unset variable in the signer block is an error",
-			doc:     "zone: agents.example.test\nsigner:\n  name: ${DNSID_TEST_UNSET}\n",
-			wantErr: "environment variable DNSID_TEST_UNSET is not set",
-		},
-		{
-			name:    "an unset variable in the base URL is an error",
-			doc:     "zone: agents.example.test\nbase_url: ${DNSID_TEST_UNSET}\n",
-			wantErr: "environment variable DNSID_TEST_UNSET is not set",
-		},
-		{
-			name:    "an unset variable in the auth block is an error",
-			doc:     "zone: agents.example.test\nauth:\n  name: ${DNSID_TEST_UNSET}\n",
-			wantErr: "environment variable DNSID_TEST_UNSET is not set",
-		},
-		{
-			name:    "an unset variable in the zone is an error",
-			doc:     "zone: ${DNSID_TEST_UNSET}\n",
-			wantErr: "environment variable DNSID_TEST_UNSET is not set",
-		},
-		{
-			name: "a bare $NAME is not a reference",
-			doc:  "zone: agents.example.test\nstore:\n  config:\n    path: $HOME/x\n",
-			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Config: map[string]any{"path": "$HOME/x"}}},
-		},
-		{
-			name:    "an unset variable is an error",
-			doc:     "zone: agents.example.test\nstore:\n  config:\n    token: ${DNSID_TEST_UNSET}\n",
-			wantErr: "environment variable DNSID_TEST_UNSET is not set",
 		},
 		{
 			name:    "an unknown top-level field is refused",
@@ -236,7 +142,7 @@ signer:
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := config.Parse(strings.NewReader(tt.doc), env(tt.env))
+			got, err := config.Parse(strings.NewReader(tt.doc))
 			if tt.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tt.wantErr)
@@ -249,9 +155,8 @@ signer:
 }
 
 func TestLoad(t *testing.T) {
-	t.Setenv("DNSID_TEST_DIR", "/var/dnsid")
 	path := filepath.Join(t.TempDir(), "dnsid.yaml")
-	require.NoError(t, os.WriteFile(path, []byte("data: ${DNSID_TEST_DIR}\nzone: agents.example.test\nstore:\n  name: sqlite\n"), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte("data: /var/dnsid\nzone: agents.example.test\nstore:\n  name: sqlite\n"), 0o600))
 
 	got, err := config.Load(path)
 	require.NoError(t, err)

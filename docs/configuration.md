@@ -1,6 +1,6 @@
 # Configuration
 
-The configuration file: the server's own fields, the block that selects a plugin for each replaceable part, and environment references. [ADR 0003](adr/0003-configuration-file-per-plugin.md) records why the file has this shape. To add a plugin, see [Add a plugin](plugins.md).
+The configuration file: the server's own fields, and the block that selects a plugin for each replaceable part. [ADR 0003](adr/0003-configuration-file-per-plugin.md) records why the file has this shape. To add a plugin, see [Add a plugin](plugins.md).
 
 ## The file
 
@@ -139,22 +139,9 @@ go run ./cmd/dnsid-conformance --base-url http://127.0.0.1:8080
 
 The API is on `127.0.0.1:8080` and the resolver on `127.0.0.1:5353`; `DNSID_PORT` and `DNSID_DNS_PORT` move them. The developer environment of step 12.1 adds a private CA and TLS in front of this stack.
 
-## Environment references
+## Secrets
 
-A string value can contain `${NAME}`. The loader replaces it with the value of the environment variable `NAME` before anything reads the file, so a secret stays in the environment and the file can be committed.
-
-```yaml
-store:
-  name: postgres
-  config:
-    dsn: postgres://dnsid:${PGPASSWORD}@db/dnsid
-```
-
-- The loader expands references in every string value: the top-level fields, a block's `name`, and any value inside `config`, however deeply nested.
-- An unset variable fails the start with the variable named. An empty variable expands to the empty string.
-- Only `${NAME}` is a reference, where `NAME` is a shell identifier. The loader leaves a bare `$NAME` as it is.
-- The parser types a value before the loader expands it, so a reference is always a string. `port: ${PGPORT}` reaches the plugin as the string `"5432"` and fails to decode into an integer field. Give a numeric field a literal, or have the plugin declare the field as a string.
-- A client library with its own credential chain, such as the AWS SDK, is given nothing in the file. It finds its credentials the way it always does.
+The loader reads the file as written: nothing in it is expanded from the environment, and the file carries no secret. A client library with its own credential chain, such as the AWS SDK, is given nothing in the file and finds its credentials the way it always does; a plugin that needs a credential of its own reads it from a path its block names.
 
 ## Run the container with a file
 

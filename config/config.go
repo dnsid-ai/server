@@ -27,19 +27,17 @@
 //	  config:
 //	    zones: [other.example.com]
 //
-// Every string value can reference an environment variable as ${NAME}.
-// The loader replaces the reference and refuses an unset variable, so a
-// secret stays out of the file and a missing one fails at start, before
-// first use.
+// The loader reads the file as written: nothing in it is expanded from
+// the environment, and the file carries no secret.
 package config
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -117,48 +115,36 @@ func (s Plugin) Decode(v any) error {
 	return nil
 }
 
-// Load reads the file at path, expands ${NAME} references from the
-// environment and applies the defaults.
+// Load reads the file at path and applies the defaults.
 func Load(path string) (*File, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
 	defer f.Close()
-	file, err := Parse(f, os.LookupEnv)
+	file, err := Parse(f)
 	if err != nil {
 		return nil, fmt.Errorf("config: %s: %w", path, err)
 	}
 	return file, nil
 }
 
-// Parse reads a document from r, expands ${NAME} references through
-// lookup, which reports whether NAME is set, and applies the defaults. A
-// file must name its zone: a file means a deployment, and a deployment
-// does not register agents under a zone it never chose. Load is Parse
-// over a file and the process environment.
-func Parse(r io.Reader, lookup func(name string) (string, bool)) (*File, error) {
+// Parse reads a document from r and applies the defaults. A file must
+// name its zone: a file means a deployment, and a deployment does not
+// register agents under a zone it never chose. Load is Parse over a
+// file.
+func Parse(r io.Reader) (*File, error) {
 	var file File
 	if err := decodeStrict(r, &file); err != nil {
 		return nil, err
 	}
-	expanded, err := expand(file, lookup)
-	if err != nil {
-		return nil, err
-	}
-	if expanded.Zone == "" {
+	if file.Zone == "" {
 		return nil, errors.New("zone is required: the managed zone agents are named under")
 	}
-	if expanded.Listen == "" {
-		expanded.Listen = DefaultListen
-	}
-	if expanded.DataDir == "" {
-		expanded.DataDir = DefaultDataDir
-	}
-	if expanded.Entity == "" {
-		expanded.Entity = expanded.Zone
-	}
-	return &expanded, nil
+	file.Listen = cmp.Or(file.Listen, DefaultListen)
+	file.DataDir = cmp.Or(file.DataDir, DefaultDataDir)
+	file.Entity = cmp.Or(file.Entity, file.Zone)
+	return &file, nil
 }
 
 // decodeStrict decodes one document into v and refuses a field v does not
@@ -170,94 +156,4 @@ func decodeStrict(r io.Reader, v any) error {
 		return err
 	}
 	return nil
-}
-
-// reference matches ${NAME} where NAME is a shell identifier. Nothing
-// else is special: a bare $NAME is left alone.
-var reference = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
-
-// expand replaces every ${NAME} in the file's string values, at the top
-// level and anywhere inside a plugin's settings.
-func expand(file File, lookup func(string) (string, bool)) (File, error) {
-	for _, s := range []*string{&file.Listen, &file.DataDir, &file.Zone, &file.Entity, &file.BaseURL} {
-		v, err := expandString(*s, lookup)
-		if err != nil {
-			return File{}, err
-		}
-		*s = v
-	}
-	for _, p := range []*Plugin{&file.Store, &file.Auth, &file.Signer, &file.DNS} {
-		if err := expandPlugin(p, lookup); err != nil {
-			return File{}, err
-		}
-	}
-	return file, nil
-}
-
-// expandPlugin replaces references in a block's name and settings.
-func expandPlugin(p *Plugin, lookup func(string) (string, bool)) error {
-	name, err := expandString(p.Name, lookup)
-	if err != nil {
-		return err
-	}
-	cfg, err := expandMap(p.Config, lookup)
-	if err != nil {
-		return err
-	}
-	p.Name, p.Config = name, cfg
-	return nil
-}
-
-func expandMap(m map[string]any, lookup func(string) (string, bool)) (map[string]any, error) {
-	if m == nil {
-		return nil, nil
-	}
-	out := make(map[string]any, len(m))
-	for k, v := range m {
-		expanded, err := expandValue(v, lookup)
-		if err != nil {
-			return nil, err
-		}
-		out[k] = expanded
-	}
-	return out, nil
-}
-
-// expandValue walks a decoded YAML value and replaces references in every
-// string scalar. Numbers, booleans and nulls are returned as they are.
-func expandValue(v any, lookup func(string) (string, bool)) (any, error) {
-	switch x := v.(type) {
-	case string:
-		return expandString(x, lookup)
-	case map[string]any:
-		return expandMap(x, lookup)
-	case []any:
-		out := make([]any, len(x))
-		for i, val := range x {
-			expanded, err := expandValue(val, lookup)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = expanded
-		}
-		return out, nil
-	default:
-		return v, nil
-	}
-}
-
-func expandString(s string, lookup func(string) (string, bool)) (string, error) {
-	var unset string
-	out := reference.ReplaceAllStringFunc(s, func(ref string) string {
-		name := reference.FindStringSubmatch(ref)[1]
-		value, ok := lookup(name)
-		if !ok && unset == "" {
-			unset = name
-		}
-		return value
-	})
-	if unset != "" {
-		return "", fmt.Errorf("environment variable %s is not set", unset)
-	}
-	return out, nil
 }

@@ -39,8 +39,7 @@ type Config struct {
 - A plugin with no settings still exports the struct, empty, so that a key under its block is refused like any other.
 - Use lowercase keys with underscores: `path`, `hosted_zone_id`, `busy_timeout`.
 - Make the zero value mean the default, and state the default in the field's comment. Add the block to [Configuration](configuration.md) in the same pull request.
-- A secret is a plain string field. The operator writes `${NAME}`, and the loader has replaced it by the time the struct is filled. A client library with its own credential chain, such as the AWS SDK, gets no field at all.
-- A field the operator can set from a reference must be a string. The parser types a value before the loader expands it, so `${NAME}` always arrives as a string.
+- A secret never goes in the file. A client library with its own credential chain, such as the AWS SDK, gets no field at all; a plugin that needs a credential of its own takes the path of a file holding it, as the signer's `path` does.
 - Do not import a YAML library. The `config` package reads the struct's tags, and it is the one package that imports YAML.
 
 The package's constructor takes ordinary arguments, as `sqlite.Open(path)` does, and never the `Config` struct. The table entry in `main` turns one into the other, which keeps the package usable by a program that never reads a file.

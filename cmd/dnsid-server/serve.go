@@ -103,7 +103,7 @@ func serve(ctx context.Context, file *config.File) error {
 	// auth block has none: see openAuthenticator.
 	file.Store.Name = cmp.Or(file.Store.Name, defaultStore)
 	file.Signer.Name = cmp.Or(file.Signer.Name, defaultSigner)
-	file.DNS.Name = cmp.Or(file.DNS.Name, dnsProviderMemory)
+	file.DNS.Name = cmp.Or(file.DNS.Name, defaultDNSProvider)
 	st, err := openStore(file)
 	if err != nil {
 		return err

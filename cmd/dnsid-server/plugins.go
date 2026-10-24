@@ -178,6 +178,7 @@ type dnsConstructor func(plugin config.Plugin, zone, dataDir string) (registry.D
 const (
 	dnsProviderMemory   = "memory"
 	dnsProviderZonefile = "zonefile"
+	defaultDNSProvider  = dnsProviderMemory
 )
 
 // zonesDir is the zonefile plugin's directory under the data directory
