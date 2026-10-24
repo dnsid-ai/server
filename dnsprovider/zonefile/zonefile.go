@@ -1,6 +1,7 @@
-// Package zonefile is the DNSProvider that writes RFC 1035 master files,
-// one per zone under a directory, for an authoritative nameserver to
-// load: CoreDNS's file or auto plugin, BIND, NSD or Knot. It is meant
+// Package zonefile is the DNSProvider that writes zone files in the RFC
+// 1035 master file format, one per zone under a directory, for an
+// authoritative nameserver to load: CoreDNS's file or auto plugin, BIND,
+// NSD or Knot. It is meant
 // for local testing beside such a server and owns its files outright:
 // a line it did not write does not survive the next write. It is the
 // only package that imports the DNS library.
@@ -236,7 +237,7 @@ func (p *Provider) write(z *zone, serial uint32, agents map[string][]registry.Re
 	return nil
 }
 
-// render is the master file: SOA and NS, then each agent's records with
+// render is the zone file: SOA and NS, then each agent's records with
 // its marker.
 func (p *Provider) render(z *zone, serial uint32, agents map[string][]registry.Record) ([]byte, error) {
 	origin := dns.Fqdn(z.name)

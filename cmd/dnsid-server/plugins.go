@@ -173,7 +173,7 @@ func openSigner(file *config.File) (registry.EntitySigner, error) {
 type dnsConstructor func(plugin config.Plugin, zone, dataDir string) (registry.DNSProvider, error)
 
 // The DNS provider plugins: memory holds the zones in the process and is
-// the default, zonefile writes a master file per zone for a nameserver
+// the default, zonefile writes a zone file per zone for a nameserver
 // to load.
 const (
 	dnsProviderMemory   = "memory"

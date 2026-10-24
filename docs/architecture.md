@@ -1,6 +1,6 @@
 # Package map
 
-Sixteen packages, three binaries, one direction of imports. Everything points at `registry`, and `registry` points at nothing of ours but `crypto`. The conformance runner, the generated `server/generated` package, `config` and `crypto` stand apart: nothing of ours points at the runner, and `server/generated`, `config` and `crypto` point at nothing of ours.
+Fifteen packages, three binaries, one direction of imports. Everything points at `registry`, and `registry` points at nothing of ours but `crypto`. The conformance runner, the generated `server/generated` package, `config` and `crypto` stand apart: nothing of ours points at the runner, and `server/generated`, `config` and `crypto` point at nothing of ours.
 
 ```
 server/
@@ -39,7 +39,7 @@ server/
 ├── sqlite/                  Store on SQLite; a file under /data, or :memory:
 │                            for the local profile
 ├── dnsprovider/
-│   ├── zonefile/            DNSProvider writing RFC 1035 master files for
+│   ├── zonefile/            DNSProvider writing RFC 1035 zone files for
 │   │                        a nameserver to load (the only miekg/dns import)
 │   ├── route53/             DNSProvider on the AWS SDK (the only AWS import)
 │   └── namecom/             DNSProvider on the Name.com API

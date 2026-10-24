@@ -45,7 +45,7 @@ With no `--config`, the server runs the local profile: the `listen` and `data` f
 
 ## Managed zones
 
-The DNS provider is the source of truth for zones: a zone exists when the provider holds it, and the server keeps no list of its own. `POST /api/v1/agent` with a `domain` walks the name's parents, longest first, and asks the provider for each until one is held; that zone is the agent's, and a name under no held zone is refused with `domain_outside_zone`. The walk goes down to the top-level label; the server keeps no list of public suffixes, so a provider that holds `test` makes `agent.example.test` a name, which is how the local profile works. The provider's answers are kept for `zone_cache_ttl`, a minute unless the file says otherwise, positive and negative, so a burst of refused names asks the provider once per zone and a zone added after a refusal is seen once the entry expires; a test profile sets it to a second or less, and under a millisecond an answer is gone by the next request. The cache holds the thousand zones asked about most recently. A request without a `domain` gets `<label>.<zone>`, so `zone` is the default for an agent that asked for no name and nothing more. The provider must hold it, and the server fails the start when it does not.
+The DNS provider is the source of truth for zones: a zone exists when the provider holds it, and the server keeps no list of its own. `POST /api/v1/agent` with a `domain` walks the name's parents, longest first, and asks the provider for each until one is held; that zone is the agent's, and a name under no held zone is refused with `domain_outside_zone`. The walk goes down to the top-level label; the server keeps no list of public suffixes, so a provider that holds `test` makes `agent.example.test` a name, which is how the local profile works. The provider's answers are kept for `zone_cache_ttl`, a minute unless the file says otherwise, positive and negative. A burst of refused names therefore asks the provider once per zone, and a zone added after a refusal is seen after the entry expires. A test profile sets it to a second or less; under a millisecond an answer is gone by the next request. The cache holds the thousand zones asked about most recently. A request without a `domain` gets `<label>.<zone>`, so `zone` is the default for an agent that asked for no name and nothing more. The provider must hold it, and the server fails the start when it does not.
 
 The zone and the entity are DNS names; the loader does not check them, the server normalises them at start and fails on one that is not a name.
 
@@ -113,7 +113,7 @@ The DNS provider says which zones exist and publishes each agent's records into 
 
 The `memory` plugin keeps the zones and the records in the process, where nothing resolves them. It always holds `zone`, and `zones` lists the others, so an agent registers under a second zone with nothing else configured. It is for tests and the local profile, and `serve` logs a warning at start whenever it is selected, since a deployment running it publishes nowhere.
 
-The `zonefile` plugin writes one master file per zone (RFC 1035, the format BIND, NSD, Knot and CoreDNS's `file` and `auto` plugins load) under its directory, named `db.<zone>`. A zone is held when its file exists: the plugin creates a file with an SOA and an NS for `zone` and each entry of `zones` at start, and a file the operator drops into the directory is a zone from the next request on. Every publish, update and remove rewrites the zone's file in one rename with the SOA serial advanced, which is what a nameserver reloads on. The plugin is meant for local testing beside such a server and owns its files: a line it did not write does not survive the next write. Give the nameserver the directory read-only; the server is the only writer under `data`.
+The `zonefile` plugin writes one zone file per zone under its directory, named `db.<zone>`, in the RFC 1035 master file format that BIND, NSD, Knot and CoreDNS's `file` and `auto` plugins load. A zone is held when its file exists. The plugin creates a file with an `SOA` and an `NS` for `zone` and each entry of `zones` at start, and a file the operator drops into the directory is a zone from the next request on. Every publish, update and remove rewrites the zone's file in one rename with the SOA serial advanced, which is what a nameserver reloads on. The plugin is meant for local testing beside such a server and owns its files: a line it did not write does not survive the next write. Give the nameserver the directory read-only; the server is the only writer under `data`.
 
 ```yaml
 dns:
@@ -127,7 +127,7 @@ The providers that publish into hosted DNS land with slice 11 of the implementat
 
 ### Serve the zones locally
 
-`compose.yaml` at the repository root runs the server beside CoreDNS, for a developer's machine and the conformance workflow. The server runs [`dev/config.yaml`](../dev/config.yaml), the zone `test` with the `zonefile` plugin writing under the `/data` volume; CoreDNS mounts the same volume read-only and runs [`dev/Corefile`](../dev/Corefile), which loads every `db.*` file under `/data/zones`, picks up a new or changed one within two seconds, and forwards every other name, so one resolver serves the whole machine. `make up` builds the image and starts both; `make down` stops them and keeps the volume, and `docker compose down -v` starts over.
+`compose.yaml` at the repository root runs the server beside CoreDNS, for a developer's machine and the conformance workflow. The server runs [`dev/config.yaml`](../dev/config.yaml): the zone `test` with the `zonefile` plugin writing under the `/data` volume. CoreDNS mounts the same volume read-only and runs [`dev/Corefile`](../dev/Corefile), which loads every `db.*` file under `/data/zones` and picks up a new or changed one within two seconds. It forwards every other name, so one resolver serves the whole machine. `make up` builds the image and starts both; `make down` stops them and keeps the volume, and `docker compose down -v` starts over.
 
 ```sh
 make up
@@ -141,7 +141,7 @@ The API is on `127.0.0.1:8080` and the resolver on `127.0.0.1:5353`; `DNSID_PORT
 
 ## Secrets
 
-The loader reads the file as written: nothing in it is expanded from the environment, and the file carries no secret. A client library with its own credential chain, such as the AWS SDK, is given nothing in the file and finds its credentials the way it always does; a plugin that needs a credential of its own reads it from a path its block names.
+The loader reads the file as written: nothing in it is expanded from the environment, and the file carries no secret. A client library with its own credential chain, such as the AWS SDK, is given nothing in the file and finds its credentials the way it always does. A plugin that needs a credential of its own reads it from a path its block names.
 
 ## Run the container with a file
 

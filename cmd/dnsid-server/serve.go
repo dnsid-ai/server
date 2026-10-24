@@ -95,7 +95,7 @@ func localProfile() *config.File {
 }
 
 // startupTimeout bounds the start-up check of the configured zone against
-// a DNS provider that may be remote.
+// a DNS provider that can be remote.
 const startupTimeout = 10 * time.Second
 
 func serve(ctx context.Context, file *config.File) error {

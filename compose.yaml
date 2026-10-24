@@ -1,5 +1,5 @@
 # The server beside CoreDNS, for a developer's machine and the conformance
-# workflow. The server writes a master file per zone under /data/zones
+# workflow. The server writes a zone file per zone under /data/zones
 # through the zonefile plugin; CoreDNS serves them from the same volume
 # and forwards everything else. make up and make down run it; see
 # docs/configuration.md, "Serve the zones locally".
