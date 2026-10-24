@@ -33,8 +33,8 @@ type refusal struct {
 // recordAgent looks up the agent a record route is for and says whether
 // its record can be published: 404 not_found for a name the registry
 // does not hold and 409 wrong_state for an agent in a terminal state,
-// since a RETIRED or REVOKED agent's record is withdrawn. An agent in
-// PROVISIONING or ACTIVE is published (ADR 0001).
+// since a RETIRED or REVOKED agent's record is withdrawn, while an agent
+// in PROVISIONING or ACTIVE is published (ADR 0001).
 func (s *server) recordAgent(ctx context.Context, fqdn string) (*registry.Agent, *refusal, error) {
 	if s.deps.Registry == nil {
 		return nil, nil, errNoRegistry
@@ -57,8 +57,8 @@ func (s *server) recordAgent(ctx context.Context, fqdn string) (*registry.Agent,
 // GetIdentityRecord answers POST /api/v1/agent/{fqdn}/record with the
 // agent's record as the entity key signs it: the canonical content, the
 // entity key's kid as signingKid and the record's tags. The body must
-// name that kid, since the registry signs with nothing else. No
-// expiresAt: this registry's records do not expire.
+// name that kid, since the registry signs with nothing else, and there
+// is no expiresAt, since this registry's records do not expire.
 func (s *server) GetIdentityRecord(ctx context.Context, req generated.GetIdentityRecordRequestObject) (generated.GetIdentityRecordResponseObject, error) {
 	agent, refused, err := s.recordAgent(ctx, req.Fqdn)
 	if err != nil {
@@ -94,7 +94,7 @@ func (s *server) GetIdentityRecord(ctx context.Context, req generated.GetIdentit
 // SubmitSignature answers POST /api/v1/agent/{fqdn}/signature with the
 // agent's record signed by the entity key, as the TXT record the
 // registry publishes at _dnsid.<fqdn>. The registry holds the entity
-// key, so the body's signature is read and ignored. The record is
+// key, so the body's signature is read and ignored, and the record is
 // rebuilt on every call, so a second call answers the same record.
 func (s *server) SubmitSignature(ctx context.Context, req generated.SubmitSignatureRequestObject) (generated.SubmitSignatureResponseObject, error) {
 	agent, refused, err := s.recordAgent(ctx, req.Fqdn)

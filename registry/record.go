@@ -39,9 +39,9 @@ func (r *Registry) Record(agent *Agent) *dnsid.TXTRecord {
 // SignedRecord returns the TXT value of agent's record, signed by the
 // entity key: Record with sg set to the bare Ed25519 signature over its
 // canonical content, base64url without padding, as dnsid-go verifies
-// a record of the current profile. The record is a function of the agent
-// and the configuration, so every call for the same agent returns the
-// same value. It returns an error when the signer fails or signs with
+// a record of the current profile. Every call for the same agent returns
+// the same value, since the record is a function of the agent and the
+// configuration, and an error means the signer failed or signed with
 // something other than an Ed25519 signature.
 func (r *Registry) SignedRecord(agent *Agent) (string, error) {
 	rec := r.Record(agent)
