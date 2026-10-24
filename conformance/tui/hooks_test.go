@@ -2,9 +2,11 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -41,10 +43,15 @@ func healthy(t *testing.T) *httptest.Server {
 // startRun runs the core scenarios the tags select on another goroutine
 // with the Stepper attached, as Run does, and returns the events as they
 // are reported and the exit code once the run ends.
-func startRun(t *testing.T, target *conformance.Target, tags string) (*Stepper, <-chan Event, <-chan int) {
+func startRun(t *testing.T, target *conformance.Target, tags string, state StateSource) (*Stepper, <-chan Event, <-chan int) {
 	t.Helper()
 	events := make(chan Event, 64)
-	s := &Stepper{Report: func(ev Event) { events <- ev }}
+	s := &Stepper{Report: func(ev Event) { events <- ev }, State: state}
+	if target.HTTPClient != nil {
+		if rec, ok := target.HTTPClient.Transport.(*Recorder); ok {
+			s.Agent = rec.Agent
+		}
+	}
 	done := make(chan int, 1)
 	go func() {
 		done <- godog.TestSuite{
@@ -105,7 +112,7 @@ func TestStepperPausesBeforeEachStep(t *testing.T) {
 	var exchanges []Exchange
 	rec := &Recorder{Observe: func(ex Exchange) { exchanges = append(exchanges, ex) }}
 	target := &conformance.Target{BaseURL: healthy(t).URL, HTTPClient: &http.Client{Transport: rec}}
-	s, events, done := startRun(t, target, "@health")
+	s, events, done := startRun(t, target, "@health", nil)
 
 	started, ok := next(t, events).(ScenarioStarted)
 	require.True(t, ok)
@@ -144,7 +151,7 @@ func TestStepperPausesBeforeEachStep(t *testing.T) {
 
 func TestStepperRunsToTheNextScenarioAndToTheEnd(t *testing.T) {
 	target := &conformance.Target{BaseURL: healthy(t).URL}
-	s, events, done := startRun(t, target, "@health,@version")
+	s, events, done := startRun(t, target, "@health,@version", nil)
 
 	_ = next(t, events).(ScenarioStarted)
 	_ = next(t, events).(StepStarted)
@@ -182,7 +189,7 @@ func TestStepperRunsToTheNextScenarioAndToTheEnd(t *testing.T) {
 
 func TestStepperDoesNotPauseBeforeSkippedSteps(t *testing.T) {
 	target := &conformance.Target{BaseURL: healthy(t).URL}
-	s, events, done := startRun(t, target, "@jwks")
+	s, events, done := startRun(t, target, "@jwks", nil)
 
 	_ = next(t, events).(ScenarioStarted)
 	// The Background's step, then the registration the stub refuses.
@@ -202,4 +209,45 @@ func TestStepperDoesNotPauseBeforeSkippedSteps(t *testing.T) {
 		assert.Equal(t, godog.StepSkipped, skipped.Status)
 	}
 	assert.Equal(t, 1, finished(t, done))
+}
+
+// countingSource is a StateSource that counts its reads and reports the
+// agent it was asked for.
+type countingSource struct {
+	mu     sync.Mutex
+	agents []string
+}
+
+func (c *countingSource) Snapshot(_ context.Context, agent string) Snapshot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.agents = append(c.agents, agent)
+	return Snapshot{Taken: time.Now(), Agent: agent, Status: fmt.Sprintf("S%d", len(c.agents))}
+}
+
+func TestStepperReadsTheStateAfterEachStepWhetherOrNotItPaused(t *testing.T) {
+	rec := &Recorder{}
+	target := &conformance.Target{BaseURL: healthy(t).URL, HTTPClient: &http.Client{Transport: rec}}
+	state := &countingSource{}
+	s, events, done := startRun(t, target, "@health,@version", state)
+
+	_ = next(t, events).(ScenarioStarted)
+	_ = next(t, events).(StepStarted)
+	_ = next(t, events).(Paused)
+	assert.Empty(t, state.agents, "nothing is read before the first step runs")
+	s.Run()
+
+	var snaps []string
+	for ev := next(t, events); ; ev = next(t, events) {
+		if fin, ok := ev.(StepFinished); ok {
+			require.NotNil(t, fin.Snapshot, "every finished step carries the state it left")
+			assert.Empty(t, fin.Snapshot.Agent, "no registration in these scenarios")
+			snaps = append(snaps, fin.Snapshot.Status)
+		}
+		if sc, ok := ev.(ScenarioFinished); ok && sc.Scenario.Tags[0].Name == "@version" {
+			break
+		}
+	}
+	assert.Equal(t, []string{"S1", "S2", "S3", "S4"}, snaps, "one read per step, in order, so each is the state before the next step")
+	assert.Equal(t, 0, finished(t, done))
 }

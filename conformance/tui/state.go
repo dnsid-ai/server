@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,7 +28,11 @@ type Snapshot struct {
 	// Agent is the name the snapshot was read for, "" when no agent has
 	// been registered yet, in which case only the routes that take no
 	// agent are read.
-	Agent     string
+	Agent string
+	// Status is the agent's status as the status route reports it, or
+	// "HTTP n" when the route answered anything but 200; "" without an
+	// agent.
+	Status    string
 	Endpoints []Endpoint
 	Record    *Record
 	Signed    *SignedRecord
@@ -109,6 +114,7 @@ func (s *HTTPSource) Snapshot(ctx context.Context, agent string) Snapshot {
 	}
 	status := snap.get(ctx, "status", agentsPath+url.PathEscape(agent)+"/status", s.Target.Get)
 	var detail struct {
+		Status      string `json:"status"`
 		Publication struct {
 			KU     string `json:"ku_url"`
 			EK     string `json:"ek_url"`
@@ -118,6 +124,11 @@ func (s *HTTPSource) Snapshot(ctx context.Context, agent string) Snapshot {
 	}
 	if status.Status == http.StatusOK {
 		_ = json.Unmarshal(status.Body, &detail)
+		snap.Status = detail.Status
+	} else if status.Err == nil {
+		snap.Status = "HTTP " + strconv.Itoa(status.Status)
+	} else {
+		snap.Status = "unreachable"
 	}
 	pub := detail.Publication
 	if pub.KU != "" {
