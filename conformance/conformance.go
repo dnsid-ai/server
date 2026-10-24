@@ -72,6 +72,8 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Given(`^the runner holds a fresh operational key$`, w.freshKey)
 	sc.Given(`^it strips the kid from that key$`, w.stripKID)
 	sc.Given(`^it has registered a managed agent with that key$`, w.registered)
+	sc.Given(`^it has learned the entity key its status names$`, w.learnedEntityKey)
+	sc.Given(`^it has fetched the canonical record of that agent$`, w.fetchedCanonicalRecord)
 
 	sc.When(`^the runner reads (/\S+)$`, w.read)
 	sc.When(`^it registers a managed agent with that key and no domain$`, w.register)
@@ -81,10 +83,14 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it fetches the operational key document its status names$`, w.fetchOperationalKey)
 	sc.When(`^it fetches the operational key document its status names on the host "([^"]+)"$`, w.fetchOperationalKeyOn)
 	sc.When(`^it fetches the entity key document its status names$`, w.fetchEntityKey)
+	sc.When(`^it asks for the canonical record naming that entity key$`, w.askCanonicalRecord)
+	sc.When(`^it asks for the record's signature$`, w.askSignature)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)
 	sc.Then(`^the registry answers (\d+) with a JWKS holding exactly the key it registered$`, w.answersJWKS)
 	sc.Then(`^the registry answers (\d+) with a JWKS holding one entity key$`, w.answersEntityJWKS)
+	sc.Then(`^the registry answers (\d+) with the canonical record of that agent$`, w.answersCanonicalRecord)
+	sc.Then(`^the registry answers (\d+) with one signed TXT record for that agent$`, w.answersSignedRecord)
 	sc.Then(`^the registry refuses with (\d+)(?: "([^"]+)")?$`, w.refuses)
 }

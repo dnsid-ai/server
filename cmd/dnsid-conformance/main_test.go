@@ -81,15 +81,51 @@ func agentHost(host string) string {
 }
 
 // entityKey is the entity key the stub serves, a public Ed25519 JWK that
-// is not the one the runner registers.
+// is not the one the runner registers: the RFC 8037 key, whose private
+// half entityPrivate reads from the runner's copy of the test keys.
 const entityKey = `{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","kid":"rfc8037","alg":"EdDSA"}`
+
+func entityPrivate(t *testing.T) ed25519.PrivateKey {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "conformance", "testdata", "keys", "rfc8037-private.json"))
+	require.NoError(t, err)
+	var key struct {
+		D string `json:"d"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &key))
+	seed, err := base64.RawURLEncoding.DecodeString(key.D)
+	require.NoError(t, err)
+	return ed25519.NewKeyFromSeed(seed)
+}
+
+// stubRecord is the stub's _dnsid record for its one agent, unsigned,
+// and stubTXT the same signed by the entity key as a TXT value.
+func stubRecord() *dnsid.TXTRecord {
+	return &dnsid.TXTRecord{
+		Version:      dnsid.DefaultPublishProfile,
+		GovernanceID: zone,
+		EntityKeyURI: "https://" + zone + "/.well-known/dnsid/entity.jwks",
+		KeyURI:       "https://" + fqdn + "/.well-known/jwks.json",
+		StatusURI:    "https://" + zone + "/.well-known/dnsid/status/" + fqdn,
+		LogRef:       "c2sp-tlog:https://" + zone + "/log",
+	}
+}
+
+func stubTXT(t *testing.T) string {
+	t.Helper()
+	rec := stubRecord()
+	sig := ed25519.Sign(entityPrivate(t), rec.CanonicalContent())
+	value, err := rec.WithSignature(base64.RawURLEncoding.EncodeToString(sig)).MarshalTXT()
+	require.NoError(t, err)
+	return value
+}
 
 // stub is a registry that passes the core suite: health, version, one
 // agent at a fixed name in PROVISIONING whose registered key it serves as
 // a JWKS with a kid and an alg on every spelling of its name, the entity
-// key on the zone, and refusal of the malformed registrations. Every
-// other host reaches the API. With healthy false the health route
-// answers 503.
+// key on the zone, the agent's record and its signature by that key,
+// and refusal of the malformed registrations. Every other host reaches
+// the API. With healthy false the health route answers 503.
 func stub(t *testing.T, healthy bool) string {
 	t.Helper()
 	var key map[string]any // the registered key, as sent
@@ -135,7 +171,27 @@ func stub(t *testing.T, healthy bool) string {
 			refuse(w, http.StatusNotFound, "not_found")
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"id":%q,"domain":%q,"status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING"},"publication_config":{"ku_url":"https://%s/.well-known/jwks.json","ek_url":"https://%s/.well-known/dnsid/entity.jwks","governance_id":%q}}`, fqdn, fqdn, fqdn, zone, zone)
+		rec := stubRecord()
+		_, _ = fmt.Fprintf(w, `{"id":%q,"domain":%q,"status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING"},"publication_config":{"publish_profile":%q,"ku_url":%q,"ek_url":%q,"governance_id":%q,"status_url":%q,"log_ref":%q}}`,
+			fqdn, fqdn, rec.Version, rec.KeyURI, rec.EntityKeyURI, rec.GovernanceID, rec.StatusURI, rec.LogRef)
+	})
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/record", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("fqdn") != fqdn {
+			refuse(w, http.StatusNotFound, "not_found")
+			return
+		}
+		rec := stubRecord()
+		_ = json.NewEncoder(w).Encode(map[string]any{"fqdn": fqdn, "signingKid": "rfc8037", "canonicalContent": string(rec.CanonicalContent()), "tags": dnsid.Tags(rec)})
+	})
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/signature", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("fqdn") != fqdn {
+			refuse(w, http.StatusNotFound, "not_found")
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"fqdn": fqdn, "status": "publishing", "records": []map[string]any{
+			{"name": "_dnsid." + fqdn + ".", "type": "TXT", "ttl": 300, "value": stubTXT(t)},
+		}})
 	})
 	mux.HandleFunc("GET /.well-known/dnsid/entity.jwks", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -222,7 +278,7 @@ func TestReport(t *testing.T) {
 		assert.Contains(t, stdout, "    jwks-host: the zone apex                                PASS\n  agent-register\n    register                                                PASS\n")
 		assert.Contains(t, stdout, "    register-malformed: a private key                       PASS\n")
 		assert.Contains(t, stdout, "  server-health\n    health                                                  PASS\n    version                                                 PASS\n")
-		assert.Contains(t, stdout, "\n29 passed, 0 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\n31 passed, 0 failed, 0 skipped\n")
 	})
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
@@ -262,17 +318,17 @@ func TestReport(t *testing.T) {
 		assert.Equal(t, "agent-register", features[1].Name)
 		assert.Len(t, features[1].Elements, 19, "three scenarios and the sixteen rows of the malformed outline")
 		assert.Equal(t, "identity-record", features[2].Name)
-		assert.Len(t, features[2].Elements, 1, "the entity key scenario")
+		assert.Len(t, features[2].Elements, 3, "the entity key, record and signature scenarios")
 	})
 
 	t.Run("dnsid-markdown beside dnsid-pretty", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
 		code, stdout, _ := runArgs(t, "--base-url", url, "--format", "dnsid-pretty,dnsid-markdown:"+path)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "29 passed, 0 failed, 0 skipped")
+		assert.Contains(t, stdout, "31 passed, 0 failed, 0 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Contains(t, string(md), "29 scenarios: 29 passed, 0 failed, 0 skipped")
+		assert.Contains(t, string(md), "31 scenarios: 31 passed, 0 failed, 0 skipped")
 		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 		assert.Contains(t, string(md), "| agent-register | a malformed registration is refused: a private key | PASS | - | - |")
 	})

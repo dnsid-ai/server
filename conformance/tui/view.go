@@ -137,8 +137,9 @@ func (m *model) helpView() string {
 		"",
 		"The step pane lists every scenario of the run, the exchange pane the",
 		"requests the selected step sent, the exchange pane under it one of them in",
-		"full. The state pane reads health, version, the agent's status and the",
-		"documents it names (ku, ek, su, lr) and the record route, through HTTP.",
+		"full. The state pane reads health, version, the agent's status, the",
+		"documents it names (ku, ek, su, lr), the record route and the signature",
+		"route, through HTTP, and checks the signed record's sg against ek.",
 	}, "\n")
 }
 
@@ -335,11 +336,38 @@ func (m *model) stateView() string {
 		}
 		fmt.Fprintf(&b, "  %s %s\n\n", styleMuted.Render("TXT"), snap.Record.TXT)
 	}
+	if snap.Signed != nil {
+		b.WriteString(signedRecordView(snap.Signed))
+	}
 	b.WriteString(styleHeading.Render("endpoints") + "\n")
 	for _, ep := range snap.Endpoints {
 		b.WriteString(endpointView(ep))
 	}
 	return wrap(b.String(), m.state.Width)
+}
+
+// signedRecordView renders the TXT record the signature route answered:
+// its owner name and TTL, its sg and whether it verifies, and the value.
+func signedRecordView(signed *SignedRecord) string {
+	var b strings.Builder
+	b.WriteString(styleHeading.Render("signed TXT record") + "\n")
+	if signed.Name != "" {
+		fmt.Fprintf(&b, "  %s %s   %s %d\n", styleMuted.Render("name"), signed.Name, styleMuted.Render("TTL"), signed.TTL)
+	}
+	if sg, ok := signed.Tags["sg"]; ok {
+		verdict := lipgloss.NewStyle().Foreground(colourPass).Render("verifies against ek")
+		if signed.Err != nil {
+			verdict = lipgloss.NewStyle().Foreground(colourFail).Render(signed.Err.Error())
+		}
+		fmt.Fprintf(&b, "  %-3s %s  %s\n", styleKey.Render("sg"), sg, verdict)
+	} else if signed.Err != nil {
+		b.WriteString("  " + lipgloss.NewStyle().Foreground(colourFail).Render(signed.Err.Error()) + "\n")
+	}
+	if signed.Value != "" {
+		fmt.Fprintf(&b, "  %s %s\n", styleMuted.Render("TXT"), signed.Value)
+	}
+	b.WriteString("\n")
+	return b.String()
 }
 
 func endpointView(ep Endpoint) string {

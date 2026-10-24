@@ -520,8 +520,11 @@ type IdentityRecordRequest struct {
 type IdentityRecordResponse struct {
 	// CanonicalContent The canonical form of the record, the bytes to sign.
 	CanonicalContent string `json:"canonicalContent"`
-	ExpiresAt        string `json:"expiresAt"`
-	Fqdn             string `json:"fqdn"`
+
+	// ExpiresAt When the record expires, for a registry that renews records.
+	// Absent from a registry whose records do not expire.
+	ExpiresAt *string `json:"expiresAt,omitempty"`
+	Fqdn      string  `json:"fqdn"`
 
 	// SigningKid The `kid` of the entity key expected to sign.
 	SigningKid string `json:"signingKid"`

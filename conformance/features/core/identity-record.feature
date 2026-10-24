@@ -12,6 +12,14 @@ Feature: identity-record
   there is a JWKS with exactly one current key, carrying kid and alg as
   the draft requires, on the entity's own host or a name under it.
 
+  The record route answers the record's canonical content, the bytes the
+  entity key signs, and the kid of the key that signs them; the tags it
+  carries are the ones the status published. The signature route answers
+  the signed TXT record the registry publishes at _dnsid.<agent>. The
+  registry holds the entity key, so it signs: the signature the runner
+  sends is a placeholder, as a managed agent's client has nothing to
+  sign with, and the registry ignores it.
+
   Background:
     Given the runner holds a fresh operational key
 
@@ -20,3 +28,18 @@ Feature: identity-record
     Given it has registered a managed agent with that key
     When it fetches the entity key document its status names
     Then the registry answers 200 with a JWKS holding one entity key
+
+  @canonical-record
+  Scenario: the canonical record carries the published values
+    Given it has registered a managed agent with that key
+    And it has learned the entity key its status names
+    When it asks for the canonical record naming that entity key
+    Then the registry answers 200 with the canonical record of that agent
+
+  @sign-record
+  Scenario: the registry signs the record with the entity key
+    Given it has registered a managed agent with that key
+    And it has learned the entity key its status names
+    And it has fetched the canonical record of that agent
+    When it asks for the record's signature
+    Then the registry answers 202 with one signed TXT record for that agent

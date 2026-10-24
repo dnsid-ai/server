@@ -218,7 +218,7 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Equal(t, generated.ProtocolStatusPROVISIONING, detail.ProtocolStatus.State)
 	assert.Contains(t, logs.String(), "WARNING")
 	assert.Contains(t, logs.String(), "anonymous")
-	assert.Contains(t, logs.String(), "zone=test entity=test base_url=https://test")
+	assert.Contains(t, logs.String(), "zone=test entity=registry.test base_url=https://test")
 	assert.Contains(t, logs.String(), "signer=memory")
 }
 
