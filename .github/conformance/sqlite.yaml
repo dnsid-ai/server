@@ -15,6 +15,9 @@
 zone: agents.example.test
 entity: example.test
 base_url: https://registry.example.test
+# A name as the ingress, so this run publishes a CNAME where the no-file
+# profile publishes an A.
+ingress: ingress.example.test
 store:
   name: sqlite
   config:

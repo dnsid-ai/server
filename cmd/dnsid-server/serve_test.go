@@ -241,6 +241,8 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Contains(t, logs.String(), "zone=test entity=registry.test base_url=https://test")
 	assert.Contains(t, logs.String(), "signer=memory")
 	assert.Contains(t, logs.String(), "dns=memory")
+	assert.Contains(t, logs.String(), "ingress=127.0.0.1")
+	assert.NotContains(t, logs.String(), "no ingress is configured")
 }
 
 // entityKeyKID fetches the entity key document on host through the
@@ -599,6 +601,68 @@ dns:
 		body, err := os.ReadFile(filepath.Join(dir, "db.agents.example.test"))
 		require.NoError(t, err)
 		assert.Contains(t, string(body), "IN\tNS\tns1.example.test.")
+	})
+}
+
+// signatureRecords posts to the agent's signature route and returns the
+// status and the records it answered.
+func signatureRecords(t *testing.T, addr, fqdn string) (int, []generated.DNSRecord) {
+	t.Helper()
+	resp, err := http.Post("http://"+addr+"/api/v1/agent/"+fqdn+"/signature", "application/json", strings.NewReader(`{"signature":""}`))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	var body generated.SignatureResponse
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	return resp.StatusCode, body.Records
+}
+
+// TestServeIngress: a file without an ingress publishes the TXT record
+// alone and says so at start, one naming an ingress publishes the
+// address record beside it, and one that is neither an address nor a
+// name fails the start.
+func TestServeIngress(t *testing.T) {
+	addr := freeAddr(t)
+	t.Run("none", func(t *testing.T) {
+		path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nzone: agents.example.test\nauth:\n  name: anonymous\n")
+		var (
+			status  int
+			records []generated.DNSRecord
+			detail  generated.AgentDetail
+		)
+		logs := serveFile(t, path, func(*syncBuffer) {
+			waitHealthy(t, addr)
+			createStatus, _ := createAgentNamed(t, addr, "agent.agents.example.test")
+			require.Equal(t, http.StatusCreated, createStatus)
+			_, detail = getStatus(t, addr, "agent.agents.example.test")
+			status, records = signatureRecords(t, addr, "agent.agents.example.test")
+		})
+		assert.True(t, detail.DnsPublished)
+		assert.Equal(t, http.StatusAccepted, status)
+		require.Len(t, records, 1, "the TXT record alone")
+		assert.Equal(t, "TXT", records[0].Type)
+		assert.Contains(t, logs.String(), "ingress=none")
+		assert.Contains(t, logs.String(), "no ingress is configured")
+	})
+	t.Run("a name", func(t *testing.T) {
+		path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nzone: agents.example.test\ningress: Ingress.Example.Test\nauth:\n  name: anonymous\n")
+		var records []generated.DNSRecord
+		logs := serveFile(t, path, func(*syncBuffer) {
+			waitHealthy(t, addr)
+			createStatus, _ := createAgentNamed(t, addr, "agent.agents.example.test")
+			require.Equal(t, http.StatusCreated, createStatus)
+			_, records = signatureRecords(t, addr, "agent.agents.example.test")
+		})
+		require.Len(t, records, 2)
+		assert.Equal(t, generated.DNSRecord{Name: "agent.agents.example.test.", Type: "CNAME", Ttl: 300, Value: "ingress.example.test."}, records[1])
+		assert.Contains(t, logs.String(), "ingress=ingress.example.test.")
+	})
+	t.Run("refused", func(t *testing.T) {
+		file := localProfile()
+		file.Ingress = "not an ingress!"
+		err := serve(context.Background(), file)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "ingress")
+		assert.Contains(t, err.Error(), "not an ingress!")
 	})
 }
 

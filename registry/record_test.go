@@ -134,6 +134,9 @@ type failingSigner struct {
 
 func (s failingSigner) Sign([]byte) ([]byte, error) { return s.sig, s.err }
 
+// TestSignedRecordSignerFailure checks the error paths of signing, and
+// that a registration under such a signer is refused and stores nothing,
+// since the record is published at registration.
 func TestSignedRecordSignerFailure(t *testing.T) {
 	key := fixtureSigner(t)
 	for name, signer := range map[string]failingSigner{
@@ -142,12 +145,20 @@ func TestSignedRecordSignerFailure(t *testing.T) {
 		"no signature": {EntitySigner: key},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r, agent := recordRegistry(t, signer, "")
-			_, err := r.SignedRecord(agent)
+			store := memoryStore(t)
+			r := newRegistry(t, store, registry.Options{
+				Zone: "agents.example.test", Entity: "example.test", BaseURL: "https://registry.example.test", Signer: signer,
+			})
+			_, err := r.SignedRecord(registry.NewAgent(recordFQDN, t0))
 			assert.ErrorContains(t, err, "signing the record for "+recordFQDN)
 			if signer.err != nil {
 				assert.ErrorIs(t, err, signer.err)
 			}
+			opKey, _ := publicJWK(t)
+			_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: opKey})
+			assert.ErrorContains(t, err, "signing the record for "+recordFQDN)
+			_, err = store.GetAgent(context.Background(), recordFQDN)
+			assert.ErrorIs(t, err, registry.ErrAgentNotFound, "a registration whose record cannot be signed did not happen")
 		})
 	}
 }

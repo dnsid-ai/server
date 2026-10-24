@@ -12,6 +12,7 @@ data: /data
 zone: agents.example.com
 entity: example.com
 base_url: https://registry.example.com
+ingress: 192.0.2.10
 store:
   name: sqlite
   config:
@@ -31,6 +32,7 @@ The top level is closed. A field that is not in the following table fails the st
 | `zone` | required | The default managed zone: the one an agent that requested no name is named under. See [Managed zones](#managed-zones). |
 | `entity` | the zone | The accountable entity, the `gi` of every record this registry publishes and the host of the entity key. |
 | `base_url` | `https://<zone>` | The origin the operator serves the API at, such as `https://registry.example.com`: the host of every agent's status document and of the log, the `su` and `lr` of its record. An absolute `https` URL with a host and nothing else; `http` is refused, since the draft requires `su` over HTTPS and a relying party rejects a record without it. The loader takes any string, the server checks the form at start. See [The record's hosts](#the-records-hosts). |
+| `ingress` | none | Where an agent's name resolves to: an IP address, which gives every agent an `A` (or `AAAA`) record at its name, or a DNS name, which gives a `CNAME`, published beside its `_dnsid` record so that a name under any zone the registry holds reaches the operator's ingress with no step by the operator. Left out, no address record is published and `serve` says so at start; an operator who serves the names some other way, such as by a wildcard record, leaves it out. See [The address record](#the-address-record). |
 | `zone_cache_ttl` | `1m` | How long the registry keeps the DNS provider's answer about whether a zone exists, positive or negative, as a duration such as `30s`. See [Managed zones](#managed-zones). |
 | `store` | the sqlite plugin | The registry's store. See [Blocks](#blocks). |
 | `auth` | none: every `/api/v1` request is refused | The server's authenticator, which establishes who a `/api/v1` request comes from. See [Blocks](#blocks). |
@@ -41,7 +43,7 @@ A later step of the implementation plan adds `log`. Until a field lands, the loa
 
 ## Without a file
 
-With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the zone `test` with `registry.test` as the entity and `https://test` as the base URL, the sqlite plugin at `:memory:`, the anonymous authenticator, the memory signer and the memory DNS provider holding `test`. Nothing is written to disk, nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
+With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the zone `test` with `registry.test` as the entity, `https://test` as the base URL and `127.0.0.1` as the ingress, the sqlite plugin at `:memory:`, the anonymous authenticator, the memory signer and the memory DNS provider holding `test`. Nothing is written to disk, nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
 
 ## Managed zones
 
@@ -56,6 +58,12 @@ The entity is who answers for the agents: the `gi` tag of their records, and the
 ## The record's hosts
 
 Every agent's `_dnsid` record names four documents by URL, and the server derives their hosts from three settings: the operational key (`ku`) is on the agent's own name, the entity key (`ek`) is on the `entity`, and the status document (`su`) and the log (`lr`) are on the `base_url`. An operator who sets only `zone` gets them all on the zone, which then has to be the host the API is reached at. An operator whose API is on another name, such as `registry.example.com`, sets `base_url` to that origin, so `su` and `lr` point where the documents are served. The entity key is served on every host that reaches the API, so the entity's name has to reach the server too. One ingress in front of every name is the simplest way.
+
+## The address record
+
+An agent's records are published into its zone through the DNS provider when it is registered, republished on every later transition and withdrawn when it is retired or revoked, inside the same store transaction as the transition, so the state the registry stores and the records in DNS change together or not at all. A registration whose records the provider refuses did not happen. The status route's `dns_published` follows from the state: true in PROVISIONING and ACTIVE, false otherwise.
+
+Two records go under the name: the signed `_dnsid` TXT record at `_dnsid.<name>`, and the address record at `<name>` itself when `ingress` is set, an `A` for an IPv4 address, an `AAAA` for IPv6 or a `CNAME` for a DNS name, both with a TTL of five minutes. The address record is what makes a name under a zone the registry has just started holding resolve to the ingress that serves the agent's documents, with nothing added by hand. An operator whose nameserver already answers every name under the zone, with a wildcard record or otherwise, leaves `ingress` out and publishes the TXT record alone.
 
 ## Blocks
 
@@ -127,12 +135,13 @@ The providers that publish into hosted DNS land with slice 11 of the implementat
 
 ### Serve the zones locally
 
-`compose.yaml` at the repository root runs the server beside CoreDNS, for a developer's machine and the conformance workflow. The server runs [`dev/config.yaml`](../dev/config.yaml): the zone `test` with the `zonefile` plugin writing under the `/data` volume. CoreDNS mounts the same volume read-only and runs [`dev/Corefile`](../dev/Corefile), which loads every `db.*` file under `/data/zones` and picks up a new or changed one within two seconds. It forwards every other name, so one resolver serves the whole machine. `make up` builds the image and starts both; `make down` stops them and keeps the volume, and `docker compose down -v` starts over.
+`compose.yaml` at the repository root runs the server beside CoreDNS, for a developer's machine and the conformance workflow. The server runs [`dev/config.yaml`](../dev/config.yaml): the zone `test` with `127.0.0.1` as the ingress and the `zonefile` plugin writing under the `/data` volume. CoreDNS mounts the same volume read-only and runs [`dev/Corefile`](../dev/Corefile), which loads every `db.*` file under `/data/zones` and picks up a new or changed one within two seconds. It forwards every other name, so one resolver serves the whole machine. `make up` builds the image and starts both; `make down` stops them and keeps the volume, and `docker compose down -v` starts over.
 
 ```sh
 make up
 dig @127.0.0.1 -p 5353 test SOA                   # the zone the server created
-dig @127.0.0.1 -p 5353 _dnsid.agent.test TXT      # an agent's record, once one is published
+dig @127.0.0.1 -p 5353 _dnsid.agent.test TXT      # an agent's record, once one is registered
+dig @127.0.0.1 -p 5353 agent.test A               # its address record, pointing at the ingress
 docker compose logs coredns                       # every query CoreDNS answered
 go run ./cmd/dnsid-conformance --base-url http://127.0.0.1:8080
 ```

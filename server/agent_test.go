@@ -355,7 +355,7 @@ func TestGetAgentStatus(t *testing.T) {
 	assert.Nil(t, detail.ProtocolStatus.RevocationReason)
 	assert.Equal(t, "http://example.com/api/v1/agent/"+fqdn+"/status", detail.StatusUrl)
 	assert.Equal(t, generated.ManagedModeDnsid, detail.Managed)
-	assert.False(t, detail.DnsPublished)
+	assert.True(t, detail.DnsPublished, "the records are published at registration")
 	assert.WithinDuration(t, t0, detail.CreatedAt, 0)
 	assert.WithinDuration(t, t0, detail.UpdatedAt, 0)
 	assert.Equal(t, "example.test", detail.PublicationConfig.GovernanceId)
@@ -395,6 +395,7 @@ func TestGetAgentStatusAfterTransition(t *testing.T) {
 		assert.WithinDuration(t, t1, detail.ProtocolStatus.LastTransitionAt, 0)
 		assert.WithinDuration(t, t0, detail.CreatedAt, 0, "created_at does not move")
 		assert.WithinDuration(t, t1, detail.UpdatedAt, 0, "updated_at follows the transition")
+		assert.True(t, detail.DnsPublished)
 		assert.NotContains(t, raw, "name", "no display name was given")
 	})
 
@@ -414,6 +415,7 @@ func TestGetAgentStatusAfterTransition(t *testing.T) {
 		require.NotNil(t, detail.RevokedAt)
 		assert.WithinDuration(t, t2, *detail.RevokedAt, 0)
 		assert.WithinDuration(t, t2, detail.UpdatedAt, 0)
+		assert.False(t, detail.DnsPublished, "a revoked agent's records are withdrawn")
 	})
 }
 

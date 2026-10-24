@@ -20,6 +20,15 @@ Feature: identity-record
   sends is a placeholder, as a managed agent's client has nothing to
   sign with, and the registry ignores it.
 
+  A managed agent's records are published when it is registered, so its
+  status reports dns_published true from the start, and the signature
+  route republishes them: every call answers the records as published.
+  Beside the TXT record a registry may publish the agent's address
+  record, an A, AAAA or CNAME at the agent's own name pointing at the
+  operator's ingress, so the name resolves with no step by the operator;
+  a registry that serves its zones some other way publishes the TXT
+  record alone. Nothing else is published under the name.
+
   Background:
     Given the runner holds a fresh operational key
 
@@ -43,3 +52,16 @@ Feature: identity-record
     And it has fetched the canonical record of that agent
     When it asks for the record's signature
     Then the registry answers 202 with one signed TXT record for that agent
+
+  @republish-record
+  Scenario: registration publishes the records and the signature route republishes them
+    Given it has registered a managed agent with that key
+    And it has learned the entity key its status names
+    And it has fetched the canonical record of that agent
+    When it reads the status of that agent
+    Then the registry answers 200 with:
+      | dns_published | true |
+    When it asks for the record's signature
+    Then the registry answers 202 with the records published for that agent
+    When it asks for the record's signature again
+    Then the registry answers 202 with the same records as before

@@ -13,6 +13,7 @@
 //	zone: agents.example.com
 //	entity: example.com
 //	base_url: https://registry.example.com
+//	ingress: 192.0.2.10
 //	zone_cache_ttl: 1m
 //	store:
 //	  name: sqlite
@@ -73,6 +74,11 @@ type File struct {
 	// as https://registry.example.com, where the status document and the
 	// log live. Empty means https://<zone>; the registry checks the form.
 	BaseURL string `yaml:"base_url"`
+	// Ingress is where an agent's name resolves to: an IP address or a
+	// DNS name, published as each agent's address record beside its
+	// _dnsid record. Empty means no address record; the operator serves
+	// the names some other way.
+	Ingress string `yaml:"ingress"`
 	// ZoneCacheTTL is how long the registry keeps the DNS provider's
 	// answer about whether a zone exists. Zero means the registry's
 	// default, a minute.

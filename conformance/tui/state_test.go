@@ -203,8 +203,16 @@ func TestParseSignedRecordReportsWhatIsWrong(t *testing.T) {
 	assert.Equal(t, good, signed.Value)
 
 	assert.ErrorContains(t, parseSignedRecord([]byte(`not json`), stubAgent, pub).Err, "invalid character")
-	assert.ErrorContains(t, parseSignedRecord(answer(), stubAgent, pub).Err, "0 records, want exactly one")
-	assert.ErrorContains(t, parseSignedRecord(answer(good, good), stubAgent, pub).Err, "2 records, want exactly one")
+	assert.ErrorContains(t, parseSignedRecord(answer(), stubAgent, pub).Err, "0 records named _dnsid.a.test., want exactly one")
+	assert.ErrorContains(t, parseSignedRecord(answer(good, good), stubAgent, pub).Err, "2 records named _dnsid.a.test., want exactly one")
+	withAddress, err := json.Marshal(map[string]any{"fqdn": stubAgent, "status": "publishing", "records": []map[string]any{
+		{"name": "a.test.", "type": "A", "ttl": 300, "value": "127.0.0.1"},
+		{"name": "_dnsid.a.test.", "type": "TXT", "ttl": 300, "value": good},
+	}})
+	require.NoError(t, err)
+	beside := parseSignedRecord(withAddress, stubAgent, pub)
+	require.NoError(t, beside.Err, "an address record beside the TXT record is not looked at")
+	assert.Equal(t, good, beside.Value)
 	bad := parseSignedRecord(answer("v=dnsid1"), stubAgent, pub)
 	assert.Error(t, bad.Err, "dnsid-go refuses the value")
 	assert.Equal(t, "v=dnsid1", bad.Value)

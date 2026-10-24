@@ -40,6 +40,10 @@ type Options struct {
 	// DNSProvider says which zones exist and publishes the records. Nil
 	// means a memory provider holding only Zone.
 	DNSProvider DNSProvider
+	// Ingress is where an agent's name resolves to: an IP address, which
+	// gives each agent an A or AAAA record, or a DNS name, which gives a
+	// CNAME. Empty means no address record is published.
+	Ingress string
 	// ZoneCacheTTL is how long the provider's HasZone answers are kept,
 	// positive and negative, to the millisecond; under one, an answer is
 	// gone by the next lookup. Zero means DefaultZoneCacheTTL.
@@ -60,6 +64,7 @@ type Registry struct {
 	baseURL string
 	signer  EntitySigner
 	dns     DNSProvider
+	ingress ingress
 	zones   *zoneCache
 	now     func() time.Time
 	rand    io.Reader
@@ -67,8 +72,8 @@ type Registry struct {
 
 // New returns a Registry over store for the zone and entity in opts. It
 // returns an error when the zone is missing, either name is not a valid
-// DNS name, the base URL is not an https origin, or the signer serves
-// no key.
+// DNS name, the base URL is not an https origin, the signer serves no
+// key, or the ingress is neither an IP address nor a DNS name.
 func New(store Store, opts Options) (*Registry, error) {
 	if store == nil {
 		return nil, errors.New("registry: a store is required")
@@ -101,6 +106,12 @@ func New(store Store, opts Options) (*Registry, error) {
 	if signer.PublicJWK().IsZero() {
 		return nil, errors.New("registry: entity key: the signer serves no key")
 	}
+	var ing ingress
+	if opts.Ingress != "" {
+		if ing, err = parseIngress(opts.Ingress); err != nil {
+			return nil, err
+		}
+	}
 	r := &Registry{
 		store:   store,
 		zone:    zone,
@@ -108,6 +119,7 @@ func New(store Store, opts Options) (*Registry, error) {
 		baseURL: baseURL,
 		signer:  signer,
 		dns:     opts.DNSProvider,
+		ingress: ing,
 		now:     opts.Now,
 		rand:    opts.Rand,
 	}
