@@ -30,7 +30,7 @@ func TestParse(t *testing.T) {
 		{
 			name: "a zone alone takes the defaults",
 			doc:  "zone: agents.example.test\n",
-			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Zone: "agents.example.test", Entity: "agents.example.test"},
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test"},
 		},
 		{
 			name:    "empty document lacks a zone",
@@ -64,7 +64,7 @@ signer:
 `,
 			want: config.File{
 				Listen:  "127.0.0.1:9090",
-				Data:    "/srv/dnsid",
+				DataDir: "/srv/dnsid",
 				Zone:    "agents.example.test",
 				Entity:  "example.test",
 				BaseURL: "https://registry.example.test",
@@ -79,17 +79,17 @@ signer:
 		{
 			name: "the base URL is a string the loader does not check",
 			doc:  "zone: agents.example.test\nbase_url: not a url\n",
-			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Zone: "agents.example.test", Entity: "agents.example.test", BaseURL: "not a url"},
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", BaseURL: "not a url"},
 		},
 		{
 			name: "no auth block leaves the part unselected",
 			doc:  "zone: agents.example.test\nstore:\n  name: sqlite\n",
-			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Name: "sqlite"}},
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Name: "sqlite"}},
 		},
 		{
 			name: "a block with a name only",
 			doc:  "zone: agents.example.test\nstore:\n  name: sqlite\n",
-			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Name: "sqlite"}},
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Name: "sqlite"}},
 		},
 		{
 			name: "references are expanded everywhere",
@@ -118,7 +118,7 @@ signer:
 			env: map[string]string{"HOST": "10.0.0.1", "DIR": "/data", "TLD": "example.test", "STORE": "sqlite", "USER": "u", "PASSWORD": "p w", "AUTH": "anonymous", "SIGNER": "file"},
 			want: config.File{
 				Listen:  "10.0.0.1:8080",
-				Data:    "/data",
+				DataDir: "/data",
 				Zone:    "agents.example.test",
 				Entity:  "example.test",
 				BaseURL: "https://registry.example.test",
@@ -163,7 +163,7 @@ signer:
 		{
 			name: "a bare $NAME is not a reference",
 			doc:  "zone: agents.example.test\nstore:\n  config:\n    path: $HOME/x\n",
-			want: config.File{Listen: config.DefaultListen, Data: config.DefaultData, Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Config: map[string]any{"path": "$HOME/x"}}},
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Config: map[string]any{"path": "$HOME/x"}}},
 		},
 		{
 			name:    "an unset variable is an error",
@@ -217,7 +217,7 @@ func TestLoad(t *testing.T) {
 
 	got, err := config.Load(path)
 	require.NoError(t, err)
-	assert.Equal(t, config.File{Listen: config.DefaultListen, Data: "/var/dnsid", Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Name: "sqlite"}}, *got)
+	assert.Equal(t, config.File{Listen: config.DefaultListen, DataDir: "/var/dnsid", Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Name: "sqlite"}}, *got)
 
 	_, err = config.Load(filepath.Join(t.TempDir(), "missing.yaml"))
 	require.Error(t, err)

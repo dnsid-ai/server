@@ -42,10 +42,10 @@ import (
 // Defaults for the server's own settings, applied when the file leaves
 // them out. Listen binds every interface because the container does not
 // terminate TLS and sits behind the operator's ingress or the local
-// harness. Data is the one persistent volume.
+// harness. DataDir is the one persistent volume.
 const (
-	DefaultListen = ":8080"
-	DefaultData   = "/data"
+	DefaultListen  = ":8080"
+	DefaultDataDir = "/data"
 )
 
 // File is the configuration document. The top level is closed: a field
@@ -55,9 +55,9 @@ const (
 type File struct {
 	// Listen is the address the HTTP server binds.
 	Listen string `yaml:"listen"`
-	// Data is the directory on the persistent volume for the store, the
+	// DataDir is the directory on the persistent volume for the store, the
 	// log and key material.
-	Data string `yaml:"data"`
+	DataDir string `yaml:"data"`
 	// Zone is the managed zone: the DNS zone every managed agent is named
 	// under and the registry publishes into. Required.
 	Zone string `yaml:"zone"`
@@ -138,8 +138,8 @@ func Parse(r io.Reader, lookup func(name string) (string, bool)) (*File, error) 
 	if expanded.Listen == "" {
 		expanded.Listen = DefaultListen
 	}
-	if expanded.Data == "" {
-		expanded.Data = DefaultData
+	if expanded.DataDir == "" {
+		expanded.DataDir = DefaultDataDir
 	}
 	if expanded.Entity == "" {
 		expanded.Entity = expanded.Zone
@@ -165,7 +165,7 @@ var reference = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 // expand replaces every ${NAME} in the file's string values, at the top
 // level and anywhere inside a plugin's settings.
 func expand(file File, lookup func(string) (string, bool)) (File, error) {
-	for _, s := range []*string{&file.Listen, &file.Data, &file.Zone, &file.Entity, &file.BaseURL} {
+	for _, s := range []*string{&file.Listen, &file.DataDir, &file.Zone, &file.Entity, &file.BaseURL} {
 		v, err := expandString(*s, lookup)
 		if err != nil {
 			return File{}, err
