@@ -18,26 +18,32 @@ import (
 // checkEntityKey reads the signer's public JWK the way a relying party
 // reads the entity key document and checks it against the signer: one
 // signing key with its thumbprint as kid and EdDSA as alg, whose bytes
-// verify what Sign produces.
+// verify what Sign produces, and whose typed form says the same.
 func checkEntityKey(t *testing.T, s registry.EntitySigner) *dnsid.JWK {
 	t.Helper()
-	set, err := dnsid.ParseJWKS([]byte(`{"keys":[` + string(s.PublicJWK()) + `]}`))
+	public := s.PublicJWK()
+	require.False(t, public.IsZero())
+	raw, err := json.Marshal(public)
+	require.NoError(t, err)
+	set, err := dnsid.ParseJWKS([]byte(`{"keys":[` + string(raw) + `]}`))
 	require.NoError(t, err)
 	key, err := set.CurrentRecordSigningKey(dnsid.DefaultPublishProfile)
 	require.NoError(t, err, "dnsid-go's rule for the record-signing key")
 	thumbprint, err := key.Thumbprint()
 	require.NoError(t, err)
 	assert.Equal(t, thumbprint, key.Kid(), "the kid is the RFC 7638 thumbprint")
+	assert.Equal(t, thumbprint, public.KID(), "the typed key names the same kid")
 	assert.Equal(t, dnsid.JoseAlgEdDSA, key.Alg())
 
 	var members map[string]any
-	require.NoError(t, json.Unmarshal(s.PublicJWK(), &members))
+	require.NoError(t, json.Unmarshal(raw, &members))
 	assert.NotContains(t, members, "d", "the served key is public")
 
 	sig, err := s.Sign([]byte("message"))
 	require.NoError(t, err)
 	require.Len(t, sig, ed25519.SignatureSize, "a bare Ed25519 signature")
 	pub := testPublic(t, key)
+	assert.Equal(t, pub, public.Public(), "the typed key holds the served point")
 	assert.True(t, ed25519.Verify(pub, []byte("message"), sig))
 	return key
 }
@@ -87,7 +93,7 @@ func TestFileSigner(t *testing.T) {
 	second, err := registry.OpenFileSigner(path)
 	require.NoError(t, err)
 	assert.Equal(t, key.Kid(), checkEntityKey(t, second).Kid(), "the second start serves the same key")
-	assert.JSONEq(t, string(first.PublicJWK()), string(second.PublicJWK()))
+	assert.True(t, first.PublicJWK().Equal(second.PublicJWK()))
 }
 
 // TestFileSignerReadsFixture opens a file holding a known private JWK and

@@ -1,10 +1,8 @@
 package registry
 
 import (
-	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,10 +21,9 @@ import (
 // document. It is defined here because the registry is its consumer;
 // FileSigner and MemorySigner are the two shipped.
 type EntitySigner interface {
-	// PublicJWK returns the public key as the JWK the entity key document
-	// serves: kty OKP, crv Ed25519, x, kid and alg EdDSA. The kid is what
-	// a verifier matches the record's signature to.
-	PublicJWK() json.RawMessage
+	// PublicJWK returns the public key as the entity key document serves
+	// it. Its kid is what a verifier matches the record's signature to.
+	PublicJWK() PublicJWK
 	// Sign returns the bare Ed25519 signature over message.
 	Sign(message []byte) ([]byte, error)
 }
@@ -35,8 +32,7 @@ type EntitySigner interface {
 // MemorySigner: a private key and its public JWK, built once.
 type ed25519Signer struct {
 	priv ed25519.PrivateKey
-	jwk  json.RawMessage
-	kid  string
+	key  PublicJWK
 }
 
 // newEd25519Signer builds a signer over priv, giving the public key its
@@ -56,32 +52,21 @@ func newEd25519Signer(priv ed25519.PrivateKey) (*ed25519Signer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("registry: entity key: %w", err)
 	}
-	sum, err := key.Thumbprint(crypto.SHA256)
+	public, err := newPublicJWK(key, pub)
 	if err != nil {
 		return nil, fmt.Errorf("registry: entity key: %w", err)
 	}
-	kid := base64.RawURLEncoding.EncodeToString(sum)
-	if err := key.Set(jwk.KeyIDKey, kid); err != nil {
-		return nil, fmt.Errorf("registry: entity key: %w", err)
-	}
-	if err := key.Set(jwk.AlgorithmKey, jwa.EdDSA()); err != nil {
-		return nil, fmt.Errorf("registry: entity key: %w", err)
-	}
-	raw, err := json.Marshal(key)
-	if err != nil {
-		return nil, fmt.Errorf("registry: entity key: %w", err)
-	}
-	return &ed25519Signer{priv: priv, jwk: raw, kid: kid}, nil
+	return &ed25519Signer{priv: priv, key: public}, nil
 }
 
-func (s *ed25519Signer) PublicJWK() json.RawMessage { return json.RawMessage(string(s.jwk)) }
+func (s *ed25519Signer) PublicJWK() PublicJWK { return s.key }
 
 func (s *ed25519Signer) Sign(message []byte) ([]byte, error) {
 	return ed25519.Sign(s.priv, message), nil
 }
 
 // KID returns the key's RFC 7638 thumbprint, the kid the document serves.
-func (s *ed25519Signer) KID() string { return s.kid }
+func (s *ed25519Signer) KID() string { return s.key.KID() }
 
 // MemorySigner is an entity key generated at start and kept only in the
 // process, for the local profile, which writes nothing to disk. Every
@@ -151,7 +136,7 @@ func OpenFileSigner(path string) (*FileSigner, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err = privateJWK(priv, s.kid)
+	raw, err = privateJWK(priv, s.KID())
 	if err != nil {
 		return nil, err
 	}
