@@ -15,7 +15,7 @@ Feature: identity-record
   The record route answers the record's canonical content, the bytes the
   entity key signs, and the kid of the key that signs them; the tags it
   carries are the ones the status published. The signature route answers
-  the signed TXT record the registry publishes at _dnsid.<agent>. The
+  the signed TXT record the registry publishes at _dnsid.<fqdn>. The
   registry holds the entity key, so it signs: the signature the runner
   sends is a placeholder, as a managed agent's client has nothing to
   sign with, and the registry ignores it.

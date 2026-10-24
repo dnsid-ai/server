@@ -74,7 +74,7 @@ type SignedRecord struct {
 	Value string
 	Tags  map[string]string
 	// Err is set when the answer did not carry exactly one TXT record at
-	// _dnsid.<agent>, when dnsid-go could not parse or validate the value
+	// _dnsid.<fqdn>, when dnsid-go could not parse or validate the value
 	// for the agent, or when sg does not verify against the entity key
 	// the ek document serves.
 	Err error
@@ -220,7 +220,7 @@ func parseRecord(body []byte) *Record {
 }
 
 // parseSignedRecord reads the signature route's answer: the one record
-// named _dnsid.<agent>. under records, beside which a registry may
+// named _dnsid.<fqdn>. under records, beside which a registry may
 // publish the agent's address record, its value parsed and validated
 // for agent with dnsid-go, and its sg verified against entityKey when
 // one was served.

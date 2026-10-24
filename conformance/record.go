@@ -137,7 +137,7 @@ func (w *world) answersCanonicalRecord(want int) error {
 }
 
 // answersSignedRecord checks the signature answer: the agent's fqdn,
-// status publishing, and exactly one TXT record at _dnsid.<agent>.
+// status publishing, and exactly one TXT record at _dnsid.<fqdn>.
 // whose value is the agent's signed record as checkSignedTXT reads it.
 // Any other record the registry publishes beside it is not looked at.
 func (w *world) answersSignedRecord(want int) error {
