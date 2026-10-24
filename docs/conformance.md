@@ -53,7 +53,7 @@ Suites are positional, in the order to run them. The other flags are godog's: `-
 
 `--format` takes `dnsid-pretty` (the default), `dnsid-markdown`, or godog's `pretty`, `progress`, `cucumber`, `events` and `junit`. `name:file` sends a format to a file, and a comma runs several at once. `dnsid-pretty` prints one line per scenario under its suite and feature, the scenarios that did not pass, and a one-line tally, coloured unless `--no-colors`. godog's `pretty` prints every step. `dnsid-markdown` writes a tally, the scenarios that did not pass, then one table per suite with a scenario per row and the step that stopped it.
 
-CI runs every suite against the built image once per store profile through `scripts/conformance-image.sh`, which waits for `/health` first, and posts the Markdown report on the pull request.
+CI runs every suite against the built image once per profile through `scripts/conformance-image.sh`, which waits for `/health` first, and posts the Markdown report on the pull request: the local profile, the sqlite store on a file, and the compose stack with the `zonefile` provider and CoreDNS beside it.
 
 ## Step through a run
 

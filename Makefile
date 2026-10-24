@@ -31,7 +31,16 @@ generate:
 image:
 	docker build -t dnsid-server:dev .
 
+# The server beside CoreDNS from compose.yaml: the API on 127.0.0.1:8080
+# and a resolver on 127.0.0.1:5353 serving the zones the server writes.
+# down keeps the volume; docker compose down -v starts over.
+up:
+	docker compose up -d --build
+
+down:
+	docker compose down
+
 notices:
 	./scripts/generate-third-party-notices.sh
 
-.PHONY: all build install test lint fmt tidy generate image notices
+.PHONY: all build install test lint fmt tidy generate image up down notices

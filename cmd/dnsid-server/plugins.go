@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/dnsid-ai/server/config"
+	"github.com/dnsid-ai/server/dnsprovider/zonefile"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server"
 	"github.com/dnsid-ai/server/sqlite"
@@ -56,15 +57,14 @@ func openSQLite(plugin config.Plugin, dataDir string) (store, error) {
 	return sqlite.Open(cmp.Or(c.Path, filepath.Join(dataDir, sqliteFile)))
 }
 
-// openStore opens the store the file selects.
+// openStore opens the store the file selects; serve has filled in the
+// default name.
 func openStore(file *config.File) (store, error) {
-	plugin := file.Store
-	plugin.Name = cmp.Or(plugin.Name, defaultStore)
-	open, err := pick("store", plugin.Name, stores)
+	open, err := pick("store", file.Store.Name, stores)
 	if err != nil {
 		return nil, err
 	}
-	s, err := open(plugin, file.DataDir)
+	s, err := open(file.Store, file.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("store: %w", err)
 	}
@@ -153,19 +153,71 @@ func newMemorySigner(plugin config.Plugin, _ string) (registry.EntitySigner, err
 	return registry.NewMemorySigner()
 }
 
-// openSigner opens the entity key the file selects.
+// openSigner opens the entity key the file selects; serve has filled in
+// the default name.
 func openSigner(file *config.File) (registry.EntitySigner, error) {
-	plugin := file.Signer
-	plugin.Name = cmp.Or(plugin.Name, defaultSigner)
-	open, err := pick("signer", plugin.Name, signers)
+	open, err := pick("signer", file.Signer.Name, signers)
 	if err != nil {
 		return nil, err
 	}
-	s, err := open(plugin, file.DataDir)
+	s, err := open(file.Signer, file.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("signer: %w", err)
 	}
 	return s, nil
+}
+
+// dnsConstructor builds the provider a dns block selects. zone is the
+// configured zone, which every provider must hold; dataDir is the data
+// directory, for the zonefile plugin's default location.
+type dnsConstructor func(plugin config.Plugin, zone, dataDir string) (registry.DNSProvider, error)
+
+// The DNS provider plugins: memory holds the zones in the process and is
+// the default, zonefile writes a zone file per zone for a nameserver
+// to load.
+const (
+	dnsProviderMemory   = "memory"
+	dnsProviderZonefile = "zonefile"
+	defaultDNSProvider  = dnsProviderMemory
+)
+
+// zonesDir is the zonefile plugin's directory under the data directory
+// when its block names none.
+const zonesDir = "zones"
+
+var dnsProviders = map[string]dnsConstructor{
+	dnsProviderMemory:   openMemoryDNS,
+	dnsProviderZonefile: openZonefileDNS,
+}
+
+func openMemoryDNS(plugin config.Plugin, zone, _ string) (registry.DNSProvider, error) {
+	var c registry.MemoryDNSConfig
+	if err := plugin.Decode(&c); err != nil {
+		return nil, err
+	}
+	return registry.NewMemoryDNSProvider(append([]string{zone}, c.Zones...)...), nil
+}
+
+func openZonefileDNS(plugin config.Plugin, zone, dataDir string) (registry.DNSProvider, error) {
+	var c zonefile.Config
+	if err := plugin.Decode(&c); err != nil {
+		return nil, err
+	}
+	return zonefile.Open(cmp.Or(c.Dir, filepath.Join(dataDir, zonesDir)), append([]string{zone}, c.Zones...), c.Nameserver)
+}
+
+// openDNS builds the DNS provider the file selects; serve has filled in
+// the default name.
+func openDNS(file *config.File) (registry.DNSProvider, error) {
+	open, err := pick("dns", file.DNS.Name, dnsProviders)
+	if err != nil {
+		return nil, err
+	}
+	d, err := open(file.DNS, file.Zone, file.DataDir)
+	if err != nil {
+		return nil, fmt.Errorf("dns: %w", err)
+	}
+	return d, nil
 }
 
 // pick returns table's entry for the plugin name, or an error naming the

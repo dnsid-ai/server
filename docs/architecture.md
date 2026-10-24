@@ -1,6 +1,6 @@
 # Package map
 
-Sixteen packages, three binaries, one direction of imports. Everything points at `registry`, and `registry` points at nothing of ours but `crypto`. The conformance runner, the generated `server/generated` package, `config` and `crypto` stand apart: nothing of ours points at the runner, and `server/generated`, `config` and `crypto` point at nothing of ours.
+Fifteen packages, three binaries, one direction of imports. Everything points at `registry`, and `registry` points at nothing of ours but `crypto`. The conformance runner, the generated `server/generated` package, `config` and `crypto` stand apart: nothing of ours points at the runner, and `server/generated`, `config` and `crypto` point at nothing of ours.
 
 ```
 server/
@@ -38,9 +38,9 @@ server/
 │                            under keys/, loaded by file name
 ├── sqlite/                  Store on SQLite; a file under /data, or :memory:
 │                            for the local profile
-├── dnsserver/               local nameserver over the memory DNSProvider
 ├── dnsprovider/
-│   ├── coredns/             DNSProvider writing zone files
+│   ├── zonefile/            DNSProvider writing RFC 1035 zone files for
+│   │                        a nameserver to load (the only miekg/dns import)
 │   ├── route53/             DNSProvider on the AWS SDK (the only AWS import)
 │   └── namecom/             DNSProvider on the Name.com API
 ├── conformance/             the feature files under features/<suite>/, the
@@ -59,12 +59,12 @@ server/
 Arrows mean "imports".
 
 ```
-cmd/dnsid-server ──► config, server, registry, tlog, sqlite, dnsserver, dnsprovider/*, buildinfo
+cmd/dnsid-server ──► config, server, registry, tlog, sqlite, dnsprovider/*, buildinfo
 config ──► yaml                                    (nothing of ours)
 
 server ──► registry, tlog, dnsid-go, server/generated, nethttp-middleware, kin-openapi
 server/generated ──► oapi-codegen/runtime, kin-openapi (nothing of ours)
-registry ──► crypto, tlog, dnsid-go
+registry ──► crypto, tlog, dnsid-go, go-freelru
 crypto ──► edwards25519                            (nothing of ours)
 tlog ──► tessera
 
@@ -72,7 +72,6 @@ storetest ──► registry, testkeys  (the contract every Store passes)
 testkeys ──► testify          (nothing of ours; only test files and storetest import it)
 sqlite ──► registry           (implements registry.Store)
 dnsprovider/* ──► registry    (implement registry.DNSProvider)
-dnsserver ──► registry        (reads the memory provider)
 
 cmd/dnsid-conformance ──► conformance, conformance/tui, godog, buildinfo
 conformance ──► godog, dnsid-go               (never server or registry)
@@ -84,7 +83,7 @@ conformance/tui ──► conformance, godog, dnsid-go, bubbletea
 - **`registry` is the only package with domain logic.** It defines the interfaces it consumes, `Store`, `DNSProvider` and `EntitySigner`, and ships the memory `DNSProvider` and the file and memory signers, which need no package of their own since they isolate no dependency. `Store` has one implementation, `sqlite`: the local profile opens it at `:memory:` and a persistent deployment at a file under the data directory, so the memory store is the same code as the durable one and not a test double, and a `registry` test that needs a store opens it at `:memory:` too. `storetest.Run` is the one suite every `Store` passes; only test files import it, so it sits beside `registry` without joining the runtime graph. `testkeys` is the same kind of package: the JWKs tests share, pre-generated under `testkeys/keys/` and loaded by file name, so a test reads as `ed25519-bare` rather than as base64 and every package checks the same keys. A test generates a key only when freshness is the point, as the conformance runner's agent does; the runner cannot import `testkeys`, so it keeps the copies it needs under `conformance/testdata/keys/`.
 - **`server` is HTTP only.** It translates requests to `registry` calls and back, and serves the log's read surface from `tlog`. `Authenticator` lives here because `server` is its only consumer. API keys stay here until they outgrow it. The reference contract's types, `StrictServerInterface` and route registration are generated from `api/openapi.yaml` into `server/generated`, the one package nested under another. The handlers are the methods of the struct `New` builds; each contract route validates its request against the document before its handler runs; the spec surface is hand-written (ADR 0002).
 - **`server/generated` is exported for importers.** Nothing in it is written by hand. It depends on nothing else of ours and not on dnsid-go, so a program that imports the module can implement the contract with its own handlers and register them on its own mux, or add routes beside the server's. No client is generated. The conformance runner never uses it.
-- **A package exists only to isolate a dependency or to implement an interface.** `tlog` isolates tessera, `sqlite` the driver, `dnsserver` the DNS library, each provider its client, `config` the YAML library. None of them know about `server`.
+- **A package exists only to isolate a dependency or to implement an interface.** `tlog` isolates tessera, `sqlite` the driver, `dnsprovider/zonefile` the DNS library, each other provider its client, `config` the YAML library. None of them know about `server`.
 - **`conformance` is a client.** It holds Gherkin feature files and the step definitions that play the agent with dnsid-go, which is how a relying party reads a registry; `cmd/dnsid-conformance` runs them under godog. Nothing in it imports server code, so the runner stays a black-box test: a step declares its own view of the wire even when the server has an identical type. The depguard rule in `.golangci.yml` exists to enforce that black-box nature: it refuses an import of any other package of ours from under `conformance`, so the runner can only ever know what a client knows. `conformance/tui` sits under it for the same reason: the `--tui` flag reads the server's state through the server's HTTP surface, as the steps do, behind a `StateSource` interface the TUI defines, so it runs against any registry the runner does. It is a nested package, like `server/generated`, so that the terminal library stays out of the import graph of `conformance` itself.
 - **`main` is the only place that knows all of them.** The configuration file (ADR 0003) names a plugin per replaceable part; `main` holds a table per part from plugin name to constructor, decodes the block through `config.Plugin.Decode` into the `Config` struct the implementation's package exports, and hands the concrete values to `server.New`. An implementation package therefore declares its settings with YAML tags and never imports the YAML library. `--listen` and `--config` are the only flags; with no file `main` builds the local profile itself. To add an entry, see [Add a plugin](plugins.md); for the file's fields, see [Configuration](configuration.md).
 

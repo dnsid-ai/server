@@ -9,8 +9,10 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/cucumber/godog v0.16.0
 	github.com/dnsid-ai/dnsid-go v0.40.0
+	github.com/elastic/go-freelru v0.16.0
 	github.com/getkin/kin-openapi v0.151.0
 	github.com/lestrrat-go/jwx/v3 v3.2.0
+	github.com/miekg/dns v1.1.73
 	github.com/oapi-codegen/nethttp-middleware v1.2.0
 	github.com/oapi-codegen/runtime v1.7.0
 	github.com/stretchr/testify v1.11.1

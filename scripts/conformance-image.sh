@@ -10,8 +10,9 @@
 #
 # With DNSID_CONFORMANCE_CONFIG naming a configuration file, the file is
 # mounted into the container and the server runs with it; otherwise the
-# server runs the local profile. CI runs once each way, so every store
-# profile is exercised.
+# server runs the local profile. With DNSID_CONFORMANCE_COMPOSE set, the
+# image runs under compose.yaml instead, beside CoreDNS, with the zonefile
+# plugin. CI runs each way, so every profile is exercised.
 
 set -euo pipefail
 
@@ -25,13 +26,21 @@ cd "$REPO_ROOT"
 
 go build -o bin/dnsid-conformance ./cmd/dnsid-conformance
 
-run_args=(-d --rm --name "$NAME" -p "$PORT:8080")
-if [ -n "${DNSID_CONFORMANCE_CONFIG:-}" ]; then
-  config="$(cd "$(dirname "$DNSID_CONFORMANCE_CONFIG")" && pwd)/$(basename "$DNSID_CONFORMANCE_CONFIG")"
-  run_args+=(-v "$config:/etc/dnsid/config.yaml:ro" -e DNSID_CONFIG=/etc/dnsid/config.yaml)
+if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
+  export DNSID_SERVER_IMAGE="$IMAGE" DNSID_PORT="$PORT" DNSID_DNS_PORT="${DNSID_CONFORMANCE_DNS_PORT:-5353}"
+  docker compose up -d --no-build >/dev/null
+  trap 'docker compose down -v >/dev/null 2>&1 || true' EXIT
+  logs() { docker compose logs --no-color; }
+else
+  run_args=(-d --rm --name "$NAME" -p "$PORT:8080")
+  if [ -n "${DNSID_CONFORMANCE_CONFIG:-}" ]; then
+    config="$(cd "$(dirname "$DNSID_CONFORMANCE_CONFIG")" && pwd)/$(basename "$DNSID_CONFORMANCE_CONFIG")"
+    run_args+=(-v "$config:/etc/dnsid/config.yaml:ro" -e DNSID_CONFIG=/etc/dnsid/config.yaml)
+  fi
+  docker run "${run_args[@]}" "$IMAGE" >/dev/null
+  trap 'docker stop "$NAME" >/dev/null 2>&1 || true' EXIT
+  logs() { docker logs "$NAME"; }
 fi
-docker run "${run_args[@]}" "$IMAGE" >/dev/null
-trap 'docker stop "$NAME" >/dev/null 2>&1 || true' EXIT
 
 # Wait for the server to answer health, the earliest answer it gives.
 # Waiting for the port is not enough: Docker's proxy accepts a connection
@@ -54,6 +63,6 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
 fi
 if [ "$rc" -ne 0 ]; then
   echo "--- server logs ---" >&2
-  docker logs "$NAME" >&2 || true
+  logs >&2 || true
 fi
 exit "$rc"

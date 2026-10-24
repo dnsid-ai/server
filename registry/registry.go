@@ -1,13 +1,15 @@
 // Package registry is the domain of the registry role: the agent, the
 // transitions between its spec states, the errors a refused transition
-// reports, the Registry that drives them, and the Store interface that
-// keeps agents, which the sqlite package implements. The states and the
-// revocation reason codes come from dnsid-go, so this package and every
-// relying party share one vocabulary. It imports nothing else of this
-// module.
+// reports, the Registry that drives them, the Store interface that keeps
+// agents, which the sqlite package implements, and the DNSProvider
+// interface the registry publishes through, with its memory
+// implementation. The states and the revocation reason codes come from
+// dnsid-go, so this package and every relying party share one
+// vocabulary. It imports nothing else of this module.
 package registry
 
 import (
+	"cmp"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -22,8 +24,8 @@ import (
 // Options is what a Registry needs from its operator and, for tests, the
 // clock and the randomness it would otherwise take from the system.
 type Options struct {
-	// Zone is the managed zone every managed agent is named under.
-	// Required; stored in its normalised form.
+	// Zone is the default managed zone: the one an agent that requested
+	// no name is named under. Required; stored in its normalised form.
 	Zone string
 	// Entity is the accountable entity, the gi of every record this
 	// registry publishes. Empty means the zone.
@@ -35,6 +37,13 @@ type Options struct {
 	// Signer holds the entity key. Nil means a key generated for this
 	// process alone.
 	Signer EntitySigner
+	// DNSProvider says which zones exist and publishes the records. Nil
+	// means a memory provider holding only Zone.
+	DNSProvider DNSProvider
+	// ZoneCacheTTL is how long the provider's HasZone answers are kept,
+	// positive and negative, to the millisecond; under one, an answer is
+	// gone by the next lookup. Zero means DefaultZoneCacheTTL.
+	ZoneCacheTTL time.Duration
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 	// Rand is the source of assigned names. Nil means crypto/rand.
@@ -50,6 +59,8 @@ type Registry struct {
 	entity  string
 	baseURL string
 	signer  EntitySigner
+	dns     DNSProvider
+	zones   *zoneCache
 	now     func() time.Time
 	rand    io.Reader
 }
@@ -96,6 +107,7 @@ func New(store Store, opts Options) (*Registry, error) {
 		entity:  entity,
 		baseURL: baseURL,
 		signer:  signer,
+		dns:     opts.DNSProvider,
 		now:     opts.Now,
 		rand:    opts.Rand,
 	}
@@ -105,10 +117,20 @@ func New(store Store, opts Options) (*Registry, error) {
 	if r.rand == nil {
 		r.rand = rand.Reader
 	}
+	if r.dns == nil {
+		r.dns = NewMemoryDNSProvider(zone)
+	}
+	if opts.ZoneCacheTTL < 0 {
+		return nil, fmt.Errorf("registry: zone cache TTL %s is negative", opts.ZoneCacheTTL)
+	}
+	if r.zones, err = newZoneCache(r.dns, cmp.Or(opts.ZoneCacheTTL, DefaultZoneCacheTTL)); err != nil {
+		return nil, fmt.Errorf("registry: zone cache: %w", err)
+	}
 	return r, nil
 }
 
-// Zone is the managed zone, normalised.
+// Zone is the default managed zone, normalised: the one an assigned name
+// goes under. A requested name may be under any zone the provider holds.
 func (r *Registry) Zone() string { return r.zone }
 
 // Entity is the accountable entity, normalised.

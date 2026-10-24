@@ -8,7 +8,7 @@ The draft defines these by semantics and required properties, and names them onl
 
 | Surface | Draft requires | This server | Suite |
 |---|---|---|---|
-| `_dnsid` TXT record | tags `v`, `gi`, `ek`, `ku`, `lr`, `su`, `sg`; canonical form and signature per dnsid-go | built and signed by the `registry` package, published through `DNSProvider` | `spec` |
+| `_dnsid` TXT record | tags `v`, `gi`, `ek`, `ku`, `lr`, `su`, `sg`; canonical form and signature per dnsid-go | built and signed by the `registry` package, published through `DNSProvider` into the agent's zone, the first zone the provider holds above the agent's name | `spec` |
 | Operational key (`ku`) | JWKS on the agent's own host, exactly one current key, `kid` and `alg`, HTTPS | served on the agent's FQDN by host routing, at the path `publication_config.ku_url` reports, cacheable for five minutes; a key registered without a `kid` gets its RFC 7638 thumbprint and one without an `alg` gets `EdDSA`, so the record and the log entries name the same `kid` as the document | `spec` |
 | Entity key (`ek`) | JWKS on the `gi` host or under it | one Ed25519 key for the whole registry, served at the path `publication_config.ek_url` reports on every host that reaches the API, the configured entity's among them; exactly one key, its RFC 7638 thumbprint as `kid`, `alg` `EdDSA`, cacheable for five minutes | `spec` |
 | Status service (`su`) | current state, last transition timestamp, reason code when REVOKED, HTTPS | JSON document per agent | `spec` |
@@ -38,7 +38,7 @@ Each replaceable part is an interface defined in the package that consumes it, w
 | Replaceable part | Consumed by | Default plugin | Also here |
 |---|---|---|---|
 | `Store` | `registry` | SQLite at `:memory:` | SQLite on a file under `/data` |
-| `DNSProvider` | `registry` | memory | CoreDNS zone files, Route 53, Name.com |
+| `DNSProvider` | `registry` | memory: holds the configured zone and any the `dns` block lists, where nothing resolves them | `zonefile`: a zone file per zone for CoreDNS, BIND, NSD or Knot to serve, meant for local testing; Route 53, Name.com |
 | `Authenticator` | `server` | none: every `/api/v1` request is refused; the local profile selects anonymous | API keys |
 | `EntitySigner` for the entity key | `registry` | `file`: an Ed25519 private JWK in a file under the data directory, generated on first start | `memory`: a fresh key per start, the local profile's |
 | Signer for the log key | `tlog` | Ed25519 key as a file in the data directory (slice 7) | |

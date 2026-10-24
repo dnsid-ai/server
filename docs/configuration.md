@@ -1,6 +1,6 @@
 # Configuration
 
-The configuration file: the server's own fields, the block that selects a plugin for each replaceable part, and environment references. [ADR 0003](adr/0003-configuration-file-per-plugin.md) records why the file has this shape. To add a plugin, see [Add a plugin](plugins.md).
+The configuration file: the server's own fields, and the block that selects a plugin for each replaceable part. [ADR 0003](adr/0003-configuration-file-per-plugin.md) records why the file has this shape. To add a plugin, see [Add a plugin](plugins.md).
 
 ## The file
 
@@ -28,22 +28,26 @@ The top level is closed. A field that is not in the following table fails the st
 |---|---|---|
 | `listen` | `:8080` | The address the HTTP server binds. The default binds every interface, since the container does not terminate TLS and runs behind the operator's ingress. |
 | `data` | `/data` | The directory on the persistent volume for the store, the log and key material. The container has one volume, at `/data`. |
-| `zone` | required | The managed zone: the DNS zone every managed agent is named under. See [The managed zone](#the-managed-zone). |
+| `zone` | required | The default managed zone: the one an agent that requested no name is named under. See [Managed zones](#managed-zones). |
 | `entity` | the zone | The accountable entity, the `gi` of every record this registry publishes and the host of the entity key. |
 | `base_url` | `https://<zone>` | The origin the operator serves the API at, such as `https://registry.example.com`: the host of every agent's status document and of the log, the `su` and `lr` of its record. An absolute `https` URL with a host and nothing else; `http` is refused, since the draft requires `su` over HTTPS and a relying party rejects a record without it. The loader takes any string, the server checks the form at start. See [The record's hosts](#the-records-hosts). |
+| `zone_cache_ttl` | `1m` | How long the registry keeps the DNS provider's answer about whether a zone exists, positive or negative, as a duration such as `30s`. See [Managed zones](#managed-zones). |
 | `store` | the sqlite plugin | The registry's store. See [Blocks](#blocks). |
 | `auth` | none: every `/api/v1` request is refused | The server's authenticator, which establishes who a `/api/v1` request comes from. See [Blocks](#blocks). |
 | `signer` | the file plugin | The entity key, which signs every record. See [Blocks](#blocks). |
+| `dns` | the memory plugin holding `zone` | The registry's DNS provider, which says which zones exist and publishes the records. See [Blocks](#blocks). |
 
-Later steps of the implementation plan add `dns` and `log`. Until a field lands, the loader refuses it.
+A later step of the implementation plan adds `log`. Until a field lands, the loader refuses it.
 
 ## Without a file
 
-With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the zone `test` with `registry.test` as the entity and `https://test` as the base URL, the sqlite plugin at `:memory:`, the anonymous authenticator and the memory signer. Nothing is written to disk, nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
+With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the zone `test` with `registry.test` as the entity and `https://test` as the base URL, the sqlite plugin at `:memory:`, the anonymous authenticator, the memory signer and the memory DNS provider holding `test`. Nothing is written to disk, nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
 
-## The managed zone
+## Managed zones
 
-A managed agent is named under the zone: `POST /api/v1/agent` assigns `<label>.<zone>` when the request names no `domain`, and accepts a `domain` under the zone when it does. A `domain` anywhere else is refused with `domain_outside_zone`. The zone and the entity are DNS names; the loader does not check them, the server normalises them at start and fails on one that is not a name.
+The DNS provider is the source of truth for zones: a zone exists when the provider holds it, and the server keeps no list of its own. `POST /api/v1/agent` with a `domain` walks the name's parents, longest first, and asks the provider for each until one is held; that zone is the agent's, and a name under no held zone is refused with `domain_outside_zone`. The walk goes down to the top-level label; the server keeps no list of public suffixes, so a provider that holds `test` makes `agent.example.test` a name, which is how the local profile works. The provider's answers are kept for `zone_cache_ttl`, a minute unless the file says otherwise, positive and negative. A burst of refused names therefore asks the provider once per zone, and a zone added after a refusal is seen after the entry expires. A test profile sets it to a second or less; under a millisecond an answer is gone by the next request. The cache holds the thousand zones asked about most recently. A request without a `domain` gets `<label>.<zone>`, so `zone` is the default for an agent that asked for no name and nothing more. The provider must hold it, and the server fails the start when it does not.
+
+The zone and the entity are DNS names; the loader does not check them, the server normalises them at start and fails on one that is not a name.
 
 A file must name its zone. There is no default, for the same reason the `store` block's default is a file: a file means a deployment, and a deployment does not register agents under a zone it never chose. The local profile uses `test`, the top-level domain reserved for testing (RFC 6761), under which nothing resolves on the public Internet.
 
@@ -98,22 +102,46 @@ The signer holds the entity key: the Ed25519 key that signs every record this re
 
 The `memory` plugin generates a key at start and keeps it in the process alone, so every start has a different key. It is what the no-file profile runs, since that profile writes nothing to disk.
 
-## Environment references
+### The `dns` block
 
-A string value can contain `${NAME}`. The loader replaces it with the value of the environment variable `NAME` before anything reads the file, so a secret stays in the environment and the file can be committed.
+| Plugin | `config` keys | Default |
+|---|---|---|
+| `memory` | `zones`: the zones the provider holds besides `zone` | no extra zones |
+| `zonefile` | `dir`: the directory of the zone files; `zones`: the zones created at start besides `zone`; `nameserver`: the name in each zone's SOA and NS | `zones` under `data`; no extra zones; `ns.<zone>` |
+
+The DNS provider says which zones exist and publishes each agent's records into its zone. The server never answers a DNS query itself: a nameserver the operator runs serves what the provider wrote. A file with no `dns` block, and the no-file profile, run the `memory` plugin holding `zone` alone.
+
+The `memory` plugin keeps the zones and the records in the process, where nothing resolves them. It always holds `zone`, and `zones` lists the others, so an agent registers under a second zone with nothing else configured. It is for tests and the local profile, and `serve` logs a warning at start whenever it is selected, since a deployment running it publishes nowhere.
+
+The `zonefile` plugin writes one zone file per zone under its directory, named `db.<zone>`, in the RFC 1035 master file format that BIND, NSD, Knot and CoreDNS's `file` and `auto` plugins load. A zone is held when its file exists. The plugin creates a file with an `SOA` and an `NS` for `zone` and each entry of `zones` at start, and a file the operator drops into the directory is a zone from the next request on. Every publish, update and remove rewrites the zone's file in one rename with the SOA serial advanced, which is what a nameserver reloads on. The plugin is meant for local testing beside such a server and owns its files: a line it did not write does not survive the next write. Give the nameserver the directory read-only; the server is the only writer under `data`.
 
 ```yaml
-store:
-  name: postgres
+dns:
+  name: zonefile
   config:
-    dsn: postgres://dnsid:${PGPASSWORD}@db/dnsid
+    zones: [other.example.test]
+    nameserver: ns1.example.test
 ```
 
-- The loader expands references in every string value: the top-level fields, a block's `name`, and any value inside `config`, however deeply nested.
-- An unset variable fails the start with the variable named. An empty variable expands to the empty string.
-- Only `${NAME}` is a reference, where `NAME` is a shell identifier. The loader leaves a bare `$NAME` as it is.
-- The parser types a value before the loader expands it, so a reference is always a string. `port: ${PGPORT}` reaches the plugin as the string `"5432"` and fails to decode into an integer field. Give a numeric field a literal, or have the plugin declare the field as a string.
-- A client library with its own credential chain, such as the AWS SDK, is given nothing in the file. It finds its credentials the way it always does.
+The providers that publish into hosted DNS land with slice 11 of the implementation plan.
+
+### Serve the zones locally
+
+`compose.yaml` at the repository root runs the server beside CoreDNS, for a developer's machine and the conformance workflow. The server runs [`dev/config.yaml`](../dev/config.yaml): the zone `test` with the `zonefile` plugin writing under the `/data` volume. CoreDNS mounts the same volume read-only and runs [`dev/Corefile`](../dev/Corefile), which loads every `db.*` file under `/data/zones` and picks up a new or changed one within two seconds. It forwards every other name, so one resolver serves the whole machine. `make up` builds the image and starts both; `make down` stops them and keeps the volume, and `docker compose down -v` starts over.
+
+```sh
+make up
+dig @127.0.0.1 -p 5353 test SOA                   # the zone the server created
+dig @127.0.0.1 -p 5353 _dnsid.agent.test TXT      # an agent's record, once one is published
+docker compose logs coredns                       # every query CoreDNS answered
+go run ./cmd/dnsid-conformance --base-url http://127.0.0.1:8080
+```
+
+The API is on `127.0.0.1:8080` and the resolver on `127.0.0.1:5353`; `DNSID_PORT` and `DNSID_DNS_PORT` move them. The developer environment of step 12.1 adds a private CA and TLS in front of this stack.
+
+## Secrets
+
+The loader reads the file as written: nothing in it is expanded from the environment, and the file carries no secret. A client library with its own credential chain, such as the AWS SDK, is given nothing in the file and finds its credentials the way it always does. A plugin that needs a credential of its own reads it from a path its block names.
 
 ## Run the container with a file
 

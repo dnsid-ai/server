@@ -35,9 +35,11 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # Once per store profile: the local profile with no configuration
-      # file, SQLite at :memory:, and a file selecting the sqlite block on
-      # a path under the /data volume.
+      # Once per profile: the local profile with no configuration file,
+      # SQLite at :memory:; a file selecting the sqlite block on a path
+      # under the /data volume; and the compose stack, the server with the
+      # zonefile plugin writing under the volume and CoreDNS serving the
+      # files, as a developer runs it with make up.
       - name: Run every suite against the image, local profile
         run: scripts/conformance-image.sh dnsid-server:ci bin/conformance-report-local.md
 
@@ -46,6 +48,12 @@ jobs:
         env:
           DNSID_CONFORMANCE_CONFIG: .github/conformance/sqlite.yaml
         run: scripts/conformance-image.sh dnsid-server:ci bin/conformance-report-sqlite.md
+
+      - name: Run every suite against the compose stack, zonefile and CoreDNS
+        if: always()
+        env:
+          DNSID_CONFORMANCE_COMPOSE: "1"
+        run: scripts/conformance-image.sh dnsid-server:ci bin/conformance-report-zonefile.md
 
       # The token is read-only for a pull request from a fork, so the
       # comment is posted only for branches of this repository. The job
@@ -65,9 +73,9 @@ jobs:
           {
             echo "$MARKER"
             echo "Conformance run of every suite against the image built from ${SHA} ([workflow run](${RUN_URL}))."
-            for profile in local sqlite; do
+            for profile in local sqlite zonefile; do
               echo
-              echo "### Store profile: ${profile}"
+              echo "### Profile: ${profile}"
               echo
               if [ -f "bin/conformance-report-${profile}.md" ]; then
                 cat "bin/conformance-report-${profile}.md"

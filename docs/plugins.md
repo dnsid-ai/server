@@ -4,7 +4,7 @@ How to add an implementation of one of the server's replaceable parts. When you 
 
 ## What a plugin is
 
-A replaceable part is an interface defined in the package that consumes it, with a working default, so the server runs with nothing configured. [Surface](surface.md) lists the parts. The `Store`, the `Authenticator` and the `EntitySigner` are wired through the file; `DNSProvider` and the log are wired the same way as their steps in the [implementation plan](implementation-plan.md) land.
+A replaceable part is an interface defined in the package that consumes it, with a working default, so the server runs with nothing configured. [Surface](surface.md) lists the parts. The `Store`, the `Authenticator`, the `EntitySigner` and the `DNSProvider` are wired through the file; the log is wired the same way as its step in the [implementation plan](implementation-plan.md) lands.
 
 A plugin is one implementation of a part. It consists of:
 
@@ -16,11 +16,11 @@ A plugin does not register itself from `init`, satisfies no interface beyond the
 
 ## Implement the part
 
-Make a package named for what it is, one level deep. It imports the package that defines the interface and the plugin's own dependency, and nothing else of ours. The `sqlite` package imports `registry` and the driver; `dnsprovider/route53` imports `registry` and the AWS SDK and is the only package that does. The package knows nothing about `server`, `config` or `main`.
+Make a package named for what it is, one level deep. It imports the package that defines the interface and the plugin's own dependency, and nothing else of ours. The `sqlite` package imports `registry` and the driver; `dnsprovider/zonefile` imports `registry` and the DNS library and is the only package that does, as `dnsprovider/route53` will be for the AWS SDK. The package knows nothing about `server`, `config` or `main`.
 
-A plugin with no dependency of its own needs no package: the anonymous authenticator is one type in `server`, beside the interface it implements, and its `Config` struct is `server.AnonymousConfig`, named for the plugin because the package holds more than one. The two signers are the same: `registry.FileSigner` and `registry.MemorySigner` sit beside `registry.EntitySigner`, with `FileSignerConfig` and `MemorySignerConfig`.
+A plugin with no dependency of its own needs no package: the anonymous authenticator is one type in `server`, beside the interface it implements, and its `Config` struct is `server.AnonymousConfig`, named for the plugin because the package holds more than one. The two signers are the same: `registry.FileSigner` and `registry.MemorySigner` sit beside `registry.EntitySigner`, with `FileSignerConfig` and `MemorySignerConfig`. So is the memory DNS provider: `registry.MemoryDNSProvider` beside the `DNSProvider` interface, with `registry.MemoryDNSConfig` as its block.
 
-Pass the part's contract test. For a `Store` that is `storetest.Run`, which drives any `Store` through what `registry` relies on. A store's test file calls it once for each way the store can be opened. The plan adds a part's contract test before its second implementation.
+Pass the part's contract test. For a `Store` that is `storetest.Run`, which drives any `Store` through what `registry` relies on. A store's test file calls it once for each way the store can be opened. The plan adds a part's contract test before its second implementation; until `dnsprovidertest` lands (step 11.1), the `DNSProvider` contract is the interface's comment and the memory provider's tests.
 
 ## Export a Config struct
 
@@ -39,8 +39,7 @@ type Config struct {
 - A plugin with no settings still exports the struct, empty, so that a key under its block is refused like any other.
 - Use lowercase keys with underscores: `path`, `hosted_zone_id`, `busy_timeout`.
 - Make the zero value mean the default, and state the default in the field's comment. Add the block to [Configuration](configuration.md) in the same pull request.
-- A secret is a plain string field. The operator writes `${NAME}`, and the loader has replaced it by the time the struct is filled. A client library with its own credential chain, such as the AWS SDK, gets no field at all.
-- A field the operator can set from a reference must be a string. The parser types a value before the loader expands it, so `${NAME}` always arrives as a string.
+- A secret never goes in the file. A client library with its own credential chain, such as the AWS SDK, gets no field at all; a plugin that needs a credential of its own takes the path of a file holding it, as the signer's `path` does.
 - Do not import a YAML library. The `config` package reads the struct's tags, and it is the one package that imports YAML.
 
 The package's constructor takes ordinary arguments, as `sqlite.Open(path)` does, and never the `Config` struct. The table entry in `main` turns one into the other, which keeps the package usable by a program that never reads a file.
@@ -73,13 +72,15 @@ func (s *Store) Close() error { return nil }
 
 An authenticator constructor takes only the block and returns `server.Authenticator`, since no authenticator has anything to close yet. A file with no `auth` block selects no authenticator rather than a default one, and the server refuses every `/api/v1` request.
 
+A DNS provider constructor takes the block, the configured zone and the data directory, and returns `registry.DNSProvider`. Every provider must hold the configured zone, since assigned names go under it; `serve` checks that once at start and fails naming the zone and the plugin. The data directory is for a default location, as the `zonefile` plugin's `zones` directory. A file with no `dns` block selects the memory plugin holding the zone alone.
+
 The name is the operator's contract with the plugin. Keep it lowercase, short and stable: `sqlite`, `postgres`, `route53`, `namecom`. Renaming one is a breaking change, which before 1.0 is a minor bump with no shim.
 
 ## Test and document the plugin
 
 - The plugin's package passes the part's contract test for each way it can be opened.
 - A `cmd/dnsid-server` test selects the plugin from a file and reaches health, as `TestServeWithSQLiteFile` does for sqlite and `TestServeWithAnonymousFile` for the anonymous authenticator.
-- For a store, CI runs every conformance suite once per store profile. Add a file under `.github/conformance/` that selects the plugin, and a step in `.github/workflows/conformance.yml` that passes it as `DNSID_CONFORMANCE_CONFIG`. A part that needs a service, as a DNS provider does, gets a fake and the contract test instead.
+- For a store, CI runs every conformance suite once per store profile. Add a file under `.github/conformance/` that selects the plugin, and a step in `.github/workflows/conformance.yml` that passes it as `DNSID_CONFORMANCE_CONFIG`. A DNS provider that publishes to a service gets a fake and the contract test instead; the `zonefile` plugin runs in CI under `compose.yaml`, with CoreDNS serving what it writes.
 - Add the plugin to the part's row in [Surface](surface.md), its block to [Configuration](configuration.md), and its package to the map in [Package map](architecture.md).
 - Run `make notices` after adding the dependency. CI fails when `NOTICE.txt` is stale.
 

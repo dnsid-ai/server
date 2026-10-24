@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dnsid-ai/server/config"
+	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
 )
 
@@ -63,10 +65,28 @@ func getAPI(t *testing.T, addr, path string) (int, generated.ErrorResponse) {
 	return resp.StatusCode, body
 }
 
+// syncBuffer is a buffer the serve goroutine writes while the test reads.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // captureLog routes the standard logger to a buffer for the test.
-func captureLog(t *testing.T) *bytes.Buffer {
+func captureLog(t *testing.T) *syncBuffer {
 	t.Helper()
-	var buf bytes.Buffer
+	var buf syncBuffer
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	return &buf
@@ -220,6 +240,7 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Contains(t, logs.String(), "anonymous")
 	assert.Contains(t, logs.String(), "zone=test entity=registry.test base_url=https://test")
 	assert.Contains(t, logs.String(), "signer=memory")
+	assert.Contains(t, logs.String(), "dns=memory")
 }
 
 // entityKeyKID fetches the entity key document on host through the
@@ -334,7 +355,7 @@ func TestServeWithFileRefusesAPIWithoutAuth(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, status)
 	assert.Equal(t, "unauthorized", body.Error)
 	assert.NotEmpty(t, body.Message)
-	assert.NotContains(t, logs.String(), "WARNING")
+	assert.NotContains(t, logs.String(), "auth is anonymous")
 }
 
 // TestServeWithAnonymousFile is the other half: a file selecting the
@@ -369,15 +390,14 @@ func TestServeWithSQLiteFile(t *testing.T) {
 	data := t.TempDir()
 	addr := freeAddr(t)
 	dbPath := filepath.Join(data, "registry.db")
-	t.Setenv("DNSID_TEST_DATA", data)
 	path := writeConfig(t, `
 listen: `+addr+`
-data: ${DNSID_TEST_DATA}
+data: `+data+`
 zone: agents.example.test
 store:
   name: sqlite
   config:
-    path: ${DNSID_TEST_DATA}/registry.db
+    path: `+dbPath+`
 `)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -431,4 +451,191 @@ func TestUnknownTopLevelFieldFromFile(t *testing.T) {
 	err := newApp().Run(context.Background(), []string{"dnsid-server", "serve", "--config", path})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "field store_name not found")
+}
+
+// serveFile runs the command on the file at path until the test's
+// checks are done, then stops it and returns the log.
+func serveFile(t *testing.T, path string, check func(logs *syncBuffer)) *syncBuffer {
+	t.Helper()
+	logs := captureLog(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--config", path})
+	}()
+	check(logs)
+	cancel()
+	require.NoError(t, <-done)
+	return logs
+}
+
+// createAgentNamed registers a managed agent under the requested domain
+// and returns the status and the decoded answer.
+func createAgentNamed(t *testing.T, addr, domain string) (int, generated.CreatedAgent) {
+	t.Helper()
+	key, err := json.Marshal(dnsid.GenerateEd25519KeyProvider().JWK())
+	require.NoError(t, err)
+	resp, err := http.Post("http://"+addr+"/api/v1/agent", "application/json",
+		strings.NewReader(`{"managed":true,"domain":"`+domain+`","public_key":`+string(key)+`}`))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	var created generated.CreatedAgent
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&created))
+	return resp.StatusCode, created
+}
+
+// TestServeWithSecondZone is the done-when check: a file that gives the
+// memory provider a second zone registers an agent under it with no other
+// change, and the status answer names it.
+func TestServeWithSecondZone(t *testing.T) {
+	addr := freeAddr(t)
+	path := writeConfig(t, `
+listen: `+addr+`
+data: `+t.TempDir()+`
+zone: agents.example.test
+auth:
+  name: anonymous
+dns:
+  name: memory
+  config:
+    zones: [other.example.test]
+`)
+	var (
+		createStatus, outsideStatus, detailStatus int
+		created                                   generated.CreatedAgent
+		detail                                    generated.AgentDetail
+		outside                                   generated.ErrorResponse
+	)
+	logs := serveFile(t, path, func(*syncBuffer) {
+		waitHealthy(t, addr)
+		createStatus, created = createAgentNamed(t, addr, "agent.other.example.test")
+		detailStatus, detail = getStatus(t, addr, "agent.other.example.test")
+		outsideStatus, outside = postAPI(t, addr, "agent.example.test")
+	})
+	assert.Equal(t, http.StatusCreated, createStatus)
+	assert.Equal(t, "agent.other.example.test", created.Domain)
+	assert.Equal(t, http.StatusOK, detailStatus)
+	assert.Equal(t, "agent.other.example.test", detail.Domain)
+	assert.Equal(t, http.StatusBadRequest, outsideStatus)
+	assert.Equal(t, "domain_outside_zone", outside.Error)
+	assert.Contains(t, outside.Message, "agent.example.test")
+	assert.Contains(t, logs.String(), "dns=memory")
+	assert.Contains(t, logs.String(), "WARNING: dns is memory")
+}
+
+// postAPI registers an agent under domain with a fresh key and returns the
+// status and the error body.
+func postAPI(t *testing.T, addr, domain string) (int, generated.ErrorResponse) {
+	t.Helper()
+	key, err := json.Marshal(dnsid.GenerateEd25519KeyProvider().JWK())
+	require.NoError(t, err)
+	resp, err := http.Post("http://"+addr+"/api/v1/agent", "application/json",
+		strings.NewReader(`{"managed":true,"domain":"`+domain+`","public_key":`+string(key)+`}`))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	var body generated.ErrorResponse
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	return resp.StatusCode, body
+}
+
+// TestServeWithZonefile: a file selecting the zonefile plugin writes a
+// zone file for the configured zone and each listed one under the data
+// directory, and an agent registers under the second zone.
+func TestServeWithZonefile(t *testing.T) {
+	addr := freeAddr(t)
+	data := t.TempDir()
+	path := writeConfig(t, `
+listen: `+addr+`
+data: `+data+`
+zone: agents.example.test
+auth:
+  name: anonymous
+dns:
+  name: zonefile
+  config:
+    zones: [other.example.test]
+`)
+	var (
+		createStatus int
+		created      generated.CreatedAgent
+	)
+	logs := serveFile(t, path, func(*syncBuffer) {
+		waitHealthy(t, addr)
+		createStatus, created = createAgentNamed(t, addr, "agent.other.example.test")
+	})
+	assert.Equal(t, http.StatusCreated, createStatus)
+	assert.Equal(t, "agent.other.example.test", created.Domain)
+	assert.Contains(t, logs.String(), "dns=zonefile")
+	assert.NotContains(t, logs.String(), "dns is memory")
+	for _, zone := range []string{"agents.example.test", "other.example.test"} {
+		body, err := os.ReadFile(filepath.Join(data, zonesDir, "db."+zone))
+		if assert.NoError(t, err) {
+			assert.Contains(t, string(body), "$ORIGIN "+zone+".")
+			assert.Contains(t, string(body), "IN\tSOA\tns."+zone+".")
+		}
+	}
+
+	t.Run("a zone dropped in is seen once the cache entry expires", func(t *testing.T) {
+		// A TTL under a millisecond is gone by the next lookup, so the test
+		// waits on nothing.
+		data := t.TempDir()
+		path := writeConfig(t, "listen: "+addr+"\ndata: "+data+"\nzone: agents.example.test\nzone_cache_ttl: 1ns\nauth:\n  name: anonymous\ndns:\n  name: zonefile\n")
+		var before, after int
+		serveFile(t, path, func(*syncBuffer) {
+			waitHealthy(t, addr)
+			before, _ = postAPI(t, addr, "agent.third.example.test")
+			require.NoError(t, os.WriteFile(filepath.Join(data, zonesDir, "db.third.example.test"),
+				[]byte("$ORIGIN third.example.test.\n@ 3600 IN SOA ns hostmaster 1 7200 3600 1209600 60\n@ 3600 IN NS ns\n"), 0o644))
+			after, _ = createAgentNamed(t, addr, "agent.third.example.test")
+		})
+		assert.Equal(t, http.StatusBadRequest, before)
+		assert.Equal(t, http.StatusCreated, after)
+	})
+
+	t.Run("the block names the directory", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "zones")
+		path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nzone: agents.example.test\ndns:\n  name: zonefile\n  config:\n    dir: "+dir+"\n    nameserver: ns1.example.test\n")
+		serveFile(t, path, func(*syncBuffer) { waitHealthy(t, addr) })
+		body, err := os.ReadFile(filepath.Join(dir, "db.agents.example.test"))
+		require.NoError(t, err)
+		assert.Contains(t, string(body), "IN\tNS\tns1.example.test.")
+	})
+}
+
+func TestServeRejectsUnknownDNSProvider(t *testing.T) {
+	file := localProfile()
+	file.DNS = config.Plugin{Name: "route53"}
+	err := serve(context.Background(), file)
+	require.Error(t, err)
+	assert.Equal(t, `unknown dns.name "route53" (known: memory, zonefile)`, err.Error())
+}
+
+func TestServeRejectsUnknownDNSField(t *testing.T) {
+	file := localProfile()
+	file.DNS.Config = map[string]any{"zoens": []string{"other.example.test"}}
+	err := serve(context.Background(), file)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "field zoens not found")
+}
+
+// emptyProvider holds no zone at all.
+type emptyProvider struct{ registry.DNSProvider }
+
+func (emptyProvider) HasZone(context.Context, string) (bool, error) { return false, nil }
+
+// TestServeRejectsZoneTheProviderDoesNotHold: assigned names go under
+// the configured zone, so a provider that does not hold it fails the
+// start with the zone and the provider named.
+func TestServeRejectsZoneTheProviderDoesNotHold(t *testing.T) {
+	dnsProviders["empty"] = func(config.Plugin, string, string) (registry.DNSProvider, error) {
+		return emptyProvider{}, nil
+	}
+	t.Cleanup(func() { delete(dnsProviders, "empty") })
+	file := localProfile()
+	file.Zone = "Agents.Example.Test"
+	file.DNS = config.Plugin{Name: "empty"}
+	err := serve(context.Background(), file)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "agents.example.test")
+	assert.Contains(t, err.Error(), `"empty"`)
 }

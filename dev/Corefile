@@ -1,0 +1,15 @@
+# CoreDNS beside the server (compose.yaml): authoritative for every zone
+# the zonefile plugin writes under /data/zones, a new or changed file
+# picked up within two seconds, and forwarding every other name, so one
+# resolver serves a developer's machine. No cache, so a republished
+# record is answered as soon as the file is reloaded. log prints every
+# query to the container's log.
+. {
+    auto {
+        directory /data/zones db\.(.*) {1}
+        reload 2s
+    }
+    forward . 1.1.1.1 8.8.8.8
+    log
+    errors
+}
