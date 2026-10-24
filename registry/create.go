@@ -11,7 +11,6 @@ import (
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
-	"golang.org/x/net/publicsuffix"
 )
 
 // ErrInvalidDomain reports a requested domain that is not a valid DNS
@@ -115,22 +114,14 @@ func (r *Registry) domain(ctx context.Context, requested string) (string, string
 	return fqdn, zone, nil
 }
 
-// zoneOf returns the first of fqdn's parents, longest first, that the
-// provider holds, or ErrDomainOutsideZone; the name itself is never a
-// candidate. The walk stops at the public suffix, itself a candidate only
-// when the list has no ICANN rule for it, so nobody is asked about com
-// but test can be a zone.
+// zoneOf returns the first of fqdn's parents, longest first, down to the
+// top-level label, that the provider holds, or ErrDomainOutsideZone; the
+// name itself is never a candidate. The registry keeps no list of public
+// suffixes: a provider that holds test makes agent.example.test a name.
 func (r *Registry) zoneOf(ctx context.Context, fqdn string) (string, error) {
-	suffix, icann := publicsuffix.PublicSuffix(fqdn)
 	for candidate := fqdn; ; {
 		var found bool
 		if _, candidate, found = strings.Cut(candidate, "."); !found {
-			break
-		}
-		if candidate == suffix && icann {
-			break
-		}
-		if candidate != suffix && !strings.HasSuffix(candidate, "."+suffix) {
 			break
 		}
 		held, err := r.zones.hasZone(ctx, candidate)
@@ -139,9 +130,6 @@ func (r *Registry) zoneOf(ctx context.Context, fqdn string) (string, error) {
 		}
 		if held {
 			return candidate, nil
-		}
-		if candidate == suffix {
-			break
 		}
 	}
 	return "", fmt.Errorf("%w: %s", ErrDomainOutsideZone, fqdn)

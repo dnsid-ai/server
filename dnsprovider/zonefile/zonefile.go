@@ -1,7 +1,9 @@
 // Package zonefile is the DNSProvider that writes RFC 1035 master files,
 // one per zone under a directory, for an authoritative nameserver to
-// load: CoreDNS's file or auto plugin, BIND, NSD or Knot. It is the only
-// package that imports the DNS library.
+// load: CoreDNS's file or auto plugin, BIND, NSD or Knot. It is meant
+// for local testing beside such a server and owns its files outright:
+// a line it did not write does not survive the next write. It is the
+// only package that imports the DNS library.
 package zonefile
 
 import (
@@ -50,9 +52,8 @@ const agentMarker = "agent "
 // Provider implements registry.DNSProvider over a directory of zone
 // files named db.<zone>. A zone is held when its file exists; every
 // publish, update and remove rewrites the zone's file with the SOA
-// serial advanced, which is what a nameserver reloads on. Records in a
-// file that the provider did not write are kept. It is safe for
-// concurrent use.
+// serial advanced, which is what a nameserver reloads on. It is safe
+// for concurrent use.
 type Provider struct {
 	dir        string
 	nameserver string
@@ -66,8 +67,6 @@ type zone struct {
 	serial uint32
 	// agents holds each agent's records by agent name.
 	agents map[string][]registry.Record
-	// extra holds records the file carried with no agent marker.
-	extra []dns.RR
 }
 
 // Open returns a Provider over dir, creating the directory and a file
@@ -236,8 +235,8 @@ func (p *Provider) write(z *zone, serial uint32, agents map[string][]registry.Re
 	return nil
 }
 
-// render is the master file: SOA and NS, the records the file carried
-// that are nobody's, then each agent's records with its marker.
+// render is the master file: SOA and NS, then each agent's records with
+// its marker.
 func (p *Provider) render(z *zone, serial uint32, agents map[string][]registry.Record) ([]byte, error) {
 	origin := dns.Fqdn(z.name)
 	ns := dns.Fqdn(p.nameserver)
@@ -258,9 +257,6 @@ func (p *Provider) render(z *zone, serial uint32, agents map[string][]registry.R
 	}
 	fmt.Fprintln(&b, soa.String())
 	fmt.Fprintln(&b, (&dns.NS{Hdr: dns.RR_Header{Name: origin, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: apexTTL}, Ns: ns}).String())
-	for _, rr := range z.extra {
-		fmt.Fprintln(&b, rr.String())
-	}
 	for _, fqdn := range slices.Sorted(maps.Keys(agents)) {
 		for _, r := range agents[fqdn] {
 			rr, err := toRR(r)
@@ -273,8 +269,8 @@ func (p *Provider) render(z *zone, serial uint32, agents map[string][]registry.R
 	return b.Bytes(), nil
 }
 
-// load reads the zone's file: the SOA serial, each agent's records by
-// their markers, and whatever else it carries.
+// load reads the zone's file: the SOA serial and each agent's records by
+// their markers. A record with no marker is nobody's and is dropped.
 func (p *Provider) load(name string) (*zone, error) {
 	f, err := os.Open(p.Path(name))
 	if err != nil {
@@ -284,20 +280,13 @@ func (p *Provider) load(name string) (*zone, error) {
 	z := &zone{name: name, agents: make(map[string][]registry.Record)}
 	zp := dns.NewZoneParser(f, dns.Fqdn(name), f.Name())
 	for rr, ok := zp.Next(); ok; rr, ok = zp.Next() {
-		hdr := rr.Header()
-		switch rr := rr.(type) {
-		case *dns.SOA:
-			z.serial = rr.Serial
+		if soa, ok := rr.(*dns.SOA); ok {
+			z.serial = soa.Serial
 			continue
-		case *dns.NS:
-			if normalize(hdr.Name) == name {
-				continue
-			}
 		}
 		comment := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(zp.Comment()), ";"))
 		fqdn, ok := strings.CutPrefix(comment, agentMarker)
 		if !ok {
-			z.extra = append(z.extra, rr)
 			continue
 		}
 		fqdn = normalize(fqdn)

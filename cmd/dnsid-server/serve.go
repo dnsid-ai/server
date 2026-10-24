@@ -119,13 +119,16 @@ func serve(ctx context.Context, file *config.File) error {
 	if err != nil {
 		return err
 	}
-	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity, BaseURL: file.BaseURL, Signer: signer, DNSProvider: dns})
+	dnsName := cmp.Or(file.DNS.Name, dnsProviderMemory)
+	if dnsName == dnsProviderMemory {
+		log.Printf("WARNING: dns is memory: records are published nowhere a resolver can see")
+	}
+	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity, BaseURL: file.BaseURL, Signer: signer, DNSProvider: dns, ZoneCacheTTL: file.ZoneCacheTTL})
 	if err != nil {
 		return err
 	}
 	// Assigned names go under the configured zone, so the provider must
 	// hold it; registry.New takes no context, so the check is here.
-	dnsName := cmp.Or(file.DNS.Name, dnsProviderMemory)
 	checkCtx, cancel := context.WithTimeout(context.Background(), startupTimeout)
 	held, err := dns.HasZone(checkCtx, reg.Zone())
 	cancel()

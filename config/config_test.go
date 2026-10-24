@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,6 +81,11 @@ signer:
 			name: "the base URL is a string the loader does not check",
 			doc:  "zone: agents.example.test\nbase_url: not a url\n",
 			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", BaseURL: "not a url"},
+		},
+		{
+			name: "the zone cache TTL is a duration",
+			doc:  "zone: agents.example.test\nzone_cache_ttl: 5s\n",
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ZoneCacheTTL: 5 * time.Second},
 		},
 		{
 			name: "the dns block",

@@ -432,23 +432,22 @@ func TestCreateZoneWalk(t *testing.T) {
 	}
 }
 
-// TestCreateZoneWalkStopsAtPublicSuffix: a parent above the public suffix
-// is never asked, and the suffix itself is asked only when the public
-// list has no rule for it, which is what makes test a zone.
-func TestCreateZoneWalkStopsAtPublicSuffix(t *testing.T) {
-	provider := &countingProvider{MemoryDNSProvider: registry.NewMemoryDNSProvider("com", "co.uk", "test")}
+// TestCreateZoneWalkReachesTheTopLevel: every parent down to the last
+// label is asked, with no list of public suffixes, so a provider holding
+// test makes agent.example.test a name and one holding nothing above
+// example.co.uk is asked about co.uk and uk before the name is refused.
+func TestCreateZoneWalkReachesTheTopLevel(t *testing.T) {
+	provider := &countingProvider{MemoryDNSProvider: registry.NewMemoryDNSProvider("test")}
 	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "test", DNSProvider: provider})
 	key, _ := publicJWK(t)
 
-	for _, domain := range []string{"agent.example.com", "agent.example.co.uk", "agent.co.uk"} {
-		_, err := r.Create(context.Background(), registry.CreateRequest{Domain: domain, OperationalKey: key})
-		assert.ErrorIsf(t, err, registry.ErrDomainOutsideZone, "Create(%q)", domain)
-	}
-	assert.ElementsMatch(t, []string{"example.com", "example.co.uk"}, provider.calls(), "the walk asked nothing at or above an ICANN suffix")
+	_, err := r.Create(context.Background(), registry.CreateRequest{Domain: "agent.example.co.uk", OperationalKey: key})
+	assert.ErrorIs(t, err, registry.ErrDomainOutsideZone)
+	assert.Equal(t, []string{"example.co.uk", "co.uk", "uk"}, provider.calls(), "longest first, down to the top-level label, never the name itself")
 
 	agent, err := r.Create(context.Background(), registry.CreateRequest{Domain: "agent.example.test", OperationalKey: key})
 	require.NoError(t, err)
-	assert.Equal(t, "test", agent.Zone, "a suffix the list has no rule for is a candidate")
+	assert.Equal(t, "test", agent.Zone)
 }
 
 // TestCreateCachesZoneAnswers: the provider's answers are kept for a
@@ -473,10 +472,25 @@ func TestCreateCachesZoneAnswers(t *testing.T) {
 	assert.ErrorIs(t, err, registry.ErrDomainOutsideZone)
 	assert.Equal(t, []string{"deep.other.example.test", "other.example.test", "example.test", "test"}, provider.calls(), "a negative answer is cached too")
 
-	now = now.Add(2 * time.Minute)
+	now = now.Add(registry.DefaultZoneCacheTTL + time.Second)
 	_, err = r.Create(context.Background(), registry.CreateRequest{Domain: "c.deep.other.example.test", OperationalKey: key})
 	require.NoError(t, err)
 	assert.Len(t, provider.calls(), 6, "an expired entry is asked again")
+
+	t.Run("the TTL is a setting", func(t *testing.T) {
+		provider := &countingProvider{MemoryDNSProvider: registry.NewMemoryDNSProvider("agents.example.test")}
+		now := t0
+		r := newRegistry(t, memoryStore(t), registry.Options{DNSProvider: provider, ZoneCacheTTL: time.Second, Now: func() time.Time { return now }})
+		_, err := r.Create(context.Background(), registry.CreateRequest{Domain: "agent.other.example.test", OperationalKey: key})
+		assert.ErrorIs(t, err, registry.ErrDomainOutsideZone)
+		now = now.Add(time.Second)
+		_, err = r.Create(context.Background(), registry.CreateRequest{Domain: "agent.other.example.test", OperationalKey: key})
+		assert.ErrorIs(t, err, registry.ErrDomainOutsideZone)
+		assert.Len(t, provider.calls(), 6, "a one-second entry is gone after a second")
+
+		_, err = registry.New(memoryStore(t), registry.Options{Zone: "test", ZoneCacheTTL: -time.Second})
+		assert.ErrorContains(t, err, "negative")
+	})
 }
 
 // failingProvider answers every HasZone with an error.

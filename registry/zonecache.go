@@ -6,15 +6,16 @@ import (
 	"time"
 )
 
-// zoneCacheTTL is how long the registry keeps a provider's HasZone
-// answer, positive or negative.
-const zoneCacheTTL = time.Minute
+// DefaultZoneCacheTTL is how long the registry keeps a provider's HasZone
+// answer, positive or negative, when Options.ZoneCacheTTL is zero.
+const DefaultZoneCacheTTL = time.Minute
 
-// zoneCache keeps the provider's answers in memory for zoneCacheTTL, so a
-// burst of registrations asks the provider once per zone. It is keyed by
-// zone and stores nothing about providers.
+// zoneCache keeps the provider's answers in memory for ttl, so a burst
+// of registrations asks the provider once per zone. It is keyed by zone
+// and stores nothing about providers.
 type zoneCache struct {
 	provider DNSProvider
+	ttl      time.Duration
 	now      func() time.Time
 	mu       sync.Mutex
 	entries  map[string]zoneEntry
@@ -25,8 +26,8 @@ type zoneEntry struct {
 	expires time.Time
 }
 
-func newZoneCache(provider DNSProvider, now func() time.Time) *zoneCache {
-	return &zoneCache{provider: provider, now: now, entries: make(map[string]zoneEntry)}
+func newZoneCache(provider DNSProvider, ttl time.Duration, now func() time.Time) *zoneCache {
+	return &zoneCache{provider: provider, ttl: ttl, now: now, entries: make(map[string]zoneEntry)}
 }
 
 // hasZone answers from the cache when it can, else asks the provider and
@@ -44,7 +45,7 @@ func (c *zoneCache) hasZone(ctx context.Context, zone string) (bool, error) {
 		return false, err
 	}
 	c.mu.Lock()
-	c.entries[zone] = zoneEntry{held: held, expires: now.Add(zoneCacheTTL)}
+	c.entries[zone] = zoneEntry{held: held, expires: now.Add(c.ttl)}
 	c.mu.Unlock()
 	return held, nil
 }

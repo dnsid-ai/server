@@ -39,6 +39,9 @@ type Options struct {
 	// DNSProvider says which zones exist and publishes the records. Nil
 	// means a memory provider holding only Zone.
 	DNSProvider DNSProvider
+	// ZoneCacheTTL is how long the provider's HasZone answers are kept,
+	// positive and negative. Zero means DefaultZoneCacheTTL.
+	ZoneCacheTTL time.Duration
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 	// Rand is the source of assigned names. Nil means crypto/rand.
@@ -115,7 +118,14 @@ func New(store Store, opts Options) (*Registry, error) {
 	if r.dns == nil {
 		r.dns = NewMemoryDNSProvider(zone)
 	}
-	r.zones = newZoneCache(r.dns, r.now)
+	ttl := opts.ZoneCacheTTL
+	if ttl < 0 {
+		return nil, fmt.Errorf("registry: zone cache TTL %s is negative", ttl)
+	}
+	if ttl == 0 {
+		ttl = DefaultZoneCacheTTL
+	}
+	r.zones = newZoneCache(r.dns, ttl, r.now)
 	return r, nil
 }
 

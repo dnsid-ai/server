@@ -195,8 +195,9 @@ func TestReopenKnowsTheAgents(t *testing.T) {
 	require.NoError(t, q.Update(ctx, zone, "bob."+zone, []registry.Record{txt("_dnsid.bob."+zone, "v=2")}))
 }
 
-// TestFileDroppedInIsAZone: a zone file the operator wrote is a held zone
-// without a restart, and the records it carries survive every write.
+// TestFileDroppedInIsAZone: a zone file dropped into the directory is a
+// held zone without a restart; the provider then owns it, so a line it
+// did not write is gone after its first write.
 func TestFileDroppedInIsAZone(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -213,8 +214,8 @@ func TestFileDroppedInIsAZone(t *testing.T) {
 
 	require.NoError(t, p.Publish(ctx, "other.example.test", "carol.other.example.test", []registry.Record{txt("_dnsid.carol.other.example.test", "v=1")}))
 	rrs := parse(t, p, "other.example.test")
-	assert.Equal(t, uint32(42), serial(t, rrs), "the serial continues from the operator's")
-	assert.Len(t, ofType(rrs, "ns.other.example.test", dns.TypeA), 1, "the operator's record is kept")
+	assert.Equal(t, uint32(42), serial(t, rrs), "the serial continues from the file's")
+	assert.Empty(t, ofType(rrs, "ns.other.example.test", dns.TypeA), "a line the provider did not write is dropped")
 	assert.Len(t, ofType(rrs, "_dnsid.carol.other.example.test", dns.TypeTXT), 1)
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "db.broken.example.test"), []byte("not a zone\n"), 0o644))

@@ -355,7 +355,7 @@ func TestServeWithFileRefusesAPIWithoutAuth(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, status)
 	assert.Equal(t, "unauthorized", body.Error)
 	assert.NotEmpty(t, body.Message)
-	assert.NotContains(t, logs.String(), "WARNING")
+	assert.NotContains(t, logs.String(), "auth is anonymous")
 }
 
 // TestServeWithAnonymousFile is the other half: a file selecting the
@@ -521,6 +521,7 @@ dns:
 	assert.Equal(t, "domain_outside_zone", outside.Error)
 	assert.Contains(t, outside.Message, "agent.example.test")
 	assert.Contains(t, logs.String(), "dns=memory")
+	assert.Contains(t, logs.String(), "WARNING: dns is memory")
 }
 
 // postAPI registers an agent under domain with a fresh key and returns the
@@ -566,6 +567,7 @@ dns:
 	assert.Equal(t, http.StatusCreated, createStatus)
 	assert.Equal(t, "agent.other.example.test", created.Domain)
 	assert.Contains(t, logs.String(), "dns=zonefile")
+	assert.NotContains(t, logs.String(), "dns is memory")
 	for _, zone := range []string{"agents.example.test", "other.example.test"} {
 		body, err := os.ReadFile(filepath.Join(data, zonesDir, "db."+zone))
 		if assert.NoError(t, err) {
@@ -573,6 +575,22 @@ dns:
 			assert.Contains(t, string(body), "IN\tSOA\tns."+zone+".")
 		}
 	}
+
+	t.Run("a zone dropped in is seen once the cache entry expires", func(t *testing.T) {
+		data := t.TempDir()
+		path := writeConfig(t, "listen: "+addr+"\ndata: "+data+"\nzone: agents.example.test\nzone_cache_ttl: 1ms\nauth:\n  name: anonymous\ndns:\n  name: zonefile\n")
+		var before, after int
+		serveFile(t, path, func(*syncBuffer) {
+			waitHealthy(t, addr)
+			before, _ = postAPI(t, addr, "agent.third.example.test")
+			require.NoError(t, os.WriteFile(filepath.Join(data, zonesDir, "db.third.example.test"),
+				[]byte("$ORIGIN third.example.test.\n@ 3600 IN SOA ns hostmaster 1 7200 3600 1209600 60\n@ 3600 IN NS ns\n"), 0o644))
+			time.Sleep(5 * time.Millisecond)
+			after, _ = createAgentNamed(t, addr, "agent.third.example.test")
+		})
+		assert.Equal(t, http.StatusBadRequest, before)
+		assert.Equal(t, http.StatusCreated, after)
+	})
 
 	t.Run("the block names the directory", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "zones")
