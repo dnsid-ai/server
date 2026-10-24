@@ -26,6 +26,12 @@ tags:
     description: API keys of the one tenant.
   - name: log
     description: Agent-signed entries for the lifecycle log.
+  - name: self-managed
+    description: |
+      The handshake by which an agent whose owner holds the entity key
+      signs its own record: fetch the canonical content, sign it, submit
+      the signature. A client of a managed agent, whose record the
+      registry signs, never needs these routes and may ignore them.
 
 security:
   - apiKeyAuth: []
@@ -177,7 +183,7 @@ paths:
         422 `signing_kid_mismatch`. A self-managed agent signs the content
         with its own entity key and submits the signature to the
         signature route.
-      tags: [agents]
+      tags: [agents, self-managed]
       parameters:
         - $ref: "#/components/parameters/fqdn"
       requestBody:
@@ -215,7 +221,7 @@ paths:
         the record itself; the body's `signature` is ignored and the
         answer is 202 with the TXT record the registry publishes. A
         second call answers the same record.
-      tags: [agents]
+      tags: [agents, self-managed]
       parameters:
         - $ref: "#/components/parameters/fqdn"
       requestBody:
