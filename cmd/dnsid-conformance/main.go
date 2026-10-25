@@ -58,7 +58,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	agentFQDN := set.String("agent-fqdn", "", "an agent the registry has published, for the spec suite; without it the runner registers one through --base-url")
 	resolver := set.String("resolver", "", "nameserver the runner resolves through, as host:port, such as 127.0.0.1:5353")
 	version := set.Bool("version", false, "print the version and exit")
-	stepThrough := set.Bool("tui", false, "step through the run at the terminal, showing each request and the server's state")
+	stepThrough := set.Bool("tui", false, "step through the run at the terminal, showing each request, the server's state and, with --resolver, the agent's DNS records")
 	if err := set.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0

@@ -50,7 +50,21 @@ const (
 	paneExchanges
 	paneDetail
 	paneState
+	paneDNS
 )
+
+// tab is one of the right-hand views: the exchanges, the server's state
+// or the DNS records.
+type tab int
+
+const (
+	tabExchanges tab = iota
+	tabState
+	tabDNS
+)
+
+// tabNames names the tabs in their order on screen.
+var tabNames = []string{"exchanges", "server state", "DNS records"}
 
 // runFinished says godog's run returned with the exit code.
 type runFinished struct{ status int }
@@ -75,9 +89,10 @@ const (
 // and snapshots attributed to them, the latest snapshot of the registry,
 // and where the runner is paused.
 type model struct {
-	stepper *Stepper
-	source  StateSource
-	baseURL string
+	stepper  *Stepper
+	source   StateSource
+	baseURL  string
+	resolver string
 
 	scenarios  []*scenarioRow
 	byScenario map[string]*scenarioRow
@@ -101,19 +116,22 @@ type model struct {
 	done    bool
 	status  int
 
-	focus     pane
-	showState bool
-	help      bool
-	width     int
-	height    int
-	steps     viewport.Model
-	exch      viewport.Model
-	detail    viewport.Model
-	state     viewport.Model
+	focus  pane
+	tab    tab
+	help   bool
+	width  int
+	height int
+	steps  viewport.Model
+	exch   viewport.Model
+	detail viewport.Model
+	state  viewport.Model
+	dns    viewport.Model
 }
 
-func newModel(stepper *Stepper, source StateSource, baseURL string, scenarios []*scenarioRow) *model {
-	m := &model{stepper: stepper, source: source, baseURL: baseURL, follow: true, byScenario: map[string]*scenarioRow{}, bySteps: map[string]*stepRow{}}
+// newModel builds the model for a run against baseURL, with resolver
+// the nameserver the DNS records are read through, "" for none.
+func newModel(stepper *Stepper, source StateSource, baseURL, resolver string, scenarios []*scenarioRow) *model {
+	m := &model{stepper: stepper, source: source, baseURL: baseURL, resolver: resolver, follow: true, byScenario: map[string]*scenarioRow{}, bySteps: map[string]*stepRow{}}
 	for _, sc := range scenarios {
 		m.add(sc)
 	}
@@ -436,13 +454,11 @@ func (m *model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "R":
 		return m, m.refresh()
-	case "v":
-		m.showState = !m.showState
-		if m.showState {
-			m.focus = paneState
-		} else {
-			m.focus = paneSteps
-		}
+	case "left":
+		m.switchTab(-1)
+		return m, nil
+	case "right":
+		m.switchTab(1)
 		return m, nil
 	case "f":
 		m.follow = true
@@ -463,10 +479,24 @@ func (m *model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// switchTab shows the next tab to the right, or to the left when dir is
+// negative, wrapping round. The focus stays on the step pane when it was
+// there and moves to the new tab's pane otherwise.
+func (m *model) switchTab(dir int) {
+	n := tab(len(tabNames))
+	m.tab = (m.tab + tab(dir) + n) % n
+	if m.focus != paneSteps {
+		m.focus = m.panes()[1]
+	}
+}
+
 // panes lists the panes on screen in tab order.
 func (m *model) panes() []pane {
-	if m.showState {
+	switch m.tab {
+	case tabState:
 		return []pane{paneSteps, paneState}
+	case tabDNS:
+		return []pane{paneSteps, paneDNS}
 	}
 	return []pane{paneSteps, paneExchanges, paneDetail}
 }
@@ -530,6 +560,8 @@ func (m *model) scroll(msg tea.KeyMsg) {
 		vp = &m.detail
 	case paneState:
 		vp = &m.state
+	case paneDNS:
+		vp = &m.dns
 	}
 	switch msg.String() {
 	case "j", "down":

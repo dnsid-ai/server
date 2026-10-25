@@ -90,7 +90,7 @@ func (t *Target) Transport() http.RoundTripper {
 	if tr, ok := transports.byResolver[t.Resolver]; ok {
 		return tr
 	}
-	dialer := &net.Dialer{Timeout: 30 * time.Second, Resolver: t.resolver()}
+	dialer := &net.Dialer{Timeout: 30 * time.Second, Resolver: t.NetResolver()}
 	tr := &http.Transport{
 		DialContext:         dialer.DialContext,
 		ForceAttemptHTTP2:   true,
@@ -101,11 +101,15 @@ func (t *Target) Transport() http.RoundTripper {
 	return tr
 }
 
-// resolver is a net.Resolver that sends every query to Resolver on the
-// network Go's resolver asks for: UDP first, then TCP when an answer came
-// back truncated, which a _dnsid record with its authority section can.
-func (t *Target) resolver() *net.Resolver {
+// NetResolver is the net.Resolver every lookup goes through, nil without
+// a Resolver. It sends every query to Resolver on the network Go's
+// resolver asks for, UDP first and then TCP when an answer came back
+// truncated, which a _dnsid record with its authority section can.
+func (t *Target) NetResolver() *net.Resolver {
 	addr := t.Resolver
+	if addr == "" {
+		return nil
+	}
 	return &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -143,7 +147,7 @@ func (t *Target) ResolveRecord(ctx context.Context, agent string) *AgentRecord {
 	}
 	// Absolute, so the resolver's search list never applies.
 	name := "_dnsid." + rec.Agent + "."
-	r := t.resolver()
+	r := t.NetResolver()
 	for {
 		values, err := r.LookupTXT(ctx, name)
 		if err == nil {

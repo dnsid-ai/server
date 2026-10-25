@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -39,6 +40,14 @@ func key(s string) tea.KeyMsg {
 		return tea.KeyMsg{Type: tea.KeyTab}
 	case "enter":
 		return tea.KeyMsg{Type: tea.KeyEnter}
+	case "left":
+		return tea.KeyMsg{Type: tea.KeyLeft}
+	case "right":
+		return tea.KeyMsg{Type: tea.KeyRight}
+	case "up":
+		return tea.KeyMsg{Type: tea.KeyUp}
+	case "down":
+		return tea.KeyMsg{Type: tea.KeyDown}
 	}
 	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
 }
@@ -76,7 +85,7 @@ func TestListScenariosNamesThemAsTheReportsDo(t *testing.T) {
 func TestModelFollowsTheRunAndShowsTheExchanges(t *testing.T) {
 	rows, pickles := coreScenarios(t, "@health")
 	s := &Stepper{}
-	m := newModel(s, nil, "http://registry.test", rows)
+	m := newModel(s, nil, "http://registry.test", "", rows)
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	health := pickles[0]
 
@@ -129,7 +138,7 @@ func TestModelKeepsEachStepsSnapshotAndMarksAStatusChange(t *testing.T) {
 	rows, pickles := coreScenarios(t, "@health,@version")
 	s := &Stepper{}
 	source := &HTTPSource{Target: &conformance.Target{BaseURL: stubRegistry(t).URL}}
-	m := newModel(s, source, "http://registry.test", rows)
+	m := newModel(s, source, "http://registry.test", "", rows)
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	health, version := pickles[0], pickles[1]
 	at := func(h, min, sec int) time.Time { return time.Date(2026, 10, 23, h, min, sec, 0, time.UTC) }
@@ -169,7 +178,7 @@ func TestModelKeepsEachStepsSnapshotAndMarksAStatusChange(t *testing.T) {
 	col, _ = m.statusColumn(rows[1].steps[1])
 	assert.Empty(t, col, "the paused step has not run")
 
-	m.Update(key("v"))
+	m.Update(key("right"))
 	view := plain(m.View())
 	for _, l := range strings.Split(view, "\n") {
 		if strings.Contains(l, "the runner reads /health") {
@@ -180,8 +189,7 @@ func TestModelKeepsEachStepsSnapshotAndMarksAStatusChange(t *testing.T) {
 	assert.Contains(t, view, "status VERIFIED")
 	assert.Contains(t, view, "read at 09:00:03")
 
-	m.Update(key("tab"))
-	assert.Equal(t, paneSteps, m.focus)
+	assert.Equal(t, paneSteps, m.focus, "switching tabs leaves the focus on the step pane")
 	m.Update(key("g"))
 	m.Update(key("j"))
 	m.Update(key("j"))
@@ -207,13 +215,13 @@ func TestModelNoticesTheRegisteredAgentAndShowsTheState(t *testing.T) {
 	rows, _ := coreScenarios(t, "@register")
 	s := &Stepper{}
 	source := &HTTPSource{Target: &conformance.Target{BaseURL: stubRegistry(t).URL}}
-	m := newModel(s, source, "http://registry.test", rows)
+	m := newModel(s, source, "http://registry.test", "", rows)
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 
 	m.Update(Exchange{Seq: 1, StepID: rows[0].steps[0].id, Method: http.MethodPost, URL: "http://registry.test/api/v1/agent", Status: 201, ResponseBody: []byte(`{"id":"a.test","domain":"a.test"}`)})
 	assert.Equal(t, stubAgent, m.agent)
 
-	m.Update(key("v"))
+	m.Update(key("right"))
 	assert.Contains(t, plain(m.View()), "no snapshot yet")
 	_, cmd := m.Update(key("R"))
 	require.NotNil(t, cmd)
@@ -240,7 +248,7 @@ func TestModelNoticesTheRegisteredAgentAndShowsTheState(t *testing.T) {
 func TestModelQuitFreesTheRunner(t *testing.T) {
 	rows, _ := coreScenarios(t, "@health")
 	s := &Stepper{}
-	m := newModel(s, nil, "http://registry.test", rows)
+	m := newModel(s, nil, "http://registry.test", "", rows)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	_, cmd := m.Update(key("q"))
 	require.NotNil(t, cmd)
@@ -252,7 +260,7 @@ func TestModelQuitFreesTheRunner(t *testing.T) {
 
 func TestModelMovesTheCursorOverScenariosAndSteps(t *testing.T) {
 	rows, _ := coreScenarios(t, "@health,@version")
-	m := newModel(&Stepper{}, nil, "http://registry.test", rows)
+	m := newModel(&Stepper{}, nil, "http://registry.test", "", rows)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	assert.Nil(t, m.selectedStep())
 	m.Update(key("j"))
@@ -271,4 +279,99 @@ func TestModelMovesTheCursorOverScenariosAndSteps(t *testing.T) {
 	assert.Equal(t, paneDetail, m.focus)
 	m.Update(key("tab"))
 	assert.Equal(t, paneSteps, m.focus)
+}
+
+func TestModelSwitchesTabsWithLeftAndRight(t *testing.T) {
+	rows, _ := coreScenarios(t, "@health,@version")
+	m := newModel(&Stepper{}, nil, "http://registry.test", "", rows)
+	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	assert.Equal(t, tabExchanges, m.tab)
+	assert.Contains(t, plain(m.View()), "[exchanges]  server state   DNS records")
+
+	m.Update(key("right"))
+	assert.Equal(t, tabState, m.tab)
+	assert.Equal(t, paneSteps, m.focus, "the focus stays on the step pane")
+	view := plain(m.View())
+	assert.Contains(t, view, " exchanges  [server state]  DNS records")
+	assert.Contains(t, view, "no snapshot yet")
+	for i, l := range strings.Split(view, "\n") {
+		assert.Equalf(t, 140, lipgloss.Width(l), "line %d spans the terminal: %q", i, l)
+	}
+
+	m.Update(key("right"))
+	assert.Equal(t, tabDNS, m.tab)
+	assert.Contains(t, plain(m.View()), "no --resolver: the DNS records are not read")
+	m.Update(key("right"))
+	assert.Equal(t, tabExchanges, m.tab, "wraps round")
+	m.Update(key("left"))
+	assert.Equal(t, tabDNS, m.tab)
+
+	m.Update(key("down"))
+	m.Update(key("down"))
+	assert.Equal(t, tabDNS, m.tab, "down moves the cursor, not the tab")
+	require.NotNil(t, m.selectedStep())
+	assert.Equal(t, "the runner reads /health", m.selectedStep().text)
+	m.Update(key("up"))
+	assert.Nil(t, m.selectedStep())
+	m.Update(key("v"))
+	assert.Equal(t, tabDNS, m.tab, "v is no longer a key")
+
+	m.Update(key("tab"))
+	assert.Equal(t, paneDNS, m.focus)
+	m.Update(key("left"))
+	assert.Equal(t, tabState, m.tab)
+	assert.Equal(t, paneState, m.focus, "a focused right-hand pane follows the tab")
+	m.Update(key("left"))
+	assert.Equal(t, paneExchanges, m.focus)
+	m.Update(key("tab"))
+	assert.Equal(t, paneDetail, m.focus)
+}
+
+func TestModelShowsTheDNSRecords(t *testing.T) {
+	rows, _ := coreScenarios(t, "@register")
+	s := &Stepper{}
+	signed := signedValue(t, fixturePrivate(t, "rfc8037-private"))
+	resolver := &fakeResolver{txt: map[string][]string{"_dnsid.a.test.": {signed}}, ip4: map[string][]net.IP{"a.test.": {net.ParseIP("127.0.0.1")}}}
+	source := &HTTPSource{Target: &conformance.Target{BaseURL: stubRegistry(t).URL, Resolver: "127.0.0.1:5353"}, Resolver: resolver}
+	m := newModel(s, source, "http://registry.test", "127.0.0.1:5353", rows)
+	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	m.Update(key("left"))
+	assert.Equal(t, tabDNS, m.tab)
+	assert.Contains(t, plain(m.View()), "no snapshot yet")
+
+	_, cmd := m.Update(key("R"))
+	require.NotNil(t, cmd)
+	m.Update(cmd())
+	assert.Contains(t, plain(m.View()), "no agent registered yet: nothing to look up")
+
+	m.Update(Exchange{Seq: 1, StepID: rows[0].steps[0].id, Method: http.MethodPost, URL: "http://registry.test/api/v1/agent", Status: 201, ResponseBody: []byte(`{"id":"a.test","domain":"a.test"}`)})
+	_, cmd = m.Update(key("R"))
+	require.NotNil(t, cmd)
+	m.Update(cmd())
+	view := plain(m.View())
+	assert.Contains(t, view, "agent a.test   resolver 127.0.0.1:5353   read at ")
+	assert.Contains(t, view, "_dnsid.a.test TXT    1 record  matches the record the registry signed")
+	assert.Contains(t, view, "    "+signed[:60])
+	assert.Contains(t, view, "a.test A      1 record")
+	assert.Contains(t, view, "    127.0.0.1")
+	assert.Contains(t, view, "a.test AAAA   no record")
+	assert.Contains(t, view, "a.test CNAME  no record")
+	for i, l := range strings.Split(view, "\n") {
+		assert.Equalf(t, 140, lipgloss.Width(l), "line %d spans the terminal: %q", i, l)
+	}
+
+	resolver.txt["_dnsid.a.test."] = []string{"v=dnsid-draft-01;stale"}
+	_, cmd = m.Update(key("R"))
+	m.Update(cmd())
+	assert.Contains(t, plain(m.View()), "1 record  differs from the record the registry signed")
+
+	delete(resolver.txt, "_dnsid.a.test.")
+	_, cmd = m.Update(key("R"))
+	m.Update(cmd())
+	assert.Contains(t, plain(m.View()), "TXT    no record  the registry signed a record; none is served")
+
+	resolver.err = &net.DNSError{Err: "read: connection refused", Name: "a.test."}
+	_, cmd = m.Update(key("R"))
+	m.Update(cmd())
+	assert.Contains(t, plain(m.View()), "TXT    through 127.0.0.1:5353: read: connection refused")
 }

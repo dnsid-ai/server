@@ -34,20 +34,23 @@ var (
 var tagOrder = []string{"v", "gi", "ku", "ek", "su", "lr", "sg", "cu", "fl", "ka"}
 
 // layout sizes the panes to the terminal: a title line and a footer
-// line, and between them the step pane on the left and the right-hand
-// panes, each a frame around a title line and a viewport.
+// line, and between them the step pane on the left and, on the right, a
+// line of tabs over the shown tab's panes, each a frame around a title
+// line and a viewport.
 func (m *model) layout() {
-	body := max(m.height-2, 5)
+	body := max(m.height-2, 6)
 	left := min(max(m.width*2/5, 30), 64)
 	if left > m.width-20 {
 		left = m.width / 2
 	}
 	right := m.width - left
 	m.steps = sized(m.steps, left-2, body-3)
-	m.state = sized(m.state, right-2, body-3)
-	exchHeight := min(max(len(m.selectedExchanges())+3, 5), body/3)
+	tabbed := body - 1
+	m.state = sized(m.state, right-2, tabbed-3)
+	m.dns = sized(m.dns, right-2, tabbed-3)
+	exchHeight := min(max(len(m.selectedExchanges())+3, 5), tabbed/3)
 	m.exch = sized(m.exch, right-2, exchHeight-3)
-	m.detail = sized(m.detail, right-2, body-exchHeight-3)
+	m.detail = sized(m.detail, right-2, tabbed-exchHeight-3)
 }
 
 func sized(vp viewport.Model, w, h int) viewport.Model {
@@ -65,16 +68,34 @@ func (m *model) View() string {
 	switch {
 	case m.help:
 		right = frame("keys", m.helpView(), m.state, true)
-	case m.showState:
+	case m.tab == tabState:
 		m.state.SetContent(m.stateView())
 		right = frame("server state", m.state.View(), m.state, m.focus == paneState)
+	case m.tab == tabDNS:
+		m.dns.SetContent(m.dnsView())
+		right = frame("DNS records", m.dns.View(), m.dns, m.focus == paneDNS)
 	default:
 		exch := frame("exchanges", m.exchangesView(), m.exch, m.focus == paneExchanges)
 		m.detail.SetContent(m.detailView())
 		detail := frame("exchange", m.detail.View(), m.detail, m.focus == paneDetail)
 		right = lipgloss.JoinVertical(lipgloss.Left, exch, detail)
 	}
+	right = lipgloss.JoinVertical(lipgloss.Left, m.tabsView(m.state.Width+2), right)
 	return lipgloss.JoinVertical(lipgloss.Left, m.titleView(), lipgloss.JoinHorizontal(lipgloss.Top, stepsPane, right), m.footerView())
+}
+
+// tabsView renders the line of tabs over the right-hand panes, the shown
+// one highlighted.
+func (m *model) tabsView(width int) string {
+	names := make([]string, len(tabNames))
+	for i, name := range tabNames {
+		if tab(i) == m.tab {
+			names[i] = styleHeading.Render("[" + name + "]")
+		} else {
+			names[i] = styleMuted.Render(" " + name + " ")
+		}
+	}
+	return lipgloss.NewStyle().Width(width).MaxWidth(width).Render(" " + strings.Join(names, " "))
 }
 
 // frame frames content under a title at the viewport's size, the frame
@@ -114,7 +135,7 @@ func (m *model) titleView() string {
 }
 
 func (m *model) footerView() string {
-	keys := []string{"n next step", "s next scenario", "c continue", "v state", "R refresh", "tab pane", "j/k move", "? keys", "q quit"}
+	keys := []string{"n next step", "s next scenario", "c continue", "←/→ tab", "R refresh", "tab pane", "j/k move", "? keys", "q quit"}
 	for i, k := range keys {
 		key, rest, _ := strings.Cut(k, " ")
 		keys[i] = styleKey.Render(key) + " " + styleMuted.Render(rest)
@@ -129,20 +150,23 @@ func (m *model) helpView() string {
 		"c                run to the end without pausing",
 		"q, ctrl+c        leave; the run finishes without pausing and prints its report",
 		"",
-		"v                show the server's state in place of the exchanges",
+		"left, right      switch the right-hand tab: exchanges, server state, DNS records",
 		"R                read the server's state again (it is read after each step)",
 		"tab, shift+tab   move between panes",
-		"j, k, pgup, pgdn, g, G  move in the focused pane",
+		"j, k, up, down, pgup, pgdn, g, G  move in the focused pane",
 		"f                follow the running step again after moving the cursor",
 		"?                close this",
 		"",
 		"The step pane lists every scenario of the run, with the agent's status",
-		"after each step that ran, marked where it changed. The exchange pane lists",
-		"the requests the selected step sent, the exchange pane under it one of them",
-		"in full. The state pane shows the server's state after the selected step,",
-		"or the latest: health, version, the agent's status, the documents it names",
-		"(ku, ek, su, lr), the record route and the signature route, read through",
-		"HTTP, with the signed record's sg checked against ek.",
+		"after each step that ran, marked where it changed. The exchanges tab lists",
+		"the requests the selected step sent, and one of them in full. The server",
+		"state tab shows the server's state after the selected step, or the latest:",
+		"health, version, the agent's status, the documents it names (ku, ek, su,",
+		"lr), the record route and the signature route, read through HTTP, with the",
+		"signed record's sg checked against ek. The DNS records tab shows what the",
+		"--resolver serves for the agent at the same moment: the _dnsid TXT record,",
+		"compared with the one the registry signed, and the A, AAAA and CNAME at",
+		"the agent's name.",
 	}, "\n")
 }
 
@@ -395,6 +419,77 @@ func (m *model) stateView() string {
 		b.WriteString(endpointView(ep))
 	}
 	return wrap(b.String(), m.state.Width)
+}
+
+// dnsView renders a snapshot's DNS section: whose it is, then the four
+// lookups with their answers and whether the TXT is the signed record.
+func (m *model) dnsView() string {
+	if m.resolver == "" {
+		return styleMuted.Render("no --resolver: the DNS records are not read")
+	}
+	var b strings.Builder
+	snap, after := m.shown()
+	if snap == nil {
+		if m.refreshing {
+			return styleMuted.Render("reading the server's state…")
+		}
+		return styleMuted.Render("no snapshot yet: R reads the server's state")
+	}
+	if after != nil {
+		fmt.Fprintf(&b, "%s %s %s\n", styleMuted.Render("after"), after.keyword, after.text)
+	} else {
+		b.WriteString(styleMuted.Render("before any step ran") + "\n")
+	}
+	if snap.DNS == nil {
+		b.WriteString(styleMuted.Render("no agent registered yet: nothing to look up") + "\n")
+		return wrap(b.String(), m.dns.Width)
+	}
+	d := snap.DNS
+	fmt.Fprintf(&b, "%s %s   %s %s   %s %s", styleMuted.Render("agent"), snap.Agent, styleMuted.Render("resolver"), d.Resolver, styleMuted.Render("read at"), d.Taken.Format("15:04:05"))
+	if m.refreshing && snap == m.snapshot {
+		b.WriteString(styleMuted.Render("   reading again…"))
+	}
+	b.WriteString("\n\n")
+	verdict := styleMuted.Render("nothing to compare: the signature route answered no record")
+	switch {
+	case snap.Signed == nil:
+	case d.TXTMatchesSigned:
+		verdict = lipgloss.NewStyle().Foreground(colourPass).Render("matches the record the registry signed")
+	case len(d.TXT.Records) == 0:
+		verdict = lipgloss.NewStyle().Foreground(colourFail).Render("the registry signed a record; none is served")
+	default:
+		verdict = lipgloss.NewStyle().Foreground(colourFail).Render("differs from the record the registry signed")
+	}
+	b.WriteString(lookupView(d.TXT, verdict))
+	b.WriteString(lookupView(d.A, ""))
+	b.WriteString(lookupView(d.AAAA, ""))
+	b.WriteString(lookupView(d.CNAME, ""))
+	return wrap(b.String(), m.dns.Width)
+}
+
+// lookupView renders one lookup: its name and type, the outcome and the
+// note after it, then each record on its own line.
+func lookupView(l Lookup, note string) string {
+	var b strings.Builder
+	outcome := lipgloss.NewStyle().Foreground(colourPass).Render(fmt.Sprintf("%d record(s)", len(l.Records)))
+	switch {
+	case l.Err != nil:
+		outcome = lipgloss.NewStyle().Foreground(colourFail).Render(l.Err.Error())
+	case l.NotFound:
+		outcome = styleMuted.Render("no record")
+	case len(l.Records) == 1:
+		outcome = lipgloss.NewStyle().Foreground(colourPass).Render("1 record")
+	}
+	fmt.Fprintf(&b, "%s %s  %s", styleKey.Render(l.Name), styleKey.Render(fmt.Sprintf("%-5s", l.Type)), outcome)
+	if note != "" {
+		b.WriteString("  " + note)
+	}
+	b.WriteString("\n")
+	for _, r := range l.Records {
+		b.WriteString("    " + r + "\n")
+	}
+	b.WriteString("\n")
+	return b.String()
 }
 
 // signedRecordView renders the TXT record the signature route answered:

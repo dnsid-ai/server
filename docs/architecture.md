@@ -47,9 +47,10 @@ server/
 │   │                        step definitions and the Target; godog and
 │   │                        dnsid-go only
 │   └── tui/                 the runner's --tui: godog hooks that pause
-│                            before each step and read the state after
-│                            it, a recording RoundTripper on the Target,
-│                            a StateSource read over HTTP; the only
+│                            before each step and read the state and the
+│                            agent's DNS records after it, a recording
+│                            RoundTripper on the Target, a StateSource
+│                            read over HTTP and the resolver; the only
 │                            bubbletea import
 └── buildinfo/
 ```

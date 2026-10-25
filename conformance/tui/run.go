@@ -65,7 +65,7 @@ func Run(o Options) int {
 	o.Target.HTTPClient = &http.Client{Timeout: 10 * time.Second, Transport: recorder}
 	source := &HTTPSource{Target: &conformance.Target{BaseURL: o.Target.BaseURL, Resolver: o.Target.Resolver}}
 	stepper := &Stepper{State: source, Agent: recorder.Agent}
-	m := newModel(stepper, source, o.Target.BaseURL, scenarios)
+	m := newModel(stepper, source, o.Target.BaseURL, o.Target.Resolver, scenarios)
 
 	var programOpts []tea.ProgramOption
 	programOpts = append(programOpts, tea.WithAltScreen())
