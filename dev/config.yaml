@@ -15,3 +15,6 @@ auth:
   name: anonymous
 dns:
   name: zonefile
+  config:
+    # A second zone, whose own name the runner's apex scenarios register.
+    zones: [apex.example.test]

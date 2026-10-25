@@ -19,6 +19,10 @@ import (
 type Target struct {
 	// BaseURL is the reference API's origin, such as http://localhost:8080.
 	BaseURL string
+	// ApexZone is a zone the registry holds whose own name the apex
+	// scenarios register, from --apex-zone. Empty skips them, since the
+	// runner cannot name a zone it was not told.
+	ApexZone string
 	// HTTPClient makes every request. Nil means a client with a short
 	// timeout.
 	HTTPClient *http.Client

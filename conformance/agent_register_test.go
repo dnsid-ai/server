@@ -75,6 +75,7 @@ type stubRegistrar struct {
 	create          answer
 	refuse          answer // every refused registration, when set
 	lenient         bool   // accept every registration
+	apexZone        string // --apex-zone for the run; the stub registers it like any name
 	status          answer // the registered agent's status
 	unknown         answer // any other agent's status
 	anyHost         bool   // serve the documents on every host, as a registry that ignores Host would
@@ -334,7 +335,7 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	})
 	srv := httptest.NewServer(byHost)
 	t.Cleanup(srv.Close)
-	return conformance.Target{BaseURL: srv.URL, HTTPClient: srv.Client()}
+	return conformance.Target{BaseURL: srv.URL, HTTPClient: srv.Client(), ApexZone: s.apexZone}
 }
 
 const registerTags = "@register,@status-provisioning,@status-unknown"
@@ -428,6 +429,51 @@ func TestRegisterEntity(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			status, out := runCore(t, tc.stub.target(t), "@register-entity")
+			assert.Equalf(t, 1, status, "report:\n%s", out)
+			assert.Contains(t, out, tc.detail)
+		})
+	}
+}
+
+const apexTags = "@register-apex,@apex-documents"
+
+// TestRegisterApex: told a zone with --apex-zone, the runner registers
+// its name and reads the status and the key document under it; the
+// stub answers every registration with its one name, so telling the
+// runner that name is the passing shape. Without the flag both scenarios
+// are skipped; a registry that refuses the name, or creates another,
+// fails.
+func TestRegisterApex(t *testing.T) {
+	stub := &stubRegistrar{apexZone: "A1B2.Agents.Test."}
+	status, out := runCore(t, stub.target(t), apexTags)
+	require.Equalf(t, 0, status, "report:\n%s", out)
+	assert.Contains(t, out, "2 scenarios (2 passed)")
+	require.NotEmpty(t, stub.bodies)
+	var req createRequest
+	require.NoError(t, json.Unmarshal(stub.bodies[0], &req))
+	assert.Equal(t, stubFQDN, req.Domain, "the zone is asked for in its normalised form")
+	assert.Contains(t, stub.hosts, stubFQDN, "the key document is fetched on the apex host")
+
+	t.Run("skipped without the flag", func(t *testing.T) {
+		stub := &stubRegistrar{}
+		status, out := runCore(t, stub.target(t), apexTags)
+		assert.Equalf(t, 0, status, "report:\n%s", out)
+		assert.Contains(t, out, "11 steps (2 passed, 9 skipped)", "godog counts a skipped scenario as passed and its steps as skipped")
+		assert.Empty(t, stub.bodies, "nothing was registered")
+	})
+
+	cases := map[string]struct {
+		stub   stubRegistrar
+		detail string
+	}{
+		"refused":        {stubRegistrar{apexZone: "other.test"}, "HTTP 400"},
+		"another name":   {stubRegistrar{apexZone: "x." + stubZone}, `domain "` + stubFQDN + `", want "x.` + stubZone + `" as --apex-zone names it`},
+		"not published":  {stubRegistrar{apexZone: stubFQDN, status: answer{http.StatusOK, replace(provisioning, `"dns_published":true`, `"dns_published":false`)}}, `dns_published "false", want "true"`},
+		"not a DNS name": {stubRegistrar{apexZone: "not a zone"}, "is not a DNS name"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			status, out := runCore(t, tc.stub.target(t), apexTags)
 			assert.Equalf(t, 1, status, "report:\n%s", out)
 			assert.Contains(t, out, tc.detail)
 		})

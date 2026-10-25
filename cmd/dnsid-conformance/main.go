@@ -34,7 +34,8 @@ func main() {
 }
 
 // run executes the command and returns its exit code, so main and tests
-// share one path. Flags are godog's, plus --base-url, --tui and --version.
+// share one path. Flags are godog's, plus --base-url, --apex-zone, --tui
+// and --version.
 func run(args []string, stdout, stderr io.Writer) int {
 	opts := godog.Options{Format: conformance.FormatPretty, Output: colors.Colored(stdout), FS: conformance.Features, Strict: true}
 	set := flag.NewFlagSet("dnsid-conformance", flag.ContinueOnError)
@@ -45,6 +46,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	godog.BindFlags("", set, &opts)
 	baseURL := set.String("base-url", "", "origin of the reference API, such as http://localhost:8080")
+	apexZone := set.String("apex-zone", "", "a zone the registry holds whose own name the apex scenarios register; absent, they are skipped")
 	version := set.Bool("version", false, "print the version and exit")
 	stepThrough := set.Bool("tui", false, "step through the run at the terminal, showing each request and the server's state")
 	if err := set.Parse(args); err != nil {
@@ -69,7 +71,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	opts.Paths = paths
-	target := &conformance.Target{BaseURL: *baseURL}
+	target := &conformance.Target{BaseURL: *baseURL, ApexZone: *apexZone}
 	opts.DefaultContext = conformance.WithTarget(context.Background(), target)
 	if *stepThrough && !opts.ShowStepDefinitions {
 		return tui.Run(tui.Options{Godog: opts, Target: target, Steps: conformance.Steps, Stdout: stdout, Stderr: stderr})

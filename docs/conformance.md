@@ -14,7 +14,7 @@ Every scenario belongs to exactly one suite, the directory its feature file is i
 | Suite | Covers | Needs |
 |---|---|---|
 | `spec` | TXT record, operational key, entity key, status service, log checkpoint and tiles | `--agent-fqdn`, `--resolver` |
-| `core` | health, register, the entity's name refused, status, operational key on the agent's name, entity key, record, its signature and its republication, status service, events, revoke, list | `--base-url` |
+| `core` | health, register, the entity's name refused, an agent at a zone apex (with `--apex-zone`, skipped otherwise), status, operational key on the agent's name, entity key, record, its signature and its republication, status service, events, revoke, list | `--base-url` |
 | `auth` | API keys, admin and member roles, reject | `--base-url`, an admin key |
 | `lifecycle` | retire, key rotation | `--base-url` |
 | `oidc` | discovery, token exchange | `--base-url` |
@@ -45,6 +45,7 @@ Undefined, pending and ambiguous steps fail the run (`--strict` is on). They are
 dnsid-conformance --base-url http://localhost:8080                 # every suite that has scenarios
 dnsid-conformance --base-url http://localhost:8080 core spec       # these suites, in this order
 dnsid-conformance --base-url http://localhost:8080 --tags=@register
+dnsid-conformance --base-url http://localhost:8080 --apex-zone apex.example.test   # the apex scenarios too
 dnsid-conformance --base-url http://localhost:8080 --format dnsid-pretty,dnsid-markdown:report.md
 dnsid-conformance --definitions                                    # the sentences the feature files may use
 ```

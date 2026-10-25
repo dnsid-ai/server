@@ -4,7 +4,10 @@ Feature: agent-register
   entry it countersigns makes it active. The status route shows which.
   The entity the status names as the governance_id answers for every
   agent and serves the entity key document on its own host, so its name
-  is never an agent's.
+  is never an agent's. A zone's own name is an agent's when the registry
+  holds the zone and can give it an address record; the runner cannot
+  name such a zone on its own, so the apex scenarios run only when
+  --apex-zone names one and are skipped otherwise.
 
   A registration the registry cannot use is refused, and nothing is
   stored. The payloads are files under conformance/testdata/requests,
@@ -46,6 +49,27 @@ Feature: agent-register
     Given it has registered a managed agent with that key
     When it registers the governance_id its status names as the domain
     Then the registry refuses with 400
+
+  @register-apex
+  Scenario: a zone's own name registers at its apex
+    Given the runner was told a zone the registry holds
+    When it registers a managed agent with that key named as that zone
+    Then the registry answers 201 with:
+      | id         | <non-empty>  |
+      | domain     | <that zone>  |
+      | status     | VERIFICATION |
+      | status_url | <non-empty>  |
+
+  @apex-documents
+  Scenario: an apex agent's records are published and its key document is on its own name
+    Given the runner was told a zone the registry holds
+    And it has registered a managed agent with that key named as that zone
+    When it reads the status of that agent
+    Then the registry answers 200 with:
+      | domain        | <that zone> |
+      | dns_published | true        |
+    When it fetches the operational key document its status names
+    Then the registry answers 200 with a JWKS holding exactly the key it registered
 
   @register-malformed
   Scenario Outline: a malformed registration is refused: <case>
