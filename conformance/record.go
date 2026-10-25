@@ -40,12 +40,21 @@ func (w *world) learnedEntityKey(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var pub ed25519.PublicKey
-	if err := jwk.Export(key.Raw(), &pub); err != nil {
+	pub, err := ed25519Public(key)
+	if err != nil {
 		return fmt.Errorf("%s returned an entity key that is not an Ed25519 key: %w", w.what, err)
 	}
 	w.entityKid, w.entityKey = key.Kid(), pub
 	return nil
+}
+
+// ed25519Public is the Ed25519 public key a served JWK holds.
+func ed25519Public(key *dnsid.JWK) (ed25519.PublicKey, error) {
+	var pub ed25519.PublicKey
+	if err := jwk.Export(key.Raw(), &pub); err != nil {
+		return nil, err
+	}
+	return pub, nil
 }
 
 // askCanonicalRecord posts the record request the way dnsid-go's client
@@ -248,8 +257,7 @@ func recordName(fqdn string) string {
 // checkSignedTXT checks one record as the agent's signed TXT record: type
 // TXT with a positive TTL and a value dnsid-go parses and validates for
 // the agent, whose unsigned content is the canonical content fetched
-// before, and whose sg is a bare Ed25519 signature over that content by
-// the entity key, as dnsid-go verifies one.
+// before, and whose sg checkSignature accepts.
 func (w *world) checkSignedTXT(record map[string]any) error {
 	if typ, _ := record["type"].(string); typ != "TXT" {
 		return fmt.Errorf("%s returned a record of type %q, want TXT", w.what, typ)
@@ -268,18 +276,27 @@ func (w *world) checkSignedTXT(record map[string]any) error {
 	if got := string(rec.CanonicalContent()); got != w.canonical {
 		return fmt.Errorf("%s returned a record whose unsigned content is %q, want the canonical content %q", w.what, got, w.canonical)
 	}
+	return checkSignature(w.what+" returned", rec, w.entityKey, w.entityKid)
+}
+
+// checkSignature checks a record's sg the way dnsid-go verifies one for
+// the current profile: bare base64url without padding, 64 bytes, an
+// Ed25519 signature over the canonical content by the entity key named
+// by kid. Messages start with subject, which says where the record came
+// from.
+func checkSignature(subject string, rec *dnsid.TXTRecord, key ed25519.PublicKey, kid string) error {
 	if strings.ContainsAny(rec.Signature, ":=") {
-		return fmt.Errorf("%s returned sg %q, want bare base64url without padding", w.what, rec.Signature)
+		return fmt.Errorf("%s sg %q, want bare base64url without padding", subject, rec.Signature)
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(rec.Signature)
 	if err != nil {
-		return fmt.Errorf("%s returned sg that is not base64url: %w", w.what, err)
+		return fmt.Errorf("%s sg that is not base64url: %w", subject, err)
 	}
 	if len(sig) != ed25519.SignatureSize {
-		return fmt.Errorf("%s returned a %d-byte signature, want %d", w.what, len(sig), ed25519.SignatureSize)
+		return fmt.Errorf("%s a %d-byte signature, want %d", subject, len(sig), ed25519.SignatureSize)
 	}
-	if !ed25519.Verify(w.entityKey, rec.CanonicalContent(), sig) {
-		return fmt.Errorf("%s returned a signature that does not verify against the entity key %s", w.what, w.entityKid)
+	if !ed25519.Verify(key, rec.CanonicalContent(), sig) {
+		return fmt.Errorf("%s a signature that does not verify against the entity key %s", subject, kid)
 	}
 	return nil
 }

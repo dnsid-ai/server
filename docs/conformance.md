@@ -13,7 +13,7 @@ Every scenario belongs to exactly one suite, the directory its feature file is i
 
 | Suite | Covers | Needs |
 |---|---|---|
-| `spec` | TXT record, operational key, entity key, status service, log checkpoint and tiles | `--agent-fqdn`, `--resolver` |
+| `spec` | TXT record, operational key, entity key, status service, log checkpoint and tiles | `--resolver`, and `--agent-fqdn` or `--base-url` |
 | `core` | health, register, the entity's name refused, an agent at a zone apex (with `--apex-zone`, skipped otherwise, once per registry since a zone has one apex), status, operational key on the agent's name, entity key, record, its signature and its republication, status service, events, revoke, list | `--base-url` |
 | `auth` | API keys, admin and member roles, reject | `--base-url`, an admin key |
 | `lifecycle` | retire, key rotation | `--base-url` |
@@ -21,7 +21,9 @@ Every scenario belongs to exactly one suite, the directory its feature file is i
 | `tlog-write` | issuance prepare and signed event submission | `--base-url` |
 | `self-managed` | registration where the agent hosts its own keys | `--base-url`, the runner hosts the agent |
 
-Against this server the `core` suite creates an agent and passes its name to the `spec` suite, so one invocation can run both. The `core` suite also fetches an agent's documents on the agent's own name, where the registry serves them, and the entity key on the entity's. The runner has no resolver until the `spec` suite's harness lands, so it sends such a request to `--base-url` with the URL's host in the `Host` header, which is what the registry routes on. The feature file reads as if the runner had fetched the URL.
+The `spec` suite starts from the agent's `_dnsid` record. Before the run the runner resolves `_dnsid.<agent>` once through `--resolver`, waiting a few seconds for a record that is not there yet, and each spec scenario's Background picks the record up and follows the URLs in it. The agent is the one `--agent-fqdn` names. With `--base-url` and no `--agent-fqdn` the runner registers an agent through the reference API first and runs the spec suite for it, which is how this server hands an agent over. That registration is the runner's setup, not a scenario: the spec feature files use no sentence that touches `/api/v1`, so a `spec` pass holds for a registry that has no reference API at all. A lookup the resolver does not answer fails the Background as `target_unreachable`; a name with no record, two records, or one dnsid-go does not parse fails it as the registry's fault.
+
+How the runner fetches a document named by URL depends on the flags. With `--resolver` and no `--base-url`, it resolves the URL's host through the resolver and dials that address with the URL's scheme, which is what a relying party does against a deployment with TLS at its ingress. On a laptop with no TLS terminator in front of the server the `https` URLs in the record cannot be fetched this way: the `record-published` scenario needs the `ek` document for its signature check, so every spec scenario fails as `target_unreachable` until step 12.1's developer environment puts TLS in front of the server and CoreDNS. With `--base-url`, every such request goes to the base URL with the URL's host in the `Host` header, which is what the registry routes on and what a laptop and CI do until then; the feature file reads as if the runner had fetched the URL. Both suites fetch documents the same way: the `core` suite reads an agent's documents on the agent's own name and the entity key on the entity's, as the status reports them, and the `spec` suite reads them as the record names them.
 
 ## Scenarios
 
@@ -42,21 +44,23 @@ Undefined, pending and ambiguous steps fail the run (`--strict` is on). They are
 ## Invocation
 
 ```
-dnsid-conformance --base-url http://localhost:8080                 # every suite that has scenarios
-dnsid-conformance --base-url http://localhost:8080 core spec       # these suites, in this order
+dnsid-conformance --base-url http://localhost:8080                            # every reference suite that has scenarios
+dnsid-conformance --base-url http://localhost:8080 --resolver 127.0.0.1:5353  # the spec suite too, for an agent the runner registers
+dnsid-conformance --agent-fqdn agent.example.test --resolver 192.0.2.53:53    # the spec suite alone, for an agent the registry has published
+dnsid-conformance --base-url http://localhost:8080 --resolver 127.0.0.1:5353 core spec   # these suites, in this order
 dnsid-conformance --base-url http://localhost:8080 --tags=@register
-dnsid-conformance --base-url http://localhost:8080 --apex-zone apex.example.test   # the apex scenario too
-make up CONFORMANCE=1                                              # the compose stack, then the suite with the apex scenario
-make up CONFORMANCE=1 TUI=1                                        # the same, stepping through
+dnsid-conformance --base-url http://localhost:8080 --apex-zone apex.example.test  # the apex scenario too
+make up CONFORMANCE=1                                                         # the compose stack, then every suite with the apex scenario
+make up CONFORMANCE=1 TUI=1                                                   # the same, stepping through
 dnsid-conformance --base-url http://localhost:8080 --format dnsid-pretty,dnsid-markdown:report.md
-dnsid-conformance --definitions                                    # the sentences the feature files may use
+dnsid-conformance --definitions                                               # the sentences the feature files may use
 ```
 
-Suites are positional, in the order to run them. The other flags are godog's: `--format`, `--tags`, `--no-colors`, `--stop-on-failure`, `--concurrency`, `--random`. The exit code is 0 when every scenario passed, 1 when one failed, and 2 when the flags or suites cannot be used.
+Suites are positional, in the order to run them. With none named, every suite that has scenarios and that the flags reach runs, in table order: the `spec` suite needs `--resolver`, the others `--base-url`. Naming a suite the flags do not reach is a usage error naming the flag. `--agent-fqdn` needs `--resolver` to look the record up through, and `--resolver` needs an agent to look up or a base URL to register one through. The other flags are godog's: `--format`, `--tags`, `--no-colors`, `--stop-on-failure`, `--concurrency`, `--random`. The exit code is 0 when every scenario passed, 1 when one failed, and 2 when the flags or suites cannot be used.
 
 `--format` takes `dnsid-pretty` (the default), `dnsid-markdown`, or godog's `pretty`, `progress`, `cucumber`, `events` and `junit`. `name:file` sends a format to a file, and a comma runs several at once. `dnsid-pretty` prints one line per scenario under its suite and feature, the scenarios that did not pass, and a one-line tally, coloured unless `--no-colors`. godog's `pretty` prints every step. `dnsid-markdown` writes a tally, the scenarios that did not pass, then one table per suite with a scenario per row and the step that stopped it.
 
-CI runs every suite against the built image once per profile through `scripts/conformance-image.sh`, which waits for `/health` first, and posts the Markdown report on the pull request: the local profile, the sqlite store on a file, and the compose stack with the `zonefile` provider and CoreDNS beside it.
+CI runs every suite against the built image once per profile through `scripts/conformance-image.sh`, which waits for `/health` first, and posts the Markdown report on the pull request: the local profile, the sqlite store on a file, and the compose stack with the `zonefile` provider and CoreDNS beside it. The first two publish into the memory provider, which no resolver serves, so they run the reference suites; the compose stack runs the spec suite as well, with CoreDNS as the runner's resolver and the base URL still set, so the documents reach the server by `Host` header.
 
 ## Step through a run
 
@@ -88,4 +92,4 @@ The runner holds the agent's private key, generated with dnsid-go, and signs log
 
 ## Run a second implementation
 
-Pass the implementation's base URL and, for the spec suite, an agent name it has published. Adopt suites in table order. A `spec` pass alone means the implementation is a conformant registry; the other suites measure SDK compatibility.
+Pass a resolver that serves the implementation's zones and an agent name it has published for the spec suite, and the implementation's base URL for the others. Adopt suites in table order. A `spec` pass alone means the implementation is a conformant registry; the other suites measure SDK compatibility.

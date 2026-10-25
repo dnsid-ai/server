@@ -108,10 +108,23 @@ func (r record) signedAnswer(t *testing.T) string {
 // signedAnswerWith is signedAnswer with the signing key the test chooses.
 func (r record) signedAnswerWith(t *testing.T, priv ed25519.PrivateKey) string {
 	t.Helper()
+	return signatureAnswer(r.signedTXT(t, priv))
+}
+
+// signedTXT is the record signed by priv as one TXT value, as the
+// registry publishes it.
+func (r record) signedTXT(t *testing.T, priv ed25519.PrivateKey) string {
+	t.Helper()
 	sig := ed25519.Sign(priv, r.rec.CanonicalContent())
-	value, err := r.rec.WithSignature(base64.RawURLEncoding.EncodeToString(sig)).MarshalTXT()
+	return r.withSignature(t, base64.RawURLEncoding.EncodeToString(sig))
+}
+
+// withSignature is the record as one TXT value with sg as given.
+func (r record) withSignature(t *testing.T, sg string) string {
+	t.Helper()
+	value, err := r.rec.WithSignature(sg).MarshalTXT()
 	require.NoError(t, err)
-	return signatureAnswer(value)
+	return value
 }
 
 // signatureAnswer is the signature route's answer carrying the TXT

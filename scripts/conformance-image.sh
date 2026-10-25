@@ -12,7 +12,10 @@
 # mounted into the container and the server runs with it; otherwise the
 # server runs the local profile. With DNSID_CONFORMANCE_COMPOSE set, the
 # image runs under compose.yaml instead, beside CoreDNS, with the zonefile
-# plugin. CI runs each way, so every profile is exercised.
+# plugin, and CoreDNS is the runner's resolver, so the spec suite runs
+# too; the other profiles publish into the memory provider, which no
+# resolver serves, so they run the reference suites alone. CI runs each
+# way, so every profile is exercised.
 
 set -euo pipefail
 
@@ -26,8 +29,12 @@ cd "$REPO_ROOT"
 
 go build -o bin/dnsid-conformance ./cmd/dnsid-conformance
 
+runner_args=(--base-url "http://localhost:$PORT" --no-colors --format "dnsid-pretty,dnsid-markdown:$REPORT")
 if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
   export DNSID_SERVER_IMAGE="$IMAGE" DNSID_PORT="$PORT" DNSID_DNS_PORT="${DNSID_CONFORMANCE_DNS_PORT:-5353}"
+  # The compose server holds a second zone, apex.example.test, and its
+  # external URL is an IP literal, so the apex scenarios can run too.
+  runner_args+=(--resolver "127.0.0.1:$DNSID_DNS_PORT" --apex-zone apex.example.test)
   docker compose up -d --no-build >/dev/null
   trap 'docker compose down -v >/dev/null 2>&1 || true' EXIT
   logs() { docker compose logs --no-color; }
@@ -53,15 +60,8 @@ for _ in $(seq 1 40); do
   sleep 0.5
 done
 
-# Under compose the server holds a second zone, apex.example.test, and
-# its external URL is an IP literal, so the apex scenarios can run.
-run_flags=()
-if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
-  run_flags+=(--apex-zone apex.example.test)
-fi
-
 set +e
-bin/dnsid-conformance --base-url "http://localhost:$PORT" "${run_flags[@]}" --no-colors --format "dnsid-pretty,dnsid-markdown:$REPORT"
+bin/dnsid-conformance "${runner_args[@]}"
 rc=$?
 set -e
 
