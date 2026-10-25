@@ -687,3 +687,59 @@ func TestServeRejectsZoneTheProviderDoesNotHold(t *testing.T) {
 	assert.Contains(t, err.Error(), "agents.example.test")
 	assert.Contains(t, err.Error(), `"empty"`)
 }
+
+// TestServeApex: a file whose provider holds a second zone registers that
+// zone's own name as an agent at its apex when the external URL's host
+// is an IP literal, with the records in the zone file beside the SOA and
+// NS; the local profile refuses its zone, test, since the API is served
+// on that host.
+func TestServeApex(t *testing.T) {
+	addr := freeAddr(t)
+	data := t.TempDir()
+	path := writeConfig(t, `
+listen: `+addr+`
+data: `+data+`
+zone: agents.example.test
+external_url: https://192.0.2.10
+auth:
+  name: anonymous
+dns:
+  name: zonefile
+  config:
+    zones: [apex.example.test]
+`)
+	var (
+		createStatus, detailStatus int
+		created                    generated.CreatedAgent
+		detail                     generated.AgentDetail
+	)
+	serveFile(t, path, func(*syncBuffer) {
+		waitHealthy(t, addr)
+		createStatus, created = createAgentNamed(t, addr, "apex.example.test")
+		detailStatus, detail = getStatus(t, addr, "apex.example.test")
+	})
+	assert.Equal(t, http.StatusCreated, createStatus)
+	assert.Equal(t, "apex.example.test", created.Domain)
+	assert.Equal(t, http.StatusOK, detailStatus)
+	assert.True(t, detail.DnsPublished)
+	body, err := os.ReadFile(filepath.Join(data, zonesDir, "db.apex.example.test"))
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "apex.example.test.\t300\tIN\tA\t192.0.2.10\t; agent apex.example.test\n")
+	assert.Contains(t, string(body), "_dnsid.apex.example.test.\t300\tIN\tTXT\t")
+
+	t.Run("the local profile refuses its zone", func(t *testing.T) {
+		captureLog(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--listen", addr})
+		}()
+		waitHealthy(t, addr)
+		status, refused := postAPI(t, addr, "test")
+		cancel()
+		require.NoError(t, <-done)
+		assert.Equal(t, http.StatusBadRequest, status)
+		assert.Equal(t, "domain_reserved", refused.Error)
+		assert.Contains(t, refused.Message, "test is the host of the external URL")
+	})
+}

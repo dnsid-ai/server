@@ -2,6 +2,14 @@ Feature: agent-register
   A registry creates a managed agent from an operational key alone and
   names it under its zone. The agent stays provisioning until the ISSUANCE
   entry it countersigns makes it active. The status route shows which.
+  The entity the status names as the governance_id answers for every
+  agent and serves the entity key document on its own host, so its name
+  is never an agent's. A zone's own name is an agent's when the registry
+  holds the zone and can give it an address record; the runner cannot
+  name such a zone on its own, so the apex scenario runs only when
+  --apex-zone names one and is skipped otherwise. A zone has one apex
+  name, so the scenario registers it once and then reads the documents
+  under it; a second run against the same registry finds the name taken.
 
   A registration the registry cannot use is refused, and nothing is
   stored. The payloads are files under conformance/testdata/requests,
@@ -37,6 +45,28 @@ Feature: agent-register
   Scenario: an agent the registry does not hold has no status
     When it reads the status of "no-such-agent.invalid"
     Then the registry refuses with 404 "not_found"
+
+  @register-entity
+  Scenario: the entity's name is not an agent
+    Given it has registered a managed agent with that key
+    When it registers the governance_id its status names as the domain
+    Then the registry refuses with 400
+
+  @apex
+  Scenario: a zone's own name registers at its apex, with its records published and its key document on it
+    Given the runner was told a zone the registry holds
+    When it registers a managed agent with that key named as that zone
+    Then the registry answers 201 with:
+      | id         | <non-empty>  |
+      | domain     | <that zone>  |
+      | status     | VERIFICATION |
+      | status_url | <non-empty>  |
+    When it reads the status of that agent
+    Then the registry answers 200 with:
+      | domain        | <that zone> |
+      | dns_published | true        |
+    When it fetches the operational key document its status names
+    Then the registry answers 200 with a JWKS holding exactly the key it registered
 
   @register-malformed
   Scenario Outline: a malformed registration is refused: <case>

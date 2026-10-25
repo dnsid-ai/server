@@ -174,6 +174,45 @@ func TestRecords(t *testing.T) {
 	require.NoError(t, p.Publish(ctx, zone, fqdn, first), "publish after remove is a first publish again")
 }
 
+// TestApexRecords: an agent with the zone's own name has its records
+// rendered beside the SOA and NS, loaded back by their markers when the
+// provider is reopened, and withdrawn like any other agent's.
+func TestApexRecords(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	p := open(t, dir, zone)
+	apex := []registry.Record{txt("_dnsid."+zone, "v=1"), {Name: zone, Type: "A", TTL: 300 * time.Second, Value: "192.0.2.10"}}
+	require.NoError(t, p.Publish(ctx, zone, zone, apex))
+	require.NoError(t, p.Publish(ctx, zone, fqdn, []registry.Record{txt("_dnsid."+fqdn, "v=1")}))
+
+	rrs := parse(t, p, zone)
+	assert.Equal(t, uint32(3), serial(t, rrs))
+	require.Len(t, ofType(rrs, zone, dns.TypeSOA), 1)
+	require.Len(t, ofType(rrs, zone, dns.TypeNS), 1)
+	as := ofType(rrs, zone, dns.TypeA)
+	require.Len(t, as, 1, "the address record is at the apex")
+	assert.Equal(t, "192.0.2.10", as[0].(*dns.A).A.String())
+	assert.Equal(t, uint32(300), as[0].Header().Ttl)
+	assert.Len(t, ofType(rrs, "_dnsid."+zone, dns.TypeTXT), 1)
+	body, err := os.ReadFile(p.Path(zone))
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "IN\tA\t192.0.2.10\t; agent "+zone+"\n", "the apex record carries its marker")
+
+	q := open(t, dir, zone)
+	assert.ErrorIs(t, q.Publish(ctx, zone, zone, apex), registry.ErrRecordsExist, "a reopened provider knows the apex agent")
+	require.NoError(t, q.Update(ctx, zone, zone, []registry.Record{txt("_dnsid."+zone, "v=2"), {Name: zone, Type: "AAAA", Value: "2001:db8::10"}}))
+	rrs = parse(t, q, zone)
+	assert.Empty(t, ofType(rrs, zone, dns.TypeA))
+	assert.Len(t, ofType(rrs, zone, dns.TypeAAAA), 1)
+	require.NoError(t, q.Remove(ctx, zone, zone))
+	rrs = parse(t, q, zone)
+	assert.Equal(t, uint32(5), serial(t, rrs))
+	assert.Empty(t, ofType(rrs, "_dnsid."+zone, dns.TypeTXT))
+	assert.Empty(t, ofType(rrs, zone, dns.TypeAAAA))
+	assert.Len(t, ofType(rrs, "_dnsid."+fqdn, dns.TypeTXT), 1, "the agent under the apex keeps its record")
+	assert.Len(t, rrs, 3, "the SOA, the NS and the other agent's TXT")
+}
+
 // TestReopenKnowsTheAgents: a provider opened over files another wrote
 // knows which agent each record belongs to, so the refusals still hold.
 func TestReopenKnowsTheAgents(t *testing.T) {
@@ -237,7 +276,7 @@ func TestRefusals(t *testing.T) {
 	err = p.Publish(ctx, zone, "alice.other.example.test", records)
 	require.Error(t, err, "an agent outside the zone")
 	assert.NotErrorIs(t, err, registry.ErrZoneNotHeld)
-	assert.Error(t, p.Publish(ctx, zone, zone, records), "the zone apex is not an agent")
+	assert.Error(t, p.Publish(ctx, zone, zone, []registry.Record{txt("_dnsid."+zone, "v=1"), {Name: zone, Type: "CNAME", Value: "ingress.example.test."}}), "a CNAME at the apex, beside the SOA and NS")
 	assert.Error(t, p.Publish(ctx, zone, fqdn, []registry.Record{txt("bob."+zone, "v=1")}), "a record owned by another name")
 	assert.Error(t, p.Publish(ctx, zone, fqdn, nil), "no records")
 	assert.Error(t, p.Publish(ctx, zone, fqdn, []registry.Record{{Name: fqdn, Type: "A", Value: "not an address"}}), "a value no nameserver could load")

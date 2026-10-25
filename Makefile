@@ -34,8 +34,17 @@ image:
 # The server beside CoreDNS from compose.yaml: the API on 127.0.0.1:8080
 # and a resolver on 127.0.0.1:5353 serving the zones the server writes.
 # down keeps the volume; docker compose down -v starts over.
+# CONFORMANCE=1 then runs the conformance suite against the stack, with
+# the apex scenario on the second zone the compose profile holds, and
+# TUI=1 steps through it. The apex is registered once per volume.
+DNSID_PORT ?= 8080
+export DNSID_PORT
 up:
 	docker compose up -d --build
+ifdef CONFORMANCE
+	@for _ in $$(seq 1 40); do curl -fsS -o /dev/null "http://localhost:$(DNSID_PORT)/health" && break; sleep 0.5; done
+	go run ./cmd/dnsid-conformance --base-url "http://localhost:$(DNSID_PORT)" --apex-zone apex.example.test $(if $(TUI),--tui)
+endif
 
 down:
 	docker compose down

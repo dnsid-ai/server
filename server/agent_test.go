@@ -184,7 +184,7 @@ func TestCreateAgentRefusals(t *testing.T) {
 		{"key is not a JWK", `{"public_key":{"hello":"world"}}`, http.StatusBadRequest, "invalid_public_key", "invalid operational key"},
 		{"key is ES256", `{"public_key":` + p256 + `}`, http.StatusBadRequest, "invalid_public_key", "not OKP"},
 		{"domain outside the zone", `{"domain":"alice.example.test","public_key":` + key + `}`, http.StatusBadRequest, "domain_outside_zone", "no zone this registry holds covers alice.example.test"},
-		{"domain is the zone", `{"domain":"agents.example.test","public_key":` + key + `}`, http.StatusBadRequest, "domain_outside_zone", "no zone this registry holds covers agents.example.test"},
+		{"domain is the zone, the entity and the API's host", `{"domain":"agents.example.test","public_key":` + key + `}`, http.StatusBadRequest, "domain_reserved", "agents.example.test is the entity"},
 		{"domain is not a name", `{"domain":"not a name.agents.example.test","public_key":` + key + `}`, http.StatusBadRequest, "invalid_domain", "invalid"},
 		{"capabilities not https", `{"capabilities_url":"http://alice.example.test/caps","public_key":` + key + `}`, http.StatusBadRequest, "invalid_capabilities_url", "https"},
 		{"capabilities with fragment", `{"capabilities_url":"https://alice.example.test/caps#x","public_key":` + key + `}`, http.StatusBadRequest, "invalid_capabilities_url", "fragment"},

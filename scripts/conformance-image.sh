@@ -53,8 +53,15 @@ for _ in $(seq 1 40); do
   sleep 0.5
 done
 
+# Under compose the server holds a second zone, apex.example.test, and
+# its external URL is an IP literal, so the apex scenarios can run.
+run_flags=()
+if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
+  run_flags+=(--apex-zone apex.example.test)
+fi
+
 set +e
-bin/dnsid-conformance --base-url "http://localhost:$PORT" --no-colors --format "dnsid-pretty,dnsid-markdown:$REPORT"
+bin/dnsid-conformance --base-url "http://localhost:$PORT" "${run_flags[@]}" --no-colors --format "dnsid-pretty,dnsid-markdown:$REPORT"
 rc=$?
 set -e
 

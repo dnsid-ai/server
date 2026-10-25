@@ -113,6 +113,56 @@ func TestCreatePublishes(t *testing.T) {
 	})
 }
 
+// TestCreateApex: a requested name that is itself a held zone registers
+// at the zone apex when the external URL's host is an IP literal, with
+// the TXT at _dnsid.<zone> and the address record at the zone's own
+// name; with a name as the host it is refused and nothing is stored,
+// since a CNAME cannot sit beside the SOA and NS.
+func TestCreateApex(t *testing.T) {
+	key, _ := publicJWK(t)
+	for externalURL, want := range map[string]registry.Record{
+		"https://192.0.2.10":     {Name: "other.example.test", Type: "A", TTL: 300 * time.Second, Value: "192.0.2.10"},
+		"https://[2001:db8::10]": {Name: "other.example.test", Type: "AAAA", TTL: 300 * time.Second, Value: "2001:db8::10"},
+	} {
+		t.Run(externalURL, func(t *testing.T) {
+			r, provider, store := publishingRegistry(t, externalURL)
+			agent, err := r.Create(context.Background(), registry.CreateRequest{Domain: "Other.Example.Test.", OperationalKey: key})
+			require.NoError(t, err)
+			assert.Equal(t, "other.example.test", agent.FQDN)
+			assert.Equal(t, agent.FQDN, agent.Zone, "an apex agent's zone is its own name")
+			stored, err := store.GetAgent(context.Background(), agent.FQDN)
+			require.NoError(t, err)
+			assert.Equal(t, agent.FQDN, stored.Zone)
+
+			txt := provider.Lookup("_dnsid.other.example.test")
+			require.Len(t, txt, 1)
+			rec, err := dnsid.ParseTXTRecord(txt[0].Value)
+			require.NoError(t, err)
+			require.NoError(t, rec.Validate("other.example.test"))
+			assert.Equal(t, "https://other.example.test"+registry.OperationalKeyPath, rec.KeyURI, "ku is on the apex host")
+			address := provider.Lookup("other.example.test")
+			require.Len(t, address, 1)
+			assert.Equal(t, want, address[0])
+		})
+	}
+
+	t.Run("a name as the host", func(t *testing.T) {
+		r, provider, store := publishingRegistry(t, "https://ingress.example.test")
+		_, err := r.Create(context.Background(), registry.CreateRequest{Domain: "other.example.test", OperationalKey: key})
+		assert.ErrorIs(t, err, registry.ErrApexNeedsAddress)
+		assert.ErrorContains(t, err, "ingress.example.test.")
+		assert.Empty(t, provider.Lookup("_dnsid.other.example.test"))
+		assert.Equal(t, 0, provider.publishes, "the provider was not asked")
+		all, err := store.ListAgents(context.Background())
+		require.NoError(t, err)
+		assert.Empty(t, all, "nothing was stored")
+
+		agent, err := r.Create(context.Background(), registry.CreateRequest{Domain: "bob.other.example.test", OperationalKey: key})
+		require.NoError(t, err, "a name under the apex still takes the CNAME")
+		assert.Equal(t, "CNAME", provider.Lookup(agent.FQDN)[0].Type)
+	})
+}
+
 // TestAddressRecord checks the address record each kind of external URL
 // host gives: an A for an IPv4 literal, an AAAA for IPv6, a CNAME for a
 // name, and a CNAME to the zone when no external URL is set, since the

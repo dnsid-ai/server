@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime"
 	"net/http"
@@ -25,6 +26,9 @@ type world struct {
 	// whole publication_config, which the record's tags must match.
 	entity      string
 	publication map[string]any
+	// apexZone is the zone the runner was told with --apex-zone,
+	// normalised, which the apex scenario registers as an agent.
+	apexZone string
 	// entityKid and entityKey are the entity key the registry serves, as
 	// learnedEntityKey read it, and canonical the record's canonical
 	// content as the record route answered it.
@@ -111,6 +115,77 @@ func (w *world) registerPayload(ctx context.Context, name string) error {
 	}
 	status, header, raw, err := TargetFrom(ctx).Post(ctx, registerPath, body)
 	return w.sent("POST "+registerPath+" with "+name, status, header, raw, err)
+}
+
+// registerEntity reads the agent's status and asks for a second agent
+// named as the governance_id it reports, with the same key. A status
+// that does not answer or names no governance_id ends the step here.
+func (w *world) registerEntity(ctx context.Context) error {
+	if err := w.readOwnStatus(ctx); err != nil {
+		return err
+	}
+	if err := w.answers(http.StatusOK); err != nil {
+		return err
+	}
+	entity, _ := w.field("publication_config.governance_id")
+	name, _ := entity.(string)
+	if name == "" {
+		return fmt.Errorf("%s reported no publication_config.governance_id to register", w.what)
+	}
+	body, err := w.agent.registerBody()
+	if err != nil {
+		return err
+	}
+	body["domain"] = name
+	data, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("encoding the registration: %w", err)
+	}
+	status, header, raw, err := TargetFrom(ctx).Post(ctx, registerPath, data)
+	return w.sent("POST "+registerPath+" with domain "+name, status, header, raw, err)
+}
+
+// toldApexZone is the Given of the apex scenario: the runner was told,
+// with --apex-zone, a zone the registry holds. Without it the scenario
+// is skipped, since the runner cannot name a zone on its own.
+func (w *world) toldApexZone(ctx context.Context) error {
+	zone := TargetFrom(ctx).ApexZone
+	if zone == "" {
+		return fmt.Errorf("%w: no --apex-zone names a zone the registry holds", godog.ErrSkip)
+	}
+	name, err := dnsid.NormalizeFQDN(zone)
+	if err != nil {
+		return fmt.Errorf("--apex-zone %q is not a DNS name: %w", zone, err)
+	}
+	w.apexZone = name
+	return nil
+}
+
+// registerApex asks for a managed agent named as the apex zone, with the
+// runner's key, and keeps the name the registry answered with.
+func (w *world) registerApex(ctx context.Context) error {
+	if w.apexZone == "" {
+		return errors.New("no --apex-zone names a zone the registry holds")
+	}
+	zone := w.apexZone
+	body, err := w.agent.registerBody()
+	if err != nil {
+		return err
+	}
+	body["domain"] = zone
+	data, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("encoding the registration: %w", err)
+	}
+	status, header, raw, err := TargetFrom(ctx).Post(ctx, registerPath, data)
+	if err := w.sent("POST "+registerPath+" with domain "+zone, status, header, raw, err); err != nil {
+		return err
+	}
+	if status == http.StatusCreated {
+		w.agent.id, _ = w.body["id"].(string)
+		w.agent.domain, _ = w.body["domain"].(string)
+	}
+	return nil
 }
 
 // registered is the Given that brings the agent to the registered state:
@@ -399,7 +474,8 @@ func (w *world) answers(want int) error {
 
 // answersWith checks the status, then each row of the table against the
 // body: a field path such as protocolStatus.state and a literal value, or
-// one of the markers <non-empty>, <normalised> and <as registered>.
+// one of the markers <non-empty>, <normalised>, <as registered> and
+// <that zone>.
 func (w *world) answersWith(want int, table *godog.Table) error {
 	if err := w.answers(want); err != nil {
 		return err
@@ -485,6 +561,12 @@ func (w *world) expect(path, want string) error {
 			return fmt.Errorf("<as registered> applies to id and domain, not %s", path)
 		}
 		note = " as registered"
+	case "<that zone>":
+		if path != "domain" {
+			return fmt.Errorf("<that zone> applies to domain, not %s", path)
+		}
+		want = w.apexZone
+		note = " as --apex-zone names it"
 	}
 	if !ok {
 		return fmt.Errorf("%s returned no %s", w.what, path)

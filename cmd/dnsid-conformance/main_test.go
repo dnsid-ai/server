@@ -282,14 +282,20 @@ func TestReport(t *testing.T) {
 	url := stub(t, true)
 
 	t.Run("dnsid-pretty by default", func(t *testing.T) {
-		code, stdout, _ := runArgs(t, "--base-url", url)
+		code, stdout, _ := runArgs(t, "--base-url", url, "--apex-zone", fqdn)
 		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "\x1b[")
 		assert.Contains(t, stdout, "core\n  agent-jwks\n    jwks                                                    PASS\n    jwks-kid                                                PASS\n    jwks-host: with a port                                  PASS\n")
 		assert.Contains(t, stdout, "    jwks-host: the zone apex                                PASS\n  agent-register\n    register                                                PASS\n")
 		assert.Contains(t, stdout, "    register-malformed: a private key                       PASS\n")
 		assert.Contains(t, stdout, "  server-health\n    health                                                  PASS\n    version                                                 PASS\n  status-service\n    status-service                                          PASS\n    status-service-unknown                                  PASS\n")
-		assert.Contains(t, stdout, "\n34 passed, 0 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\n36 passed, 0 failed, 0 skipped\n")
+	})
+
+	t.Run("the apex scenario is skipped without --apex-zone", func(t *testing.T) {
+		code, stdout, _ := runArgs(t, "--base-url", url)
+		require.Equal(t, 0, code)
+		assert.Contains(t, stdout, "35 passed, 0 failed, 1 skipped")
 	})
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
@@ -314,7 +320,7 @@ func TestReport(t *testing.T) {
 	})
 
 	t.Run("cucumber json", func(t *testing.T) {
-		code, stdout, _ := runArgs(t, "--base-url", url, "--format", "cucumber")
+		code, stdout, _ := runArgs(t, "--base-url", url, "--apex-zone", fqdn, "--format", "cucumber")
 		require.Equal(t, 0, code)
 		var features []struct {
 			Name     string `json:"name"`
@@ -327,7 +333,7 @@ func TestReport(t *testing.T) {
 		assert.Equal(t, "agent-jwks", features[0].Name)
 		assert.Len(t, features[0].Elements, 7, "two scenarios and the five rows of the host outline")
 		assert.Equal(t, "agent-register", features[1].Name)
-		assert.Len(t, features[1].Elements, 19, "three scenarios and the sixteen rows of the malformed outline")
+		assert.Len(t, features[1].Elements, 21, "five scenarios and the sixteen rows of the malformed outline")
 		assert.Equal(t, "identity-record", features[2].Name)
 		assert.Len(t, features[2].Elements, 4, "the entity key, record, signature and republish scenarios")
 		assert.Equal(t, "status-service", features[4].Name)
@@ -336,12 +342,12 @@ func TestReport(t *testing.T) {
 
 	t.Run("dnsid-markdown beside dnsid-pretty", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
-		code, stdout, _ := runArgs(t, "--base-url", url, "--format", "dnsid-pretty,dnsid-markdown:"+path)
+		code, stdout, _ := runArgs(t, "--base-url", url, "--apex-zone", fqdn, "--format", "dnsid-pretty,dnsid-markdown:"+path)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "34 passed, 0 failed, 0 skipped")
+		assert.Contains(t, stdout, "36 passed, 0 failed, 0 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Contains(t, string(md), "34 scenarios: 34 passed, 0 failed, 0 skipped")
+		assert.Contains(t, string(md), "36 scenarios: 36 passed, 0 failed, 0 skipped")
 		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 		assert.Contains(t, string(md), "| agent-register | a malformed registration is refused: a private key | PASS | - | - |")
 	})

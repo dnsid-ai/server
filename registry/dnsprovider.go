@@ -39,7 +39,9 @@ type Record struct {
 // contract (step 11.1) tests exactly this comment.
 //
 // Names are DNS names, compared without regard to case or a trailing
-// dot. An agent's records are published and withdrawn together, so the
+// dot. An agent is at or under its zone: an agent at the zone apex has
+// the zone's own name, and its address record then sits beside the SOA
+// and NS. An agent's records are published and withdrawn together, so the
 // methods take the agent's record set rather than single records. Every
 // method honours its context: one called with a context that has already
 // ended returns the context's error and changes nothing.
@@ -182,15 +184,15 @@ func (p *MemoryDNSProvider) Lookup(name string) []Record {
 
 // check normalises the arguments of Publish and Update and refuses what
 // no provider could store: a context that has ended, an agent that is
-// not strictly under the zone, no records, or a record whose owner is
+// neither the zone nor under it, no records, or a record whose owner is
 // not the agent's name or under it.
 func (p *MemoryDNSProvider) check(ctx context.Context, zone, fqdn string, records []Record) (string, string, []Record, error) {
 	if err := ctx.Err(); err != nil {
 		return "", "", nil, err
 	}
 	zone, fqdn = normalizeName(zone), normalizeName(fqdn)
-	if !strings.HasSuffix(fqdn, "."+zone) {
-		return "", "", nil, fmt.Errorf("registry: %s is not under %s", fqdn, zone)
+	if fqdn != zone && !strings.HasSuffix(fqdn, "."+zone) {
+		return "", "", nil, fmt.Errorf("registry: %s is not at or under %s", fqdn, zone)
 	}
 	if len(records) == 0 {
 		return "", "", nil, fmt.Errorf("registry: no records for %s", fqdn)
