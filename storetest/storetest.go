@@ -42,6 +42,8 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"list empty", testListEmpty},
 		{"list ordered by FQDN", testListOrdered},
 		{"list returns copies", testListCopies},
+		{"list pages in FQDN order", testListPages},
+		{"list after a name not in the store", testListAfterUnknown},
 		{"transaction commits", testTransactionCommits},
 		{"transaction rolls back on error", testTransactionRollsBack},
 		{"transaction sees its own writes", testTransactionSeesOwnWrites},
@@ -159,20 +161,20 @@ func testUpdate(t *testing.T, s registry.Store) {
 func testUpdateUnknown(t *testing.T, s registry.Store) {
 	mustCreate(t, s, "a.example.test")
 	require.ErrorIs(t, s.UpdateAgent(context.Background(), agent("b.example.test")), registry.ErrAgentNotFound, "UpdateAgent(unknown)")
-	all, err := s.ListAgents(context.Background())
+	all, err := s.ListAgents(context.Background(), "", 0)
 	require.NoError(t, err)
 	assert.Len(t, all, 1, "ListAgents after a refused update")
 }
 
 func testListEmpty(t *testing.T, s registry.Store) {
-	all, err := s.ListAgents(context.Background())
+	all, err := s.ListAgents(context.Background(), "", 0)
 	require.NoError(t, err)
 	assert.Empty(t, all)
 }
 
 func testListOrdered(t *testing.T, s registry.Store) {
 	mustCreate(t, s, "c.example.test", "a.example.test", "b.example.test")
-	all, err := s.ListAgents(context.Background())
+	all, err := s.ListAgents(context.Background(), "", 0)
 	require.NoError(t, err)
 	want := []string{"a.example.test", "b.example.test", "c.example.test"}
 	require.Len(t, all, len(want))
@@ -181,9 +183,71 @@ func testListOrdered(t *testing.T, s registry.Store) {
 	}
 }
 
+// testListPages walks a longer list with after and limit and checks the
+// pages cover it exactly once, in order, with next_cursor's rule: a page
+// shorter than the limit is the last.
+func testListPages(t *testing.T, s registry.Store) {
+	want := []string{"a.example.test", "b.example.test", "c.example.test", "d.example.test", "e.example.test", "f.example.test", "g.example.test"}
+	mustCreate(t, s, "g.example.test", "c.example.test", "a.example.test", "f.example.test", "b.example.test", "e.example.test", "d.example.test")
+
+	var got []string
+	after := ""
+	for pages := 0; ; pages++ {
+		require.Less(t, pages, 10, "the walk does not end")
+		page, err := s.ListAgents(context.Background(), after, 3)
+		require.NoError(t, err)
+		require.LessOrEqual(t, len(page), 3, "a page holds at most limit agents")
+		for _, a := range page {
+			got = append(got, a.FQDN)
+		}
+		if len(page) < 3 {
+			break
+		}
+		after = page[len(page)-1].FQDN
+	}
+	assert.Equal(t, want, got, "the pages cover the list exactly once")
+
+	// A limit larger than the list, or none, returns the rest in one page.
+	rest, err := s.ListAgents(context.Background(), "c.example.test", 100)
+	require.NoError(t, err)
+	assert.Equal(t, want[3:], fqdns(rest))
+	all, err := s.ListAgents(context.Background(), "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, want, fqdns(all))
+	last, err := s.ListAgents(context.Background(), "g.example.test", 3)
+	require.NoError(t, err)
+	assert.Empty(t, last, "nothing sorts after the last name")
+}
+
+// testListAfterUnknown checks that after a name the store does not hold
+// the list starts at the next name in order, so a cursor stays valid
+// when the agent it named is gone.
+func testListAfterUnknown(t *testing.T, s registry.Store) {
+	mustCreate(t, s, "a.example.test", "c.example.test", "e.example.test")
+	for after, want := range map[string][]string{
+		"b.example.test": {"c.example.test", "e.example.test"},
+		"d.example.test": {"e.example.test"},
+		"":               {"a.example.test", "c.example.test", "e.example.test"},
+		"z.example.test": nil,
+	} {
+		got, err := s.ListAgents(context.Background(), after, 0)
+		require.NoErrorf(t, err, "ListAgents(after %q)", after)
+		assert.Equalf(t, want, fqdns(got), "ListAgents(after %q)", after)
+	}
+}
+
+// fqdns is the names of agents, in order.
+func fqdns(agents []*registry.Agent) []string {
+	var out []string
+	for _, a := range agents {
+		out = append(out, a.FQDN)
+	}
+	return out
+}
+
 func testListCopies(t *testing.T, s registry.Store) {
 	mustCreate(t, s, "a.example.test")
-	all, err := s.ListAgents(context.Background())
+	all, err := s.ListAgents(context.Background(), "", 0)
 	require.NoError(t, err)
 	all[0].State = dnsidlog.AgentStateActive
 	wantEqual(t, mustGet(t, s, "a.example.test"), agent("a.example.test"))
@@ -247,7 +311,7 @@ func testTransactionSeesOwnWrites(t *testing.T, s registry.Store) {
 			return err
 		}
 		wantEqual(t, a, agent("a.example.test"))
-		all, err := tx.ListAgents(context.Background())
+		all, err := tx.ListAgents(context.Background(), "", 0)
 		if err != nil {
 			return err
 		}
@@ -315,7 +379,7 @@ func testEndedContext(t *testing.T, s registry.Store) {
 	changed := agent("a.example.test")
 	changed.State = dnsidlog.AgentStateActive
 	assert.ErrorIs(t, s.UpdateAgent(ctx, changed), context.Canceled, "UpdateAgent")
-	_, err = s.ListAgents(ctx)
+	_, err = s.ListAgents(ctx, "", 0)
 	assert.ErrorIs(t, err, context.Canceled, "ListAgents")
 	ran := false
 	err = s.InTransaction(ctx, func(tx registry.Store) error {
@@ -364,7 +428,7 @@ func testAgentFields(t *testing.T, s registry.Store) {
 	// An agent with none of them round-trips too, and lists with the rest.
 	mustCreate(t, s, "b.example.test")
 	wantEqual(t, mustGet(t, s, "b.example.test"), agent("b.example.test"))
-	all, err := s.ListAgents(context.Background())
+	all, err := s.ListAgents(context.Background(), "", 0)
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 	wantEqual(t, all[0], changed)
@@ -427,7 +491,7 @@ func testAgentZone(t *testing.T, s registry.Store) {
 	wantEqual(t, got, changed)
 
 	mustCreate(t, s, "b.example.test")
-	all, err := s.ListAgents(context.Background())
+	all, err := s.ListAgents(context.Background(), "", 0)
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 	assert.Equal(t, "other.example.test", all[0].Zone)
@@ -511,7 +575,7 @@ func testAgentIssuance(t *testing.T, s registry.Store) {
 	assert.Empty(t, got.StreamID)
 
 	mustCreate(t, s, "b.example.test")
-	all, err := s.ListAgents(context.Background())
+	all, err := s.ListAgents(context.Background(), "", 0)
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 	assert.Nil(t, all[1].Issuance, "an agent stored without a preparation has none")

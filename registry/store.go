@@ -38,8 +38,11 @@ type Store interface {
 	// there.
 	UpdateAgent(ctx context.Context, a *Agent) error
 
-	// ListAgents returns every agent, ordered by FQDN.
-	ListAgents(ctx context.Context) ([]*Agent, error)
+	// ListAgents returns the agents whose FQDN sorts after after, in FQDN
+	// order, at most limit of them. The empty string starts at the first
+	// agent, a name the store does not hold starts at the next one, and a
+	// limit of zero or less means every agent.
+	ListAgents(ctx context.Context, after string, limit int) ([]*Agent, error)
 
 	// InTransaction runs fn against a Store whose writes land together or
 	// not at all. The transaction commits when fn returns nil and rolls
