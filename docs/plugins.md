@@ -4,7 +4,7 @@ How to add an implementation of one of the server's replaceable parts. When you 
 
 ## What a plugin is
 
-A replaceable part is an interface defined in the package that consumes it, with a working default, so the server runs with nothing configured. [Surface](surface.md) lists the parts. The `Store`, the `Authenticator`, the `EntitySigner` and the `DNSProvider` are wired through the file; the log is wired the same way as its step in the [implementation plan](implementation-plan.md) lands.
+A replaceable part is an interface defined in the package that consumes it, with a working default, so the server runs with nothing configured. [Surface](surface.md) lists the parts. The `Store`, the `Authenticator`, the `EntitySigner`, the `DNSProvider` and the `Log` are wired through the file.
 
 A plugin is one implementation of a part. It consists of:
 
@@ -73,6 +73,8 @@ func (s *Store) Close() error { return nil }
 An authenticator constructor takes only the block and returns `server.Authenticator`, since no authenticator has anything to close yet. A file with no `auth` block selects no authenticator rather than a default one, and the server refuses every `/api/v1` request.
 
 A DNS provider constructor takes the block, the configured zone and the data directory, and returns `registry.DNSProvider`. Every provider must hold the configured zone, since assigned names go under it; `serve` checks that once at start and fails naming the zone and the plugin. The data directory is for a default location, as the `zonefile` plugin's `zones` directory. A file with no `dns` block selects the memory plugin holding the zone alone.
+
+A log constructor takes a context, the block, the data directory, the log's prefix and its scope, and returns `registry.Log` plus `Origin`, which the start line names. The prefix is the external URL plus `registry.LogPath`, as every record's `lr` names it, so the shipped plugin never chooses the origin; the data directory is for the `posix` plugin's default directory and key files. The `tlog` package is the only one that imports tessera, so a plugin for another tessera driver is a second constructor in the same package and a second entry in the table, not a package of its own; its `Config` struct is named for the plugin, as `tlog.PosixConfig` is. A plugin for a log run elsewhere would be its own package implementing `registry.Log` over that log's submission API, reporting the shared log's prefix.
 
 The name is the operator's contract with the plugin. Keep it lowercase, short and stable: `sqlite`, `postgres`, `route53`, `namecom`. Renaming one is a breaking change, which before 1.0 is a minor bump with no shim.
 

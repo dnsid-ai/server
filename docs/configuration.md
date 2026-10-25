@@ -36,12 +36,12 @@ The top level is closed. A field that is not in the following table fails the st
 | `auth` | none: every `/api/v1` request is refused | The server's authenticator, which establishes who a `/api/v1` request comes from. See [Blocks](#blocks). |
 | `signer` | the file plugin | The entity key, which signs every record. See [Blocks](#blocks). |
 | `dns` | the memory plugin holding `zone` | The registry's DNS provider, which says which zones exist and publishes the records. See [Blocks](#blocks). |
-
-A later step of the implementation plan adds `log`. Until a field lands, the loader refuses it.
+| `log_scope` | `public` | The scope every record's `lr` names the log under: `public`, `testnet` or `private-<name>`, as dnsid-go reads it. A `public` log must be reached over `https`. The loader takes any string; the log checks the form at start. See [The log](#the-log). |
+| `log` | the posix plugin | The transparency log's storage. See [Blocks](#blocks). |
 
 ## Without a file
 
-With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the zone `test` with `registry.test` as the entity and `https://test` as the external URL, the sqlite plugin at `:memory:`, the anonymous authenticator, the memory signer and the memory DNS provider holding `test`. Nothing is written to disk, nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
+With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the zone `test` with `registry.test` as the entity and `https://test` as the external URL, the sqlite plugin at `:memory:`, the anonymous authenticator, the memory signer, the memory DNS provider holding `test`, and the posix log on a directory under the system's temporary directory with both of its keys generated in memory, named in the start lines and removed at exit. Nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
 
 ## Managed zones
 
@@ -58,6 +58,10 @@ The entity is who answers for the agents: the `gi` tag of their records, and the
 ## The record's hosts
 
 Every agent's `_dnsid` record names four documents by URL, and the server derives their hosts from three settings: the operational key (`ku`) is on the agent's own name, the entity key (`ek`) is on the `entity`, and the status document (`su`) and the log (`lr`) are on the `external_url`. An operator who sets only `zone` gets them all on the zone, which then has to be the host the API is reached at. An operator whose API is on another name, such as `registry.example.com`, sets `external_url` to that origin, so `su` and `lr` point where the documents are served. The entity key is served on every host that reaches the API, so the entity's name has to reach the server too. One ingress in front of every name is the simplest way.
+
+## The log
+
+Every record's `lr` names this server's transparency log by its scope and its URL, `external_url` plus `/log`. The log's origin, the first line of every checkpoint and the name of the log key, is the host and path of that URL, so `https://registry.example.com` gives the origin `registry.example.com/log`. The scope is `log_scope`: `public` is the default and means a relying party verifies the log with its default trust rules, which require `https`; `testnet` and `private-<name>` are for logs a relying party trusts by explicit configuration, and dnsid-go accepts `http` under them. The log key and the witness key are generated on first start into the data directory and named for the origin, so a changed `external_url` fails the next start naming both origins rather than serving a log no verifier accepts; see [The `log` block](#the-log-block).
 
 ## The address record
 
@@ -132,6 +136,22 @@ dns:
 ```
 
 The providers that publish into hosted DNS land with slice 11 of the implementation plan.
+
+### The `log` block
+
+| Plugin | `config` keys | Default |
+|---|---|---|
+| `posix` | `dir`: the log's directory; `key`: the log key file; `witness_key`: the witness key file | `log`, `log.key` and `log-witness.key` under `data` |
+
+The log is a C2SP tiled transparency log on tessera's posix driver: the checkpoint, the tiles and the entry bundles are files under `dir`, written by this server alone. A file with no `log` block, and the no-file profile, run the `posix` plugin, the only one. The two key files hold note signing keys, the format the note library that tessera and dnsid-go use reads: one line, `PRIVATE+KEY+<name>+<hash>+<key>`. The log key is named for the origin and signs every checkpoint; the witness key is named `witness.<origin>` and cosigns the checkpoint, with the time of the read, whenever one is served, which is what a relying party's freshness rule needs. Each file is generated with mode `0600` when there is none and read back after; a file that is not such a key fails the start rather than being replaced, and a key named for another origin fails the start naming both origins. Back the key files up with the store: a log that loses its log key starts a new log that no record's `lr` matches, and a log key that leaks lets anyone sign checkpoints in the log's name. The log's policy document, which a relying party builds its trust from, lists the log key, the witness key and a quorum of that one witness; independent witnesses are a later step of the implementation plan.
+
+```yaml
+log_scope: public
+log:
+  name: posix
+  config:
+    dir: /data/log
+```
 
 ### Serve the zones locally
 

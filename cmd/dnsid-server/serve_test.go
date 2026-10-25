@@ -102,7 +102,7 @@ func writeConfig(t *testing.T, doc string) string {
 func TestServeRejectsUnknownStore(t *testing.T) {
 	file := localProfile()
 	file.Store = config.Plugin{Name: "postgres"}
-	err := serve(context.Background(), file)
+	err := serve(context.Background(), file, true)
 	require.Error(t, err)
 	assert.Equal(t, `unknown store.name "postgres" (known: sqlite)`, err.Error())
 }
@@ -110,7 +110,7 @@ func TestServeRejectsUnknownStore(t *testing.T) {
 func TestServeRejectsUnknownStoreField(t *testing.T) {
 	file := localProfile()
 	file.Store.Config = map[string]any{"paht": ":memory:"}
-	err := serve(context.Background(), file)
+	err := serve(context.Background(), file, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "field paht not found")
 }
@@ -118,7 +118,7 @@ func TestServeRejectsUnknownStoreField(t *testing.T) {
 func TestServeRejectsUnknownAuthenticator(t *testing.T) {
 	file := localProfile()
 	file.Auth = config.Plugin{Name: "oidc"}
-	err := serve(context.Background(), file)
+	err := serve(context.Background(), file, true)
 	require.Error(t, err)
 	assert.Equal(t, `unknown auth.name "oidc" (known: anonymous)`, err.Error())
 }
@@ -126,7 +126,7 @@ func TestServeRejectsUnknownAuthenticator(t *testing.T) {
 func TestServeRejectsUnknownAuthField(t *testing.T) {
 	file := localProfile()
 	file.Auth.Config = map[string]any{"bootstrap_key": "x"}
-	err := serve(context.Background(), file)
+	err := serve(context.Background(), file, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "field bootstrap_key not found")
 }
@@ -134,7 +134,7 @@ func TestServeRejectsUnknownAuthField(t *testing.T) {
 func TestServeRejectsAuthConfigWithoutName(t *testing.T) {
 	file := localProfile()
 	file.Auth = config.Plugin{Config: map[string]any{"bootstrap_key": "x"}}
-	err := serve(context.Background(), file)
+	err := serve(context.Background(), file, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "auth.name")
 }
@@ -142,7 +142,7 @@ func TestServeRejectsAuthConfigWithoutName(t *testing.T) {
 func TestServeRejectsUnknownSigner(t *testing.T) {
 	file := localProfile()
 	file.Signer = config.Plugin{Name: "kms"}
-	err := serve(context.Background(), file)
+	err := serve(context.Background(), file, true)
 	require.Error(t, err)
 	assert.Equal(t, `unknown signer.name "kms" (known: file, memory)`, err.Error())
 }
@@ -150,7 +150,7 @@ func TestServeRejectsUnknownSigner(t *testing.T) {
 func TestServeRejectsUnknownSignerField(t *testing.T) {
 	file := localProfile()
 	file.Signer = config.Plugin{Name: "file", Config: map[string]any{"paht": "x"}}
-	err := serve(context.Background(), file)
+	err := serve(context.Background(), file, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "field paht not found")
 }
@@ -158,7 +158,7 @@ func TestServeRejectsUnknownSignerField(t *testing.T) {
 func TestServeRejectsExternalURL(t *testing.T) {
 	file := localProfile()
 	file.ExternalURL = "registry.example.test"
-	err := serve(context.Background(), file)
+	err := serve(context.Background(), file, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "external URL")
 }
@@ -168,7 +168,7 @@ func TestServeStopsOnContextCancel(t *testing.T) {
 	file := localProfile()
 	file.Listen = "127.0.0.1:0"
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, file) }()
+	go func() { done <- serve(ctx, file, true) }()
 	cancel()
 	assert.NoError(t, <-done, "serve after cancel")
 }
@@ -241,6 +241,23 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Contains(t, logs.String(), "zone=test entity=registry.test external_url=https://test")
 	assert.Contains(t, logs.String(), "signer=memory")
 	assert.Contains(t, logs.String(), "dns=memory")
+	assert.Contains(t, logs.String(), "log=posix log_origin=test/log log_scope=public")
+	dir := logDirFromLogs(t, logs)
+	assert.NoDirExists(t, dir, "the local profile's log is removed at exit")
+}
+
+// logDirFromLogs reads the local profile's log directory from the start
+// lines.
+func logDirFromLogs(t *testing.T, logs *syncBuffer) string {
+	t.Helper()
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if _, rest, ok := strings.Cut(line, "the log is in "); ok {
+			dir, _, _ := strings.Cut(rest, " ")
+			return dir
+		}
+	}
+	t.Fatalf("no start line names the log directory:\n%s", logs.String())
+	return ""
 }
 
 // entityKeyKID fetches the entity key document on host through the
@@ -331,7 +348,7 @@ func TestServeRejectsFileWithoutZone(t *testing.T) {
 func TestServeRejectsInvalidZone(t *testing.T) {
 	file := localProfile()
 	file.Zone = "not a zone"
-	err := serve(context.Background(), file)
+	err := serve(context.Background(), file, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "zone")
 }
@@ -653,7 +670,7 @@ func TestServeAddressRecord(t *testing.T) {
 func TestServeRejectsUnknownDNSProvider(t *testing.T) {
 	file := localProfile()
 	file.DNS = config.Plugin{Name: "route53"}
-	err := serve(context.Background(), file)
+	err := serve(context.Background(), file, true)
 	require.Error(t, err)
 	assert.Equal(t, `unknown dns.name "route53" (known: memory, zonefile)`, err.Error())
 }
@@ -661,7 +678,7 @@ func TestServeRejectsUnknownDNSProvider(t *testing.T) {
 func TestServeRejectsUnknownDNSField(t *testing.T) {
 	file := localProfile()
 	file.DNS.Config = map[string]any{"zoens": []string{"other.example.test"}}
-	err := serve(context.Background(), file)
+	err := serve(context.Background(), file, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "field zoens not found")
 }
@@ -682,7 +699,7 @@ func TestServeRejectsZoneTheProviderDoesNotHold(t *testing.T) {
 	file := localProfile()
 	file.Zone = "Agents.Example.Test"
 	file.DNS = config.Plugin{Name: "empty"}
-	err := serve(context.Background(), file)
+	err := serve(context.Background(), file, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "agents.example.test")
 	assert.Contains(t, err.Error(), `"empty"`)
@@ -742,4 +759,80 @@ dns:
 		assert.Equal(t, "domain_reserved", refused.Error)
 		assert.Contains(t, refused.Message, "test is the host of the external URL")
 	})
+}
+
+// TestLogKeysSurviveRestart is the step 5.1 check at the command: a file
+// profile writes the log key, the witness key and the log under its data
+// directory, and a second start on the same directory reuses the keys.
+func TestLogKeysSurviveRestart(t *testing.T) {
+	data := t.TempDir()
+	addr := freeAddr(t)
+	path := writeConfig(t, "data: "+data+"\nzone: agents.example.test\nexternal_url: https://registry.example.test\nlog_scope: testnet\n")
+
+	logs := captureLog(t)
+	serveOnce(t, addr, path, func() {})
+	assert.Contains(t, logs.String(), "log=posix log_origin=registry.example.test/log log_scope=testnet")
+	for _, name := range []string{logKeyFile, logWitnessKeyFile} {
+		info, err := os.Stat(filepath.Join(data, name))
+		require.NoError(t, err, name)
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), name)
+	}
+	assert.DirExists(t, filepath.Join(data, logDir))
+	assert.FileExists(t, filepath.Join(data, logDir, "checkpoint"))
+	first, err := os.ReadFile(filepath.Join(data, logKeyFile))
+	require.NoError(t, err)
+	firstWitness, err := os.ReadFile(filepath.Join(data, logWitnessKeyFile))
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(string(first), "PRIVATE+KEY+registry.example.test/log+"), "a note signing key named for the origin: %s", first)
+	assert.True(t, strings.HasPrefix(string(firstWitness), "PRIVATE+KEY+witness.registry.example.test/log+"), "a note signing key named for the witness: %s", firstWitness)
+
+	serveOnce(t, addr, path, func() {})
+	second, err := os.ReadFile(filepath.Join(data, logKeyFile))
+	require.NoError(t, err)
+	secondWitness, err := os.ReadFile(filepath.Join(data, logWitnessKeyFile))
+	require.NoError(t, err)
+	assert.Equal(t, string(first), string(second), "the log key survives a restart")
+	assert.Equal(t, string(firstWitness), string(secondWitness), "the witness key survives a restart")
+
+	t.Run("a changed external URL is refused", func(t *testing.T) {
+		path := writeConfig(t, "data: "+data+"\nzone: agents.example.test\nexternal_url: https://moved.example.test\n")
+		err := newApp().Run(context.Background(), []string{"dnsid-server", "serve", "--config", path, "--listen", addr})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "registry.example.test/log")
+		assert.Contains(t, err.Error(), "moved.example.test/log")
+	})
+
+	t.Run("the posix block names the locations", func(t *testing.T) {
+		keys := filepath.Join(t.TempDir(), "keys")
+		logPath := filepath.Join(t.TempDir(), "tlog")
+		path := writeConfig(t, "data: "+t.TempDir()+"\nzone: agents.example.test\nlog:\n  name: posix\n  config:\n    dir: "+logPath+"\n    key: "+filepath.Join(keys, "a.key")+"\n    witness_key: "+filepath.Join(keys, "b.key")+"\n")
+		serveOnce(t, addr, path, func() {})
+		assert.FileExists(t, filepath.Join(keys, "a.key"))
+		assert.FileExists(t, filepath.Join(keys, "b.key"))
+		assert.FileExists(t, filepath.Join(logPath, "checkpoint"))
+	})
+}
+
+func TestServeRejectsUnknownLog(t *testing.T) {
+	file := localProfile()
+	file.Log = config.Plugin{Name: "s3"}
+	err := serve(context.Background(), file, false)
+	require.Error(t, err)
+	assert.Equal(t, `unknown log.name "s3" (known: posix)`, err.Error())
+}
+
+func TestServeRejectsUnknownLogField(t *testing.T) {
+	file := localProfile()
+	file.Log = config.Plugin{Name: "posix", Config: map[string]any{"path": "x"}}
+	err := serve(context.Background(), file, false)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "field path not found")
+}
+
+func TestServeRejectsUnknownLogScope(t *testing.T) {
+	file := localProfile()
+	file.LogScope = "staging"
+	err := serve(context.Background(), file, true)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "staging")
 }

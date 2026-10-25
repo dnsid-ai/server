@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server"
 	"github.com/dnsid-ai/server/sqlite"
+	"github.com/dnsid-ai/server/tlog"
 )
 
 // One table per replaceable part, from the plugin name in the
@@ -218,6 +220,62 @@ func openDNS(file *config.File) (registry.DNSProvider, error) {
 		return nil, fmt.Errorf("dns: %w", err)
 	}
 	return d, nil
+}
+
+// openedLog is what a log constructor returns: the registry's Log plus
+// its origin, which the start line names.
+type openedLog interface {
+	registry.Log
+	Origin() string
+}
+
+// logConstructor opens the log a log block selects. prefix is the log's
+// URL, the external URL plus registry.LogPath, and scope the configured
+// log_scope; dataDir is for the plugin's default locations.
+type logConstructor func(ctx context.Context, plugin config.Plugin, dataDir, prefix, scope string) (openedLog, error)
+
+// defaultLog is selected when a file has no log block, and is the only
+// log plugin.
+const defaultLog = "posix"
+
+// The posix plugin's locations under the data directory when its block
+// names none: the log's directory, the log key and the witness key.
+const (
+	logDir            = "log"
+	logKeyFile        = "log.key"
+	logWitnessKeyFile = "log-witness.key"
+)
+
+var logs = map[string]logConstructor{
+	defaultLog: openPosixLog,
+}
+
+func openPosixLog(ctx context.Context, plugin config.Plugin, dataDir, prefix, scope string) (openedLog, error) {
+	var c tlog.PosixConfig
+	if err := plugin.Decode(&c); err != nil {
+		return nil, err
+	}
+	return tlog.Open(ctx, tlog.Options{
+		Dir:            cmp.Or(c.Dir, filepath.Join(dataDir, logDir)),
+		Prefix:         prefix,
+		Scope:          scope,
+		LogKeyFile:     cmp.Or(c.Key, filepath.Join(dataDir, logKeyFile)),
+		WitnessKeyFile: cmp.Or(c.WitnessKey, filepath.Join(dataDir, logWitnessKeyFile)),
+	})
+}
+
+// openLog opens the log the file selects at prefix; serve has filled in
+// the default name.
+func openLog(ctx context.Context, file *config.File, prefix string) (openedLog, error) {
+	open, err := pick("log", file.Log.Name, logs)
+	if err != nil {
+		return nil, err
+	}
+	l, err := open(ctx, file.Log, file.DataDir, prefix, file.LogScope)
+	if err != nil {
+		return nil, fmt.Errorf("log: %w", err)
+	}
+	return l, nil
 }
 
 // pick returns table's entry for the plugin name, or an error naming the
