@@ -32,14 +32,14 @@ image:
 	docker build -t dnsid-server:dev .
 
 # The server beside CoreDNS from compose.yaml: the API on 127.0.0.1:8080
-# and a resolver on 127.0.0.1:5353 serving the zones the server writes.
+# and a resolver on 127.0.0.1:15353 serving the zones the server writes.
 # down keeps the volume; docker compose down -v starts over.
 # CONFORMANCE=1 then runs the conformance suites against the stack, the
 # spec suite through CoreDNS and the apex scenario on the second zone the
 # compose profile holds, and TUI=1 steps through it. The apex is
 # registered once per volume.
 DNSID_PORT ?= 8080
-DNSID_DNS_PORT ?= 5353
+DNSID_DNS_PORT ?= 15353
 export DNSID_PORT DNSID_DNS_PORT
 up:
 	docker compose up -d --build

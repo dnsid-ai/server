@@ -34,13 +34,13 @@ A step definition returns `nil` when the step passed. It returns `godog.ErrSkip`
 
 ```
 dnsid-conformance --base-url http://localhost:8080                            # every reference suite that has scenarios
-dnsid-conformance --base-url http://localhost:8080 --resolver 127.0.0.1:5353  # the spec suite too, for an agent the runner registers
+dnsid-conformance --base-url http://localhost:8080 --resolver 127.0.0.1:15353  # the spec suite too, for an agent the runner registers
 dnsid-conformance --agent-fqdn agent.example.test --resolver 192.0.2.53:53    # the spec suite alone, for a published agent
 dnsid-conformance --base-url http://localhost:8080 core                       # one suite
 dnsid-conformance --base-url http://localhost:8080 --tags=@register           # one scenario
 dnsid-conformance --base-url http://localhost:8080 --format dnsid-pretty,dnsid-markdown:report.md
 dnsid-conformance --base-url http://localhost:8080 --tui core                 # step through, see each request and the server's state
-dnsid-conformance --base-url http://localhost:8080 --resolver 127.0.0.1:5353 --tui  # and what the nameserver serves for the agent
+dnsid-conformance --base-url http://localhost:8080 --resolver 127.0.0.1:15353 --tui  # and what the nameserver serves for the agent
 dnsid-conformance --definitions                                               # the sentences a feature file may use
 ```
 
