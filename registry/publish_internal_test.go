@@ -109,7 +109,7 @@ func transitionRegistry(t *testing.T) (*Registry, *countingProvider, *fakeStore)
 	return r, provider, store
 }
 
-// activate is the move step 7.3 makes.
+// activate is the move step 5.3 makes.
 func activate(a *Agent) error { return a.Transition(dnsidlog.AgentStateActive, t0) }
 
 // TestTransitionPublishesByState: a move to ACTIVE republishes, a move

@@ -55,7 +55,7 @@ func TestMigrateFromEarlierVersion(t *testing.T) {
 // kept the challenge on the agent, with one agent that has an unanswered
 // challenge and one that was activated by answering, then opens it: the
 // columns are gone, both agents survive in their states, and the one left
-// PROVISIONING stays there for step 7.3's ISSUANCE entry to activate.
+// PROVISIONING stays there for step 5.3's ISSUANCE entry to activate.
 func TestMigrateDropsChallengeColumns(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "registry.db")
 	db := openAt(t, path, 4)

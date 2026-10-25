@@ -430,7 +430,7 @@ func testAgentZone(t *testing.T, s registry.Store) {
 }
 
 // testTransactionsSerialised is the guarantee the registry's activation
-// path rests on (slice 7's ISSUANCE entry): many transactions that each
+// path rests on (slice 5's ISSUANCE entry): many transactions that each
 // read one agent, check it is PROVISIONING and move it to ACTIVE run one
 // after another, so exactly one finds it PROVISIONING and the agent
 // transitions once.

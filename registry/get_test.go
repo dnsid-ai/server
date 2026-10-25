@@ -27,7 +27,7 @@ func TestGet(t *testing.T) {
 	assert.Equal(t, "Alice", agent.Name)
 	assert.WithinDuration(t, t0, agent.CreatedAt, 0)
 
-	// Move the agent on by hand, as step 7.3's activation will.
+	// Move the agent on by hand, as step 5.3's activation will.
 	require.NoError(t, agent.Transition(dnsidlog.AgentStateActive, t1))
 	require.NoError(t, store.UpdateAgent(context.Background(), agent))
 
