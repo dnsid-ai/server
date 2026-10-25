@@ -17,6 +17,7 @@ import (
 	formatproof "github.com/transparency-dev/formats/proof"
 	"github.com/transparency-dev/tessera/client"
 	"golang.org/x/mod/sumdb/note"
+	sumdbtlog "golang.org/x/mod/sumdb/tlog"
 
 	"github.com/dnsid-ai/server/components/tlog"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
@@ -82,7 +83,7 @@ func parseCheckpoint(t *testing.T, l *tessera.Log, cp []byte) (*formatlog.Checkp
 func inclusionProof(t *testing.T, l *tessera.Log, index uint64, cp []byte) []byte {
 	t.Helper()
 	parsed, _ := parseCheckpoint(t, l, cp)
-	builder, err := client.NewProofBuilder(context.Background(), parsed.Size, l.Reader().ReadTile)
+	builder, err := client.NewProofBuilder(context.Background(), parsed.Size, l.ReadTile)
 	require.NoError(t, err)
 	hashes, err := builder.InclusionProof(context.Background(), index)
 	require.NoError(t, err)
@@ -272,4 +273,33 @@ func TestAppendRefusesEmptyEntry(t *testing.T) {
 	l := open(t, t.TempDir(), "", "")
 	_, err := l.Append(context.Background(), nil)
 	require.Error(t, err)
+}
+
+// TestReadsTilesAndBundles checks the two reads the server's read
+// surface delegates to tessera: after one append, the partial level-zero
+// tile is the entry's leaf hash and the partial entry bundle is the
+// entry behind its length; a tile the log has not written is
+// os.ErrNotExist.
+func TestReadsTilesAndBundles(t *testing.T) {
+	l := open(t, t.TempDir(), "", "")
+	entry := []byte(`{"kind":"dnsid.lifecycle"}`)
+	index, err := l.Append(context.Background(), entry)
+	require.NoError(t, err)
+	require.Equal(t, uint64(0), index)
+
+	tile, err := l.ReadTile(context.Background(), 0, 0, 1)
+	require.NoError(t, err)
+	leaf := sumdbtlog.RecordHash(entry)
+	assert.Equal(t, leaf[:], tile)
+
+	bundle, err := l.ReadEntryBundle(context.Background(), 0, 1)
+	require.NoError(t, err)
+	assert.Equal(t, append([]byte{0, byte(len(entry))}, entry...), bundle)
+
+	_, err = l.ReadTile(context.Background(), 0, 0, 0)
+	assert.ErrorIs(t, err, os.ErrNotExist, "no full tile yet")
+	_, err = l.ReadTile(context.Background(), 1, 0, 0)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	_, err = l.ReadEntryBundle(context.Background(), 1, 0)
+	assert.ErrorIs(t, err, os.ErrNotExist)
 }

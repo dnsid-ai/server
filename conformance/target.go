@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 )
 
 // Target is the registry under test and the client the steps reach it
@@ -299,4 +301,66 @@ func isUnreachable(err error) bool {
 	}
 	var netErr net.Error
 	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+// RoundTripper is the transport for a client that fetches published URLs
+// itself, such as dnsid-go's log reader, and does what Fetch does: with
+// a Resolver and no BaseURL it is Transport, so the URL's host is resolved
+// through the resolver and dialled; otherwise every request goes to
+// BaseURL with the URL's host in the Host header. It sends through
+// HTTPClient's transport when one is set, so a recorder on the client
+// sees these requests too.
+func (t *Target) RoundTripper() http.RoundTripper {
+	next := t.Transport()
+	if t.HTTPClient != nil && t.HTTPClient.Transport != nil {
+		next = t.HTTPClient.Transport
+	}
+	if t.BaseURL == "" && t.Resolver != "" {
+		return next
+	}
+	return &viaBaseURL{base: t.BaseURL, next: next}
+}
+
+// viaBaseURL sends every request to base with the request URL's host in
+// the Host header, as Fetch does with a BaseURL.
+type viaBaseURL struct {
+	base string
+	next http.RoundTripper
+}
+
+func (v *viaBaseURL) RoundTrip(req *http.Request) (*http.Response, error) {
+	if v.base == "" {
+		return nil, errors.New("the scenario needs --base-url")
+	}
+	base, err := url.Parse(v.base)
+	if err != nil {
+		return nil, fmt.Errorf("--base-url %q: %w", v.base, err)
+	}
+	r := req.Clone(req.Context())
+	r.Host = req.URL.Host
+	r.URL.Scheme, r.URL.Host = base.Scheme, base.Host
+	r.URL.Path = strings.TrimRight(base.Path, "/") + "/" + strings.TrimLeft(req.URL.Path, "/")
+	r.URL.RawPath = ""
+	return v.next.RoundTrip(r)
+}
+
+// fetchFailure turns a fetch dnsid-go's log reader could not complete
+// into the error a step reports: an HTTP status names the request as
+// Target.Get does, and a transport failure is target_unreachable.
+func (t *Target) fetchFailure(err *c2sptlog.ResourceFetchError) error {
+	switch err.Kind {
+	case c2sptlog.ResourceFetchHTTPStatus:
+		return fmt.Errorf("GET %s returned HTTP %d, want 200", err.URL, err.HTTPStatus)
+	case c2sptlog.ResourceFetchUnavailable:
+		var dnsErr *net.DNSError
+		if t.Resolver != "" && errors.As(err.Cause, &dnsErr) {
+			return t.unresolved(err.Cause)
+		}
+		if isUnreachable(err.Cause) {
+			return fmt.Errorf("target_unreachable: %w", err.Cause)
+		}
+		return err
+	default:
+		return err
+	}
 }

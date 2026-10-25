@@ -21,6 +21,9 @@ type Deps struct {
 	// server built without one answers the agent routes 500 and routes
 	// every host to the API.
 	Registry *registry.Registry
+	// Log is the transparency log the read surface under the log path
+	// serves. A server built without one answers those routes 503.
+	Log LogReader
 }
 
 // Option adjusts the handler New builds.
@@ -51,9 +54,8 @@ var _ generated.StrictServerInterface = (*server)(nil)
 
 // New returns the server's handler: a registered agent's host reaches
 // the agent's handlers, and every other host reaches the API, a ServeMux
-// with every contract route, the entity key and status documents, and
-// whatever the
-// options mount. Under /api/v1 a request needs a principal first, and a
+// with every contract route, the entity key and status documents, the
+// log's read surface, and whatever the options mount. Under /api/v1 a request needs a principal first, and a
 // contract route is validated against the document before its handler
 // runs.
 func New(deps Deps, opts ...Option) http.Handler {
@@ -76,6 +78,7 @@ func New(deps Deps, opts ...Option) http.Handler {
 	// that it answers 405 itself.
 	s.mux.HandleFunc(registry.EntityKeyPath, s.entityKeyDocument)
 	s.mux.HandleFunc(registry.StatusDocumentPath+"{fqdn}", s.statusService)
+	s.mountLog()
 	for _, opt := range opts {
 		opt(s)
 	}

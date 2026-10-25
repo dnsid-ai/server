@@ -1,7 +1,8 @@
 // Package tessera is the tessera plugin of the transparency log: one log
 // per server on tessera's posix driver under the data directory, its
 // checkpoint signed by the log key and cosigned by the witness key when
-// it is read. It is the only package that imports tessera.
+// it is read. It is the only package that drives tessera; server reads
+// it through its own interface.
 package tessera
 
 import (
@@ -156,8 +157,17 @@ func (l *Log) WitnessKey() string { return l.keys.WitnessKey() }
 // policy from.
 func (l *Log) PolicyDocument() []byte { return l.keys.PolicyDocument() }
 
-// Reader reads the tiles and entry bundles tessera wrote.
-func (l *Log) Reader() tessera.LogReader { return l.reader }
+// ReadTile returns the hash tile at level and index as tessera wrote it,
+// width wide when not zero, or os.ErrNotExist when there is none.
+func (l *Log) ReadTile(ctx context.Context, level, index uint64, width uint8) ([]byte, error) {
+	return l.reader.ReadTile(ctx, level, index, width)
+}
+
+// ReadEntryBundle returns the entry bundle at index as tessera wrote it,
+// width wide when not zero, or os.ErrNotExist when there is none.
+func (l *Log) ReadEntryBundle(ctx context.Context, index uint64, width uint8) ([]byte, error) {
+	return l.reader.ReadEntryBundle(ctx, index, width)
+}
 
 // Checkpoint returns the current checkpoint, signed by the log key and
 // cosigned by the witness key with the time of the read. The cosignature

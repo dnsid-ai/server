@@ -24,6 +24,9 @@ import (
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	formatlog "github.com/transparency-dev/formats/log"
+	formatnote "github.com/transparency-dev/formats/note"
+	"golang.org/x/mod/sumdb/note"
 )
 
 // The stub's zone and the name it registers every agent under.
@@ -202,6 +205,7 @@ func stub(t *testing.T, healthy bool) string {
 			{"name": fqdn + ".", "type": "A", "ttl": 300, "value": "192.0.2.10"},
 		}})
 	})
+	stubLog(t, mux)
 	mux.HandleFunc("GET /.well-known/dnsid/entity.jwks", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"keys":[` + entityKey + `]}`))
@@ -240,6 +244,40 @@ func stub(t *testing.T, healthy bool) string {
 	srv := httptest.NewServer(byHost)
 	t.Cleanup(srv.Close)
 	return srv.URL
+}
+
+// stubLog mounts an empty log under the prefix the stub's record names:
+// a policy document naming a log key and one witness, both generated
+// here, and a checkpoint of size zero signed by the log key and cosigned
+// by the witness at the time of the read. An empty log has no tiles.
+func stubLog(t *testing.T, mux *http.ServeMux) {
+	t.Helper()
+	origin := zone + "/log"
+	logKey, logVKey, err := note.GenerateKey(nil, origin)
+	require.NoError(t, err)
+	logSigner, err := note.NewSigner(logKey)
+	require.NoError(t, err)
+	witnessKey, witnessVKey, err := note.GenerateKey(nil, "witness."+origin)
+	require.NoError(t, err)
+	witness, err := formatnote.NewSignerForCosignatureV1(witnessKey)
+	require.NoError(t, err)
+	cosigVKey, err := formatnote.VKeyToCosignatureV1(witnessVKey)
+	require.NoError(t, err)
+	empty := sha256.Sum256(nil)
+	checkpoint := formatlog.Checkpoint{Origin: origin, Size: 0, Hash: empty[:]}.Marshal()
+	mux.HandleFunc("GET /log/dnsid-policy", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = fmt.Fprintf(w, "log %s\nwitness self %s\nquorum self\n", logVKey, cosigVKey)
+	})
+	mux.HandleFunc("GET /log/checkpoint", func(w http.ResponseWriter, _ *http.Request) {
+		signed, err := note.Sign(&note.Note{Text: string(checkpoint)}, logSigner, witness)
+		if !assert.NoError(t, err) {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write(signed)
+	})
 }
 
 // stubNameserver answers the spec suite's lookups for the stub registry:
@@ -444,7 +482,7 @@ func TestReport(t *testing.T) {
 // named one, registering nothing, when one is.
 func TestSpecSuite(t *testing.T) {
 	resolver := stubNameserver(t)
-	specReport := "    status-service-unknown                                  PASS\n\nspec\n  ek-entity-key\n    ek-entity-key                                           PASS\n  ku-operational-key\n    ku-operational-key                                      PASS\n  record-published\n    record-published                                        PASS\n  su-status\n    su-status                                               PASS\n\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n39 passed, 0 failed, 1 skipped\n"
+	specReport := "    status-service-unknown                                  PASS\n\nspec\n  ek-entity-key\n    ek-entity-key                                           PASS\n  ku-operational-key\n    ku-operational-key                                      PASS\n  log-checkpoint\n    log-checkpoint                                          PASS\n  log-tiles\n    log-tiles                                               PASS\n  record-published\n    record-published                                        PASS\n  su-status\n    su-status                                               PASS\n\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n41 passed, 0 failed, 1 skipped\n"
 
 	t.Run("with a resolver the spec suite joins the run", func(t *testing.T) {
 		code, stdout, stderr := runArgs(t, "--base-url", stub(t, true), "--resolver", resolver)
@@ -464,7 +502,7 @@ func TestSpecSuite(t *testing.T) {
 		url := stubCounting(t, &registrations)
 		code, stdout, _ := runArgs(t, "--base-url", url, "--resolver", resolver, "spec")
 		require.Equalf(t, 0, code, "stdout:\n%s", stdout)
-		assert.Contains(t, stdout, "\n4 passed, 0 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\n6 passed, 0 failed, 0 skipped\n")
 		assert.Equal(t, 1, registrations)
 	})
 
@@ -473,7 +511,7 @@ func TestSpecSuite(t *testing.T) {
 		url := stubCounting(t, &registrations)
 		code, stdout, _ := runArgs(t, "--base-url", url, "--resolver", resolver, "--agent-fqdn", strings.ToUpper(fqdn)+".", "spec")
 		require.Equalf(t, 0, code, "stdout:\n%s", stdout)
-		assert.Contains(t, stdout, "\n4 passed, 0 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\n6 passed, 0 failed, 0 skipped\n")
 		assert.Equal(t, 0, registrations)
 	})
 
@@ -486,7 +524,7 @@ func TestSpecSuite(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", refusing.URL, "--resolver", resolver, "spec")
 		require.Equal(t, 1, code)
 		assert.Contains(t, stdout, "registering an agent for the spec suite: POST /api/v1/agent returned HTTP 503 unavailable: later, want 201")
-		assert.Contains(t, stdout, "\n0 passed, 4 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\n0 passed, 6 failed, 0 skipped\n")
 	})
 
 	t.Run("without a base URL the documents are fetched where the record points", func(t *testing.T) {

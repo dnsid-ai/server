@@ -223,9 +223,11 @@ func openDNS(file *config.File) (registry.DNSProvider, error) {
 }
 
 // openedLog is what a transparency log constructor returns: the
-// registry's TransparencyLog plus its origin, which the start line names.
+// registry's TransparencyLog, the server's LogReader over the same log,
+// and its origin, which the start line names.
 type openedLog interface {
 	registry.TransparencyLog
+	server.LogReader
 	Origin() string
 }
 

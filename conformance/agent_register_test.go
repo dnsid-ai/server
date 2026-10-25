@@ -92,6 +92,7 @@ type stubRegistrar struct {
 	documentType    string   // its Content-Type
 	documentFor     string   // the name the last status document request named
 	signatureAgain  answer   // the signature route's answer from the second call on, the first's when zero
+	log             *stubLog // the log under the API's host; an empty one when nil
 	signatures      int      // how many times the signature route was called
 	got             createRequest
 	bodies          [][]byte // every registration body, as received
@@ -311,6 +312,10 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 			write(w, answer{http.StatusOK, `{"keys":[` + entityKey + `]}`})
 		}
 	})
+	if s.log == nil {
+		s.log = &stubLog{}
+	}
+	s.log.register(t, api, write)
 	api.HandleFunc("GET "+statusDir+"{fqdn}", func(w http.ResponseWriter, r *http.Request) {
 		s.documentFor = r.PathValue("fqdn")
 		if s.documentFor != stubFQDN {
