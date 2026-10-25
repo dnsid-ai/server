@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -248,4 +249,137 @@ func TestParseRecordReportsWhatDnsidGoRefuses(t *testing.T) {
 	assert.Equal(t, "v=dnsid1", rec.TXT)
 	assert.Nil(t, rec.Tags)
 	assert.Error(t, parseRecord([]byte(`not json`)).Err)
+}
+
+// The runner's resolver is what the DNS reads go through by default.
+var _ Resolver = (*net.Resolver)(nil)
+
+// fakeResolver answers from its maps and reports a name it does not hold
+// as not found, as Go's resolver does for NXDOMAIN and for no data.
+// err, when set, fails every lookup.
+type fakeResolver struct {
+	txt   map[string][]string
+	ip4   map[string][]net.IP
+	ip6   map[string][]net.IP
+	cname map[string]string
+	err   error
+	asked []string
+}
+
+func notFound(name string) error {
+	return &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
+}
+
+func (f *fakeResolver) LookupTXT(_ context.Context, name string) ([]string, error) {
+	f.asked = append(f.asked, "TXT "+name)
+	if f.err != nil {
+		return nil, f.err
+	}
+	if v, ok := f.txt[name]; ok {
+		return v, nil
+	}
+	return nil, notFound(name)
+}
+
+func (f *fakeResolver) LookupIP(_ context.Context, network, host string) ([]net.IP, error) {
+	f.asked = append(f.asked, network+" "+host)
+	if f.err != nil {
+		return nil, f.err
+	}
+	table := f.ip4
+	if network == "ip6" {
+		table = f.ip6
+	}
+	if v, ok := table[host]; ok {
+		return v, nil
+	}
+	return nil, notFound(host)
+}
+
+func (f *fakeResolver) LookupCNAME(_ context.Context, host string) (string, error) {
+	f.asked = append(f.asked, "CNAME "+host)
+	if f.err != nil {
+		return "", f.err
+	}
+	if v, ok := f.cname[host]; ok {
+		return v, nil
+	}
+	return "", notFound(host)
+}
+
+func TestHTTPSourceReadsTheDNSRecords(t *testing.T) {
+	srv := stubRegistry(t)
+	signed := signedValue(t, fixturePrivate(t, "rfc8037-private"))
+	resolver := &fakeResolver{
+		txt:   map[string][]string{"_dnsid.a.test.": {signed}},
+		ip4:   map[string][]net.IP{"a.test.": {net.ParseIP("127.0.0.1")}},
+		ip6:   map[string][]net.IP{"a.test.": {net.ParseIP("2001:db8::10")}},
+		cname: map[string]string{},
+	}
+	source := &HTTPSource{Target: &conformance.Target{BaseURL: srv.URL, Resolver: "127.0.0.1:5353"}, Resolver: resolver}
+
+	snap := source.Snapshot(context.Background(), stubAgent)
+	require.NotNil(t, snap.DNS)
+	d := snap.DNS
+	assert.Equal(t, []string{"TXT _dnsid.a.test.", "ip4 a.test.", "ip6 a.test.", "CNAME a.test."}, resolver.asked, "absolute names, so no search list applies")
+	assert.Equal(t, "127.0.0.1:5353", d.Resolver)
+	assert.False(t, d.Taken.Before(snap.Taken))
+	assert.Equal(t, Lookup{Name: "_dnsid.a.test", Type: "TXT", Records: []string{signed}}, d.TXT)
+	assert.Equal(t, Lookup{Name: "a.test", Type: "A", Records: []string{"127.0.0.1"}}, d.A)
+	assert.Equal(t, Lookup{Name: "a.test", Type: "AAAA", Records: []string{"2001:db8::10"}}, d.AAAA)
+	assert.Equal(t, Lookup{Name: "a.test", Type: "CNAME", NotFound: true}, d.CNAME)
+	require.NotNil(t, snap.Signed)
+	assert.True(t, d.TXTMatchesSigned, "the TXT served is the one the signature route answered")
+
+	resolver.cname["a.test."] = "a.test."
+	assert.Equal(t, Lookup{Name: "a.test", Type: "CNAME", NotFound: true}, source.Snapshot(context.Background(), stubAgent).DNS.CNAME, "the name itself as its canonical name is no CNAME")
+
+	resolver.cname["a.test."] = "ingress.test."
+	resolver.txt["_dnsid.a.test."] = []string{"v=dnsid-draft-01;stale"}
+	d = source.Snapshot(context.Background(), stubAgent).DNS
+	assert.Equal(t, []string{"ingress.test."}, d.CNAME.Records)
+	assert.Equal(t, []string{"v=dnsid-draft-01;stale"}, d.TXT.Records)
+	assert.False(t, d.TXTMatchesSigned, "a different TXT")
+
+	resolver.txt["_dnsid.a.test."] = []string{signed, signed}
+	assert.False(t, source.Snapshot(context.Background(), stubAgent).DNS.TXTMatchesSigned, "two TXT records")
+
+	resolver.txt, resolver.ip4, resolver.ip6, resolver.cname = nil, nil, nil, nil
+	d = source.Snapshot(context.Background(), stubAgent).DNS
+	for _, l := range []Lookup{d.TXT, d.A, d.AAAA, d.CNAME} {
+		assert.True(t, l.NotFound, l.Type)
+		assert.Empty(t, l.Records, l.Type)
+		assert.NoError(t, l.Err, l.Type)
+	}
+	assert.False(t, d.TXTMatchesSigned, "nothing served")
+
+	resolver.err = &net.DNSError{Err: "read udp 127.0.0.1:4242->127.0.0.1:5353: read: connection refused", Name: "a.test.", Server: "127.0.0.53:53"}
+	d = source.Snapshot(context.Background(), stubAgent).DNS
+	assert.False(t, d.TXT.NotFound)
+	assert.EqualError(t, d.TXT.Err, "through 127.0.0.1:5353: read udp 127.0.0.1:4242->127.0.0.1:5353: read: connection refused", "names the runner's resolver, not the system's")
+	assert.EqualError(t, d.CNAME.Err, "through 127.0.0.1:5353: read udp 127.0.0.1:4242->127.0.0.1:5353: read: connection refused")
+
+	resolver.err = context.DeadlineExceeded
+	assert.ErrorIs(t, source.Snapshot(context.Background(), stubAgent).DNS.A.Err, context.DeadlineExceeded, "an error that is not a DNS error is kept as it is")
+}
+
+func TestHTTPSourceReadsNoDNSWithoutAResolverOrAnAgent(t *testing.T) {
+	srv := stubRegistry(t)
+	assert.Nil(t, (&HTTPSource{Target: &conformance.Target{BaseURL: srv.URL}}).Snapshot(context.Background(), stubAgent).DNS, "no resolver")
+	resolver := &fakeResolver{}
+	source := &HTTPSource{Target: &conformance.Target{BaseURL: srv.URL, Resolver: "127.0.0.1:5353"}, Resolver: resolver}
+	assert.Nil(t, source.Snapshot(context.Background(), "").DNS, "no agent")
+	assert.Empty(t, resolver.asked)
+}
+
+func TestHTTPSourceDefaultsToTheTargetsResolver(t *testing.T) {
+	srv := stubRegistry(t)
+	// A resolver nothing listens on, so the lookups fail at once and name it.
+	source := &HTTPSource{Target: &conformance.Target{BaseURL: srv.URL, Resolver: "127.0.0.1:1"}}
+	d := source.Snapshot(context.Background(), stubAgent).DNS
+	require.NotNil(t, d)
+	assert.Equal(t, "127.0.0.1:1", d.Resolver)
+	require.Error(t, d.TXT.Err)
+	assert.Contains(t, d.TXT.Err.Error(), "through 127.0.0.1:1:")
+	assert.False(t, d.TXTMatchesSigned)
 }

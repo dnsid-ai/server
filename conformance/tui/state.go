@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -21,8 +22,8 @@ import (
 
 // Snapshot is the registry's state as it reports it at one moment: the
 // routes and documents of Endpoints, the agent's record when the record
-// route answered one, and the signed TXT record when the signature
-// route answered one.
+// route answered one, the signed TXT record when the signature route
+// answered one, and what the resolver serves for the agent.
 type Snapshot struct {
 	Taken time.Time
 	// Agent is the name the snapshot was read for, "" when no agent has
@@ -36,6 +37,43 @@ type Snapshot struct {
 	Endpoints []Endpoint
 	Record    *Record
 	Signed    *SignedRecord
+	// DNS is what the resolver serves for the agent, nil without a
+	// resolver or an agent.
+	DNS *DNS
+}
+
+// DNS is the agent's records as the resolver served them at Taken: the
+// _dnsid TXT record and the address records at the agent's name.
+type DNS struct {
+	Resolver string
+	Taken    time.Time
+	TXT      Lookup
+	A        Lookup
+	AAAA     Lookup
+	CNAME    Lookup
+	// TXTMatchesSigned reports whether the one TXT record served equals
+	// the value the signature route answered; false when either is
+	// missing.
+	TXTMatchesSigned bool
+}
+
+// Lookup is one query and its answer: the records found, NotFound when
+// the resolver answered with none (NXDOMAIN or no data, which Go's
+// resolver does not tell apart), or Err when the lookup did not complete.
+type Lookup struct {
+	Name     string
+	Type     string
+	Records  []string
+	NotFound bool
+	Err      error
+}
+
+// Resolver answers the DNS reads of a snapshot. *net.Resolver satisfies
+// it, and Target.NetResolver is the one the runner's --resolver names.
+type Resolver interface {
+	LookupTXT(ctx context.Context, name string) ([]string, error)
+	LookupIP(ctx context.Context, network, host string) ([]net.IP, error)
+	LookupCNAME(ctx context.Context, host string) (string, error)
 }
 
 // Endpoint is one route or hosted document and what it answered.
@@ -94,7 +132,14 @@ type StateSource interface {
 // these requests are not recorded as a step's.
 type HTTPSource struct {
 	Target *conformance.Target
+	// Resolver answers the DNS reads. Nil means the Target's, and no DNS
+	// reads when the Target has no resolver.
+	Resolver Resolver
 }
+
+// dnsTimeout bounds the four lookups of one snapshot, since a resolver
+// that does not answer would otherwise hold the run for Go's retries.
+const dnsTimeout = 5 * time.Second
 
 // The reference API's routes, as this package sees them.
 const (
@@ -156,7 +201,87 @@ func (s *HTTPSource) Snapshot(ctx context.Context, agent string) Snapshot {
 	if signature.Status == http.StatusAccepted {
 		snap.Signed = parseSignedRecord(signature.Body, agent, entityKey)
 	}
+	if r := s.resolver(); r != nil {
+		snap.DNS = readDNS(ctx, r, s.Target.Resolver, agent)
+		if snap.Signed != nil && len(snap.DNS.TXT.Records) == 1 {
+			snap.DNS.TXTMatchesSigned = snap.DNS.TXT.Records[0] == snap.Signed.Value
+		}
+	}
 	return snap
+}
+
+// resolver is the Resolver the DNS reads go through, nil for none.
+func (s *HTTPSource) resolver() Resolver {
+	if s.Resolver != nil {
+		return s.Resolver
+	}
+	if r := s.Target.NetResolver(); r != nil {
+		return r
+	}
+	return nil
+}
+
+// readDNS asks r for the agent's records: the TXT at _dnsid.<agent> and
+// the A, AAAA and CNAME at the agent's name, each absolute so that no
+// search list applies. resolver is the address the lookups go to, named
+// in an error in place of the one Go's resolver reports.
+func readDNS(ctx context.Context, r Resolver, resolver, agent string) *DNS {
+	ctx, cancel := context.WithTimeout(ctx, dnsTimeout)
+	defer cancel()
+	name := strings.TrimSuffix(agent, ".") + "."
+	d := &DNS{Resolver: resolver, Taken: time.Now()}
+	d.TXT = lookup("_dnsid."+name, "TXT", resolver, func() ([]string, error) {
+		return r.LookupTXT(ctx, "_dnsid."+name)
+	})
+	d.A = lookup(name, "A", resolver, func() ([]string, error) {
+		return ipStrings(r.LookupIP(ctx, "ip4", name))
+	})
+	d.AAAA = lookup(name, "AAAA", resolver, func() ([]string, error) {
+		return ipStrings(r.LookupIP(ctx, "ip6", name))
+	})
+	d.CNAME = lookup(name, "CNAME", resolver, func() ([]string, error) {
+		target, err := r.LookupCNAME(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		// Go's resolver answers a name that has address records but no
+		// CNAME with the name itself, which is no CNAME record.
+		if strings.EqualFold(strings.TrimSuffix(target, "."), strings.TrimSuffix(name, ".")) {
+			return nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
+		}
+		return []string{target}, nil
+	})
+	return d
+}
+
+// lookup runs one query and sorts its outcome into records, NotFound or
+// an error naming resolver.
+func lookup(name, typ, resolver string, query func() ([]string, error)) Lookup {
+	l := Lookup{Name: strings.TrimSuffix(name, "."), Type: typ}
+	records, err := query()
+	var dnsErr *net.DNSError
+	switch {
+	case err == nil:
+		l.Records = records
+	case errors.As(err, &dnsErr) && dnsErr.IsNotFound:
+		l.NotFound = true
+	case errors.As(err, &dnsErr):
+		l.Err = fmt.Errorf("through %s: %s", resolver, dnsErr.Err)
+	default:
+		l.Err = err
+	}
+	return l
+}
+
+func ipStrings(ips []net.IP, err error) ([]string, error) {
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(ips))
+	for i, ip := range ips {
+		out[i] = ip.String()
+	}
+	return out, nil
 }
 
 // post sends body as JSON to a route under the base URL and appends what

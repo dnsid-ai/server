@@ -31,7 +31,7 @@ go build -o bin/dnsid-conformance ./cmd/dnsid-conformance
 
 runner_args=(--base-url "http://localhost:$PORT" --no-colors --format "dnsid-pretty,dnsid-markdown:$REPORT")
 if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
-  export DNSID_SERVER_IMAGE="$IMAGE" DNSID_PORT="$PORT" DNSID_DNS_PORT="${DNSID_CONFORMANCE_DNS_PORT:-5353}"
+  export DNSID_SERVER_IMAGE="$IMAGE" DNSID_PORT="$PORT" DNSID_DNS_PORT="${DNSID_CONFORMANCE_DNS_PORT:-15353}"
   # The compose server holds a second zone, apex.example.test, and its
   # external URL is an IP literal, so the apex scenarios can run too.
   runner_args+=(--resolver "127.0.0.1:$DNSID_DNS_PORT" --apex-zone apex.example.test)

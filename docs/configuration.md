@@ -139,14 +139,14 @@ The providers that publish into hosted DNS land with slice 11 of the implementat
 
 ```sh
 make up
-dig @127.0.0.1 -p 5353 test SOA                   # the zone the server created
-dig @127.0.0.1 -p 5353 _dnsid.agent.test TXT      # an agent's record, once one is registered
-dig @127.0.0.1 -p 5353 agent.test A               # its address record, the external URL's host
+dig @127.0.0.1 -p 15353 test SOA                   # the zone the server created
+dig @127.0.0.1 -p 15353 _dnsid.agent.test TXT      # an agent's record, once one is registered
+dig @127.0.0.1 -p 15353 agent.test A               # its address record, the external URL's host
 docker compose logs coredns                       # every query CoreDNS answered
-go run ./cmd/dnsid-conformance --base-url http://127.0.0.1:8080 --resolver 127.0.0.1:5353   # every suite, the spec suite through CoreDNS
+go run ./cmd/dnsid-conformance --base-url http://127.0.0.1:8080 --resolver 127.0.0.1:15353   # every suite, the spec suite through CoreDNS
 ```
 
-The API is on `127.0.0.1:8080` and the resolver on `127.0.0.1:5353`; `DNSID_PORT` and `DNSID_DNS_PORT` move them. The developer environment of step 12.1 adds a private CA and TLS in front of this stack.
+The API is on `127.0.0.1:8080` and the resolver on `127.0.0.1:15353`, not 5353, which a machine's multicast DNS responder usually holds; `DNSID_PORT` and `DNSID_DNS_PORT` move them. The developer environment of step 12.1 adds a private CA and TLS in front of this stack.
 
 ## Secrets
 
