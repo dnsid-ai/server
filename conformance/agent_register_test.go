@@ -435,20 +435,20 @@ func TestRegisterEntity(t *testing.T) {
 	}
 }
 
-const apexTags = "@register-apex,@apex-documents"
+const apexTags = "@apex"
 
 // TestRegisterApex: told a zone with --apex-zone, the runner registers
 // its name and reads the status and the key document under it; the
 // stub answers every registration with its one name, so telling the
-// runner that name is the passing shape. Without the flag both scenarios
-// are skipped; a registry that refuses the name, or creates another,
+// runner that name is the passing shape. Without the flag the scenario
+// is skipped; a registry that refuses the name, or creates another,
 // fails.
 func TestRegisterApex(t *testing.T) {
 	stub := &stubRegistrar{apexZone: "A1B2.Agents.Test."}
 	status, out := runCore(t, stub.target(t), apexTags)
 	require.Equalf(t, 0, status, "report:\n%s", out)
-	assert.Contains(t, out, "2 scenarios (2 passed)")
-	require.NotEmpty(t, stub.bodies)
+	assert.Contains(t, out, "1 scenarios (1 passed)")
+	require.Len(t, stub.bodies, 1, "the apex is registered once")
 	var req createRequest
 	require.NoError(t, json.Unmarshal(stub.bodies[0], &req))
 	assert.Equal(t, stubFQDN, req.Domain, "the zone is asked for in its normalised form")
@@ -458,7 +458,7 @@ func TestRegisterApex(t *testing.T) {
 		stub := &stubRegistrar{}
 		status, out := runCore(t, stub.target(t), apexTags)
 		assert.Equalf(t, 0, status, "report:\n%s", out)
-		assert.Contains(t, out, "11 steps (2 passed, 9 skipped)", "godog counts a skipped scenario as passed and its steps as skipped")
+		assert.Contains(t, out, "8 steps (1 passed, 7 skipped)", "godog counts a skipped scenario as passed and its steps as skipped")
 		assert.Empty(t, stub.bodies, "nothing was registered")
 	})
 

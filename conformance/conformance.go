@@ -73,7 +73,6 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Given(`^it strips the kid from that key$`, w.stripKID)
 	sc.Given(`^it has registered a managed agent with that key$`, w.registered)
 	sc.Given(`^the runner was told a zone the registry holds$`, w.toldApexZone)
-	sc.Given(`^it has registered a managed agent with that key named as that zone$`, w.registeredApex)
 	sc.Given(`^it has learned the entity key its status names$`, w.learnedEntityKey)
 	sc.Given(`^it has fetched the canonical record of that agent$`, w.fetchedCanonicalRecord)
 

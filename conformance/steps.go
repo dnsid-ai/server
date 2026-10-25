@@ -145,7 +145,7 @@ func (w *world) registerEntity(ctx context.Context) error {
 	return w.sent("POST "+registerPath+" with domain "+name, status, header, raw, err)
 }
 
-// toldApexZone is the Given of the apex scenarios: the runner was told,
+// toldApexZone is the Given of the apex scenario: the runner was told,
 // with --apex-zone, a zone the registry holds. Without it the scenario
 // is skipped, since the runner cannot name a zone on its own.
 func (w *world) toldApexZone(ctx context.Context) error {
@@ -184,21 +184,6 @@ func (w *world) registerApex(ctx context.Context) error {
 	if status == http.StatusCreated {
 		w.agent.id, _ = w.body["id"].(string)
 		w.agent.domain, _ = w.body["domain"].(string)
-	}
-	return nil
-}
-
-// registeredApex is the Given that brings the apex agent to the
-// registered state, as registered does for an assigned name.
-func (w *world) registeredApex(ctx context.Context) error {
-	if err := w.registerApex(ctx); err != nil {
-		return err
-	}
-	if err := w.answers(http.StatusCreated); err != nil {
-		return err
-	}
-	if w.agent.domain == "" {
-		return fmt.Errorf("%s returned no domain to read the status under", w.what)
 	}
 	return nil
 }
