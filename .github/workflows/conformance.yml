@@ -39,7 +39,10 @@ jobs:
       # SQLite at :memory:; a file selecting the sqlite block on a path
       # under the /data volume; and the compose stack, the server with the
       # zonefile plugin writing under the volume and CoreDNS serving the
-      # files, as a developer runs it with make up.
+      # files, as a developer runs it with make up. The first two publish
+      # into the memory provider, which no resolver serves, so they run the
+      # reference suites; the compose stack runs the spec suite as well,
+      # with CoreDNS as the runner's resolver.
       - name: Run every suite against the image, local profile
         run: scripts/conformance-image.sh dnsid-server:ci bin/conformance-report-local.md
 

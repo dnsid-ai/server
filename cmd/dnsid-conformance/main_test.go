@@ -21,6 +21,7 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/miekg/dns"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -130,7 +131,12 @@ func stubTXT(t *testing.T) string {
 // answers 503.
 func stub(t *testing.T, healthy bool) string {
 	t.Helper()
-	var key map[string]any // the registered key, as sent
+	// The registered key, as sent; the ed25519-b fixture until an agent
+	// registers, for a run that names the agent instead.
+	var key map[string]any
+	raw, err := os.ReadFile(filepath.Join("..", "..", "conformance", "testdata", "keys", "ed25519-b.json"))
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &key))
 	refuse := func(w http.ResponseWriter, status int, code string) {
 		w.WriteHeader(status)
 		_, _ = fmt.Fprintf(w, `{"error":%q,"message":"stub"}`, code)
@@ -236,6 +242,49 @@ func stub(t *testing.T, healthy bool) string {
 	return srv.URL
 }
 
+// stubNameserver answers the spec suite's lookups for the stub registry:
+// the signed record at _dnsid.<fqdn> and an A record at the agent's name
+// pointing at the loopback address, NXDOMAIN for anything else. It
+// returns its address as host:port.
+func stubNameserver(t *testing.T) string {
+	t.Helper()
+	txt := stubTXT(t)
+	var strs []string
+	for len(txt) > 255 {
+		strs, txt = append(strs, txt[:255]), txt[255:]
+	}
+	strs = append(strs, txt)
+	handler := dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		m := new(dns.Msg)
+		m.SetReply(r)
+		m.Authoritative = true
+		for _, q := range r.Question {
+			header := dns.RR_Header{Name: q.Name, Rrtype: q.Qtype, Class: dns.ClassINET, Ttl: 300}
+			switch strings.ToLower(q.Name) {
+			case "_dnsid." + fqdn + ".":
+				if q.Qtype == dns.TypeTXT {
+					m.Answer = append(m.Answer, &dns.TXT{Hdr: header, Txt: strs})
+				}
+			case fqdn + ".":
+				if q.Qtype == dns.TypeA {
+					m.Answer = append(m.Answer, &dns.A{Hdr: header, A: net.IPv4(127, 0, 0, 1)})
+				}
+			default:
+				m.Rcode = dns.RcodeNameError
+			}
+		}
+		_ = w.WriteMsg(m)
+	})
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	started := make(chan struct{})
+	srv := &dns.Server{PacketConn: pc, Handler: handler, NotifyStartedFunc: func() { close(started) }}
+	go func() { _ = srv.ActivateAndServe() }()
+	<-started
+	t.Cleanup(func() { _ = srv.Shutdown() })
+	return pc.LocalAddr().String()
+}
+
 func runArgs(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, errb bytes.Buffer
@@ -265,6 +314,12 @@ func TestExitCodes(t *testing.T) {
 		{"base url with wrong scheme", []string{"--base-url", "ftp://localhost:8080"}, exitUsage},
 		{"unknown suite", []string{"--base-url", healthy, "nope"}, exitUsage},
 		{"suite without scenarios", []string{"--base-url", healthy, "auth"}, exitUsage},
+		{"spec without a resolver", []string{"--base-url", healthy, "spec"}, exitUsage},
+		{"agent without a resolver", []string{"--base-url", healthy, "--agent-fqdn", fqdn}, exitUsage},
+		{"agent that is not a name", []string{"--agent-fqdn", "not a name", "--resolver", "127.0.0.1:5353"}, exitUsage},
+		{"resolver without an agent or a base url", []string{"--resolver", "127.0.0.1:5353"}, exitUsage},
+		{"resolver without a port", []string{"--base-url", healthy, "--resolver", "127.0.0.1"}, exitUsage},
+		{"core without a base url", []string{"--agent-fqdn", fqdn, "--resolver", "127.0.0.1:5353", "core"}, exitUsage},
 		{"unknown flag", []string{"--base-url", healthy, "--bogus"}, exitUsage},
 		{"definitions need no base url", []string{"--definitions"}, 0},
 		{"version", []string{"--version"}, 0},
@@ -363,4 +418,111 @@ func TestReport(t *testing.T) {
 		assert.Equalf(t, 1, strings.Count(stderr, "bogus"), "stderr:\n%s", stderr)
 		assert.Empty(t, stdout)
 	})
+
+	t.Run("usage errors name the flag", func(t *testing.T) {
+		for _, tc := range []struct {
+			args []string
+			want string
+		}{
+			{[]string{"--base-url", url, "spec"}, `suite "spec" needs --resolver`},
+			{[]string{"--base-url", url, "--agent-fqdn", fqdn}, "--agent-fqdn needs --resolver"},
+			{[]string{"--resolver", "127.0.0.1:5353"}, "--resolver needs --agent-fqdn"},
+			{[]string{"--agent-fqdn", fqdn, "--resolver", "127.0.0.1:5353", "core"}, `suite "core" needs --base-url`},
+			{[]string{}, "--base-url is required, or --agent-fqdn with --resolver"},
+		} {
+			code, _, stderr := runArgs(t, tc.args...)
+			assert.Equal(t, exitUsage, code)
+			assert.Containsf(t, stderr, tc.want, "args %v", tc.args)
+		}
+	})
+}
+
+// TestSpecSuite checks how the spec suite joins a run: with a resolver it
+// runs before the reference suites, against an agent the runner
+// registers through the base URL when none is named, and against the
+// named one, registering nothing, when one is.
+func TestSpecSuite(t *testing.T) {
+	resolver := stubNameserver(t)
+	specReport := "    status-service-unknown                                  PASS\n\nspec\n  ek-entity-key\n    ek-entity-key                                           PASS\n  ku-operational-key\n    ku-operational-key                                      PASS\n  record-published\n    record-published                                        PASS\n  su-status\n    su-status                                               PASS\n\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n39 passed, 0 failed, 1 skipped\n"
+
+	t.Run("with a resolver the spec suite joins the run", func(t *testing.T) {
+		code, stdout, stderr := runArgs(t, "--base-url", stub(t, true), "--resolver", resolver)
+		require.Equalf(t, 0, code, "stderr: %s\nstdout:\n%s", stderr, stdout)
+		assert.Contains(t, stdout, specReport)
+	})
+
+	t.Run("without a resolver the spec suite is left out", func(t *testing.T) {
+		code, stdout, _ := runArgs(t, "--base-url", stub(t, true))
+		require.Equal(t, 0, code)
+		assert.NotContains(t, stdout, "spec\n")
+		assert.Contains(t, stdout, "\n35 passed, 0 failed, 1 skipped\n")
+	})
+
+	t.Run("the hand-over registers one agent", func(t *testing.T) {
+		var registrations int
+		url := stubCounting(t, &registrations)
+		code, stdout, _ := runArgs(t, "--base-url", url, "--resolver", resolver, "spec")
+		require.Equalf(t, 0, code, "stdout:\n%s", stdout)
+		assert.Contains(t, stdout, "\n4 passed, 0 failed, 0 skipped\n")
+		assert.Equal(t, 1, registrations)
+	})
+
+	t.Run("a named agent registers nothing", func(t *testing.T) {
+		var registrations int
+		url := stubCounting(t, &registrations)
+		code, stdout, _ := runArgs(t, "--base-url", url, "--resolver", resolver, "--agent-fqdn", strings.ToUpper(fqdn)+".", "spec")
+		require.Equalf(t, 0, code, "stdout:\n%s", stdout)
+		assert.Contains(t, stdout, "\n4 passed, 0 failed, 0 skipped\n")
+		assert.Equal(t, 0, registrations)
+	})
+
+	t.Run("a registration that fails fails every spec scenario", func(t *testing.T) {
+		refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"unavailable","message":"later"}`))
+		}))
+		t.Cleanup(refusing.Close)
+		code, stdout, _ := runArgs(t, "--base-url", refusing.URL, "--resolver", resolver, "spec")
+		require.Equal(t, 1, code)
+		assert.Contains(t, stdout, "registering an agent for the spec suite: POST /api/v1/agent returned HTTP 503 unavailable: later, want 201")
+		assert.Contains(t, stdout, "\n0 passed, 4 failed, 0 skipped\n")
+	})
+
+	t.Run("without a base URL the documents are fetched where the record points", func(t *testing.T) {
+		code, stdout, _ := runArgs(t, "--agent-fqdn", fqdn, "--resolver", resolver)
+		require.Equal(t, 1, code, "nothing serves https on the loopback address")
+		assert.Contains(t, stdout, "target_unreachable: Get \"https://"+fqdn+"/.well-known/jwks.json\": dial tcp 127.0.0.1:443")
+		assert.Contains(t, stdout, "target_unreachable: resolving "+zone+" through "+resolver+": no such host")
+		assert.NotContains(t, stdout, "core\n", "only the spec suite runs")
+	})
+}
+
+// stubCounting is stub with every registration counted.
+func stubCounting(t *testing.T, registrations *int) string {
+	t.Helper()
+	url := stub(t, true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/agent" {
+			*registrations++
+		}
+		proxy, err := http.NewRequestWithContext(r.Context(), r.Method, url+r.URL.RequestURI(), r.Body)
+		if !assert.NoError(t, err) {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		proxy.Host, proxy.Header = r.Host, r.Header
+		resp, err := http.DefaultTransport.RoundTrip(proxy)
+		if !assert.NoError(t, err) {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for k, v := range resp.Header {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
 }

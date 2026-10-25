@@ -61,9 +61,9 @@ func Run(o Options) int {
 		return exitUsage
 	}
 
-	recorder := &Recorder{}
+	recorder := &Recorder{Next: o.Target.Transport()}
 	o.Target.HTTPClient = &http.Client{Timeout: 10 * time.Second, Transport: recorder}
-	source := &HTTPSource{Target: &conformance.Target{BaseURL: o.Target.BaseURL}}
+	source := &HTTPSource{Target: &conformance.Target{BaseURL: o.Target.BaseURL, Resolver: o.Target.Resolver}}
 	stepper := &Stepper{State: source, Agent: recorder.Agent}
 	m := newModel(stepper, source, o.Target.BaseURL, scenarios)
 

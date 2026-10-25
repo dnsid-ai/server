@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -18,14 +19,24 @@ import (
 // specific to one operator.
 type Target struct {
 	// BaseURL is the reference API's origin, such as http://localhost:8080.
+	// Empty means the runner has no API to reach: only the spec suite can
+	// run, through Resolver.
 	BaseURL string
 	// ApexZone is a zone the registry holds whose own name the apex
 	// scenario registers, from --apex-zone. Empty skips it, since the
 	// runner cannot name a zone it was not told.
 	ApexZone string
 	// HTTPClient makes every request. Nil means a client with a short
-	// timeout.
+	// timeout sending through Transport.
 	HTTPClient *http.Client
+	// Resolver is the nameserver the runner resolves names through, as
+	// host:port. Empty means none: the spec suite cannot run, and Fetch
+	// sends every request to BaseURL.
+	Resolver string
+	// Record is the agent's _dnsid record as the runner resolved it
+	// before the run, which the spec suite's Background picks up; see
+	// ResolveRecord. Nil means no agent was named.
+	Record *AgentRecord
 }
 
 // targetKey is the context key the Target travels under.
@@ -54,7 +65,103 @@ func (t *Target) client() *http.Client {
 	if t.HTTPClient != nil {
 		return t.HTTPClient
 	}
-	return &http.Client{Timeout: defaultTimeout}
+	return &http.Client{Timeout: defaultTimeout, Transport: t.Transport()}
+}
+
+// transports keeps one transport per resolver address, so that the
+// connections it pools outlive a Target the way http.DefaultTransport's
+// do.
+var transports = struct {
+	sync.Mutex
+	byResolver map[string]*http.Transport
+}{byResolver: map[string]*http.Transport{}}
+
+// Transport is what the default client sends through: http.DefaultTransport,
+// or with a Resolver a transport that resolves every host through it, as
+// a relying party reaches a deployment with TLS at its ingress. A caller
+// that wraps the client's transport, as the TUI's recorder does, wraps
+// this one so the resolver still applies.
+func (t *Target) Transport() http.RoundTripper {
+	if t.Resolver == "" {
+		return http.DefaultTransport
+	}
+	transports.Lock()
+	defer transports.Unlock()
+	if tr, ok := transports.byResolver[t.Resolver]; ok {
+		return tr
+	}
+	dialer := &net.Dialer{Timeout: 30 * time.Second, Resolver: t.resolver()}
+	tr := &http.Transport{
+		DialContext:         dialer.DialContext,
+		ForceAttemptHTTP2:   true,
+		TLSHandshakeTimeout: 10 * time.Second,
+		IdleConnTimeout:     90 * time.Second,
+	}
+	transports.byResolver[t.Resolver] = tr
+	return tr
+}
+
+// resolver is a net.Resolver that sends every query to Resolver on the
+// network Go's resolver asks for: UDP first, then TCP when an answer came
+// back truncated, which a _dnsid record with its authority section can.
+func (t *Target) resolver() *net.Resolver {
+	addr := t.Resolver
+	return &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, addr)
+		},
+	}
+}
+
+// AgentRecord is an agent's _dnsid record as the runner resolved it
+// before the run: every TXT value at _dnsid.<agent>, each its
+// character-strings joined, or the error that stopped the lookup. The
+// error is kept rather than returned so that the spec suite's Background
+// reports it as each scenario's failure, which tells a registry that
+// published nothing from a run that could not start.
+type AgentRecord struct {
+	Agent  string
+	Values []string
+	Err    error
+}
+
+// recordRetry is how often ResolveRecord asks again for a record that
+// is not there yet.
+const recordRetry = 250 * time.Millisecond
+
+// ResolveRecord resolves _dnsid.<agent> through Resolver and returns the
+// TXT values there. A name with no record is asked again until ctx ends,
+// since a nameserver loads a newly written zone with a delay, so the
+// caller bounds the wait with the context. A lookup the resolver did not
+// answer is target_unreachable.
+func (t *Target) ResolveRecord(ctx context.Context, agent string) *AgentRecord {
+	rec := &AgentRecord{Agent: strings.TrimSuffix(agent, ".")}
+	if t.Resolver == "" {
+		rec.Err = errors.New("the spec suite needs --resolver")
+		return rec
+	}
+	// Absolute, so the resolver's search list never applies.
+	name := "_dnsid." + rec.Agent + "."
+	r := t.resolver()
+	for {
+		values, err := r.LookupTXT(ctx, name)
+		if err == nil {
+			rec.Values, rec.Err = values, nil
+			return rec
+		}
+		var dnsErr *net.DNSError
+		if !errors.As(err, &dnsErr) || !dnsErr.IsNotFound {
+			rec.Err = t.unresolved(err)
+			return rec
+		}
+		rec.Err = fmt.Errorf("no TXT record at %s through %s", strings.TrimSuffix(name, "."), t.Resolver)
+		select {
+		case <-ctx.Done():
+			return rec
+		case <-time.After(recordRetry):
+		}
+	}
 }
 
 // Do sends req and returns the response. A transport failure is reported
@@ -63,12 +170,28 @@ func (t *Target) client() *http.Client {
 func (t *Target) Do(req *http.Request) (*http.Response, error) {
 	resp, err := t.client().Do(req)
 	if err != nil {
+		var dnsErr *net.DNSError
+		if t.Resolver != "" && errors.As(err, &dnsErr) {
+			return nil, t.unresolved(err)
+		}
 		if isUnreachable(err) {
 			return nil, fmt.Errorf("target_unreachable: %w", err)
 		}
 		return nil, err
 	}
 	return resp, nil
+}
+
+// unresolved is the target_unreachable error for a name Resolver did not
+// resolve. Go's resolver names the nameserver from the system's
+// configuration in its error even when every query went to Resolver, so
+// the message names Resolver and keeps the cause.
+func (t *Target) unresolved(err error) error {
+	var dnsErr *net.DNSError
+	if !errors.As(err, &dnsErr) {
+		return fmt.Errorf("target_unreachable: %w", err)
+	}
+	return fmt.Errorf("target_unreachable: resolving %s through %s: %s", strings.TrimSuffix(dnsErr.Name, "."), t.Resolver, dnsErr.Err)
 }
 
 // Get fetches path under BaseURL and returns the status, the response
@@ -79,13 +202,19 @@ func (t *Target) Get(ctx context.Context, path string) (int, http.Header, []byte
 
 // Fetch gets a document by the URL the registry published it at, such as
 // an agent's operational key URL, and returns the status, the response
-// headers and the whole body. The runner has no resolver yet, so the
-// request goes to BaseURL with the URL's host in the Host header; this is
-// the one place that changes when it gains one.
+// headers and the whole body. With a Resolver and no BaseURL the URL is
+// fetched as it is, its host resolved through the resolver, which is how
+// a relying party reaches a deployment with TLS at its ingress. With a
+// BaseURL the request goes there with the URL's host in the Host header,
+// which is what a laptop and CI do until a TLS terminator sits in front
+// of the server; this is the one place that workaround lives.
 func (t *Target) Fetch(ctx context.Context, rawURL string) (int, http.Header, []byte, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" {
 		return 0, nil, nil, fmt.Errorf("%q is not a URL the runner can fetch", rawURL)
+	}
+	if t.BaseURL == "" && t.Resolver != "" {
+		return t.send(ctx, http.MethodGet, u.String(), "", nil)
 	}
 	return t.request(ctx, http.MethodGet, u.Host, u.RequestURI(), nil)
 }
@@ -101,16 +230,22 @@ func (t *Target) Post(ctx context.Context, path string, body []byte) (int, http.
 	return t.request(ctx, http.MethodPost, "", path, body)
 }
 
-// request sends one request under BaseURL, with body as JSON when it is
-// not nil and the Host header set to host when it is not empty, and
-// returns the status, the response headers and the whole response body.
-// The headers come back because a document's Content-Type is part of
-// what a scenario checks.
+// request sends one request under BaseURL, with the Host header set to
+// host when it is not empty.
 func (t *Target) request(ctx context.Context, method, host, path string, body []byte) (int, http.Header, []byte, error) {
 	if t.BaseURL == "" {
 		return 0, nil, nil, errors.New("the scenario needs --base-url")
 	}
 	u := strings.TrimRight(t.BaseURL, "/") + "/" + strings.TrimLeft(path, "/")
+	return t.send(ctx, method, u, host, body)
+}
+
+// send sends one request to the URL u, with body as JSON when it is not
+// nil and the Host header set to host when it is not empty, and returns
+// the status, the response headers and the whole response body. The
+// headers come back because a document's Content-Type is part of what a
+// scenario checks.
+func (t *Target) send(ctx context.Context, method, u, host string, body []byte) (int, http.Header, []byte, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -133,7 +268,7 @@ func (t *Target) request(ctx context.Context, method, host, path string, body []
 	defer resp.Body.Close()
 	out, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return resp.StatusCode, resp.Header, nil, fmt.Errorf("reading %s %s body: %w", method, path, err)
+		return resp.StatusCode, resp.Header, nil, fmt.Errorf("reading %s %s body: %w", method, u, err)
 	}
 	return resp.StatusCode, resp.Header, out, nil
 }

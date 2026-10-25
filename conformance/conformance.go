@@ -1,15 +1,17 @@
 // Package conformance is a black-box runner that exercises a registry over
-// HTTP and reports whether it behaves as a DNSid registry. It is the
+// HTTP and DNS and reports whether it behaves as a DNSid registry. It is the
 // acceptance gate for this server and the compatibility test for any
 // other implementation, so it never imports server code: the scenarios
 // are Gherkin feature files run under godog, and the step definitions
 // play the agent with dnsid-go, the way a client does.
 //
 // Features holds the feature files, one directory per suite. Steps binds
-// their sentences to code. cmd/dnsid-conformance hands both to godog.
+// their sentences to code. cmd/dnsid-conformance hands both to godog,
+// with the target and, for the spec suite, the agent's record on it.
 package conformance
 
 import (
+	"context"
 	"embed"
 
 	"github.com/cucumber/godog"
@@ -70,6 +72,8 @@ func Steps(sc *godog.ScenarioContext) {
 	w := &world{}
 
 	sc.Given(`^the runner holds a fresh operational key$`, w.freshKey)
+	sc.Given(`^the runner holds the agent's _dnsid record$`, w.holdsRecord)
+	sc.Given(`^the runner has learned the operational key the record names$`, w.learnedOperationalKey)
 	sc.Given(`^it strips the kid from that key$`, w.stripKID)
 	sc.Given(`^it has registered a managed agent with that key$`, w.registered)
 	sc.Given(`^the runner was told a zone the registry holds$`, w.toldApexZone)
@@ -91,6 +95,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it fetches the status document its status names$`, w.fetchStatusDocument)
 	sc.When(`^it fetches the status document for "([^"]+)" at the place its status names$`, w.fetchStatusDocumentFor)
 	sc.When(`^it asks for the record's signature again$`, w.askSignature)
+	sc.When(`^the runner fetches the (ku|ek|su) document the record names$`, w.fetchFromRecord)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)
@@ -99,7 +104,24 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^the registry answers (\d+) with the canonical record of that agent$`, w.answersCanonicalRecord)
 	sc.Then(`^the registry answers (\d+) with one signed TXT record for that agent$`, w.answersSignedRecord)
 	sc.Then(`^the registry answers (\d+) with a status document in state (\S+)$`, w.answersStatusDocument)
+	sc.Then(`^the registry answers (\d+) with a status document in any state$`, w.answersAnyStatusDocument)
+	sc.Then(`^the registry answers (\d+) with a JWKS holding one operational key$`, w.answersOperationalJWKS)
+	sc.Then(`^the record validates for the agent and its signature verifies against the key the ek document serves$`, w.recordVerifies)
 	sc.Then(`^the registry answers (\d+) with the records published for that agent$`, w.answersPublishedRecords)
 	sc.Then(`^the registry answers (\d+) with the same records as before$`, w.answersSameRecords)
 	sc.Then(`^the registry refuses with (\d+)(?: "([^"]+)")?$`, w.refuses)
+}
+
+// RegisterAgent registers a managed agent with a fresh operational key
+// through the reference API and returns the name the registry gave it,
+// so the spec suite can run against a registry that has no agent to name
+// yet. It is the runner's setup, not a scenario: the spec features know
+// nothing of the API, and a registry that fails here fails every spec
+// scenario at its Background.
+func RegisterAgent(ctx context.Context, t *Target) (string, error) {
+	w := &world{agent: newAgent()}
+	if err := w.registered(WithTarget(ctx, t)); err != nil {
+		return "", err
+	}
+	return w.agent.domain, nil
 }

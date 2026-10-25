@@ -1,7 +1,7 @@
 // Command dnsid-conformance is the black-box acceptance runner for a DNSid
-// registry. It reaches the target over HTTP the way a client does and runs
-// the conformance feature files under godog, whose flags and formats it
-// exposes as its own.
+// registry. It reaches the target over HTTP and DNS the way a client does
+// and runs the conformance feature files under godog, whose flags and
+// formats it exposes as its own.
 //
 // Exit codes are godog's: 0 when every scenario passed, 1 when one failed,
 // 2 when the flags or the suites could not be used.
@@ -14,13 +14,16 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/cucumber/godog"
 	"github.com/cucumber/godog/colors"
+	dnsid "github.com/dnsid-ai/dnsid-go"
 
 	"github.com/dnsid-ai/server/buildinfo"
 	"github.com/dnsid-ai/server/conformance"
@@ -29,24 +32,31 @@ import (
 
 const exitUsage = 2
 
+// recordWait bounds how long the runner waits for a just-registered
+// agent's record to appear at the resolver: a nameserver loads a newly
+// written zone with a delay, two seconds for CoreDNS under compose.yaml.
+const recordWait = 10 * time.Second
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 // run executes the command and returns its exit code, so main and tests
-// share one path. Flags are godog's, plus --base-url, --apex-zone, --tui
-// and --version.
+// share one path. Flags are godog's, plus --base-url, --apex-zone,
+// --agent-fqdn, --resolver, --tui and --version.
 func run(args []string, stdout, stderr io.Writer) int {
 	opts := godog.Options{Format: conformance.FormatPretty, Output: colors.Colored(stdout), FS: conformance.Features, Strict: true}
 	set := flag.NewFlagSet("dnsid-conformance", flag.ContinueOnError)
 	set.SetOutput(stderr)
 	set.Usage = func() {
-		fmt.Fprintf(stderr, "usage: dnsid-conformance --base-url URL [flags] [suite ...]\n\nSuites, in the order a target adopts them: %s. None means every suite that has scenarios.\n\n", join(conformance.Suites))
+		fmt.Fprintf(stderr, "usage: dnsid-conformance --base-url URL [--resolver HOST:PORT] [flags] [suite ...]\n       dnsid-conformance --agent-fqdn NAME --resolver HOST:PORT [flags] [spec]\n\nSuites, in the order a target adopts them: %s. None means every suite that has scenarios and that the flags reach: spec needs --resolver, the others --base-url.\n\n", join(conformance.Suites))
 		set.PrintDefaults()
 	}
 	godog.BindFlags("", set, &opts)
 	baseURL := set.String("base-url", "", "origin of the reference API, such as http://localhost:8080")
 	apexZone := set.String("apex-zone", "", "a zone the registry holds whose own name the apex scenarios register; absent, they are skipped")
+	agentFQDN := set.String("agent-fqdn", "", "an agent the registry has published, for the spec suite; without it the runner registers one through --base-url")
+	resolver := set.String("resolver", "", "nameserver the runner resolves through, as host:port, such as 127.0.0.1:5353")
 	version := set.Bool("version", false, "print the version and exit")
 	stepThrough := set.Bool("tui", false, "step through the run at the terminal, showing each request and the server's state")
 	if err := set.Parse(args); err != nil {
@@ -59,19 +69,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "dnsid-conformance %s (%s)\n", buildinfo.Version, buildinfo.Commit)
 		return 0
 	}
-	paths, err := suitePaths(set.Args())
-	if err != nil {
-		fmt.Fprintln(stderr, "dnsid-conformance:", err)
-		return exitUsage
-	}
 	if !opts.ShowStepDefinitions {
-		if err := checkBaseURL(*baseURL); err != nil {
+		if err := checkFlags(*baseURL, *agentFQDN, *resolver); err != nil {
 			fmt.Fprintln(stderr, "dnsid-conformance:", err)
 			return exitUsage
 		}
 	}
+	paths, err := suitePaths(set.Args(), *baseURL != "" || opts.ShowStepDefinitions, *resolver != "" || opts.ShowStepDefinitions)
+	if err != nil {
+		fmt.Fprintln(stderr, "dnsid-conformance:", err)
+		return exitUsage
+	}
 	opts.Paths = paths
-	target := &conformance.Target{BaseURL: *baseURL, ApexZone: *apexZone}
+	target := &conformance.Target{BaseURL: *baseURL, ApexZone: *apexZone, Resolver: *resolver}
+	if slices.Contains(paths, conformance.SuiteSpec.Path()) && !opts.ShowStepDefinitions {
+		target.Record = specRecord(context.Background(), target, *agentFQDN)
+	}
 	opts.DefaultContext = conformance.WithTarget(context.Background(), target)
 	if *stepThrough && !opts.ShowStepDefinitions {
 		return tui.Run(tui.Options{Godog: opts, Target: target, Steps: conformance.Steps, Stdout: stdout, Stderr: stderr})
@@ -85,15 +98,41 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return status
 }
 
+// specRecord is the record the spec suite runs against: the named
+// agent's, or, when none was named, that of an agent registered now
+// through the reference API, which is how this server hands an agent
+// over. The lookup waits recordWait for the record to appear, and a
+// registration that fails is kept as the record's error for the spec
+// scenarios to report.
+func specRecord(ctx context.Context, target *conformance.Target, agent string) *conformance.AgentRecord {
+	if agent == "" {
+		registered, err := conformance.RegisterAgent(ctx, target)
+		if err != nil {
+			return &conformance.AgentRecord{Err: fmt.Errorf("registering an agent for the spec suite: %w", err)}
+		}
+		agent = registered
+	}
+	ctx, cancel := context.WithTimeout(ctx, recordWait)
+	defer cancel()
+	return target.ResolveRecord(ctx, agent)
+}
+
 // suitePaths turns the suites named on the command line into the feature
-// directories godog runs, in the order given. No names means every suite
-// that has scenarios, in table order; a named suite must exist and have
-// scenarios.
-func suitePaths(names []string) ([]string, error) {
+// directories godog runs, in the order given, each of which must exist,
+// have scenarios and be reachable by the flags: the spec suite needs a
+// resolver, the others a base URL. No names means every suite that has
+// scenarios and that the flags reach, in table order.
+func suitePaths(names []string, hasBaseURL, hasResolver bool) ([]string, error) {
+	reachable := func(s conformance.Suite) bool {
+		if s == conformance.SuiteSpec {
+			return hasResolver
+		}
+		return hasBaseURL
+	}
 	var paths []string
 	if len(names) == 0 {
 		for _, s := range conformance.Suites {
-			if _, err := fs.Stat(conformance.Features, s.Path()); err == nil {
+			if _, err := fs.Stat(conformance.Features, s.Path()); err == nil && reachable(s) {
 				paths = append(paths, s.Path())
 			}
 		}
@@ -107,17 +146,50 @@ func suitePaths(names []string) ([]string, error) {
 		if _, err := fs.Stat(conformance.Features, s.Path()); err != nil {
 			return nil, fmt.Errorf("suite %q has no scenarios yet", name)
 		}
+		if !reachable(s) {
+			if s == conformance.SuiteSpec {
+				return nil, fmt.Errorf("suite %q needs --resolver", name)
+			}
+			return nil, fmt.Errorf("suite %q needs --base-url", name)
+		}
 		paths = append(paths, s.Path())
 	}
 	return paths, nil
 }
 
-// checkBaseURL rejects a base URL the client cannot use, so a typo is a
-// usage error and not a run that fails every scenario.
-func checkBaseURL(raw string) error {
-	if raw == "" {
-		return errors.New("--base-url is required")
+// checkFlags rejects flags the runner cannot use, so a typo is a usage
+// error and not a run that fails every scenario. The runner needs a base
+// URL, or an agent name with a resolver for the spec suite alone; an
+// agent name needs a resolver to look it up through, and a resolver
+// needs an agent to look up or a base URL to register one.
+func checkFlags(baseURL, agentFQDN, resolver string) error {
+	if agentFQDN != "" {
+		if _, err := dnsid.NormalizeFQDN(agentFQDN); err != nil {
+			return fmt.Errorf("--agent-fqdn %q is not a DNS name: %w", agentFQDN, err)
+		}
+		if resolver == "" {
+			return errors.New("--agent-fqdn needs --resolver to look the record up through")
+		}
 	}
+	if resolver != "" {
+		if _, _, err := net.SplitHostPort(resolver); err != nil {
+			return fmt.Errorf("--resolver %q must be a nameserver as host:port, such as 127.0.0.1:5353", resolver)
+		}
+		if agentFQDN == "" && baseURL == "" {
+			return errors.New("--resolver needs --agent-fqdn to look up, or --base-url to register an agent through")
+		}
+	}
+	if baseURL == "" {
+		if agentFQDN != "" {
+			return nil
+		}
+		return errors.New("--base-url is required, or --agent-fqdn with --resolver for the spec suite alone")
+	}
+	return checkBaseURL(baseURL)
+}
+
+// checkBaseURL rejects a base URL the client cannot use.
+func checkBaseURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return fmt.Errorf("--base-url: %w", err)
