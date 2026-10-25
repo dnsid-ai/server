@@ -59,15 +59,12 @@ type Registry struct {
 	zone        string
 	entity      string
 	externalURL string
-	// externalHost is the external URL's host as a DNS name, reserved
-	// from agents; empty when the host is an IP literal.
-	externalHost string
-	signer       EntitySigner
-	dns          DNSProvider
-	address      address
-	zones        *zoneCache
-	now          func() time.Time
-	rand         io.Reader
+	signer      EntitySigner
+	dns         DNSProvider
+	address     address
+	zones       *zoneCache
+	now         func() time.Time
+	rand        io.Reader
 }
 
 // New returns a Registry over store for the zone and entity in opts. It
@@ -111,16 +108,15 @@ func New(store Store, opts Options) (*Registry, error) {
 		return nil, fmt.Errorf("registry: external URL: %w", err)
 	}
 	r := &Registry{
-		store:        store,
-		zone:         zone,
-		entity:       entity,
-		externalURL:  externalURL,
-		externalHost: hostName(externalURL),
-		signer:       signer,
-		dns:          opts.DNSProvider,
-		address:      addr,
-		now:          opts.Now,
-		rand:         opts.Rand,
+		store:       store,
+		zone:        zone,
+		entity:      entity,
+		externalURL: externalURL,
+		signer:      signer,
+		dns:         opts.DNSProvider,
+		address:     addr,
+		now:         opts.Now,
+		rand:        opts.Rand,
 	}
 	if r.now == nil {
 		r.now = time.Now
@@ -159,20 +155,6 @@ func (r *Registry) EntityKey() PublicJWK { return r.signer.PublicJWK() }
 // record: what the record route reports and what a relying party
 // matches the record's signature to in the entity key document.
 func (r *Registry) SigningKID() string { return r.signer.PublicJWK().KID() }
-
-// hostName is the host of origin as a normalised DNS name, or empty for
-// an IP address.
-func hostName(origin string) string {
-	u, err := url.Parse(origin)
-	if err != nil {
-		return ""
-	}
-	name, err := dnsid.NormalizeFQDN(u.Hostname())
-	if err != nil {
-		return ""
-	}
-	return name
-}
 
 // parseOrigin checks that raw is an absolute https URL with a host and
 // nothing else, and returns it as "https://host"; http is refused because

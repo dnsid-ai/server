@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strings"
 	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
@@ -29,6 +30,16 @@ func Published(state dnsidlog.AgentState) bool {
 // URL's host.
 type address struct {
 	typ, value string
+}
+
+// host is the external URL's host when it is a DNS name, which no agent
+// may take since the API is served there, and empty when it is an IP
+// literal, which no agent's name can be.
+func (a address) host() string {
+	if a.typ != "CNAME" {
+		return ""
+	}
+	return strings.TrimSuffix(a.value, ".")
 }
 
 // addressFor reads the host of the external URL as an address record: an

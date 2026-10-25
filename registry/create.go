@@ -133,7 +133,7 @@ func (r *Registry) domain(ctx context.Context, requested string) (string, string
 	switch fqdn {
 	case r.entity:
 		return "", "", fmt.Errorf("%w: %s is the entity", ErrDomainReserved, fqdn)
-	case r.externalHost:
+	case r.address.host():
 		return "", "", fmt.Errorf("%w: %s is the host of the external URL", ErrDomainReserved, fqdn)
 	}
 	zone, err := r.zoneOf(ctx, fqdn)
