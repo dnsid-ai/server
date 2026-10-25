@@ -27,7 +27,7 @@ type world struct {
 	entity      string
 	publication map[string]any
 	// apexZone is the zone the runner was told with --apex-zone,
-	// normalised, which the apex scenarios register as an agent.
+	// normalised, which the apex scenario registers as an agent.
 	apexZone string
 	// entityKid and entityKey are the entity key the registry serves, as
 	// learnedEntityKey read it, and canonical the record's canonical
