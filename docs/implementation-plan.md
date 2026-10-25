@@ -17,7 +17,7 @@ A step is done when its **done when** line is true. A slice is done when every s
 
 - **Scenario first.** Every behaviour change lands with the conformance scenario or store test that proves it. The conformance runner is the only acceptance gate; unit tests support it.
 - **A pull request is a testable event.** One step, one pull request, one to a few commits a human can review in a sitting. If a step grows, split it where something becomes testable, never by file count.
-- **Spec surface is proven early.** The spec suite passes by the end of slice 4, except the log, which slice 7 adds.
+- **Spec surface is proven early.** The spec suite passes by the end of slice 4, except the log, which slice 5 adds.
 - **Go shape.** Standard library `http.ServeMux`. Packages are created when a second file has nowhere to live, named for their domain, one level deep. Interfaces are defined where they are consumed. The reference contract's types, handler interface and routing are generated from `api/openapi.yaml` (ADR 0002); the spec surface is hand-written. The server is configured from one file with a `name` and an opaque `config` block per replaceable part, selecting its plugin (ADR 0003); `--listen` and `--config` are the only flags. `Store`, `DNSProvider` and `Authenticator` are interfaces from the start because two open implementations of each are planned. The workflow executor stays a concrete type until a second executor exists.
 - **Status names.** The registry's states are the spec's: PENDING, PROVISIONING, VERIFYING, ACTIVE, RETIRED, REVOKED. The reference API's `status` field keeps the SDK's names (READY for ACTIVE, VERIFICATION for PROVISIONING), called the registry status as the SDK calls it, and `protocolStatus` carries the spec state, so existing clients keep working until a coordinated SDK change.
 
@@ -40,9 +40,9 @@ Scenarios: `server-health` (core).
 Scenarios: `agent-register` (core).
 
 - [x] **2.1 Principals and anonymous auth.** `Principal` with a role, an `Authenticator` interface consumed by the server, the anonymous implementation selected by `auth: {name: anonymous}` in the configuration file, and a middleware that rejects every `/api/v1` request without a principal. Done when a request without that block gets 401 and with it reaches a stub handler.
-- [x] **2.2 Create.** `POST /api/v1/agent` with the SDK's request shape, managed only (`managed: false` is refused with `self_managed_disabled` until slice 13). The operator configures one managed zone with `zone` and the accountable entity with `entity` in the configuration file, which defaults to the zone; the server assigns `<name>.<zone>` or accepts a caller name under it. The agent's operational key is parsed and checked, and the agent is stored in PROVISIONING with it in one insert. It stays there until the ISSUANCE entry of step 7.3 makes it ACTIVE. Done when `agent-register` passes: 201, id, domain, status.
+- [x] **2.2 Create.** `POST /api/v1/agent` with the SDK's request shape, managed only (`managed: false` is refused with `self_managed_disabled` until slice 13). The operator configures one managed zone with `zone` and the accountable entity with `entity` in the configuration file, which defaults to the zone; the server assigns `<name>.<zone>` or accepts a caller name under it. The agent's operational key is parsed and checked, and the agent is stored in PROVISIONING with it in one insert. It stays there until the ISSUANCE entry of step 5.3 makes it ACTIVE. Done when `agent-register` passes: 201, id, domain, status.
 - [x] **2.3 Status.** `GET /api/v1/agent/{fqdn}/status` with the SDK's `AgentDetail` shape minus fields this server does not have; the revocation fields present only when REVOKED. Done when the status steps of `agent-register` pass.
-- [x] **2.4 Challenge, removed.** This step landed `POST /api/v1/agent/{fqdn}/challenge`, a nonce the agent signed to move from PROVISIONING to ACTIVE, and #80 removed it: the agent-countersigned ISSUANCE entry of step 7.3 proves the agent holds the key it registered, so the challenge proved the same thing twice. The transition table now moves PROVISIONING straight to ACTIVE; VERIFYING stays in the vocabulary and is never entered. What remains of the step is the Store guarantee that transactions on one agent are serialised, which step 7.3's activation relies on.
+- [x] **2.4 Challenge, removed.** This step landed `POST /api/v1/agent/{fqdn}/challenge`, a nonce the agent signed to move from PROVISIONING to ACTIVE, and #80 removed it: the agent-countersigned ISSUANCE entry of step 5.3 proves the agent holds the key it registered, so the challenge proved the same thing twice. The transition table now moves PROVISIONING straight to ACTIVE; VERIFYING stays in the vocabulary and is never entered. What remains of the step is the Store guarantee that transactions on one agent are serialised, which step 5.3's activation relies on.
 
 ### Slice 3: Hosting on the agent's name
 
@@ -63,14 +63,19 @@ Scenarios: `identity-record` (core), `record-published`, `ku-operational-key`, `
 - [x] **4.5 Status service.** The `su` document: current spec state, last transition timestamp, reason code when REVOKED. Done when `su-status` passes for a PROVISIONING agent and an ACTIVE one.
 - [x] **4.6 Spec suite harness.** The runner takes `--agent-fqdn` and `--resolver`, reads the TXT record, and runs `record-published`, `ku-operational-key`, `ek-entity-key` and `su-status` from the URLs in it. Against this server the core suite creates the agent and hands the name over. Done when the spec suite passes with no knowledge of `/api/v1`.
 
-### Slice 5: Lifecycle
+### Slice 5: Transparency log and lifecycle
 
-Scenarios: `agent-lifecycle` minus OIDC steps (core), `agent-retirement` (lifecycle).
+Scenarios: `log-checkpoint`, `log-tiles`, `log-issuance-entry` (spec), `tlog-issuance` (tlog-write), `agent-lifecycle` minus OIDC steps (core), `agent-retirement` (lifecycle).
 
-- [ ] **5.1 Events.** `Event` with the spec's event types, store methods to append and page, `GET .../events`. Every transition appends. Done when `agent-events` passes.
-- [ ] **5.2 Revoke and cancel.** `POST .../revoke` with a reason code, `POST .../cancel` for a PENDING or PROVISIONING agent. The `su` document carries the reason. Done when `revoke`, `wait-revoked` and `jwks-tombstone` pass and `su-status` passes for a REVOKED agent.
-- [ ] **5.3 List.** `GET /api/v1/agent` with paging. Done when `list-agents` passes.
-- [ ] **5.4 Retire.** `POST .../retire`, idempotent, refuses revoke after retire, JWKS still served for a retired agent, record withdrawn. Done when `agent-retirement` passes.
+The log comes first because activation is an ISSUANCE entry appended to it: until 5.3 lands nothing moves an agent to ACTIVE, so no end-to-end run can retire one. Steps 5.1 to 5.3 were slice 7's 7.1 to 7.3 until 2026-10-25; 7.4's lifecycle entries land with 5.5 and 5.7.
+
+- [ ] **5.1 Log storage.** tessera with posix storage under the data directory, one log per server, Ed25519 log key generated on first start, scope and origin from configuration. Decide here how the checkpoint gets an accepted timestamp, a witness cosignature or the local profile cosigning its own, because dnsid-go's environment-configured verifier refuses a checkpoint without one. Done when a checkpoint is served and verifies against the log key.
+- [ ] **5.2 Read surface.** `checkpoint`, `tile/{L}/{N}`, `tile/entries/{N}` and `dnsid-policy` under the configured log prefix. Done when `log-checkpoint` and `log-tiles` pass.
+- [ ] **5.3 Issuance entries.** `POST .../tlog/issuance/prepare` and `POST .../tlog/events` accepting an agent-signed ISSUANCE entry, appended on activation, with `lr` in the record now pointing at a live log. Done when `tlog-issuance` passes and `log-issuance-entry` finds the entry through the record.
+- [ ] **5.4 Events.** `Event` with the spec's event types, store methods to append and page, `GET .../events`. Every transition appends. Done when `agent-events` passes.
+- [ ] **5.5 Revoke and cancel.** `POST .../revoke` with a reason code, `POST .../cancel` for a PENDING or PROVISIONING agent. The `su` document carries the reason, and the REVOCATION entry is appended to the log on the transition. Done when `revoke`, `wait-revoked` and `jwks-tombstone` pass, `su-status` passes for a REVOKED agent, and the entry appears in the log after `agent-lifecycle`.
+- [ ] **5.6 List.** `GET /api/v1/agent` with paging. Done when `list-agents` passes.
+- [ ] **5.7 Retire.** `POST .../retire`, idempotent, refuses revoke after retire, JWKS still served for a retired agent, record withdrawn, the RETIREMENT entry appended to the log. Done when `agent-retirement` passes and the entry appears in the log.
 
 ### Slice 6: API keys and roles
 
@@ -82,12 +87,7 @@ Scenarios: `api-keys` (auth), `agent-reject` (auth).
 
 ### Slice 7: Transparency log
 
-Scenarios: `log-checkpoint`, `log-tiles`, `log-issuance-entry` (spec), `tlog-issuance` (tlog-write).
-
-- [ ] **7.1 Log storage.** tessera with posix storage under the data directory, one log per server, Ed25519 log key generated on first start, scope and origin from configuration. Done when a checkpoint is served and verifies against the log key.
-- [ ] **7.2 Read surface.** `checkpoint`, `tile/{L}/{N}`, `tile/entries/{N}` and `dnsid-policy` under the configured log prefix. Done when `log-checkpoint` and `log-tiles` pass.
-- [ ] **7.3 Issuance entries.** `POST .../tlog/issuance/prepare` and `POST .../tlog/events` accepting an agent-signed ISSUANCE entry, appended on activation, with `lr` in the record now pointing at a live log. Done when `tlog-issuance` passes and `log-issuance-entry` finds the entry through the record.
-- [ ] **7.4 Lifecycle entries.** REVOCATION and RETIREMENT entries appended by the server on those transitions. Done when the entries appear in the log after `agent-lifecycle` and `agent-retirement`.
+Moved into slice 5 on 2026-10-25 as steps 5.1 to 5.3, with the lifecycle entries folded into 5.5 and 5.7, so that activation lands before the lifecycle steps. No steps remain here; the slices after it keep their numbers.
 
 ### Slice 8: Key rotation
 

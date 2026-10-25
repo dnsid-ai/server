@@ -371,7 +371,7 @@ func TestGetAgentStatus(t *testing.T) {
 }
 
 // TestGetAgentStatusAfterTransition drives the agent on through the store,
-// the way step 7.3 will through the registry, and checks the times follow
+// the way step 5.3 will through the registry, and checks the times follow
 // the transition. A revoked agent then carries its reason.
 func TestGetAgentStatusAfterTransition(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")

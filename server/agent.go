@@ -37,7 +37,7 @@ const (
 var errNoRegistry = errors.New("server: no registry configured")
 
 // CreateAgent answers POST /api/v1/agent: it registers a managed agent
-// under the managed zone in PROVISIONING (ADR 0001); step 7.3's ISSUANCE
+// under the managed zone in PROVISIONING (ADR 0001); step 5.3's ISSUANCE
 // entry makes it ACTIVE. A self-managed registration is refused with
 // self_managed_disabled until
 // slice 13 lands the option. The body has passed the document's checks;

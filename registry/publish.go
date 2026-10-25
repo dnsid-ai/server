@@ -119,7 +119,7 @@ func (r *Registry) Republish(ctx context.Context, fqdn string) ([]Record, error)
 // the state and DNS change together or not at all. It returns the agent
 // as stored, ErrInvalidDomain, ErrAgentNotFound, move's error as it is,
 // or the provider's error wrapped. Slice 5's revoke, cancel and retire
-// and step 7.3's activation go through here.
+// and step 5.3's activation go through here.
 func (r *Registry) transition(ctx context.Context, fqdn string, move func(*Agent) error) (*Agent, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {
