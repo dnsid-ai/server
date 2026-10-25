@@ -82,6 +82,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Given(`^it has fetched the canonical record of that agent$`, w.fetchedCanonicalRecord)
 	sc.Given(`^it has asked the registry to prepare its ISSUANCE entry$`, w.hasPrepared)
 	sc.Given(`^it has activated that agent through its ISSUANCE entry$`, w.activated)
+	sc.Given(`^it has registered a second managed agent with a fresh key$`, w.registeredSecond)
 
 	sc.When(`^the runner reads (/\S+)$`, w.read)
 	sc.When(`^it registers a managed agent with that key and no domain$`, w.register)
@@ -109,6 +110,10 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it countersigns the entry with its timestamp changed and submits it$`, w.countersignTamperedAndSubmit)
 	sc.When(`^it submits the same entry again$`, w.submitAgain)
 	sc.When(`^it submits an entry it prepared itself$`, w.submitSelfPrepared)
+	sc.When(`^it reads the agent list a page at a time until it finds that agent$`, w.readListUntilFound)
+	sc.When(`^it reads the agent list with limit (\d+)$`, w.readListWithLimit)
+	sc.When(`^it reads the agent list with the cursor "([^"]+)"$`, w.readListWithCursor)
+	sc.When(`^it reads the next page of the agent list$`, w.readNextListPage)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)
@@ -131,6 +136,9 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^the registry answers (\d+) with the same prepared entry$`, w.answersSamePreparedEntry)
 	sc.Then(`^the registry answers (\d+) with the entry accepted$`, w.answersAccepted)
 	sc.Then(`^the registry answers (\d+) with the same result as before$`, w.answersSameResult)
+	sc.Then(`^that agent is listed with status (\S+)$`, w.listedWith)
+	sc.Then(`^the registry answers (\d+) with (\d+) agents? and a next_cursor$`, w.answersPage)
+	sc.Then(`^the registry answers (\d+) with agents other than the previous page's$`, w.answersOtherAgents)
 }
 
 // RegisterAgent registers a managed agent with a fresh operational key

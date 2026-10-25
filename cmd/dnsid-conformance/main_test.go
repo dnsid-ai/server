@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -155,7 +156,8 @@ func stubTXT(t *testing.T) string {
 // alg on every spelling of its name, the entity key and the status
 // document on the zone, the agent's record and its signature by that key
 // with the address record beside it, refusal of the malformed
-// registrations, and the ISSUANCE entry it prepares and takes back
+// registrations, a list of that agent and one other paged by a cursor
+// that names the last agent of a page, and the ISSUANCE entry it prepares and takes back
 // countersigned, which flips the agent to ACTIVE and goes into its log.
 // Every other host reaches the API. With healthy false the health route
 // answers 503.
@@ -272,6 +274,39 @@ func stub(t *testing.T, healthy bool) string {
 		log.reset()
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":"` + fqdn + `","domain":"` + fqdn + `","status":"VERIFICATION","status_url":"u"}`))
+	})
+	mux.HandleFunc("GET /api/v1/agent", func(w http.ResponseWriter, r *http.Request) {
+		names := []string{fqdn, "b." + zone}
+		limit := 50
+		if v := r.URL.Query().Get("limit"); v != "" {
+			if n, err := strconv.Atoi(v); err != nil || n < 1 || n > 200 {
+				refuse(w, http.StatusBadRequest, "bad_request")
+				return
+			} else {
+				limit = n
+			}
+		}
+		if c, present := r.URL.Query()["cursor"]; present {
+			raw, err := base64.RawURLEncoding.DecodeString(c[0])
+			if i := slices.Index(names, string(raw)); err != nil || i < 0 {
+				refuse(w, http.StatusBadRequest, "invalid_cursor")
+				return
+			} else {
+				names = names[i+1:]
+			}
+		}
+		page := map[string]any{}
+		if len(names) > limit {
+			page["next_cursor"] = base64.RawURLEncoding.EncodeToString([]byte(names[limit-1]))
+			names = names[:limit]
+		}
+		entries := make([]map[string]any, 0, len(names))
+		for _, name := range names {
+			entries = append(entries, map[string]any{"id": name, "domain": name, "domain_display": name, "environment": "", "status": "VERIFICATION",
+				"created_at": "2026-10-14T12:00:00Z", "updated_at": "2026-10-14T12:00:00Z"})
+		}
+		page["agents"] = entries
+		_ = json.NewEncoder(w).Encode(page)
 	})
 	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != fqdn {
@@ -626,17 +661,17 @@ func TestReport(t *testing.T) {
 		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "\x1b[")
 		assert.Contains(t, stdout, "core\n  agent-jwks\n    jwks                                                    PASS\n    jwks-kid                                                PASS\n    jwks-host: with a port                                  PASS\n")
-		assert.Contains(t, stdout, "    jwks-host: the zone apex                                PASS\n  agent-register\n    register                                                PASS\n")
+		assert.Contains(t, stdout, "    jwks-host: the zone apex                                PASS\n  agent-list\n    list-agents-bad-cursor                                  PASS\n    list-agents-bad-limit                                   PASS\n    list-agents                                             PASS\n    list-agents-page                                        PASS\n  agent-register\n    register                                                PASS\n")
 		assert.Contains(t, stdout, "    register-malformed: a private key                       PASS\n")
 		assert.Contains(t, stdout, "  server-health\n    health                                                  PASS\n    version                                                 PASS\n  status-service\n    status-service                                          PASS\n    status-service-unknown                                  PASS\n    status-service-active                                   PASS\n")
 		assert.Contains(t, stdout, "\ntlog-write\n  tlog-issuance\n    tlog-issuance                                           PASS\n    tlog-issuance-prepare-replay                            PASS\n    tlog-issuance-replay                                    PASS\n    tlog-issuance-tampered                                  PASS\n    tlog-issuance-not-prepared                              PASS\n")
-		assert.Contains(t, stdout, "\n50 passed, 0 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\n54 passed, 0 failed, 0 skipped\n")
 	})
 
 	t.Run("the apex scenario is skipped without --apex-zone", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", url)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "49 passed, 0 failed, 1 skipped")
+		assert.Contains(t, stdout, "53 passed, 0 failed, 1 skipped")
 	})
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
@@ -670,29 +705,31 @@ func TestReport(t *testing.T) {
 			} `json:"elements"`
 		}
 		require.NoErrorf(t, json.Unmarshal([]byte(stdout), &features), "stdout:\n%s", stdout)
-		require.Len(t, features, 7)
+		require.Len(t, features, 8)
 		assert.Equal(t, "agent-jwks", features[0].Name)
 		assert.Len(t, features[0].Elements, 7, "two scenarios and the five rows of the host outline")
-		assert.Equal(t, "agent-register", features[1].Name)
-		assert.Len(t, features[1].Elements, 21, "five scenarios and the sixteen rows of the malformed outline")
-		assert.Equal(t, "identity-record", features[2].Name)
-		assert.Len(t, features[2].Elements, 4, "the entity key, record, signature and republish scenarios")
-		assert.Equal(t, "status-service", features[4].Name)
-		assert.Len(t, features[4].Elements, 3)
-		assert.Equal(t, "tlog-issuance", features[5].Name)
-		assert.Len(t, features[5].Elements, 5)
-		assert.Equal(t, "tlog-read-surface", features[6].Name)
-		assert.Len(t, features[6].Elements, 8, "the four refused paths and the four read-only routes")
+		assert.Equal(t, "agent-list", features[1].Name)
+		assert.Len(t, features[1].Elements, 4, "the walk, the page and the two refusals")
+		assert.Equal(t, "agent-register", features[2].Name)
+		assert.Len(t, features[2].Elements, 21, "five scenarios and the sixteen rows of the malformed outline")
+		assert.Equal(t, "identity-record", features[3].Name)
+		assert.Len(t, features[3].Elements, 4, "the entity key, record, signature and republish scenarios")
+		assert.Equal(t, "status-service", features[5].Name)
+		assert.Len(t, features[5].Elements, 3)
+		assert.Equal(t, "tlog-issuance", features[6].Name)
+		assert.Len(t, features[6].Elements, 5)
+		assert.Equal(t, "tlog-read-surface", features[7].Name)
+		assert.Len(t, features[7].Elements, 8, "the four refused paths and the four read-only routes")
 	})
 
 	t.Run("dnsid-markdown beside dnsid-pretty", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
 		code, stdout, _ := runArgs(t, "--base-url", url, "--apex-zone", fqdn, "--format", "dnsid-pretty,dnsid-markdown:"+path)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "50 passed, 0 failed, 0 skipped")
+		assert.Contains(t, stdout, "54 passed, 0 failed, 0 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Contains(t, string(md), "50 scenarios: 50 passed, 0 failed, 0 skipped")
+		assert.Contains(t, string(md), "54 scenarios: 54 passed, 0 failed, 0 skipped")
 		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 		assert.Contains(t, string(md), "| agent-register | a malformed registration is refused: a private key | PASS | - | - |")
 	})
@@ -739,14 +776,14 @@ func TestSpecSuite(t *testing.T) {
 		code, stdout, stderr := runArgs(t, "--base-url", stub(t, true), "--resolver", resolver)
 		require.Equalf(t, 0, code, "stderr: %s\nstdout:\n%s", stderr, stdout)
 		assert.Contains(t, stdout, specReport)
-		assert.Contains(t, stdout, "\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n56 passed, 0 failed, 1 skipped\n")
+		assert.Contains(t, stdout, "\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n60 passed, 0 failed, 1 skipped\n")
 	})
 
 	t.Run("without a resolver the spec suite is left out", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", stub(t, true))
 		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "spec\n")
-		assert.Contains(t, stdout, "\n49 passed, 0 failed, 1 skipped\n")
+		assert.Contains(t, stdout, "\n53 passed, 0 failed, 1 skipped\n")
 	})
 
 	t.Run("the hand-over registers one agent and activates it", func(t *testing.T) {
