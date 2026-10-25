@@ -45,7 +45,9 @@ Undefined, pending and ambiguous steps fail the run (`--strict` is on). They are
 dnsid-conformance --base-url http://localhost:8080                 # every suite that has scenarios
 dnsid-conformance --base-url http://localhost:8080 core spec       # these suites, in this order
 dnsid-conformance --base-url http://localhost:8080 --tags=@register
-dnsid-conformance --base-url http://localhost:8080 --apex-zone apex.example.test   # the apex scenarios too
+dnsid-conformance --base-url http://localhost:8080 --apex-zone apex.example.test   # the apex scenario too
+make up CONFORMANCE=1                                              # the compose stack, then the suite with the apex scenario
+make up CONFORMANCE=1 TUI=1                                        # the same, stepping through
 dnsid-conformance --base-url http://localhost:8080 --format dnsid-pretty,dnsid-markdown:report.md
 dnsid-conformance --definitions                                    # the sentences the feature files may use
 ```
