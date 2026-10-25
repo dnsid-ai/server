@@ -37,7 +37,7 @@ func TestHealthAndVersion(t *testing.T) {
 	})
 
 	t.Run("contract route not implemented yet", func(t *testing.T) {
-		resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/api/v1/agent/agent.example.com/events", nil))
+		resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/api/v1/api-keys", nil))
 		defer resp.Body.Close()
 		require.Equal(t, http.StatusNotImplemented, resp.StatusCode)
 		var body generated.ErrorResponse

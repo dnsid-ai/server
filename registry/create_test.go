@@ -116,6 +116,18 @@ func TestCreate(t *testing.T) {
 	assert.WithinDuration(t, t0, stored.CreatedAt, 0)
 	assert.True(t, stored.OperationalKey.Equal(key), "the store holds the key as accepted")
 
+	// The registration is the agent's first event: PENDING to
+	// PROVISIONING at the clock's time, with no log entry to append.
+	events, err := store.ListEvents(context.Background(), agent.FQDN, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	assert.Equal(t, agent.FQDN, events[0].FQDN)
+	assert.Equal(t, dnsidlog.AgentStatePending, events[0].From)
+	assert.Equal(t, dnsidlog.AgentStateProvisioning, events[0].To)
+	assert.WithinDuration(t, t0, events[0].At, 0)
+	assert.Empty(t, events[0].RevocationReason)
+	assert.Empty(t, events[0].LogEventType())
+
 	// A second agent with the same randomness collides on the name.
 	_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	assert.ErrorIs(t, err, registry.ErrAgentExists)

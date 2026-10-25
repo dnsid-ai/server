@@ -76,6 +76,17 @@ var migrations = []string{
 	// The agent's ISSUANCE preparation as one JSON value, NULL when it
 	// has none.
 	`ALTER TABLE agents ADD COLUMN issuance TEXT`,
+	// Step 5.4: one row per transition, numbered in the order appended.
+	// Nothing backfills, so an agent from before this step has no events.
+	`CREATE TABLE events (
+		sequence          INTEGER PRIMARY KEY,
+		fqdn              TEXT NOT NULL REFERENCES agents(fqdn),
+		from_state        TEXT NOT NULL,
+		to_state          TEXT NOT NULL,
+		at                TEXT NOT NULL,
+		revocation_reason TEXT NOT NULL DEFAULT ''
+	);
+	CREATE INDEX events_by_agent ON events (fqdn, sequence)`,
 }
 
 // Store is a registry.Store on one SQLite database.
@@ -169,6 +180,16 @@ func (s *Store) ListAgents(ctx context.Context) ([]*registry.Agent, error) {
 	return agents{s.db}.list(ctx)
 }
 
+// AppendEvent implements registry.Store.
+func (s *Store) AppendEvent(ctx context.Context, e *registry.Event) error {
+	return events{s.db}.append(ctx, e)
+}
+
+// ListEvents implements registry.Store.
+func (s *Store) ListEvents(ctx context.Context, fqdn string, after int64, limit int) ([]*registry.Event, error) {
+	return events{s.db}.list(ctx, fqdn, after, limit)
+}
+
 // InTransaction implements registry.Store. The transaction rolls back when
 // fn returns an error or panics, and when ctx ends before the commit.
 func (s *Store) InTransaction(ctx context.Context, fn func(tx registry.Store) error) (err error) {
@@ -182,7 +203,7 @@ func (s *Store) InTransaction(ctx context.Context, fn func(tx registry.Store) er
 			_ = sqlTx.Rollback()
 		}
 	}()
-	if err := fn(&tx{agents{sqlTx}}); err != nil {
+	if err := fn(&tx{agents{sqlTx}, events{sqlTx}}); err != nil {
 		return err
 	}
 	// database/sql rolls the transaction back on its own once ctx ends;
@@ -200,6 +221,7 @@ func (s *Store) InTransaction(ctx context.Context, fn func(tx registry.Store) er
 // tx is the registry.Store that fn sees inside InTransaction.
 type tx struct {
 	agents
+	events
 }
 
 func (t *tx) CreateAgent(ctx context.Context, a *registry.Agent) error {
@@ -215,7 +237,15 @@ func (t *tx) UpdateAgent(ctx context.Context, a *registry.Agent) error {
 }
 
 func (t *tx) ListAgents(ctx context.Context) ([]*registry.Agent, error) {
-	return t.list(ctx)
+	return t.agents.list(ctx)
+}
+
+func (t *tx) AppendEvent(ctx context.Context, e *registry.Event) error {
+	return t.append(ctx, e)
+}
+
+func (t *tx) ListEvents(ctx context.Context, fqdn string, after int64, limit int) ([]*registry.Event, error) {
+	return t.events.list(ctx, fqdn, after, limit)
 }
 
 // InTransaction joins the enclosing transaction.
@@ -301,6 +331,93 @@ func (t agents) list(ctx context.Context) (_ []*registry.Agent, err error) {
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("sqlite: list agents: %w", err)
+	}
+	return out, nil
+}
+
+// events is the events table over a database or a transaction. The
+// sequence is the row's integer primary key, which SQLite assigns as one
+// more than the largest in the table; nothing deletes a row, so the
+// numbers increase in the order appended.
+type events struct {
+	q querier
+}
+
+const eventColumns = `sequence, fqdn, from_state, to_state, at, revocation_reason`
+
+// agentExists reports whether an agent is at fqdn, for the two event
+// methods, which answer registry.ErrAgentNotFound for a name no agent
+// holds rather than appending to or listing nothing.
+func (t events) agentExists(ctx context.Context, fqdn string) (bool, error) {
+	var n int
+	if err := t.q.QueryRowContext(ctx, `SELECT count(*) FROM agents WHERE fqdn = ?`, fqdn).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+func (t events) append(ctx context.Context, e *registry.Event) error {
+	ok, err := t.agentExists(ctx, e.FQDN)
+	if err != nil {
+		return fmt.Errorf("sqlite: append event: %w", err)
+	}
+	if !ok {
+		return registry.ErrAgentNotFound
+	}
+	res, err := t.q.ExecContext(ctx,
+		`INSERT INTO events (fqdn, from_state, to_state, at, revocation_reason) VALUES (?, ?, ?, ?, ?)`,
+		e.FQDN, string(e.From), string(e.To), formatTime(e.At), e.RevocationReason)
+	if err != nil {
+		return fmt.Errorf("sqlite: append event: %w", err)
+	}
+	seq, err := res.LastInsertId()
+	if err != nil {
+		return fmt.Errorf("sqlite: append event: %w", err)
+	}
+	e.Sequence = seq
+	return nil
+}
+
+func (t events) list(ctx context.Context, fqdn string, after int64, limit int) (_ []*registry.Event, err error) {
+	ok, err := t.agentExists(ctx, fqdn)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list events: %w", err)
+	}
+	if !ok {
+		return nil, registry.ErrAgentNotFound
+	}
+	if limit <= 0 {
+		limit = -1 // no limit, in SQLite's terms
+	}
+	rows, err := t.q.QueryContext(ctx,
+		`SELECT `+eventColumns+` FROM events WHERE fqdn = ? AND sequence > ? ORDER BY sequence LIMIT ?`,
+		fqdn, after, limit)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list events: %w", err)
+	}
+	defer func() {
+		if cerr := rows.Close(); err == nil && cerr != nil {
+			err = fmt.Errorf("sqlite: list events: %w", cerr)
+		}
+	}()
+	var out []*registry.Event
+	for rows.Next() {
+		var (
+			e        registry.Event
+			from, to string
+			at       string
+		)
+		if err := rows.Scan(&e.Sequence, &e.FQDN, &from, &to, &at, &e.RevocationReason); err != nil {
+			return nil, fmt.Errorf("sqlite: list events: %w", err)
+		}
+		e.From, e.To = dnsidlog.AgentState(from), dnsidlog.AgentState(to)
+		if e.At, err = parseTime(at); err != nil {
+			return nil, fmt.Errorf("sqlite: list events: event %d: at: %w", e.Sequence, err)
+		}
+		out = append(out, &e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: list events: %w", err)
 	}
 	return out, nil
 }

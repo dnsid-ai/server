@@ -158,6 +158,10 @@ func (f failingStore) UpdateAgent(context.Context, *registry.Agent) error { retu
 func (f failingStore) ListAgents(context.Context) ([]*registry.Agent, error) {
 	return nil, f.err
 }
+func (f failingStore) AppendEvent(context.Context, *registry.Event) error { return f.err }
+func (f failingStore) ListEvents(context.Context, string, int64, int) ([]*registry.Event, error) {
+	return nil, f.err
+}
 func (f failingStore) InTransaction(context.Context, func(registry.Store) error) error {
 	return f.err
 }

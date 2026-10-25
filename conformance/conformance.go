@@ -109,6 +109,9 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it countersigns the entry with its timestamp changed and submits it$`, w.countersignTamperedAndSubmit)
 	sc.When(`^it submits the same entry again$`, w.submitAgain)
 	sc.When(`^it submits an entry it prepared itself$`, w.submitSelfPrepared)
+	sc.When(`^it reads the events of that agent$`, w.readOwnEvents)
+	sc.When(`^it reads the events of that agent with limit (\d+)$`, w.readOwnEventsWithLimit)
+	sc.When(`^it reads the events of "([^"]+)"$`, w.readEvents)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)
@@ -131,6 +134,8 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^the registry answers (\d+) with the same prepared entry$`, w.answersSamePreparedEntry)
 	sc.Then(`^the registry answers (\d+) with the entry accepted$`, w.answersAccepted)
 	sc.Then(`^the registry answers (\d+) with the same result as before$`, w.answersSameResult)
+	sc.Then(`^the registry answers (\d+) with an event list holding a CREATED event for that agent$`, w.answersCreatedEvent)
+	sc.Then(`^the registry answers (\d+) with an event list of exactly (\d+) events?$`, w.answersEventCount)
 }
 
 // RegisterAgent registers a managed agent with a fresh operational key

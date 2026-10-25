@@ -54,6 +54,13 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"agent keeps its stream", testAgentStream},
 		{"agent keeps its issuance", testAgentIssuance},
 		{"transactions on one agent are serialised", testTransactionsSerialised},
+		{"append then list events", testAppendThenListEvents},
+		{"events are numbered in append order", testEventSequence},
+		{"events page with after and limit", testEventsPage},
+		{"events of an unknown agent", testEventsUnknown},
+		{"events are copied in and out", testEventsCopies},
+		{"event append rolls back with the transaction", testEventRollsBack},
+		{"transaction sees its own events", testTransactionSeesOwnEvents},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -317,6 +324,9 @@ func testEndedContext(t *testing.T, s registry.Store) {
 	assert.ErrorIs(t, s.UpdateAgent(ctx, changed), context.Canceled, "UpdateAgent")
 	_, err = s.ListAgents(ctx)
 	assert.ErrorIs(t, err, context.Canceled, "ListAgents")
+	assert.ErrorIs(t, s.AppendEvent(ctx, event("a.example.test", t1)), context.Canceled, "AppendEvent")
+	_, err = s.ListEvents(ctx, "a.example.test", 0, 0)
+	assert.ErrorIs(t, err, context.Canceled, "ListEvents")
 	ran := false
 	err = s.InTransaction(ctx, func(tx registry.Store) error {
 		ran = true
@@ -329,6 +339,9 @@ func testEndedContext(t *testing.T, s registry.Store) {
 	wantEqual(t, mustGet(t, s, "a.example.test"), agent("a.example.test"))
 	_, err = s.GetAgent(context.Background(), "b.example.test")
 	assert.ErrorIs(t, err, registry.ErrAgentNotFound, "GetAgent(b)")
+	events, err := s.ListEvents(context.Background(), "a.example.test", 0, 0)
+	require.NoError(t, err)
+	assert.Empty(t, events, "ListEvents after a refused append")
 }
 
 // operationalKey parses the fixture called name the way the registry
@@ -532,4 +545,198 @@ func testAgentStream(t *testing.T, s registry.Store) {
 
 	mustCreate(t, s, "b.example.test")
 	assert.Empty(t, mustGet(t, s, "b.example.test").StreamID, "an agent stored without a stream has none")
+}
+
+// event is the registration's event for the agent at fqdn, at the given
+// time: PENDING to PROVISIONING, which carries no reason.
+func event(fqdn string, at time.Time) *registry.Event {
+	return &registry.Event{FQDN: fqdn, From: dnsidlog.AgentStatePending, To: dnsidlog.AgentStateProvisioning, At: at}
+}
+
+// mustAppend appends the events in order and returns them as stored.
+func mustAppend(t *testing.T, s registry.Store, events ...*registry.Event) {
+	t.Helper()
+	for i, e := range events {
+		require.NoErrorf(t, s.AppendEvent(context.Background(), e), "AppendEvent(%d)", i)
+	}
+}
+
+func mustListEvents(t *testing.T, s registry.Store, fqdn string, after int64, limit int) []*registry.Event {
+	t.Helper()
+	events, err := s.ListEvents(context.Background(), fqdn, after, limit)
+	require.NoErrorf(t, err, "ListEvents(%s, %d, %d)", fqdn, after, limit)
+	return events
+}
+
+// equalEvent compares events field by field, with the time by Equal.
+func equalEvent(a, b *registry.Event) bool {
+	return a.Sequence == b.Sequence &&
+		a.FQDN == b.FQDN &&
+		a.From == b.From &&
+		a.To == b.To &&
+		a.At.Equal(b.At) &&
+		a.RevocationReason == b.RevocationReason
+}
+
+func wantEqualEvent(t *testing.T, got, want *registry.Event) {
+	t.Helper()
+	assert.Truef(t, equalEvent(got, want), "event = %+v, want %+v", got, want)
+}
+
+func testAppendThenListEvents(t *testing.T, s registry.Store) {
+	mustCreate(t, s, "a.example.test", "b.example.test")
+	none := mustListEvents(t, s, "a.example.test", 0, 0)
+	assert.Empty(t, none, "an agent starts with no events")
+
+	first := event("a.example.test", t0)
+	revoked := &registry.Event{FQDN: "a.example.test", From: dnsidlog.AgentStateProvisioning, To: dnsidlog.AgentStateRevoked, At: t1, RevocationReason: "keyCompromise"}
+	other := event("b.example.test", t0)
+	mustAppend(t, s, first, other, revoked)
+	assert.Positive(t, first.Sequence, "AppendEvent assigns the sequence number")
+
+	got := mustListEvents(t, s, "a.example.test", 0, 0)
+	require.Len(t, got, 2, "the other agent's event is not listed")
+	wantEqualEvent(t, got[0], first)
+	wantEqualEvent(t, got[1], revoked)
+	assert.Equal(t, "keyCompromise", got[1].RevocationReason)
+	got = mustListEvents(t, s, "b.example.test", 0, 0)
+	require.Len(t, got, 1)
+	wantEqualEvent(t, got[0], other)
+}
+
+func testEventSequence(t *testing.T, s registry.Store) {
+	mustCreate(t, s, "a.example.test", "b.example.test")
+	var last int64
+	for i := range 5 {
+		fqdn := "a.example.test"
+		if i%2 == 1 {
+			fqdn = "b.example.test"
+		}
+		e := event(fqdn, t0.Add(time.Duration(i)*time.Second))
+		mustAppend(t, s, e)
+		assert.Greaterf(t, e.Sequence, last, "event %d is numbered after the one before", i)
+		last = e.Sequence
+	}
+	got := mustListEvents(t, s, "a.example.test", 0, 0)
+	require.Len(t, got, 3)
+	for i := 1; i < len(got); i++ {
+		assert.Greater(t, got[i].Sequence, got[i-1].Sequence, "oldest first")
+		assert.True(t, got[i].At.After(got[i-1].At), "oldest first")
+	}
+}
+
+// testEventsPage walks a longer list with after and limit and sees every
+// event exactly once, in order, with a limit of zero or less meaning all.
+func testEventsPage(t *testing.T, s registry.Store) {
+	mustCreate(t, s, "a.example.test", "b.example.test")
+	const n = 7
+	want := make([]*registry.Event, 0, n)
+	for i := range n {
+		e := event("a.example.test", t0.Add(time.Duration(i)*time.Second))
+		mustAppend(t, s, e, event("b.example.test", t0))
+		want = append(want, e)
+	}
+
+	var got []*registry.Event
+	var after int64
+	for pages := 0; ; pages++ {
+		require.Less(t, pages, n, "paging never ends")
+		page := mustListEvents(t, s, "a.example.test", after, 3)
+		if len(page) == 0 {
+			break
+		}
+		assert.LessOrEqual(t, len(page), 3, "the page is at most the limit")
+		got = append(got, page...)
+		after = page[len(page)-1].Sequence
+	}
+	require.Len(t, got, n, "every event exactly once")
+	for i := range want {
+		wantEqualEvent(t, got[i], want[i])
+	}
+
+	assert.Len(t, mustListEvents(t, s, "a.example.test", 0, 0), n, "limit 0 means all")
+	assert.Len(t, mustListEvents(t, s, "a.example.test", 0, -1), n, "a negative limit means all")
+	assert.Len(t, mustListEvents(t, s, "a.example.test", 0, 100), n, "a limit past the end gives what there is")
+	assert.Len(t, mustListEvents(t, s, "a.example.test", want[n-1].Sequence, 0), 0, "nothing after the last")
+	assert.Len(t, mustListEvents(t, s, "a.example.test", want[1].Sequence, 1), 1)
+	wantEqualEvent(t, mustListEvents(t, s, "a.example.test", want[1].Sequence, 1)[0], want[2])
+}
+
+func testEventsUnknown(t *testing.T, s registry.Store) {
+	mustCreate(t, s, "a.example.test")
+	for _, fqdn := range []string{"", "b.example.test", "A.example.test"} {
+		err := s.AppendEvent(context.Background(), event(fqdn, t0))
+		assert.ErrorIsf(t, err, registry.ErrAgentNotFound, "AppendEvent(%q)", fqdn)
+		events, err := s.ListEvents(context.Background(), fqdn, 0, 0)
+		assert.ErrorIsf(t, err, registry.ErrAgentNotFound, "ListEvents(%q)", fqdn)
+		assert.Nilf(t, events, "ListEvents(%q)", fqdn)
+	}
+	assert.Empty(t, mustListEvents(t, s, "a.example.test", 0, 0), "a refused append stored nothing")
+}
+
+func testEventsCopies(t *testing.T, s registry.Store) {
+	mustCreate(t, s, "a.example.test")
+	e := event("a.example.test", t0)
+	mustAppend(t, s, e)
+	stored := *e
+	e.RevocationReason = "keyCompromise"
+	e.To = dnsidlog.AgentStateRevoked
+	got := mustListEvents(t, s, "a.example.test", 0, 0)
+	require.Len(t, got, 1)
+	wantEqualEvent(t, got[0], &stored)
+
+	got[0].To = dnsidlog.AgentStateRetired
+	again := mustListEvents(t, s, "a.example.test", 0, 0)
+	require.Len(t, again, 1)
+	wantEqualEvent(t, again[0], &stored)
+}
+
+func testEventRollsBack(t *testing.T, s registry.Store) {
+	mustCreate(t, s, "a.example.test")
+	boom := errors.New("boom")
+	err := s.InTransaction(context.Background(), func(tx registry.Store) error {
+		if err := tx.AppendEvent(context.Background(), event("a.example.test", t0)); err != nil {
+			return err
+		}
+		return boom
+	})
+	require.ErrorIs(t, err, boom)
+	assert.Empty(t, mustListEvents(t, s, "a.example.test", 0, 0), "the event rolled back with the transaction")
+
+	// An agent created in a rolled-back transaction takes its events
+	// with it.
+	err = s.InTransaction(context.Background(), func(tx registry.Store) error {
+		if err := tx.CreateAgent(context.Background(), agent("b.example.test")); err != nil {
+			return err
+		}
+		if err := tx.AppendEvent(context.Background(), event("b.example.test", t0)); err != nil {
+			return err
+		}
+		return boom
+	})
+	require.ErrorIs(t, err, boom)
+	_, err = s.ListEvents(context.Background(), "b.example.test", 0, 0)
+	assert.ErrorIs(t, err, registry.ErrAgentNotFound)
+}
+
+func testTransactionSeesOwnEvents(t *testing.T, s registry.Store) {
+	err := s.InTransaction(context.Background(), func(tx registry.Store) error {
+		if err := tx.CreateAgent(context.Background(), agent("a.example.test")); err != nil {
+			return err
+		}
+		e := event("a.example.test", t0)
+		if err := tx.AppendEvent(context.Background(), e); err != nil {
+			return err
+		}
+		got, err := tx.ListEvents(context.Background(), "a.example.test", 0, 0)
+		if err != nil {
+			return err
+		}
+		if assert.Len(t, got, 1, "ListEvents inside the transaction") {
+			wantEqualEvent(t, got[0], e)
+		}
+		return nil
+	})
+	require.NoError(t, err, "InTransaction")
+	assert.Len(t, mustListEvents(t, s, "a.example.test", 0, 0), 1, "the event committed")
 }

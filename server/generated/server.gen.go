@@ -1046,6 +1046,20 @@ func (response GetAgentEvents200JSONResponse) VisitGetAgentEventsResponse(w http
 	return err
 }
 
+type GetAgentEvents400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetAgentEvents400JSONResponse) VisitGetAgentEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetAgentEvents401JSONResponse struct{ UnauthorizedJSONResponse }
 
 func (response GetAgentEvents401JSONResponse) VisitGetAgentEventsResponse(w http.ResponseWriter) error {

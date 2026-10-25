@@ -701,7 +701,7 @@ type GetAgentEventsParams struct {
 	// Limit Page size (1–500, default 100).
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 
-	// Cursor Pagination cursor from a previous page.
+	// Cursor Pagination cursor from a previous page: the `next_cursor` the previous page answered, opaque to the client.
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 

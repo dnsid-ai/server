@@ -62,13 +62,14 @@ const labelBytes = 8
 
 // Create registers a managed agent (ADR 0001): it validates the request,
 // stores the agent in PROVISIONING with its key, its zone and a fresh
-// stream, and publishes its records into that zone, in one store
-// transaction, so a registration whose records cannot be published did
-// not happen. It returns the agent as stored. The agent stays
-// PROVISIONING until the ISSUANCE entry it countersigns (Activate) makes
-// it ACTIVE; nothing else moves it there. It returns ErrAgentExists when
-// the name is taken, ErrInvalidDomain, ErrDomainReserved,
-// ErrDomainOutsideZone or ErrApexNeedsAddress for the domain,
+// stream, appends the registration's event and publishes its records
+// into that zone, in one store transaction, so a registration whose
+// records cannot be published did not happen. It returns the agent as
+// stored. The agent stays PROVISIONING until the ISSUANCE entry it
+// countersigns (Activate) makes it ACTIVE; nothing else moves it there.
+// It returns ErrAgentExists when the name is taken, ErrInvalidDomain,
+// ErrDomainReserved, ErrDomainOutsideZone or ErrApexNeedsAddress for the
+// domain,
 // ErrInvalidCapabilitiesURL for the URL, ErrInvalidOperationalKey when
 // the request carries no key or the entity key, which no ISSUANCE entry
 // can carry twice, and the provider's error, wrapped, when the records
@@ -104,6 +105,9 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error
 	}
 	err = r.store.InTransaction(ctx, func(tx Store) error {
 		if err := tx.CreateAgent(ctx, agent); err != nil {
+			return err
+		}
+		if err := tx.AppendEvent(ctx, eventFor(agent, dnsidlog.AgentStatePending)); err != nil {
 			return err
 		}
 		return r.publish(ctx, agent, dnsidlog.AgentStatePending)

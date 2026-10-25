@@ -274,20 +274,29 @@ paths:
           required: false
           schema:
             type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
           description: Page size (1–500, default 100).
         - name: cursor
           in: query
           required: false
           schema:
             type: string
-          description: Pagination cursor from a previous page.
+          description: >-
+            Pagination cursor from a previous page: the `next_cursor` the
+            previous page answered, opaque to the client.
       responses:
         "200":
-          description: One page of events, oldest first.
+          description: >-
+            One page of events, oldest first. `next_cursor` is present only
+            when another page follows.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/EventListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":

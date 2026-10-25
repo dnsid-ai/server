@@ -1,7 +1,8 @@
 // Package registry is the domain of the registry role: the agent, the
-// transitions between its spec states, the errors a refused transition
-// reports, the Registry that drives them, the Store interface that keeps
-// agents, which the sqlite package implements, and the DNSProvider
+// transitions between its spec states, the event each transition
+// leaves, the errors a refused transition reports, the Registry that
+// drives them, the Store interface that keeps agents and their events,
+// which the sqlite package implements, and the DNSProvider
 // interface the registry publishes through, with its memory
 // implementation. The states and the revocation reason codes come from
 // dnsid-go, so this package and every relying party share one
