@@ -15,6 +15,7 @@ import (
 	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
+	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
 	"github.com/dnsid-ai/server/conformance"
@@ -143,10 +144,9 @@ const dnsTimeout = 5 * time.Second
 
 // The reference API's routes, as this package sees them.
 const (
-	healthPath   = "/health"
-	versionPath  = "/version"
-	agentsPath   = "/api/v1/agent/"
-	logRefScheme = "c2sp-tlog:"
+	healthPath  = "/health"
+	versionPath = "/version"
+	agentsPath  = "/api/v1/agent/"
 )
 
 // Snapshot reads the state for agent, "" for none.
@@ -188,8 +188,8 @@ func (s *HTTPSource) Snapshot(ctx context.Context, agent string) Snapshot {
 	if pub.SU != "" {
 		snap.get(ctx, "su", pub.SU, s.Target.Fetch)
 	}
-	if base, ok := strings.CutPrefix(pub.LogRef, logRefScheme); ok {
-		snap.get(ctx, "lr", strings.TrimRight(base, "/")+"/checkpoint", s.Target.Fetch)
+	if ref, err := c2sptlog.ParseReference(pub.LogRef); err == nil {
+		snap.get(ctx, "lr", ref.LogPrefix+"/checkpoint", s.Target.Fetch)
 	}
 	record := snap.post(ctx, "record", agentsPath+url.PathEscape(agent)+"/record", map[string]string{"signingKid": signingKid}, s.Target)
 	if record.Status == http.StatusOK {

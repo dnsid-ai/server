@@ -116,10 +116,11 @@ func (r *Registry) Republish(ctx context.Context, fqdn string) ([]Record, error)
 // transition moves the agent named fqdn with move, Agent.Transition or
 // Agent.Revoke on the agent as stored, in one store transaction that
 // writes the agent back and then publishes or withdraws its records, so
-// the state and DNS change together or not at all. It returns the agent
-// as stored, ErrInvalidDomain, ErrAgentNotFound, move's error as it is,
-// or the provider's error wrapped. Slice 5's revoke, cancel and retire
-// and step 5.3's activation go through here.
+// the state and DNS change together or not at all. An agent from before
+// streams gets one first, so the records it republishes carry a full
+// log reference. It returns the agent as stored, ErrInvalidDomain,
+// ErrAgentNotFound, move's error as it is, or the provider's error
+// wrapped. Activation, revoke, cancel and retire will go through here.
 func (r *Registry) transition(ctx context.Context, fqdn string, move func(*Agent) error) (*Agent, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {
@@ -132,6 +133,9 @@ func (r *Registry) transition(ctx context.Context, fqdn string, move func(*Agent
 			return err
 		}
 		from := agent.State
+		if err := assignStream(agent); err != nil {
+			return err
+		}
 		if err := move(agent); err != nil {
 			return err
 		}

@@ -208,3 +208,25 @@ func TestTransitionBetweenUnpublishedStates(t *testing.T) {
 	assert.Equal(t, 0, provider.removes, "nothing was published, so nothing is withdrawn")
 	assert.Equal(t, 0, provider.updates)
 }
+
+// TestTransitionAssignsStream: an agent from before streams gets one on
+// its next move, so the records it republishes can name it.
+func TestTransitionAssignsStream(t *testing.T) {
+	const fqdn = "alice.agents.example.test"
+	r, _, store := transitionRegistry(t)
+	store.agents[fqdn].StreamID = ""
+
+	agent, err := r.transition(context.Background(), fqdn, activate)
+	require.NoError(t, err)
+	assert.NotEmpty(t, agent.StreamID)
+	assert.Equal(t, agent.StreamID, store.agents[fqdn].StreamID)
+
+	t.Run("a stream is kept", func(t *testing.T) {
+		r, _, store := transitionRegistry(t)
+		before := store.agents[fqdn].StreamID
+		require.NotEmpty(t, before, "create assigns one")
+		agent, err := r.transition(context.Background(), fqdn, activate)
+		require.NoError(t, err)
+		assert.Equal(t, before, agent.StreamID)
+	})
+}

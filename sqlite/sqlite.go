@@ -69,6 +69,9 @@ var migrations = []string{
 	// Step 3.3: the zone the agent was registered under. The store cannot
 	// backfill it, so an agent from before this step keeps ''.
 	`ALTER TABLE agents ADD COLUMN zone TEXT NOT NULL DEFAULT ''`,
+	// Step 5.3: the agent's lifecycle stream, which the registry assigns
+	// to an agent from before on its next move.
+	`ALTER TABLE agents ADD COLUMN stream_id TEXT NOT NULL DEFAULT ''`,
 }
 
 // Store is a registry.Store on one SQLite database.
@@ -232,12 +235,12 @@ type agents struct {
 	q querier
 }
 
-const agentColumns = `fqdn, zone, created_at, state, last_transition_at, revocation_reason, name, capabilities_url, operational_key`
+const agentColumns = `fqdn, zone, created_at, state, last_transition_at, revocation_reason, name, capabilities_url, operational_key, stream_id`
 
 func (t agents) create(ctx context.Context, a *registry.Agent) error {
 	res, err := t.q.ExecContext(ctx,
-		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.FQDN, a.Zone, formatTime(a.CreatedAt), string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey))
+		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.FQDN, a.Zone, formatTime(a.CreatedAt), string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID)
 	if err != nil {
 		return fmt.Errorf("sqlite: create agent: %w", err)
 	}
@@ -258,8 +261,8 @@ func (t agents) get(ctx context.Context, fqdn string) (*registry.Agent, error) {
 
 func (t agents) update(ctx context.Context, a *registry.Agent) error {
 	res, err := t.q.ExecContext(ctx,
-		`UPDATE agents SET zone = ?, state = ?, last_transition_at = ?, revocation_reason = ?, name = ?, capabilities_url = ?, operational_key = ? WHERE fqdn = ?`,
-		a.Zone, string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.FQDN)
+		`UPDATE agents SET zone = ?, state = ?, last_transition_at = ?, revocation_reason = ?, name = ?, capabilities_url = ?, operational_key = ?, stream_id = ? WHERE fqdn = ?`,
+		a.Zone, string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, a.FQDN)
 	if err != nil {
 		return fmt.Errorf("sqlite: update agent: %w", err)
 	}
@@ -315,7 +318,7 @@ func scanAgent(s scanner) (*registry.Agent, error) {
 		at      string
 		key     string
 	)
-	if err := s.Scan(&a.FQDN, &a.Zone, &created, &state, &at, &a.RevocationReason, &a.Name, &a.CapabilitiesURL, &key); err != nil {
+	if err := s.Scan(&a.FQDN, &a.Zone, &created, &state, &at, &a.RevocationReason, &a.Name, &a.CapabilitiesURL, &key, &a.StreamID); err != nil {
 		return nil, err
 	}
 	a.State = dnsidlog.AgentState(state)

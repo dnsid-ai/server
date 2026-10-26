@@ -33,7 +33,7 @@ func stubRecord() *dnsid.TXTRecord {
 		GovernanceID: "registry.test",
 		EntityKeyURI: "https://registry.test/.well-known/dnsid/entity.jwks",
 		KeyURI:       "https://a.test/.well-known/jwks.json",
-		LogRef:       "c2sp-tlog:https://test/tlog",
+		LogRef:       "c2sp-tlog:public:https://test/tlog#c3RyZWFt",
 		StatusURI:    "https://test/.well-known/dnsid/status/a.test",
 	}
 }
@@ -87,7 +87,7 @@ func stubRegistry(t *testing.T) *httptest.Server {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"id":%q,"status":"VERIFIED","publication_config":{"ku_url":"https://a.test/.well-known/jwks.json","ek_url":"https://registry.test/.well-known/dnsid/entity.jwks","status_url":"https://test/.well-known/dnsid/status/a.test","log_ref":"c2sp-tlog:https://test/tlog","governance_id":"registry.test"}}`, stubAgent)
+		_, _ = fmt.Fprintf(w, `{"id":%q,"status":"VERIFIED","publication_config":{"ku_url":"https://a.test/.well-known/jwks.json","ek_url":"https://registry.test/.well-known/dnsid/entity.jwks","status_url":"https://test/.well-known/dnsid/status/a.test","log_ref":"c2sp-tlog:public:https://test/tlog#c3RyZWFt","governance_id":"registry.test"}}`, stubAgent)
 	})
 	mux.HandleFunc("GET /.well-known/dnsid/entity.jwks", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -169,7 +169,7 @@ func TestHTTPSourceFollowsTheAgentsDocuments(t *testing.T) {
 	assert.Equal(t, "https://a.test/.well-known/jwks.json", snap.Record.Tags["ku"])
 	assert.Equal(t, "https://registry.test/.well-known/dnsid/entity.jwks", snap.Record.Tags["ek"])
 	assert.Equal(t, "https://test/.well-known/dnsid/status/a.test", snap.Record.Tags["su"])
-	assert.Equal(t, "c2sp-tlog:https://test/tlog", snap.Record.Tags["lr"])
+	assert.Equal(t, "c2sp-tlog:public:https://test/tlog#c3RyZWFt", snap.Record.Tags["lr"])
 	assert.Equal(t, []string{"v", "gi", "ku", "ek", "su", "lr"}, orderedTags(snap.Record.Tags))
 
 	assert.Equal(t, http.MethodPost, byName["signature"].Method)

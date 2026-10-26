@@ -111,7 +111,7 @@ func stubRecord() *dnsid.TXTRecord {
 		EntityKeyURI: "https://" + zone + "/.well-known/dnsid/entity.jwks",
 		KeyURI:       "https://" + fqdn + "/.well-known/jwks.json",
 		StatusURI:    "https://" + zone + "/.well-known/dnsid/status/" + fqdn,
-		LogRef:       "c2sp-tlog:https://" + zone + "/tlog",
+		LogRef:       "c2sp-tlog:public:https://" + zone + "/tlog#c3R1Yi1zdHJlYW0",
 	}
 }
 

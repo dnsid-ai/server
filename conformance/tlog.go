@@ -8,7 +8,6 @@ import (
 	"sort"
 	"time"
 
-	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	formatlog "github.com/transparency-dev/formats/log"
 	formatnote "github.com/transparency-dev/formats/note"
@@ -30,22 +29,14 @@ const (
 	checkpointPath = "/checkpoint"
 )
 
-// tlogReference is the log the record's lr names. Until a registry
-// writes the full reference, c2sp-tlog:<scope>:<prefix>#<stream>, lr
-// is c2sp-tlog:<prefix>, so what follows the method is taken as the
-// prefix of a public log with a placeholder stream.
+// tlogReference is the stream the record's lr names, parsed as
+// dnsid-go parses one: c2sp-tlog:<scope>:<prefix>#<stream>.
 func tlogReference(lr string) (c2sptlog.Reference, error) {
-	if ref, err := c2sptlog.ParseReference(lr); err == nil {
-		return ref, nil
-	}
-	method, prefix, err := dnsidlog.ParseLogRef(lr)
+	ref, err := c2sptlog.ParseReference(lr)
 	if err != nil {
-		return c2sptlog.Reference{}, fmt.Errorf("the record's lr %q names no log method: %w", lr, err)
+		return c2sptlog.Reference{}, fmt.Errorf("the record's lr %q is not a c2sp-tlog reference: %w", lr, err)
 	}
-	if method != c2sptlog.Method {
-		return c2sptlog.Reference{}, fmt.Errorf("the record's lr %q uses the log method %q, which the runner does not read", lr, method)
-	}
-	return c2sptlog.Reference{Scope: "public", LogPrefix: prefix, StreamID: "-"}, nil
+	return ref, nil
 }
 
 // fetchTLogPolicyAndCheckpoint is the When of log-checkpoint: it fetches

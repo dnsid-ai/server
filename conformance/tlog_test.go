@@ -291,8 +291,11 @@ func TestTLogPasses(t *testing.T) {
 // fails both scenarios; a root the tiles do not reproduce fails
 // log-tiles alone.
 func TestTLogFails(t *testing.T) {
+	noReference := stubRecord(t)
+	noReference.rec.LogRef = "nonsense"
 	cases := map[string]struct {
 		tlog   stubTLog
+		ns     *stubNameserver // nil means the signed record
 		detail string
 		passed int
 	}{
@@ -301,11 +304,16 @@ func TestTLogFails(t *testing.T) {
 		"another origin":        {tlog: stubTLog{origin: "other.test/tlog"}, detail: `got Origin "other.test/tlog" but expected "` + stubTLogOrigin + `"`},
 		"root does not match": {tlog: stubTLog{entries: [][]byte{[]byte(`{"kind":"dnsid.lifecycle"}`)}, root: merkleRoot([][]byte{[]byte("other")})},
 			detail: "the tiles and entry bundles under " + stubTLogPrefix + " do not reproduce the checkpoint's root", passed: 1},
+		"lr not a reference": {ns: &stubNameserver{txt: []string{noReference.signedTXT(t, fixturePrivate(t, "ed25519-a-private"))}},
+			detail: `the record's lr "nonsense" is not a c2sp-tlog reference`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
+			if tc.ns == nil {
+				tc.ns = signedRecord(t)
+			}
 			stub := &stubRegistrar{tlog: &tc.tlog}
-			status, out := runSpec(t, specTarget(t, stub, signedRecord(t)), tlogTags)
+			status, out := runSpec(t, specTarget(t, stub, tc.ns), tlogTags)
 			assert.Equalf(t, 1, status, "report:\n%s", out)
 			assert.Contains(t, out, tc.detail)
 			assert.Contains(t, out, tally(2, tc.passed))

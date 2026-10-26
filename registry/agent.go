@@ -82,6 +82,12 @@ type Agent struct {
 	// checked JWK the registry accepted. Zero until the agent registers
 	// one; Public is the key its signatures are verified with.
 	OperationalKey OperationalKey
+
+	// StreamID names the agent's lifecycle stream in the log: the part
+	// after # in its record's lr. The registry sets it at create, or on
+	// the next move of an agent from before streams, and the caller
+	// never does.
+	StreamID string
 }
 
 // NewAgent returns an agent at fqdn in PENDING, created and last
