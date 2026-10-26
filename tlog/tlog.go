@@ -5,6 +5,7 @@
 package tlog
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,10 @@ const (
 	checkpointPoll              = 25 * time.Millisecond
 )
 
+// DefaultScope is the scope of a log whose options name none: a relying
+// party verifies a public log with its default trust rules.
+const DefaultScope = "public"
+
 // witnessLabel names the witness in the policy document. It is a label
 // the quorum line refers to; the key carries its own name.
 const witnessLabel = "self"
@@ -40,6 +45,7 @@ type Options struct {
 	// every record's lr names it.
 	Prefix string
 	// Scope is the reference's scope: public, testnet or private-<name>.
+	// Empty means DefaultScope.
 	Scope string
 	// LogKeyFile holds the log key as note signing key text, written on
 	// first open. Empty generates a key for this process alone.
@@ -80,6 +86,9 @@ type TesseraConfig struct {
 	Key string `yaml:"key"`
 	// WitnessKey is the witness key file, with the same default.
 	WitnessKey string `yaml:"witness_key"`
+	// Scope is the scope every record's lr names the log under: public,
+	// testnet or private-<name>. Empty means DefaultScope.
+	Scope string `yaml:"scope"`
 }
 
 // Open opens the log in opts.Dir, creating it when the directory is
@@ -89,9 +98,10 @@ type TesseraConfig struct {
 // origin, naming both, so a changed external URL fails the start rather
 // than serving a log no verifier accepts.
 func Open(ctx context.Context, opts Options) (*Log, error) {
-	ref := c2sptlog.Reference{Scope: opts.Scope, LogPrefix: opts.Prefix, StreamID: "-"}
+	scope := cmp.Or(opts.Scope, DefaultScope)
+	ref := c2sptlog.Reference{Scope: scope, LogPrefix: opts.Prefix, StreamID: "-"}
 	if err := ref.Validate(); err != nil {
-		return nil, fmt.Errorf("tlog: prefix %q with scope %q: %w", opts.Prefix, opts.Scope, err)
+		return nil, fmt.Errorf("tlog: prefix %q with scope %q: %w", opts.Prefix, scope, err)
 	}
 	origin, err := ref.Origin()
 	if err != nil {
@@ -156,7 +166,7 @@ func Open(ctx context.Context, opts Options) (*Log, error) {
 	return &Log{
 		origin:      origin,
 		prefix:      opts.Prefix,
-		scope:       opts.Scope,
+		scope:       scope,
 		logVerifier: logVerifier,
 		logKey:      logVKey,
 		witnessKey:  witness.verifierKey,

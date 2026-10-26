@@ -767,7 +767,7 @@ dns:
 func TestLogKeysSurviveRestart(t *testing.T) {
 	data := t.TempDir()
 	addr := freeAddr(t)
-	path := writeConfig(t, "data: "+data+"\nzone: agents.example.test\nexternal_url: https://registry.example.test\nlog_scope: testnet\n")
+	path := writeConfig(t, "data: "+data+"\nzone: agents.example.test\nexternal_url: https://registry.example.test\nlog:\n  config:\n    scope: testnet\n")
 
 	logs := captureLog(t)
 	serveOnce(t, addr, path, func() {})
@@ -831,7 +831,7 @@ func TestServeRejectsUnknownLogField(t *testing.T) {
 
 func TestServeRejectsUnknownLogScope(t *testing.T) {
 	file := localProfile()
-	file.LogScope = "staging"
+	file.Log = config.Plugin{Name: "tessera", Config: map[string]any{"scope": "staging"}}
 	err := serve(context.Background(), file, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "staging")

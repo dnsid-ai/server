@@ -26,7 +26,6 @@
 //	  name: zonefile
 //	  config:
 //	    zones: [other.example.com]
-//	log_scope: public
 //	log:
 //	  name: tessera
 //
@@ -49,13 +48,10 @@ import (
 // Defaults for the server's own settings, applied when the file leaves
 // them out. Listen binds every interface because the container does not
 // terminate TLS and sits behind the operator's ingress or the local
-// harness. DataDir is the one persistent volume. LogScope is public
-// because a log reached over https is what a relying party verifies by
-// default.
+// harness. DataDir is the one persistent volume.
 const (
-	DefaultListen   = ":8080"
-	DefaultDataDir  = "/data"
-	DefaultLogScope = "public"
+	DefaultListen  = ":8080"
+	DefaultDataDir = "/data"
 )
 
 // File is the configuration document. The top level is closed: a field
@@ -94,10 +90,6 @@ type File struct {
 	// DNS selects and configures the registry's DNSProvider. No block
 	// means the memory provider holding the zone alone.
 	DNS Plugin `yaml:"dns"`
-	// LogScope is the scope every record's lr names the log under: public,
-	// testnet or private-<name>. Empty means public; the log checks the
-	// form.
-	LogScope string `yaml:"log_scope"`
 	// Log selects and configures the log's storage. No block means tessera
 	// under the data directory.
 	Log Plugin `yaml:"log"`
@@ -158,7 +150,6 @@ func Parse(r io.Reader) (*File, error) {
 	file.Listen = cmp.Or(file.Listen, DefaultListen)
 	file.DataDir = cmp.Or(file.DataDir, DefaultDataDir)
 	file.Entity = cmp.Or(file.Entity, file.Zone)
-	file.LogScope = cmp.Or(file.LogScope, DefaultLogScope)
 	return &file, nil
 }
 

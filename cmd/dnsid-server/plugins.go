@@ -230,9 +230,9 @@ type openedLog interface {
 }
 
 // logConstructor opens the log a log block selects. prefix is the log's
-// URL, the external URL plus registry.LogPath, and scope the configured
-// log_scope; dataDir is for the plugin's default locations.
-type logConstructor func(ctx context.Context, plugin config.Plugin, dataDir, prefix, scope string) (openedLog, error)
+// URL, the external URL plus registry.LogPath; dataDir is for the
+// plugin's default locations. The scope is the plugin's own setting.
+type logConstructor func(ctx context.Context, plugin config.Plugin, dataDir, prefix string) (openedLog, error)
 
 // defaultLog is selected when a file has no log block, and is the only
 // log plugin.
@@ -250,7 +250,7 @@ var logs = map[string]logConstructor{
 	defaultLog: openTesseraLog,
 }
 
-func openTesseraLog(ctx context.Context, plugin config.Plugin, dataDir, prefix, scope string) (openedLog, error) {
+func openTesseraLog(ctx context.Context, plugin config.Plugin, dataDir, prefix string) (openedLog, error) {
 	var c tlog.TesseraConfig
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
@@ -258,7 +258,7 @@ func openTesseraLog(ctx context.Context, plugin config.Plugin, dataDir, prefix, 
 	return tlog.Open(ctx, tlog.Options{
 		Dir:            cmp.Or(c.Dir, filepath.Join(dataDir, logDir)),
 		Prefix:         prefix,
-		Scope:          scope,
+		Scope:          c.Scope,
 		LogKeyFile:     cmp.Or(c.Key, filepath.Join(dataDir, logKeyFile)),
 		WitnessKeyFile: cmp.Or(c.WitnessKey, filepath.Join(dataDir, logWitnessKeyFile)),
 	})
@@ -271,7 +271,7 @@ func openLog(ctx context.Context, file *config.File, prefix string) (openedLog, 
 	if err != nil {
 		return nil, err
 	}
-	l, err := open(ctx, file.Log, file.DataDir, prefix, file.LogScope)
+	l, err := open(ctx, file.Log, file.DataDir, prefix)
 	if err != nil {
 		return nil, fmt.Errorf("log: %w", err)
 	}

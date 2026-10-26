@@ -23,7 +23,7 @@ func TestParse(t *testing.T) {
 		{
 			name: "a zone alone takes the defaults",
 			doc:  "zone: agents.example.test\n",
-			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", LogScope: config.DefaultLogScope},
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test"},
 		},
 		{
 			name:    "empty document lacks a zone",
@@ -54,11 +54,11 @@ signer:
   name: file
   config:
     path: /srv/dnsid/entity.jwk
-log_scope: testnet
 log:
   name: tessera
   config:
     dir: /srv/dnsid/log
+    scope: testnet
 `,
 			want: config.File{
 				Listen:      "127.0.0.1:9090",
@@ -66,25 +66,24 @@ log:
 				Zone:        "agents.example.test",
 				Entity:      "example.test",
 				ExternalURL: "https://registry.example.test",
-				LogScope:    "testnet",
 				Store: config.Plugin{
 					Name:   "sqlite",
 					Config: map[string]any{"path": "/srv/dnsid/registry.db", "busy_timeout": 5},
 				},
 				Auth:   config.Plugin{Name: "anonymous"},
 				Signer: config.Plugin{Name: "file", Config: map[string]any{"path": "/srv/dnsid/entity.jwk"}},
-				Log:    config.Plugin{Name: "tessera", Config: map[string]any{"dir": "/srv/dnsid/log"}},
+				Log:    config.Plugin{Name: "tessera", Config: map[string]any{"dir": "/srv/dnsid/log", "scope": "testnet"}},
 			},
 		},
 		{
 			name: "the external URL is a string the loader does not check",
 			doc:  "zone: agents.example.test\nexternal_url: not a url\n",
-			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", LogScope: config.DefaultLogScope, ExternalURL: "not a url"},
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ExternalURL: "not a url"},
 		},
 		{
 			name: "the zone cache TTL is a duration",
 			doc:  "zone: agents.example.test\nzone_cache_ttl: 5s\n",
-			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", LogScope: config.DefaultLogScope, ZoneCacheTTL: 5 * time.Second},
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ZoneCacheTTL: 5 * time.Second},
 		},
 		{
 			name: "the dns block",
@@ -96,16 +95,20 @@ dns:
     zones: [other.example.test, third.example.test]
 `,
 			want: config.File{
-				Listen:   config.DefaultListen,
-				DataDir:  config.DefaultDataDir,
-				Zone:     "agents.example.test",
-				Entity:   "agents.example.test",
-				LogScope: config.DefaultLogScope,
+				Listen:  config.DefaultListen,
+				DataDir: config.DefaultDataDir,
+				Zone:    "agents.example.test",
+				Entity:  "agents.example.test",
 				DNS: config.Plugin{
 					Name:   "memory",
 					Config: map[string]any{"zones": []any{"other.example.test", "third.example.test"}},
 				},
 			},
+		},
+		{
+			name:    "the log scope is the plugin's, not the file's",
+			doc:     "zone: agents.example.test\nlog_scope: testnet\n",
+			wantErr: "field log_scope not found",
 		},
 		{
 			name: "the log block",
@@ -118,21 +121,15 @@ log:
     witness_key: /srv/keys/log-witness.key
 `,
 			want: config.File{
-				Listen:   config.DefaultListen,
-				DataDir:  config.DefaultDataDir,
-				Zone:     "agents.example.test",
-				Entity:   "agents.example.test",
-				LogScope: config.DefaultLogScope,
+				Listen:  config.DefaultListen,
+				DataDir: config.DefaultDataDir,
+				Zone:    "agents.example.test",
+				Entity:  "agents.example.test",
 				Log: config.Plugin{
 					Name:   "tessera",
 					Config: map[string]any{"key": "/srv/keys/log.key", "witness_key": "/srv/keys/log-witness.key"},
 				},
 			},
-		},
-		{
-			name: "the log scope is a string the loader does not check",
-			doc:  "zone: agents.example.test\nlog_scope: private-lab\n",
-			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", LogScope: "private-lab"},
 		},
 		{
 			name:    "an unknown key under the log block is refused",
@@ -147,12 +144,12 @@ log:
 		{
 			name: "no auth block leaves the part unselected",
 			doc:  "zone: agents.example.test\nstore:\n  name: sqlite\n",
-			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", LogScope: config.DefaultLogScope, Store: config.Plugin{Name: "sqlite"}},
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Name: "sqlite"}},
 		},
 		{
 			name: "a block with a name only",
 			doc:  "zone: agents.example.test\nstore:\n  name: sqlite\n",
-			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", LogScope: config.DefaultLogScope, Store: config.Plugin{Name: "sqlite"}},
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Name: "sqlite"}},
 		},
 		{
 			name:    "an unknown top-level field is refused",
@@ -200,7 +197,7 @@ func TestLoad(t *testing.T) {
 
 	got, err := config.Load(path)
 	require.NoError(t, err)
-	assert.Equal(t, config.File{Listen: config.DefaultListen, DataDir: "/var/dnsid", Zone: "agents.example.test", Entity: "agents.example.test", LogScope: config.DefaultLogScope, Store: config.Plugin{Name: "sqlite"}}, *got)
+	assert.Equal(t, config.File{Listen: config.DefaultListen, DataDir: "/var/dnsid", Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Name: "sqlite"}}, *got)
 
 	_, err = config.Load(filepath.Join(t.TempDir(), "missing.yaml"))
 	require.Error(t, err)

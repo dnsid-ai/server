@@ -92,10 +92,9 @@ func localProfile() *config.File {
 			Name:   "sqlite",
 			Config: map[string]any{"path": sqlite.Memory},
 		},
-		Auth:     config.Plugin{Name: authenticatorAnonymous},
-		Signer:   config.Plugin{Name: signerMemory},
-		LogScope: config.DefaultLogScope,
-		Log:      config.Plugin{Name: defaultLog},
+		Auth:   config.Plugin{Name: authenticatorAnonymous},
+		Signer: config.Plugin{Name: signerMemory},
+		Log:    config.Plugin{Name: defaultLog},
 	}
 }
 
@@ -208,7 +207,12 @@ func openProfileLog(ctx context.Context, file *config.File, prefix string, local
 	if err != nil {
 		return nil, fmt.Errorf("log: %w", err)
 	}
-	l, err := tlog.Open(ctx, tlog.Options{Dir: dir, Prefix: prefix, Scope: file.LogScope})
+	var c tlog.TesseraConfig
+	if err := file.Log.Decode(&c); err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, fmt.Errorf("log: %w", err)
+	}
+	l, err := tlog.Open(ctx, tlog.Options{Dir: dir, Prefix: prefix, Scope: c.Scope})
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, fmt.Errorf("log: %w", err)

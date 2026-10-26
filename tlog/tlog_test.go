@@ -241,7 +241,6 @@ func TestRefusesBadPrefixOrScope(t *testing.T) {
 		{"query", "https://registry.example.test/log?x", "public"},
 		{"relative", "log", "public"},
 		{"unknown scope", prefix, "staging"},
-		{"empty scope", prefix, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -250,6 +249,15 @@ func TestRefusesBadPrefixOrScope(t *testing.T) {
 			assert.Contains(t, err.Error(), tt.prefix)
 		})
 	}
+
+	t.Run("no scope means public", func(t *testing.T) {
+		l, err := tlog.Open(context.Background(), tlog.Options{Dir: t.TempDir(), Prefix: prefix})
+		require.NoError(t, err)
+		defer l.Close(context.Background())
+		assert.Equal(t, tlog.DefaultScope, l.Scope())
+		_, err = tlog.Open(context.Background(), tlog.Options{Dir: t.TempDir(), Prefix: "http://registry.example.test/log"})
+		require.Error(t, err, "and so refuses http")
+	})
 
 	t.Run("http is accepted under a private scope", func(t *testing.T) {
 		l, err := tlog.Open(context.Background(), tlog.Options{Dir: t.TempDir(), Prefix: "http://127.0.0.1:8080/log", Scope: "private-lab"})
