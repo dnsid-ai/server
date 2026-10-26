@@ -59,10 +59,12 @@ jobs:
         run: scripts/conformance-image.sh dnsid-server:ci bin/conformance-report-zonefile.md
 
       # The token is read-only for a pull request from a fork, so the
-      # comment is posted only for branches of this repository. The job
-      # summary carries the same report in every case. The comment is found
-      # by the marker on its first line, so other automation commenting on
-      # the same pull request is left alone.
+      # comment is posted only for branches of this repository. The comment
+      # is one line per profile with each report folded beneath, open only
+      # for a profile that did not pass; the job summary carries the same
+      # reports in every case. The comment is found by the marker on its
+      # first line, so other automation commenting on the same pull request
+      # is left alone.
       - name: Comment the report on the pull request
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         env:
@@ -73,20 +75,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           MARKER: "<!-- dnsid-conformance-report -->"
         run: |
-          {
-            echo "$MARKER"
-            echo "Conformance run of every suite against the image built from ${SHA} ([workflow run](${RUN_URL}))."
-            for profile in local sqlite zonefile; do
-              echo
-              echo "### Profile: ${profile}"
-              echo
-              if [ -f "bin/conformance-report-${profile}.md" ]; then
-                cat "bin/conformance-report-${profile}.md"
-              else
-                echo "The runner produced no report; the server did not start or the build failed. See the workflow run."
-              fi
-            done
-          } > comment.md
+          scripts/conformance-comment.sh bin local sqlite zonefile > comment.md
           id="$(gh api "repos/${REPO}/issues/${PR}/comments" --paginate \
             --jq "[.[] | select(.body | startswith(\"${MARKER}\"))][0].id // empty")"
           if [ -n "$id" ]; then
