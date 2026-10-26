@@ -50,6 +50,7 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"agent keeps its name, capabilities URL and key", testAgentFields},
 		{"agent keeps its creation time", testAgentCreatedAt},
 		{"agent keeps its zone", testAgentZone},
+		{"agent keeps its stream", testAgentStream},
 		{"transactions on one agent are serialised", testTransactionsSerialised},
 	}
 	for _, tc := range cases {
@@ -88,7 +89,8 @@ func equal(a, b *registry.Agent) bool {
 		a.Name == b.Name &&
 		a.CapabilitiesURL == b.CapabilitiesURL &&
 		a.OperationalKey.Equal(b.OperationalKey) &&
-		a.Zone == b.Zone
+		a.Zone == b.Zone &&
+		a.StreamID == b.StreamID
 }
 
 func wantEqual(t *testing.T, got, want *registry.Agent) {
@@ -474,4 +476,21 @@ func testTransactionsSerialised(t *testing.T, s registry.Store) {
 	assert.Equal(t, 1, won, "transactions that found the agent PROVISIONING")
 	got := mustGet(t, s, a.FQDN)
 	assert.Equal(t, dnsidlog.AgentStateActive, got.State)
+}
+
+// testAgentStream checks that the agent's stream round-trips, that an
+// update replaces it, and that an agent stored without one has none.
+func testAgentStream(t *testing.T, s registry.Store) {
+	want := agent("a.example.test")
+	want.StreamID = "c3RyZWFtLW9uZQ"
+	require.NoError(t, s.CreateAgent(context.Background(), want))
+	wantEqual(t, mustGet(t, s, want.FQDN), want)
+
+	changed := mustGet(t, s, want.FQDN)
+	changed.StreamID = "c3RyZWFtLXR3bw"
+	require.NoError(t, s.UpdateAgent(context.Background(), changed))
+	wantEqual(t, mustGet(t, s, want.FQDN), changed)
+
+	mustCreate(t, s, "b.example.test")
+	assert.Empty(t, mustGet(t, s, "b.example.test").StreamID, "an agent stored without a stream has none")
 }

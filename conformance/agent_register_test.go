@@ -56,7 +56,8 @@ const (
 	notFound      = `{"error":"not_found","message":"no agent at this name"}`
 	noDocument    = `{"error":"not_found","message":"no such document on this host"}`
 	statusURL     = "https://registry.test/.well-known/dnsid/status/" + stubFQDN
-	logRef        = "c2sp-tlog:https://registry.test/tlog"
+	stubStream    = "c3R1Yi1zdHJlYW0tMQ"
+	logRef        = "c2sp-tlog:public:" + stubTLogPrefix + "#" + stubStream
 	provisioning  = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},"dns_published":true,` +
 		`"publication_config":{"publish_profile":"dnsid-draft-01","ku_url":"` + jwksURL + `","ek_url":"` + entityKeyURL + `","governance_id":"` + stubEntity + `","status_url":"` + statusURL + `","log_ref":"` + logRef + `"},` +
 		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`

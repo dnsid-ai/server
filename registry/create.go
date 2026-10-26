@@ -11,6 +11,7 @@ import (
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 )
 
 // ErrInvalidDomain reports a requested domain that is not a valid DNS
@@ -60,9 +61,10 @@ type CreateRequest struct {
 const labelBytes = 8
 
 // Create registers a managed agent (ADR 0001): it validates the request,
-// stores the agent in PROVISIONING with its key and its zone, and
-// publishes its records into that zone, in one store transaction, so a
-// registration whose records cannot be published did not happen. It
+// stores the agent in PROVISIONING with its key, its zone and a fresh
+// stream, and publishes its records into that zone, in one store
+// transaction, so a registration whose records cannot be published did
+// not happen. It
 // returns the agent as stored. The agent stays PROVISIONING until the
 // ISSUANCE entry it countersigns (step 5.3) makes it ACTIVE; nothing
 // else moves it there. It returns ErrAgentExists when the name is taken,
@@ -86,6 +88,9 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error
 	now := r.now()
 	agent := NewAgent(fqdn, now)
 	agent.Zone = zone
+	if agent.StreamID, err = c2sptlog.GenerateStreamID(); err != nil {
+		return nil, fmt.Errorf("registry: %w", err)
+	}
 	agent.Name = req.Name
 	agent.CapabilitiesURL = req.CapabilitiesURL
 	agent.OperationalKey = req.OperationalKey
