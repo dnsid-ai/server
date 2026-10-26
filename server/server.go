@@ -21,9 +21,9 @@ type Deps struct {
 	// server built without one answers the agent routes 500 and routes
 	// every host to the API.
 	Registry *registry.Registry
-	// Log is the transparency log the read surface under the log path
+	// TransparencyLog is the log the read surface under the log path
 	// serves. A server built without one answers those routes 503.
-	Log LogReader
+	TransparencyLog TransparencyLogReader
 }
 
 // Option adjusts the handler New builds.
@@ -78,7 +78,7 @@ func New(deps Deps, opts ...Option) http.Handler {
 	// that it answers 405 itself.
 	s.mux.HandleFunc(registry.EntityKeyPath, s.entityKeyDocument)
 	s.mux.HandleFunc(registry.StatusDocumentPath+"{fqdn}", s.statusService)
-	s.mountLog()
+	s.mountTLog()
 	for _, opt := range opts {
 		opt(s)
 	}

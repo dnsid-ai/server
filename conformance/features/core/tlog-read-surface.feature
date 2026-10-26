@@ -1,4 +1,4 @@
-Feature: log-read-surface
+Feature: tlog-read-surface
   A registry serves its transparency log under the prefix the agent's
   status names in publication_config.log_ref. The spec suite checks
   that the checkpoint and the tiles verify; this feature checks how the
@@ -11,7 +11,7 @@ Feature: log-read-surface
     Given the runner holds a fresh operational key
     And it has registered a managed agent with that key
 
-  @log-not-found
+  @tlog-not-found
   Scenario Outline: a path the log does not serve is refused: <case>
     When it fetches "<path>" under the log its status names
     Then the registry refuses with 404 "not_found"
@@ -23,7 +23,7 @@ Feature: log-read-surface
       | a tile index that does not parse | tile/0/abc            |
       | a tile level above 63            | tile/64/000           |
 
-  @log-read-only
+  @tlog-read-only
   Scenario Outline: the log is read with GET alone: <case>
     When it posts to "<path>" under the log its status names
     Then the registry refuses with 405 "method_not_allowed"

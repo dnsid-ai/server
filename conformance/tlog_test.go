@@ -28,17 +28,17 @@ import (
 // The stub's log: its prefix as the record's lr names it, under the
 // API's host, and the origin that prefix derives.
 const (
-	stubLogPrefix = "https://registry.test/tlog"
-	stubLogOrigin = "registry.test/tlog"
+	stubTLogPrefix = "https://registry.test/tlog"
+	stubTLogOrigin = "registry.test/tlog"
 )
 
-// stubLog is the log the stub registry serves under its prefix: a policy
+// stubTLog is the log the stub registry serves under its prefix: a policy
 // document naming the log key and one witness, a checkpoint over entries
 // signed by the log key and cosigned by the witness, and the level-zero
 // tile and entry bundle the entries make. Zero fields take the passing
 // answers for the entries given; the keys are generated per stub, since
 // freshness is what the checkpoint check is about.
-type stubLog struct {
+type stubTLog struct {
 	entries  [][]byte
 	root     []byte    // the root the checkpoint signs; the entries' when nil
 	origin   string    // the checkpoint's origin; the prefix's when empty
@@ -51,7 +51,7 @@ type stubLog struct {
 }
 
 // keys generates the log key, a second log key and the witness key.
-func (l *stubLog) keys(t *testing.T) {
+func (l *stubTLog) keys(t *testing.T) {
 	t.Helper()
 	if l.logKey != nil {
 		return
@@ -61,27 +61,27 @@ func (l *stubLog) keys(t *testing.T) {
 	require.NoError(t, err)
 	_, l.otherLogKey, err = ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
-	l.logVKey, err = note.NewEd25519VerifierKey(stubLogOrigin, l.logKey.Public().(ed25519.PublicKey))
+	l.logVKey, err = note.NewEd25519VerifierKey(stubTLogOrigin, l.logKey.Public().(ed25519.PublicKey))
 	require.NoError(t, err)
-	l.witness = newStubCosigner(t, "witness."+stubLogOrigin)
+	l.witness = newStubCosigner(t, "witness."+stubTLogOrigin)
 }
 
 // policyDocument is the tlog-policy document naming the log key and the
 // witness with a quorum of that one witness.
-func (l *stubLog) policyDocument() string {
+func (l *stubTLog) policyDocument() string {
 	return "log " + l.logVKey + "\nwitness self " + l.witness.vkey + "\nquorum self\n"
 }
 
 // signedCheckpoint is the checkpoint over the entries, signed by the log
 // key and cosigned by the witness, with the fields' overrides applied.
-func (l *stubLog) signedCheckpoint(t *testing.T) string {
+func (l *stubTLog) signedCheckpoint(t *testing.T) string {
 	t.Helper()
 	root := l.root
 	if root == nil {
 		root = merkleRoot(l.entries)
 	}
-	cp := formatlog.Checkpoint{Origin: cmp.Or(l.origin, stubLogOrigin), Size: uint64(len(l.entries)), Hash: root}
-	key, name := l.logKey, stubLogOrigin
+	cp := formatlog.Checkpoint{Origin: cmp.Or(l.origin, stubTLogOrigin), Size: uint64(len(l.entries)), Hash: root}
+	key, name := l.logKey, stubTLogOrigin
 	if l.otherKey {
 		key = l.otherLogKey
 	}
@@ -97,7 +97,7 @@ func (l *stubLog) signedCheckpoint(t *testing.T) string {
 // register mounts the log's routes on the API mux. A tile the entries
 // do not make is 404 and any method but GET is 405 with Allow: GET, both
 // in the error shape, as a registry answers them.
-func (l *stubLog) register(t *testing.T, api *http.ServeMux, write func(http.ResponseWriter, answer)) {
+func (l *stubTLog) register(t *testing.T, api *http.ServeMux, write func(http.ResponseWriter, answer)) {
 	t.Helper()
 	l.keys(t)
 	get := func(serve func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
@@ -140,7 +140,7 @@ func (l *stubLog) register(t *testing.T, api *http.ServeMux, write func(http.Res
 // tileSuffix is the N part of the one tile the entries make, fewer than
 // 256 of them: 000 for a full tile and 000.p/<width> for a partial one.
 // Empty when there are no entries.
-func (l *stubLog) tileSuffix() string {
+func (l *stubTLog) tileSuffix() string {
 	switch n := len(l.entries); {
 	case n == 0:
 		return ""
@@ -153,7 +153,7 @@ func (l *stubLog) tileSuffix() string {
 
 // entryBundle is the entries as an entry bundle: each as a big-endian
 // 16-bit length and the bytes. Nil when there are none.
-func (l *stubLog) entryBundle() []byte {
+func (l *stubTLog) entryBundle() []byte {
 	if len(l.entries) == 0 {
 		return nil
 	}
@@ -167,7 +167,7 @@ func (l *stubLog) entryBundle() []byte {
 
 // levelZeroTile is the entries' leaf hashes in order. Nil when there are
 // none.
-func (l *stubLog) levelZeroTile() []byte {
+func (l *stubTLog) levelZeroTile() []byte {
 	if len(l.entries) == 0 {
 		return nil
 	}
@@ -266,18 +266,18 @@ func (c *stubCosigner) Sign(msg []byte) ([]byte, error) {
 	return append(sig, ed25519.Sign(c.key, signed)...), nil
 }
 
-// logTags selects the two log scenarios.
-const logTags = "@log-checkpoint,@log-tiles"
+// tlogTags selects the two log scenarios.
+const tlogTags = "@log-checkpoint,@log-tiles"
 
-// TestLogPasses checks the passing shape of log-checkpoint and log-tiles
+// TestTLogPasses checks the passing shape of log-checkpoint and log-tiles
 // for an empty log and for one with an entry: the policy document, the
 // checkpoint and, with an entry, the one partial tile and entry bundle
 // are fetched under the prefix the record's lr names, on the API's host.
-func TestLogPasses(t *testing.T) {
+func TestTLogPasses(t *testing.T) {
 	for name, entries := range map[string][][]byte{"size zero": nil, "size one": {[]byte(`{"kind":"dnsid.lifecycle"}`)}} {
 		t.Run(name, func(t *testing.T) {
-			stub := &stubRegistrar{log: &stubLog{entries: entries}}
-			status, out := runSpec(t, specTarget(t, stub, signedRecord(t)), logTags)
+			stub := &stubRegistrar{tlog: &stubTLog{entries: entries}}
+			status, out := runSpec(t, specTarget(t, stub, signedRecord(t)), tlogTags)
 			require.Equalf(t, 0, status, "report:\n%s", out)
 			assert.Contains(t, out, "2 scenarios (2 passed)")
 			assert.Contains(t, stub.hosts, "registry.test", "the log fetched where the record points")
@@ -286,26 +286,26 @@ func TestLogPasses(t *testing.T) {
 	}
 }
 
-// TestLogFails gives the log one wrong answer at a time and checks the
+// TestTLogFails gives the log one wrong answer at a time and checks the
 // run fails with a detail naming the fault. A fault in the checkpoint
 // fails both scenarios; a root the tiles do not reproduce fails
 // log-tiles alone.
-func TestLogFails(t *testing.T) {
+func TestTLogFails(t *testing.T) {
 	cases := map[string]struct {
-		log    stubLog
+		tlog   stubTLog
 		detail string
 		passed int
 	}{
-		"signed by another key": {log: stubLog{otherKey: true}, detail: "the checkpoint at " + stubLogPrefix + "/checkpoint does not verify under the policy document"},
-		"cosignature too old":   {log: stubLog{cosignAt: time.Now().Add(-11 * time.Minute)}, detail: "carries a witness timestamp older than ten minutes"},
-		"another origin":        {log: stubLog{origin: "other.test/tlog"}, detail: `got Origin "other.test/tlog" but expected "` + stubLogOrigin + `"`},
-		"root does not match": {log: stubLog{entries: [][]byte{[]byte(`{"kind":"dnsid.lifecycle"}`)}, root: merkleRoot([][]byte{[]byte("other")})},
-			detail: "the tiles and entry bundles under " + stubLogPrefix + " do not reproduce the checkpoint's root", passed: 1},
+		"signed by another key": {tlog: stubTLog{otherKey: true}, detail: "the checkpoint at " + stubTLogPrefix + "/checkpoint does not verify under the policy document"},
+		"cosignature too old":   {tlog: stubTLog{cosignAt: time.Now().Add(-11 * time.Minute)}, detail: "carries a witness timestamp older than ten minutes"},
+		"another origin":        {tlog: stubTLog{origin: "other.test/tlog"}, detail: `got Origin "other.test/tlog" but expected "` + stubTLogOrigin + `"`},
+		"root does not match": {tlog: stubTLog{entries: [][]byte{[]byte(`{"kind":"dnsid.lifecycle"}`)}, root: merkleRoot([][]byte{[]byte("other")})},
+			detail: "the tiles and entry bundles under " + stubTLogPrefix + " do not reproduce the checkpoint's root", passed: 1},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			stub := &stubRegistrar{log: &tc.log}
-			status, out := runSpec(t, specTarget(t, stub, signedRecord(t)), logTags)
+			stub := &stubRegistrar{tlog: &tc.tlog}
+			status, out := runSpec(t, specTarget(t, stub, signedRecord(t)), tlogTags)
 			assert.Equalf(t, 1, status, "report:\n%s", out)
 			assert.Contains(t, out, tc.detail)
 			assert.Contains(t, out, tally(2, tc.passed))
@@ -313,10 +313,10 @@ func TestLogFails(t *testing.T) {
 	}
 }
 
-// TestLogRefusals runs the core suite's log-read-surface feature against
+// TestTLogRefusals runs the core suite's tlog-read-surface feature against
 // the stub, whose log refuses as a registry does.
-func TestLogRefusals(t *testing.T) {
-	status, out := runCore(t, (&stubRegistrar{}).target(t), "@log-not-found,@log-read-only")
+func TestTLogRefusals(t *testing.T) {
+	status, out := runCore(t, (&stubRegistrar{}).target(t), "@tlog-not-found,@tlog-read-only")
 	require.Equalf(t, 0, status, "report:\n%s", out)
 	assert.Contains(t, out, "8 scenarios (8 passed)")
 }

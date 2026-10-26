@@ -30,11 +30,11 @@ const (
 	checkpointPath = "/checkpoint"
 )
 
-// logReference is the log the record's lr names. Until a registry
+// tlogReference is the log the record's lr names. Until a registry
 // writes the full reference, c2sp-tlog:<scope>:<prefix>#<stream>, lr
 // is c2sp-tlog:<prefix>, so what follows the method is taken as the
 // prefix of a public log with a placeholder stream.
-func logReference(lr string) (c2sptlog.Reference, error) {
+func tlogReference(lr string) (c2sptlog.Reference, error) {
 	if ref, err := c2sptlog.ParseReference(lr); err == nil {
 		return ref, nil
 	}
@@ -48,19 +48,19 @@ func logReference(lr string) (c2sptlog.Reference, error) {
 	return c2sptlog.Reference{Scope: "public", LogPrefix: prefix, StreamID: "-"}, nil
 }
 
-// fetchLogPolicyAndCheckpoint is the When of log-checkpoint: it fetches
+// fetchTLogPolicyAndCheckpoint is the When of log-checkpoint: it fetches
 // the policy document under the prefix the record's lr names, parses it
 // as dnsid-go does, then fetches the checkpoint and keeps it for the
 // check.
-func (w *world) fetchLogPolicyAndCheckpoint(ctx context.Context) error {
+func (w *world) fetchTLogPolicyAndCheckpoint(ctx context.Context) error {
 	if w.record == nil {
 		return errors.New("the runner holds no _dnsid record: the feature needs the spec suite's Background")
 	}
-	ref, err := logReference(w.record.LogRef)
+	ref, err := tlogReference(w.record.LogRef)
 	if err != nil {
 		return err
 	}
-	w.log = ref
+	w.tlog = ref
 	if err := w.fetch(ctx, ref.LogPrefix+policyPath); err != nil {
 		return err
 	}
@@ -88,9 +88,9 @@ func (w *world) checkpointVerifies() error {
 	if w.policy == nil || w.checkpoint == nil {
 		return errors.New("the runner holds no checkpoint: the scenario fetches the policy document and the checkpoint first")
 	}
-	_, err := verifyCheckpoint(w.log, *w.policy, w.checkpoint, time.Now())
+	_, err := verifyCheckpoint(w.tlog, *w.policy, w.checkpoint, time.Now())
 	if err != nil {
-		return fmt.Errorf("the checkpoint at %s%s %w", w.log.LogPrefix, checkpointPath, err)
+		return fmt.Errorf("the checkpoint at %s%s %w", w.tlog.LogPrefix, checkpointPath, err)
 	}
 	return nil
 }
@@ -149,19 +149,19 @@ func acceptedWitness(witnesses []note.Verifier, sig note.Signature) bool {
 	return false
 }
 
-// readLogTiles is the When of log-tiles: it fetches and verifies the
+// readTLogTiles is the When of log-tiles: it fetches and verifies the
 // policy document and the checkpoint as log-checkpoint does, then reads
 // every entry bundle and level-zero tile the checkpoint's size implies
 // through dnsid-go's scanner, which rebuilds the tree and compares its
 // root with the checkpoint's. A tile that cannot be fetched ends the step
 // here; a tree that does not reproduce the root is kept for the Then.
-func (w *world) readLogTiles(ctx context.Context) error {
-	if err := w.fetchLogPolicyAndCheckpoint(ctx); err != nil {
+func (w *world) readTLogTiles(ctx context.Context) error {
+	if err := w.fetchTLogPolicyAndCheckpoint(ctx); err != nil {
 		return err
 	}
-	cp, err := verifyCheckpoint(w.log, *w.policy, w.checkpoint, time.Now())
+	cp, err := verifyCheckpoint(w.tlog, *w.policy, w.checkpoint, time.Now())
 	if err != nil {
-		return fmt.Errorf("the checkpoint at %s%s %w", w.log.LogPrefix, checkpointPath, err)
+		return fmt.Errorf("the checkpoint at %s%s %w", w.tlog.LogPrefix, checkpointPath, err)
 	}
 	policy := *w.policy
 	policy.MaxCheckpointAge = checkpointMaxAge
@@ -170,15 +170,15 @@ func (w *world) readLogTiles(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("building the log reader: %w", err)
 	}
-	entries, err := source.FetchEntriesThrough(ctx, w.log, cp.Size)
+	entries, err := source.FetchEntriesThrough(ctx, w.tlog, cp.Size)
 	var fetchErr *c2sptlog.ResourceFetchError
 	switch {
 	case errors.As(err, &fetchErr):
 		return target.fetchFailure(fetchErr)
 	case err != nil:
-		w.logSize, w.logRead, w.scanErr = cp.Size, true, err
+		w.tlogSize, w.tlogRead, w.scanErr = cp.Size, true, err
 	default:
-		w.logSize, w.logRead, w.logEntries = cp.Size, true, entries
+		w.tlogSize, w.tlogRead, w.tlogEntries = cp.Size, true, entries
 	}
 	return nil
 }
@@ -187,26 +187,26 @@ func (w *world) readLogTiles(ctx context.Context) error {
 // the checkpoint signs, and the entry bundles held as many entries as
 // the checkpoint's size.
 func (w *world) tilesReproduceRoot() error {
-	if !w.logRead {
+	if !w.tlogRead {
 		return errors.New("the runner has not read the log: the scenario reads the tiles and entry bundles first")
 	}
 	if w.scanErr != nil {
-		return fmt.Errorf("the tiles and entry bundles under %s do not reproduce the checkpoint's root: %w", w.log.LogPrefix, w.scanErr)
+		return fmt.Errorf("the tiles and entry bundles under %s do not reproduce the checkpoint's root: %w", w.tlog.LogPrefix, w.scanErr)
 	}
-	if uint64(len(w.logEntries)) != w.logSize {
-		return fmt.Errorf("the entry bundles under %s hold %d entries, want the checkpoint's size %d", w.log.LogPrefix, len(w.logEntries), w.logSize)
+	if uint64(len(w.tlogEntries)) != w.tlogSize {
+		return fmt.Errorf("the entry bundles under %s hold %d entries, want the checkpoint's size %d", w.tlog.LogPrefix, len(w.tlogEntries), w.tlogSize)
 	}
 	return nil
 }
 
-// logPath sends method to path under the log prefix the agent's status
+// tlogPath sends method to path under the log prefix the agent's status
 // names in publication_config.log_ref, as a published URL is reached.
-func (w *world) logPath(ctx context.Context, method, path string) error {
+func (w *world) tlogPath(ctx context.Context, method, path string) error {
 	lr, err := w.publishedURL(ctx, "publication_config.log_ref")
 	if err != nil {
 		return err
 	}
-	ref, err := logReference(lr)
+	ref, err := tlogReference(lr)
 	if err != nil {
 		return err
 	}
@@ -215,14 +215,14 @@ func (w *world) logPath(ctx context.Context, method, path string) error {
 	return w.sent(method+" "+rawURL, status, header, raw, err)
 }
 
-// fetchLogPath is the When that GETs a path under the log.
-func (w *world) fetchLogPath(ctx context.Context, path string) error {
-	return w.logPath(ctx, http.MethodGet, path)
+// fetchTLogPath is the When that GETs a path under the log.
+func (w *world) fetchTLogPath(ctx context.Context, path string) error {
+	return w.tlogPath(ctx, http.MethodGet, path)
 }
 
-// postLogPath is the When that POSTs an empty body to a path under the log.
-func (w *world) postLogPath(ctx context.Context, path string) error {
-	return w.logPath(ctx, http.MethodPost, path)
+// postTLogPath is the When that POSTs an empty body to a path under the log.
+func (w *world) postTLogPath(ctx context.Context, path string) error {
+	return w.tlogPath(ctx, http.MethodPost, path)
 }
 
 // allowsGETAlone checks that the last answer's Allow header names GET

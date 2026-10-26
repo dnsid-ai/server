@@ -223,11 +223,11 @@ func openDNS(file *config.File) (registry.DNSProvider, error) {
 }
 
 // openedLog is what a transparency log constructor returns: the
-// registry's TransparencyLog, the server's LogReader over the same log,
+// registry's TransparencyLog, the server's TransparencyLogReader over the same log,
 // and its origin, which the start line names.
 type openedLog interface {
 	registry.TransparencyLog
-	server.LogReader
+	server.TransparencyLogReader
 	Origin() string
 }
 
@@ -266,9 +266,9 @@ func openTesseraLog(ctx context.Context, plugin config.Plugin, dataDir, prefix s
 	})
 }
 
-// openLog opens the log the file selects at prefix; serve has filled in
+// openTLog opens the log the file selects at prefix; serve has filled in
 // the default name.
-func openLog(ctx context.Context, file *config.File, prefix string) (openedLog, error) {
+func openTLog(ctx context.Context, file *config.File, prefix string) (openedLog, error) {
 	open, err := pick("tlog", file.TLog.Name, logs)
 	if err != nil {
 		return nil, err

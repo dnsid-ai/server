@@ -205,7 +205,7 @@ func stub(t *testing.T, healthy bool) string {
 			{"name": fqdn + ".", "type": "A", "ttl": 300, "value": "192.0.2.10"},
 		}})
 	})
-	stubLog(t, mux)
+	stubTLog(t, mux)
 	mux.HandleFunc("GET /.well-known/dnsid/entity.jwks", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"keys":[` + entityKey + `]}`))
@@ -246,12 +246,12 @@ func stub(t *testing.T, healthy bool) string {
 	return srv.URL
 }
 
-// stubLog mounts an empty log under the prefix the stub's record names:
+// stubTLog mounts an empty log under the prefix the stub's record names:
 // a policy document naming a log key and one witness, both generated
 // here, and a checkpoint of size zero signed by the log key and cosigned
 // by the witness at the time of the read. An empty log has no tiles, so
 // every other path is 404, and every method but GET is 405.
-func stubLog(t *testing.T, mux *http.ServeMux) {
+func stubTLog(t *testing.T, mux *http.ServeMux) {
 	t.Helper()
 	origin := zone + "/tlog"
 	logKey, logVKey, err := note.GenerateKey(nil, origin)
@@ -441,10 +441,10 @@ func TestReport(t *testing.T) {
 		assert.Len(t, features[1].Elements, 21, "five scenarios and the sixteen rows of the malformed outline")
 		assert.Equal(t, "identity-record", features[2].Name)
 		assert.Len(t, features[2].Elements, 4, "the entity key, record, signature and republish scenarios")
-		assert.Equal(t, "log-read-surface", features[3].Name)
-		assert.Len(t, features[3].Elements, 8, "the four refused paths and the four read-only routes")
-		assert.Equal(t, "status-service", features[5].Name)
-		assert.Len(t, features[5].Elements, 2)
+		assert.Equal(t, "status-service", features[4].Name)
+		assert.Len(t, features[4].Elements, 2)
+		assert.Equal(t, "tlog-read-surface", features[5].Name)
+		assert.Len(t, features[5].Elements, 8, "the four refused paths and the four read-only routes")
 	})
 
 	t.Run("dnsid-markdown beside dnsid-pretty", func(t *testing.T) {
@@ -496,7 +496,7 @@ func TestReport(t *testing.T) {
 // named one, registering nothing, when one is.
 func TestSpecSuite(t *testing.T) {
 	resolver := stubNameserver(t)
-	specReport := "    status-service-unknown                                  PASS\n\nspec\n  ek-entity-key\n    ek-entity-key                                           PASS\n  ku-operational-key\n    ku-operational-key                                      PASS\n  log-checkpoint\n    log-checkpoint                                          PASS\n  log-tiles\n    log-tiles                                               PASS\n  record-published\n    record-published                                        PASS\n  su-status\n    su-status                                               PASS\n\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n49 passed, 0 failed, 1 skipped\n"
+	specReport := "    tlog-read-only: an entry bundle                         PASS\n\nspec\n  ek-entity-key\n    ek-entity-key                                           PASS\n  ku-operational-key\n    ku-operational-key                                      PASS\n  log-checkpoint\n    log-checkpoint                                          PASS\n  log-tiles\n    log-tiles                                               PASS\n  record-published\n    record-published                                        PASS\n  su-status\n    su-status                                               PASS\n\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n49 passed, 0 failed, 1 skipped\n"
 
 	t.Run("with a resolver the spec suite joins the run", func(t *testing.T) {
 		code, stdout, stderr := runArgs(t, "--base-url", stub(t, true), "--resolver", resolver)

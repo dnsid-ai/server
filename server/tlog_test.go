@@ -22,21 +22,21 @@ import (
 // The log the server tests serve: its prefix, the external URL plus the
 // log path, and the origin that prefix derives.
 const (
-	logPrefix = "https://registry.example.test/tlog"
-	logOrigin = "registry.example.test/tlog"
+	tlogPrefix = "https://registry.example.test/tlog"
+	tlogOrigin = "registry.example.test/tlog"
 )
 
-// logNow is the clock the test log cosigns with, so the timestamp can be
+// tlogNow is the clock the test log cosigns with, so the timestamp can be
 // checked exactly.
-var logNow = time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
+var tlogNow = time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 
-// openLog opens a real log on a temporary directory with its keys in
+// openTLog opens a real log on a temporary directory with its keys in
 // memory, on the fixed clock, as the 5.1 tests do.
-func openLog(t *testing.T) *tessera.Log {
+func openTLog(t *testing.T) *tessera.Log {
 	t.Helper()
 	l, err := tessera.Open(context.Background(), tessera.Options{
-		Dir: t.TempDir(), Prefix: logPrefix, Scope: "public",
-		Now: func() time.Time { return logNow },
+		Dir: t.TempDir(), Prefix: tlogPrefix, Scope: "public",
+		Now: func() time.Time { return tlogNow },
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, l.Close(context.Background())) })
@@ -66,14 +66,14 @@ func errorBody(t *testing.T, body []byte) generated.ErrorResponse {
 	return e
 }
 
-// TestLogReadSurface is the server side of step 5.2: the checkpoint,
+// TestTLogReadSurface is the server side of step 5.2: the checkpoint,
 // the policy document, the tiles and the entry bundles under the log
 // path, with the headers a relying party's cache follows. The core
-// suite's log-read-surface feature checks the 404 and 405 refusals.
-func TestLogReadSurface(t *testing.T) {
-	l := openLog(t)
+// suite's tlog-read-surface feature checks the 404 and 405 refusals.
+func TestTLogReadSurface(t *testing.T) {
+	l := openTLog(t)
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r, Log: l})
+	h := New(Deps{Authenticator: Anonymous{}, Registry: r, TransparencyLog: l})
 
 	t.Run("policy document", func(t *testing.T) {
 		resp, body := read(t, h, http.MethodGet, "/tlog/dnsid-policy")
@@ -93,13 +93,13 @@ func TestLogReadSurface(t *testing.T) {
 		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 		assert.Equal(t, "text/plain; charset=utf-8", resp.Header.Get("Content-Type"))
 		assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
-		cp, _, n, err := formatlog.ParseCheckpoint(body, logOrigin, policy.LogVerifier, policy.WitnessVerifiers...)
+		cp, _, n, err := formatlog.ParseCheckpoint(body, tlogOrigin, policy.LogVerifier, policy.WitnessVerifiers...)
 		require.NoError(t, err, "the checkpoint parses with the log key and the witness key the policy names")
 		assert.Equal(t, uint64(0), cp.Size)
 		require.Len(t, n.Sigs, 2)
 		stamp, err := formatnote.CoSigV1Timestamp(n.Sigs[1])
 		require.NoError(t, err)
-		assert.True(t, stamp.Equal(logNow), "the cosignature carries the time of the read")
+		assert.True(t, stamp.Equal(tlogNow), "the cosignature carries the time of the read")
 	})
 
 	index, err := l.Append(context.Background(), []byte(`{"kind":"dnsid.lifecycle"}`))
@@ -132,13 +132,13 @@ func TestLogReadSurface(t *testing.T) {
 		policy, err := c2sptlog.ParsePolicy(doc)
 		require.NoError(t, err)
 		_, body := read(t, h, http.MethodGet, "/tlog/checkpoint")
-		cp, _, _, err := formatlog.ParseCheckpoint(body, logOrigin, policy.LogVerifier, policy.WitnessVerifiers...)
+		cp, _, _, err := formatlog.ParseCheckpoint(body, tlogOrigin, policy.LogVerifier, policy.WitnessVerifiers...)
 		require.NoError(t, err)
 		assert.Equal(t, uint64(1), cp.Size)
 	})
 
 	t.Run("no principal needed", func(t *testing.T) {
-		denied := New(Deps{Registry: r, Log: l})
+		denied := New(Deps{Registry: r, TransparencyLog: l})
 		resp, _ := read(t, denied, http.MethodGet, "/tlog/checkpoint")
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 	})
@@ -156,16 +156,16 @@ func TestLogReadSurface(t *testing.T) {
 	})
 }
 
-// TestLogUnavailable checks a server built with no log: every log route
-// answers 503 log_unavailable in the error shape.
-func TestLogUnavailable(t *testing.T) {
+// TestTLogUnavailable checks a server built with no log: every log route
+// answers 503 tlog_unavailable in the error shape.
+func TestTLogUnavailable(t *testing.T) {
 	h := New(Deps{Authenticator: Anonymous{}})
 	for _, path := range []string{"/tlog/checkpoint", "/tlog/dnsid-policy", "/tlog/tile/0/000", "/tlog/tile/entries/000"} {
 		t.Run(path, func(t *testing.T) {
 			resp, body := read(t, h, http.MethodGet, path)
 			require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 			assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
-			assert.Equal(t, codeLogUnavailable, errorBody(t, body).Error)
+			assert.Equal(t, codeTLogUnavailable, errorBody(t, body).Error)
 		})
 	}
 }

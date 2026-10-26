@@ -83,17 +83,17 @@ type stubRegistrar struct {
 	jwks            answer // the operational key document, built from the registered key when zero
 	jwksEdit        func(key map[string]any)
 	jwksContentType string
-	entityJWKS      answer   // the entity key document, the ed25519-a fixture when zero
-	entityHosts     []string // the hosts the entity key document is served on; nil means every API host
-	entityIsAgent   bool     // serve the registered operational key as the entity key
-	record          answer   // the record route's answer, built from the stub's record when zero
-	signature       answer   // the signature route's answer, the stub's record signed by its entity key when zero
-	document        answer   // the registered agent's status document
-	documentType    string   // its Content-Type
-	documentFor     string   // the name the last status document request named
-	signatureAgain  answer   // the signature route's answer from the second call on, the first's when zero
-	log             *stubLog // the log under the API's host; an empty one when nil
-	signatures      int      // how many times the signature route was called
+	entityJWKS      answer    // the entity key document, the ed25519-a fixture when zero
+	entityHosts     []string  // the hosts the entity key document is served on; nil means every API host
+	entityIsAgent   bool      // serve the registered operational key as the entity key
+	record          answer    // the record route's answer, built from the stub's record when zero
+	signature       answer    // the signature route's answer, the stub's record signed by its entity key when zero
+	document        answer    // the registered agent's status document
+	documentType    string    // its Content-Type
+	documentFor     string    // the name the last status document request named
+	signatureAgain  answer    // the signature route's answer from the second call on, the first's when zero
+	tlog            *stubTLog // the log under the API's host; an empty one when nil
+	signatures      int       // how many times the signature route was called
 	got             createRequest
 	bodies          [][]byte // every registration body, as received
 	gotHost         string   // the last host a request for the agent's documents came in on
@@ -312,10 +312,10 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 			write(w, answer{http.StatusOK, `{"keys":[` + entityKey + `]}`})
 		}
 	})
-	if s.log == nil {
-		s.log = &stubLog{}
+	if s.tlog == nil {
+		s.tlog = &stubTLog{}
 	}
-	s.log.register(t, api, write)
+	s.tlog.register(t, api, write)
 	api.HandleFunc("GET "+statusDir+"{fqdn}", func(w http.ResponseWriter, r *http.Request) {
 		s.documentFor = r.PathValue("fqdn")
 		if s.documentFor != stubFQDN {

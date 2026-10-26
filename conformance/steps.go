@@ -47,18 +47,18 @@ type world struct {
 	// records is the records list of the last signature answer that
 	// answersPublishedRecords checked, for the comparison on a second call.
 	records any
-	// log is the log the record's lr names, policy its policy document as
+	// tlog is the log the record's lr names, policy its policy document as
 	// dnsid-go parsed it and checkpoint the checkpoint as fetched. After
-	// readLogTiles, logRead is set, logSize is the checkpoint's size, and
-	// logEntries holds the entries the scan proved or scanErr says why it
+	// readTLogTiles, tlogRead is set, tlogSize is the checkpoint's size, and
+	// ttlogEntries holds the entries the scan proved or scanErr says why it
 	// could not.
-	log        c2sptlog.Reference
-	policy     *c2sptlog.Policy
-	checkpoint []byte
-	logRead    bool
-	logSize    uint64
-	logEntries [][]byte
-	scanErr    error
+	tlog        c2sptlog.Reference
+	policy      *c2sptlog.Policy
+	checkpoint  []byte
+	tlogRead    bool
+	tlogSize    uint64
+	tlogEntries [][]byte
+	scanErr     error
 	// what names the last request, for messages: "GET /health".
 	what   string
 	status int

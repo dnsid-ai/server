@@ -174,7 +174,7 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s external_url=%s store=%s auth=%s signer=%s dns=%s tlog=%s tlog_origin=%s tlog_scope=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), reg.ExternalURL(), file.Store.Name, cmp.Or(file.Auth.Name, "none"), file.Signer.Name, file.DNS.Name, file.TLog.Name, tl.Origin(), tl.Scope())
 	httpSrv := &http.Server{
 		Addr:              file.Listen,
-		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg, Log: tl}),
+		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg, TransparencyLog: tl}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -197,7 +197,7 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 // generated in memory, which the returned log removes when closed.
 func openProfileLog(ctx context.Context, file *config.File, prefix string, local bool) (*profileLog, error) {
 	if !local {
-		l, err := openLog(ctx, file, prefix)
+		l, err := openTLog(ctx, file, prefix)
 		if err != nil {
 			return nil, err
 		}

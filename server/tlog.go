@@ -12,10 +12,10 @@ import (
 	"github.com/dnsid-ai/server/server/generated"
 )
 
-// LogReader is the transparency log as the read surface serves it. It is
+// TransparencyLogReader is the transparency log as the read surface serves it. It is
 // defined here because this package is its consumer: tessera.Log satisfies
 // it, and so would a plugin that proxies a log run elsewhere.
-type LogReader interface {
+type TransparencyLogReader interface {
 	// Checkpoint returns the current signed checkpoint with the witness
 	// cosignatures the policy document's quorum needs, or os.ErrNotExist
 	// when the log has not published one yet.
@@ -42,49 +42,49 @@ const (
 	policyCacheControl     = "public, max-age=300"
 )
 
-// codeLogUnavailable is the error code of a log route on a server built
+// codeTLogUnavailable is the error code of a log route on a server built
 // with no log, or whose log has no checkpoint yet.
-const codeLogUnavailable = "log_unavailable"
+const codeTLogUnavailable = "tlog_unavailable"
 
-// mountLog mounts the C2SP read surface under the log path: the
+// mountTLog mounts the C2SP read surface under the log path: the
 // checkpoint, the hash tiles, the entry bundles and the policy document.
 // Each is registered without a method so that it answers 405 itself, as
 // the documents do.
-func (s *server) mountLog() {
-	s.mux.HandleFunc(registry.LogPath+"/checkpoint", s.logCheckpoint)
-	s.mux.HandleFunc(registry.LogPath+"/dnsid-policy", s.logPolicy)
-	s.mux.HandleFunc(registry.LogPath+"/tile/entries/{index...}", s.logEntryBundle)
-	s.mux.HandleFunc(registry.LogPath+"/tile/{level}/{index...}", s.logTile)
+func (s *server) mountTLog() {
+	s.mux.HandleFunc(registry.LogPath+"/checkpoint", s.tlogCheckpoint)
+	s.mux.HandleFunc(registry.LogPath+"/dnsid-policy", s.tlogPolicy)
+	s.mux.HandleFunc(registry.LogPath+"/tile/entries/{index...}", s.tlogEntryBundle)
+	s.mux.HandleFunc(registry.LogPath+"/tile/{level}/{index...}", s.tlogTile)
 }
 
-// logRead answers a log route's request that cannot be served: any
+// tlogRead answers a log route's request that cannot be served: any
 // method but GET is 405 with Allow: GET, and a server with no log is 503
-// log_unavailable. It returns the log to read from, nil when it answered.
-func (s *server) logRead(w http.ResponseWriter, r *http.Request, what string) LogReader {
+// tlog_unavailable. It returns the log to read from, nil when it answered.
+func (s *server) tlogRead(w http.ResponseWriter, r *http.Request, what string) TransparencyLogReader {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
 		writeJSON(w, http.StatusMethodNotAllowed, generated.ErrorResponse{Error: codeMethodNotAllowed,
 			Message: "the log's " + what + " is read with GET"})
 		return nil
 	}
-	if s.deps.Log == nil {
-		writeJSON(w, http.StatusServiceUnavailable, generated.ErrorResponse{Error: codeLogUnavailable,
+	if s.deps.TransparencyLog == nil {
+		writeJSON(w, http.StatusServiceUnavailable, generated.ErrorResponse{Error: codeTLogUnavailable,
 			Message: "this server serves no transparency log"})
 		return nil
 	}
-	return s.deps.Log
+	return s.deps.TransparencyLog
 }
 
-// logCheckpoint serves the checkpoint as text, never cached.
-func (s *server) logCheckpoint(w http.ResponseWriter, r *http.Request) {
-	l := s.logRead(w, r, "checkpoint")
+// tlogCheckpoint serves the checkpoint as text, never cached.
+func (s *server) tlogCheckpoint(w http.ResponseWriter, r *http.Request) {
+	l := s.tlogRead(w, r, "checkpoint")
 	if l == nil {
 		return
 	}
 	cp, err := l.Checkpoint(r.Context())
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		writeJSON(w, http.StatusServiceUnavailable, generated.ErrorResponse{Error: codeLogUnavailable,
+		writeJSON(w, http.StatusServiceUnavailable, generated.ErrorResponse{Error: codeTLogUnavailable,
 			Message: "the log has not published a checkpoint yet"})
 		return
 	case err != nil:
@@ -96,10 +96,10 @@ func (s *server) logCheckpoint(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(cp)
 }
 
-// logPolicy serves the policy document as text, cacheable for five
+// tlogPolicy serves the policy document as text, cacheable for five
 // minutes.
-func (s *server) logPolicy(w http.ResponseWriter, r *http.Request) {
-	l := s.logRead(w, r, "policy document")
+func (s *server) tlogPolicy(w http.ResponseWriter, r *http.Request) {
+	l := s.tlogRead(w, r, "policy document")
 	if l == nil {
 		return
 	}
@@ -108,12 +108,12 @@ func (s *server) logPolicy(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(l.PolicyDocument())
 }
 
-// logTile serves the hash tile at /tlog/tile/{level}/{index}, with the
+// tlogTile serves the hash tile at /tlog/tile/{level}/{index}, with the
 // index spelt as c2sp.org/tlog-tiles says (x001/x234/067, .p/8 for a
 // partial tile). A path that does not parse, and a tile the log does not
 // have, are 404 in the error shape.
-func (s *server) logTile(w http.ResponseWriter, r *http.Request) {
-	l := s.logRead(w, r, "tile")
+func (s *server) tlogTile(w http.ResponseWriter, r *http.Request) {
+	l := s.tlogRead(w, r, "tile")
 	if l == nil {
 		return
 	}
@@ -125,10 +125,10 @@ func (s *server) logTile(w http.ResponseWriter, r *http.Request) {
 	s.writeTile(w, r, func(ctx context.Context) ([]byte, error) { return l.ReadTile(ctx, level, index, width) })
 }
 
-// logEntryBundle serves the entry bundle at /tlog/tile/entries/{index},
-// with the index spelt and refused as logTile spells it.
-func (s *server) logEntryBundle(w http.ResponseWriter, r *http.Request) {
-	l := s.logRead(w, r, "entry bundle")
+// tlogEntryBundle serves the entry bundle at /tlog/tile/entries/{index},
+// with the index spelt and refused as tlogTile spells it.
+func (s *server) tlogEntryBundle(w http.ResponseWriter, r *http.Request) {
+	l := s.tlogRead(w, r, "entry bundle")
 	if l == nil {
 		return
 	}
