@@ -54,7 +54,7 @@ signer:
   name: file
   config:
     path: /srv/dnsid/entity.jwk
-log:
+tlog:
   name: tessera
   config:
     dir: /srv/dnsid/log
@@ -72,7 +72,7 @@ log:
 				},
 				Auth:   config.Plugin{Name: "anonymous"},
 				Signer: config.Plugin{Name: "file", Config: map[string]any{"path": "/srv/dnsid/entity.jwk"}},
-				Log:    config.Plugin{Name: "tessera", Config: map[string]any{"dir": "/srv/dnsid/log", "scope": "testnet"}},
+				TLog:   config.Plugin{Name: "tessera", Config: map[string]any{"dir": "/srv/dnsid/log", "scope": "testnet"}},
 			},
 		},
 		{
@@ -111,10 +111,10 @@ dns:
 			wantErr: "field log_scope not found",
 		},
 		{
-			name: "the log block",
+			name: "the tlog block",
 			doc: `
 zone: agents.example.test
-log:
+tlog:
   name: tessera
   config:
     key: /srv/keys/log.key
@@ -125,15 +125,15 @@ log:
 				DataDir: config.DefaultDataDir,
 				Zone:    "agents.example.test",
 				Entity:  "agents.example.test",
-				Log: config.Plugin{
+				TLog: config.Plugin{
 					Name:   "tessera",
 					Config: map[string]any{"key": "/srv/keys/log.key", "witness_key": "/srv/keys/log-witness.key"},
 				},
 			},
 		},
 		{
-			name:    "an unknown key under the log block is refused",
-			doc:     "zone: agents.example.test\nlog:\n  dir: /srv/log\n",
+			name:    "an unknown key under the tlog block is refused",
+			doc:     "zone: agents.example.test\ntlog:\n  dir: /srv/log\n",
 			wantErr: "field dir not found",
 		},
 		{

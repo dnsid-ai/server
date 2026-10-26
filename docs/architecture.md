@@ -21,8 +21,8 @@ server/
 ├── registry/                the domain: Agent, states, transitions,
 │                            record build and sign, the record's hosts,
 │                            events, executor, Store, DNSProvider,
-│                            EntitySigner and Log interfaces, memory
-│                            DNSProvider, file and memory signers
+│                            EntitySigner and TransparencyLog interfaces,
+│                            memory DNSProvider, file and memory signers
 ├── server/                  HTTP: ServeMux, host routing, auth middleware,
 │   │                        API handlers, agent and zone host handlers,
 │   │                        log read handlers, OIDC, API keys,
@@ -31,12 +31,12 @@ server/
 │                            api/openapi.yaml: types, StrictServerInterface,
 │                            adapter, route registration and the embedded
 │                            document; server implements it
-├── tlog/                    registry.Log on tessera's posix storage: Open
-│                            and Close, Append, the checkpoint signed by the
-│                            log key and cosigned by the witness key, the
-│                            policy document, the reader for tiles and entry
-│                            bundles, the two key files; the only tessera
-│                            import
+├── tlog/                    registry.TransparencyLog on tessera's posix
+│                            storage: Open and Close, Append, the checkpoint
+│                            signed by the log key and cosigned by the
+│                            witness key, the policy document, the reader
+│                            for tiles and entry bundles, the two key files;
+│                            the only tessera import
 ├── storetest/               the Store contract: Run drives any Store through
 │                            what registry relies on
 ├── testkeys/                the key material tests share: pre-generated JWKs
@@ -72,7 +72,7 @@ server ──► registry, tlog, dnsid-go, server/generated, nethttp-middleware,
 server/generated ──► oapi-codegen/runtime, kin-openapi (nothing of ours)
 registry ──► crypto, dnsid-go, go-freelru
 crypto ──► edwards25519                            (nothing of ours)
-tlog ──► tessera, dnsid-go     (implements registry.Log)
+tlog ──► tessera, dnsid-go     (implements registry.TransparencyLog)
 
 storetest ──► registry, testkeys  (the contract every Store passes)
 testkeys ──► testify          (nothing of ours; only test files and storetest import it)
@@ -86,7 +86,7 @@ conformance/tui ──► conformance, godog, dnsid-go, bubbletea
 
 ## Rules
 
-- **`registry` is the only package with domain logic.** It defines the interfaces it consumes, `Store`, `DNSProvider`, `EntitySigner` and `Log`, and ships the memory `DNSProvider` and the file and memory signers, which need no package of their own since they isolate no dependency. `Store` has one implementation, `sqlite`: the local profile opens it at `:memory:` and a persistent deployment at a file under the data directory, so the memory store is the same code as the durable one and not a test double, and a `registry` test that needs a store opens it at `:memory:` too. `storetest.Run` is the one suite every `Store` passes; only test files import it, so it sits beside `registry` without joining the runtime graph. `testkeys` is the same kind of package: the JWKs tests share, pre-generated under `testkeys/keys/` and loaded by file name, so a test reads as `ed25519-bare` rather than as base64 and every package checks the same keys. A test generates a key only when freshness is the point, as the conformance runner's agent does; the runner cannot import `testkeys`, so it keeps the copies it needs under `conformance/testdata/keys/`.
+- **`registry` is the only package with domain logic.** It defines the interfaces it consumes, `Store`, `DNSProvider`, `EntitySigner` and `TransparencyLog`, and ships the memory `DNSProvider` and the file and memory signers, which need no package of their own since they isolate no dependency. `Store` has one implementation, `sqlite`: the local profile opens it at `:memory:` and a persistent deployment at a file under the data directory, so the memory store is the same code as the durable one and not a test double, and a `registry` test that needs a store opens it at `:memory:` too. `storetest.Run` is the one suite every `Store` passes; only test files import it, so it sits beside `registry` without joining the runtime graph. `testkeys` is the same kind of package: the JWKs tests share, pre-generated under `testkeys/keys/` and loaded by file name, so a test reads as `ed25519-bare` rather than as base64 and every package checks the same keys. A test generates a key only when freshness is the point, as the conformance runner's agent does; the runner cannot import `testkeys`, so it keeps the copies it needs under `conformance/testdata/keys/`.
 - **`server` is HTTP only.** It translates requests to `registry` calls and back, and serves the log's read surface from `tlog`. `Authenticator` lives here because `server` is its only consumer. API keys stay here until they outgrow it. The reference contract's types, `StrictServerInterface` and route registration are generated from `api/openapi.yaml` into `server/generated`, the one package nested under another. The handlers are the methods of the struct `New` builds; each contract route validates its request against the document before its handler runs; the spec surface is hand-written (ADR 0002).
 - **`server/generated` is exported for importers.** Nothing in it is written by hand. It depends on nothing else of ours and not on dnsid-go, so a program that imports the module can implement the contract with its own handlers and register them on its own mux, or add routes beside the server's. No client is generated. The conformance runner never uses it.
 - **A package exists only to isolate a dependency or to implement an interface.** `tlog` isolates tessera, `sqlite` the driver, `dnsprovider/zonefile` the DNS library, each other provider its client, `config` the YAML library. None of them know about `server`.

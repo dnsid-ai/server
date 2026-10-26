@@ -26,7 +26,7 @@
 //	  name: zonefile
 //	  config:
 //	    zones: [other.example.com]
-//	log:
+//	tlog:
 //	  name: tessera
 //
 // The loader reads the file as written: nothing in it is expanded from
@@ -90,9 +90,9 @@ type File struct {
 	// DNS selects and configures the registry's DNSProvider. No block
 	// means the memory provider holding the zone alone.
 	DNS Plugin `yaml:"dns"`
-	// Log selects and configures the log's storage. No block means tessera
-	// under the data directory.
-	Log Plugin `yaml:"log"`
+	// TLog selects and configures the transparency log. No block means
+	// tessera under the data directory.
+	TLog Plugin `yaml:"tlog"`
 }
 
 // Plugin is one block of the file: the implementation of a replaceable

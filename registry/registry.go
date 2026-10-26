@@ -41,9 +41,9 @@ type Options struct {
 	// DNSProvider says which zones exist and publishes the records. Nil
 	// means a memory provider holding only Zone.
 	DNSProvider DNSProvider
-	// Log is the transparency log. Nil means the registry has no log
-	// yet; step 5.3 decides what activation does without one.
-	Log Log
+	// TransparencyLog is the transparency log. Nil means the registry has
+	// no log yet; step 5.3 decides what activation does without one.
+	TransparencyLog TransparencyLog
 	// ZoneCacheTTL is how long the provider's HasZone answers are kept,
 	// positive and negative, to the millisecond; under one, an answer is
 	// gone by the next lookup. Zero means DefaultZoneCacheTTL.
@@ -64,7 +64,7 @@ type Registry struct {
 	externalURL string
 	signer      EntitySigner
 	dns         DNSProvider
-	log         Log
+	tlog        TransparencyLog
 	address     address
 	zones       *zoneCache
 	now         func() time.Time
@@ -116,7 +116,7 @@ func New(store Store, opts Options) (*Registry, error) {
 		externalURL: externalURL,
 		signer:      signer,
 		dns:         opts.DNSProvider,
-		log:         opts.Log,
+		tlog:        opts.TransparencyLog,
 		address:     addr,
 		now:         opts.Now,
 		rand:        opts.Rand,
@@ -154,8 +154,9 @@ func (r *Registry) ExternalURL() string { return r.externalURL }
 // document serves, with kid and alg.
 func (r *Registry) EntityKey() PublicJWK { return r.signer.PublicJWK() }
 
-// Log is the transparency log, or nil when the registry has none.
-func (r *Registry) Log() Log { return r.log }
+// TransparencyLog is the transparency log, or nil when the registry has
+// none.
+func (r *Registry) TransparencyLog() TransparencyLog { return r.tlog }
 
 // SigningKID is the kid of the entity key, the key that signs every
 // record: what the record route reports and what a relying party

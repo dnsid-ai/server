@@ -22,8 +22,8 @@ import (
 	"github.com/dnsid-ai/server/tlog"
 )
 
-// A tlog.Log is the log the registry consumes.
-var _ registry.Log = (*tlog.Log)(nil)
+// A tlog.Log is the transparency log the registry consumes.
+var _ registry.TransparencyLog = (*tlog.Log)(nil)
 
 const (
 	prefix = "https://registry.example.test/log"

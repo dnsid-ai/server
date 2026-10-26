@@ -10,7 +10,7 @@ import (
 	"github.com/dnsid-ai/server/registry"
 )
 
-// fakeLog is a Log that records nothing: enough to be handed to New.
+// fakeLog is a TransparencyLog that records nothing: enough to be handed to New.
 type fakeLog struct{ prefix string }
 
 func (l fakeLog) Prefix() string                                 { return l.prefix }
@@ -20,15 +20,15 @@ func (l fakeLog) Checkpoint(context.Context) ([]byte, error)     { return nil, n
 func (l fakeLog) PolicyDocument() []byte                         { return nil }
 func (l fakeLog) Close(context.Context) error                    { return nil }
 
-func TestNewTakesALog(t *testing.T) {
+func TestNewTakesATransparencyLog(t *testing.T) {
 	r, err := registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test"})
 	require.NoError(t, err)
-	assert.Nil(t, r.Log(), "no log is the default")
+	assert.Nil(t, r.TransparencyLog(), "no log is the default")
 
 	l := fakeLog{prefix: "https://agents.example.test/log"}
-	r, err = registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test", Log: l})
+	r, err = registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test", TransparencyLog: l})
 	require.NoError(t, err)
-	assert.Equal(t, l, r.Log())
+	assert.Equal(t, l, r.TransparencyLog())
 }
 
 func TestExternalOrigin(t *testing.T) {

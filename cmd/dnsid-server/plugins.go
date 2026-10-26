@@ -222,19 +222,19 @@ func openDNS(file *config.File) (registry.DNSProvider, error) {
 	return d, nil
 }
 
-// openedLog is what a log constructor returns: the registry's Log plus
-// its origin, which the start line names.
+// openedLog is what a transparency log constructor returns: the
+// registry's TransparencyLog plus its origin, which the start line names.
 type openedLog interface {
-	registry.Log
+	registry.TransparencyLog
 	Origin() string
 }
 
-// logConstructor opens the log a log block selects. prefix is the log's
+// logConstructor opens the transparency log a tlog block selects. prefix is the log's
 // URL, the external URL plus registry.LogPath; dataDir is for the
 // plugin's default locations. The scope is the plugin's own setting.
 type logConstructor func(ctx context.Context, plugin config.Plugin, dataDir, prefix string) (openedLog, error)
 
-// defaultLog is selected when a file has no log block, and is the only
+// defaultLog is selected when a file has no tlog block, and is the only
 // log plugin.
 const defaultLog = "tessera"
 
@@ -267,13 +267,13 @@ func openTesseraLog(ctx context.Context, plugin config.Plugin, dataDir, prefix s
 // openLog opens the log the file selects at prefix; serve has filled in
 // the default name.
 func openLog(ctx context.Context, file *config.File, prefix string) (openedLog, error) {
-	open, err := pick("log", file.Log.Name, logs)
+	open, err := pick("tlog", file.TLog.Name, logs)
 	if err != nil {
 		return nil, err
 	}
-	l, err := open(ctx, file.Log, file.DataDir, prefix)
+	l, err := open(ctx, file.TLog, file.DataDir, prefix)
 	if err != nil {
-		return nil, fmt.Errorf("log: %w", err)
+		return nil, fmt.Errorf("tlog: %w", err)
 	}
 	return l, nil
 }

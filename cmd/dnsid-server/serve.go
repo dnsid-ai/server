@@ -94,7 +94,7 @@ func localProfile() *config.File {
 		},
 		Auth:   config.Plugin{Name: authenticatorAnonymous},
 		Signer: config.Plugin{Name: signerMemory},
-		Log:    config.Plugin{Name: defaultLog},
+		TLog:   config.Plugin{Name: defaultLog},
 	}
 }
 
@@ -114,7 +114,7 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 	file.Store.Name = cmp.Or(file.Store.Name, defaultStore)
 	file.Signer.Name = cmp.Or(file.Signer.Name, defaultSigner)
 	file.DNS.Name = cmp.Or(file.DNS.Name, defaultDNSProvider)
-	file.Log.Name = cmp.Or(file.Log.Name, defaultLog)
+	file.TLog.Name = cmp.Or(file.TLog.Name, defaultLog)
 	st, err := openStore(file)
 	if err != nil {
 		return err
@@ -155,7 +155,7 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 			log.Printf("closing the log: %v", err)
 		}
 	}()
-	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity, ExternalURL: file.ExternalURL, Signer: signer, DNSProvider: dns, ZoneCacheTTL: file.ZoneCacheTTL, Log: tl})
+	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity, ExternalURL: file.ExternalURL, Signer: signer, DNSProvider: dns, ZoneCacheTTL: file.ZoneCacheTTL, TransparencyLog: tl})
 	if err != nil {
 		return err
 	}
@@ -171,7 +171,7 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 		return fmt.Errorf("dns: zone %s is not held by the %q provider", reg.Zone(), file.DNS.Name)
 	}
 
-	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s external_url=%s store=%s auth=%s signer=%s dns=%s log=%s log_origin=%s log_scope=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), reg.ExternalURL(), file.Store.Name, cmp.Or(file.Auth.Name, "none"), file.Signer.Name, file.DNS.Name, file.Log.Name, tl.Origin(), tl.Scope())
+	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s external_url=%s store=%s auth=%s signer=%s dns=%s tlog=%s tlog_origin=%s tlog_scope=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), reg.ExternalURL(), file.Store.Name, cmp.Or(file.Auth.Name, "none"), file.Signer.Name, file.DNS.Name, file.TLog.Name, tl.Origin(), tl.Scope())
 	httpSrv := &http.Server{
 		Addr:              file.Listen,
 		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg}),
@@ -205,17 +205,17 @@ func openProfileLog(ctx context.Context, file *config.File, prefix string, local
 	}
 	dir, err := os.MkdirTemp("", "dnsid-log-")
 	if err != nil {
-		return nil, fmt.Errorf("log: %w", err)
+		return nil, fmt.Errorf("tlog: %w", err)
 	}
 	var c tlog.TesseraConfig
-	if err := file.Log.Decode(&c); err != nil {
+	if err := file.TLog.Decode(&c); err != nil {
 		_ = os.RemoveAll(dir)
-		return nil, fmt.Errorf("log: %w", err)
+		return nil, fmt.Errorf("tlog: %w", err)
 	}
 	l, err := tlog.Open(ctx, tlog.Options{Dir: dir, Prefix: prefix, Scope: c.Scope})
 	if err != nil {
 		_ = os.RemoveAll(dir)
-		return nil, fmt.Errorf("log: %w", err)
+		return nil, fmt.Errorf("tlog: %w", err)
 	}
 	log.Printf("the log is in %s and is removed at exit", dir)
 	return &profileLog{openedLog: l, tempDir: dir}, nil

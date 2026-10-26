@@ -241,7 +241,7 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Contains(t, logs.String(), "zone=test entity=registry.test external_url=https://test")
 	assert.Contains(t, logs.String(), "signer=memory")
 	assert.Contains(t, logs.String(), "dns=memory")
-	assert.Contains(t, logs.String(), "log=tessera log_origin=test/log log_scope=public")
+	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=test/log tlog_scope=public")
 	dir := logDirFromLogs(t, logs)
 	assert.NoDirExists(t, dir, "the local profile's log is removed at exit")
 }
@@ -767,11 +767,11 @@ dns:
 func TestLogKeysSurviveRestart(t *testing.T) {
 	data := t.TempDir()
 	addr := freeAddr(t)
-	path := writeConfig(t, "data: "+data+"\nzone: agents.example.test\nexternal_url: https://registry.example.test\nlog:\n  config:\n    scope: testnet\n")
+	path := writeConfig(t, "data: "+data+"\nzone: agents.example.test\nexternal_url: https://registry.example.test\ntlog:\n  config:\n    scope: testnet\n")
 
 	logs := captureLog(t)
 	serveOnce(t, addr, path, func() {})
-	assert.Contains(t, logs.String(), "log=tessera log_origin=registry.example.test/log log_scope=testnet")
+	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=registry.example.test/log tlog_scope=testnet")
 	for _, name := range []string{logKeyFile, logWitnessKeyFile} {
 		info, err := os.Stat(filepath.Join(data, name))
 		require.NoError(t, err, name)
@@ -805,7 +805,7 @@ func TestLogKeysSurviveRestart(t *testing.T) {
 	t.Run("the tessera block names the locations", func(t *testing.T) {
 		keys := filepath.Join(t.TempDir(), "keys")
 		logPath := filepath.Join(t.TempDir(), "tlog")
-		path := writeConfig(t, "data: "+t.TempDir()+"\nzone: agents.example.test\nlog:\n  name: tessera\n  config:\n    dir: "+logPath+"\n    key: "+filepath.Join(keys, "a.key")+"\n    witness_key: "+filepath.Join(keys, "b.key")+"\n")
+		path := writeConfig(t, "data: "+t.TempDir()+"\nzone: agents.example.test\ntlog:\n  name: tessera\n  config:\n    dir: "+logPath+"\n    key: "+filepath.Join(keys, "a.key")+"\n    witness_key: "+filepath.Join(keys, "b.key")+"\n")
 		serveOnce(t, addr, path, func() {})
 		assert.FileExists(t, filepath.Join(keys, "a.key"))
 		assert.FileExists(t, filepath.Join(keys, "b.key"))
@@ -815,15 +815,15 @@ func TestLogKeysSurviveRestart(t *testing.T) {
 
 func TestServeRejectsUnknownLog(t *testing.T) {
 	file := localProfile()
-	file.Log = config.Plugin{Name: "s3"}
+	file.TLog = config.Plugin{Name: "s3"}
 	err := serve(context.Background(), file, false)
 	require.Error(t, err)
-	assert.Equal(t, `unknown log.name "s3" (known: tessera)`, err.Error())
+	assert.Equal(t, `unknown tlog.name "s3" (known: tessera)`, err.Error())
 }
 
 func TestServeRejectsUnknownLogField(t *testing.T) {
 	file := localProfile()
-	file.Log = config.Plugin{Name: "tessera", Config: map[string]any{"path": "x"}}
+	file.TLog = config.Plugin{Name: "tessera", Config: map[string]any{"path": "x"}}
 	err := serve(context.Background(), file, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "field path not found")
@@ -831,7 +831,7 @@ func TestServeRejectsUnknownLogField(t *testing.T) {
 
 func TestServeRejectsUnknownLogScope(t *testing.T) {
 	file := localProfile()
-	file.Log = config.Plugin{Name: "tessera", Config: map[string]any{"scope": "staging"}}
+	file.TLog = config.Plugin{Name: "tessera", Config: map[string]any{"scope": "staging"}}
 	err := serve(context.Background(), file, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "staging")
