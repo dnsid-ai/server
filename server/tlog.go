@@ -12,9 +12,10 @@ import (
 	"github.com/dnsid-ai/server/server/generated"
 )
 
-// TransparencyLogReader is the transparency log as the read surface serves it. It is
-// defined here because this package is its consumer: tessera.Log satisfies
-// it, and so would a plugin that proxies a log run elsewhere.
+// TransparencyLogReader is the transparency log as the read surface
+// serves it. It is defined here because this package is its consumer:
+// tessera.Log satisfies it, and so would a plugin that proxies a log run
+// elsewhere.
 type TransparencyLogReader interface {
 	// Checkpoint returns the current signed checkpoint with the witness
 	// cosignatures the policy document's quorum needs, or os.ErrNotExist
@@ -75,7 +76,8 @@ func (s *server) tlogRead(w http.ResponseWriter, r *http.Request, what string) T
 	return s.deps.TransparencyLog
 }
 
-// tlogCheckpoint serves the checkpoint as text, never cached.
+// tlogCheckpoint answers GET /tlog/checkpoint with the checkpoint as text,
+// never cached.
 func (s *server) tlogCheckpoint(w http.ResponseWriter, r *http.Request) {
 	l := s.tlogRead(w, r, "checkpoint")
 	if l == nil {
@@ -96,8 +98,8 @@ func (s *server) tlogCheckpoint(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(cp)
 }
 
-// tlogPolicy serves the policy document as text, cacheable for five
-// minutes.
+// tlogPolicy answers GET /tlog/dnsid-policy with the policy document as
+// text, cacheable for five minutes.
 func (s *server) tlogPolicy(w http.ResponseWriter, r *http.Request) {
 	l := s.tlogRead(w, r, "policy document")
 	if l == nil {
@@ -108,7 +110,7 @@ func (s *server) tlogPolicy(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(l.PolicyDocument())
 }
 
-// tlogTile serves the hash tile at /tlog/tile/{level}/{index}, with the
+// tlogTile answers GET /tlog/tile/{level}/{index} with the hash tile, the
 // index spelt as c2sp.org/tlog-tiles says (x001/x234/067, .p/8 for a
 // partial tile). A path that does not parse, and a tile the log does not
 // have, are 404 in the error shape.
@@ -125,8 +127,8 @@ func (s *server) tlogTile(w http.ResponseWriter, r *http.Request) {
 	s.writeTile(w, r, func(ctx context.Context) ([]byte, error) { return l.ReadTile(ctx, level, index, width) })
 }
 
-// tlogEntryBundle serves the entry bundle at /tlog/tile/entries/{index},
-// with the index spelt and refused as tlogTile spells it.
+// tlogEntryBundle answers GET /tlog/tile/entries/{index} with the entry
+// bundle, the index spelt and refused as tlogTile spells it.
 func (s *server) tlogEntryBundle(w http.ResponseWriter, r *http.Request) {
 	l := s.tlogRead(w, r, "entry bundle")
 	if l == nil {

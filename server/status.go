@@ -27,10 +27,10 @@ type statusDocument struct {
 	RevocationReason string              `json:"revocationReason,omitempty"`
 }
 
-// statusService serves the status document at the status document path
-// followed by the agent's name on GET, and answers any other method 405
-// in the error shape. A name the registry does not hold, or
-// that is not a name at all, is 404 not_found.
+// statusService answers GET /.well-known/dnsid/status/{fqdn} with the
+// agent's status document, and any other method 405 in the error shape.
+// A name the registry does not hold, or that is not a name at all, is 404
+// not_found.
 func (s *server) statusService(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")

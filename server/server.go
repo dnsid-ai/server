@@ -55,9 +55,9 @@ var _ generated.StrictServerInterface = (*server)(nil)
 // New returns the server's handler: a registered agent's host reaches
 // the agent's handlers, and every other host reaches the API, a ServeMux
 // with every contract route, the entity key and status documents, the
-// log's read surface, and whatever the options mount. Under /api/v1 a request needs a principal first, and a
-// contract route is validated against the document before its handler
-// runs.
+// log's read surface, and whatever the options mount. Under /api/v1 a
+// request needs a principal first, and a contract route is validated
+// against the document before its handler runs.
 func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
