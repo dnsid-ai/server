@@ -4,7 +4,7 @@ How to add an implementation of one of the server's replaceable parts. When you 
 
 ## What a plugin is
 
-A replaceable part is an interface defined in the package that consumes it, with a working default, so the server runs with nothing configured. [Surface](surface.md) lists the parts. The `Store`, the `Authenticator`, the `EntitySigner` and the `DNSProvider` are wired through the file; the log is wired the same way as its step in the [implementation plan](implementation-plan.md) lands.
+A replaceable part is an interface defined in the package that consumes it, with a working default, so the server runs with nothing configured. [Surface](surface.md) lists the parts. The `Store`, the `Authenticator`, the `EntitySigner`, the `DNSProvider` and the `TransparencyLog` are wired through the file.
 
 A plugin is one implementation of a part. It consists of:
 
@@ -16,7 +16,7 @@ A plugin does not register itself from `init`, satisfies no interface beyond the
 
 ## Implement the part
 
-Make a package named for what it is, one level deep. It imports the package that defines the interface and the plugin's own dependency, and nothing else of ours. The `sqlite` package imports `registry` and the driver; `dnsprovider/zonefile` imports `registry` and the DNS library and is the only package that does, as `dnsprovider/route53` will be for the AWS SDK. The package knows nothing about `server`, `config` or `main`.
+Make a package named for what it is, one level deep, or, for a part already laid out under `components` (issue #103), at `components/<part>/<plugin>` beside the part's shared code in `components/<part>`; the transparency log is laid out this way. It imports the package that defines the interface and the plugin's own dependency, and nothing else of ours. The `sqlite` package imports `registry` and the driver; `dnsprovider/zonefile` imports `registry` and the DNS library and is the only package that does, as `dnsprovider/route53` will be for the AWS SDK. The package knows nothing about `server`, `config` or `main`.
 
 A plugin with no dependency of its own needs no package: the anonymous authenticator is one type in `server`, beside the interface it implements, and its `Config` struct is `server.AnonymousConfig`, named for the plugin because the package holds more than one. The two signers are the same: `registry.FileSigner` and `registry.MemorySigner` sit beside `registry.EntitySigner`, with `FileSignerConfig` and `MemorySignerConfig`. So is the memory DNS provider: `registry.MemoryDNSProvider` beside the `DNSProvider` interface, with `registry.MemoryDNSConfig` as its block.
 
@@ -73,6 +73,8 @@ func (s *Store) Close() error { return nil }
 An authenticator constructor takes only the block and returns `server.Authenticator`, since no authenticator has anything to close yet. A file with no `auth` block selects no authenticator rather than a default one, and the server refuses every `/api/v1` request.
 
 A DNS provider constructor takes the block, the configured zone and the data directory, and returns `registry.DNSProvider`. Every provider must hold the configured zone, since assigned names go under it; `serve` checks that once at start and fails naming the zone and the plugin. The data directory is for a default location, as the `zonefile` plugin's `zones` directory. A file with no `dns` block selects the memory plugin holding the zone alone.
+
+A transparency log constructor takes a context, the `tlog` block, the data directory and the log's prefix. It returns `registry.TransparencyLog` plus `Origin`, which the start line names. The prefix is the external URL plus `registry.LogPath`, as every record's `lr` names it, so the shipped plugin never chooses the origin. The scope is a key in the plugin's own block, because a log run elsewhere reports its own. The data directory gives the `tessera` plugin its default directory and key files. `components/tlog/tessera` is the only package that imports tessera, so another tessera storage driver is a key under the `tessera` block. A log written by another library, such as `sumdb/tlog`, is a sibling package, for example `components/tlog/sumdb`, with its own `Config` and its own entry in the table. It shares the key files, the witness and the policy document in `components/tlog`. A plugin for a log run elsewhere is its own package that implements `registry.TransparencyLog` over that log's submission API and reports the shared log's prefix.
 
 The name is the operator's contract with the plugin. Keep it lowercase, short and stable: `sqlite`, `postgres`, `route53`, `namecom`. Renaming one is a breaking change, which before 1.0 is a minor bump with no shim.
 

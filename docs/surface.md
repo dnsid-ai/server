@@ -12,7 +12,7 @@ The draft defines these by semantics and required properties, and names them onl
 | Operational key (`ku`) | JWKS on the agent's own host, exactly one current key, `kid` and `alg`, HTTPS | served on the agent's FQDN by host routing, at the path `publication_config.ku_url` reports, cacheable for five minutes; a key registered without a `kid` gets its RFC 7638 thumbprint and one without an `alg` gets `EdDSA`, so the record and the log entries name the same `kid` as the document | `spec` |
 | Entity key (`ek`) | JWKS on the `gi` host or under it | one Ed25519 key for the whole registry, served at the path `publication_config.ek_url` reports on every host that reaches the API, the configured entity's among them; exactly one key, its RFC 7638 thumbprint as `kid`, `alg` `EdDSA`, cacheable for five minutes | `spec` |
 | Status service (`su`) | current state, last transition timestamp, reason code when REVOKED, HTTPS | one JSON document per agent, served at the path `publication_config.status_url` reports on every host that reaches the API, read without a credential: `state` is the spec state, `lastTransitionAt` when it was last set, `revocationReason` present only once the agent is REVOKED; uncacheable while the agent is in motion and cacheable for five minutes once it is settled | `spec` |
-| Log (`lr`) | C2SP tiled log: `checkpoint`, `tile/{L}/{N}`, `tile/entries/{N}`, optional `dnsid-policy`; Ed25519 checkpoint signature | tessera on posix storage under the data directory | `spec` |
+| Log (`lr`) | C2SP tiled log: `checkpoint`, `tile/{L}/{N}`, `tile/entries/{N}`, optional `dnsid-policy`; Ed25519 checkpoint signature | tessera on posix storage under the data directory, one log per server, its origin the host and path of `external_url` plus `/log` and its scope the `tlog` block's `scope`; the checkpoint is signed by the log key and cosigned by the log's own witness key with the time of the read, which is the accepted timestamp dnsid-go's default freshness rule requires; the `components/tlog/tessera` package holds the log and 5.2 serves it | `spec` |
 | States and events | PENDING, PROVISIONING, VERIFYING, ACTIVE, RETIRED, REVOKED; ISSUANCE, KEY_ROTATION, REVOCATION, RETIREMENT, MIGRATION | `registry` state machine | `spec` |
 
 ## Reference contract
@@ -33,7 +33,7 @@ This server's own API. The wire shapes and the `/api/v1` prefix follow the dnsid
 
 ## Replaceable parts
 
-Each replaceable part is an interface defined in the package that consumes it, with a working default, so the server runs with nothing else configured. A plugin is one implementation of it, selected by `name` in the configuration file (ADR 0003). A program that imports the module supplies its own implementation through `server.New` or the `registry` constructors; nothing in the protocol core changes.
+Each replaceable part is an interface defined in the package that consumes it, with a working default, so the server runs with nothing else configured. A plugin is one implementation of it, selected by `name` in the configuration file (ADR 0003). A program that imports the module supplies its own implementation through `server.New` or the `registry` constructors; nothing in the protocol core changes. The log is a part so that a log run elsewhere, such as one shared by many registries, can attach through `registry.TransparencyLog` and put its own prefix in every record's `lr`. The plugin for that, and the submission API that a shared log needs, wait for a design.
 
 | Replaceable part | Consumed by | Default plugin | Also here |
 |---|---|---|---|
@@ -41,8 +41,7 @@ Each replaceable part is an interface defined in the package that consumes it, w
 | `DNSProvider` | `registry` | memory: holds the configured zone and any the `dns` block lists, where nothing resolves them | `zonefile`: a zone file per zone for CoreDNS, BIND, NSD or Knot to serve, meant for local testing; Route 53, Name.com |
 | `Authenticator` | `server` | none: every `/api/v1` request is refused; the local profile selects anonymous | API keys |
 | `EntitySigner` for the entity key | `registry` | `file`: an Ed25519 private JWK in a file under the data directory, generated on first start | `memory`: a fresh key per start, the local profile's |
-| Signer for the log key | `tlog` | Ed25519 key as a file in the data directory (slice 5) | |
-| Log storage | `tlog` | tessera posix driver under the data directory | |
+| `TransparencyLog` | `registry` | `tessera`: tessera's posix driver on a directory under the data directory, the log key and the witness key as note signing key files beside it, generated on first start and named for the origin, and the witness the log's own cosignature until an operator configures independent witnesses; the local profile runs it on a temporary directory | |
 | `Observer` of lifecycle events | `registry` | no-op; the event store records every transition regardless | |
 | Routes | `server` | the surfaces above | an option on `server.New` mounts extra handlers on the same mux |
 

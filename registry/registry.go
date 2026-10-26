@@ -41,6 +41,9 @@ type Options struct {
 	// DNSProvider says which zones exist and publishes the records. Nil
 	// means a memory provider holding only Zone.
 	DNSProvider DNSProvider
+	// TransparencyLog is the transparency log. Nil means the registry has
+	// no log yet; step 5.3 decides what activation does without one.
+	TransparencyLog TransparencyLog
 	// ZoneCacheTTL is how long the provider's HasZone answers are kept,
 	// positive and negative, to the millisecond; under one, an answer is
 	// gone by the next lookup. Zero means DefaultZoneCacheTTL.
@@ -61,6 +64,7 @@ type Registry struct {
 	externalURL string
 	signer      EntitySigner
 	dns         DNSProvider
+	tlog        TransparencyLog
 	address     address
 	zones       *zoneCache
 	now         func() time.Time
@@ -88,11 +92,9 @@ func New(store Store, opts Options) (*Registry, error) {
 			return nil, fmt.Errorf("registry: entity: %w", err)
 		}
 	}
-	externalURL := "https://" + zone
-	if opts.ExternalURL != "" {
-		if externalURL, err = parseOrigin(opts.ExternalURL); err != nil {
-			return nil, fmt.Errorf("registry: external URL: %w", err)
-		}
+	externalURL, err := ExternalOrigin(zone, opts.ExternalURL)
+	if err != nil {
+		return nil, fmt.Errorf("registry: external URL: %w", err)
 	}
 	signer := opts.Signer
 	if signer == nil {
@@ -114,6 +116,7 @@ func New(store Store, opts Options) (*Registry, error) {
 		externalURL: externalURL,
 		signer:      signer,
 		dns:         opts.DNSProvider,
+		tlog:        opts.TransparencyLog,
 		address:     addr,
 		now:         opts.Now,
 		rand:        opts.Rand,
@@ -150,6 +153,10 @@ func (r *Registry) ExternalURL() string { return r.externalURL }
 // EntityKey is the entity's public key as the JWK the entity key
 // document serves, with kid and alg.
 func (r *Registry) EntityKey() PublicJWK { return r.signer.PublicJWK() }
+
+// TransparencyLog is the transparency log, or nil when the registry has
+// none.
+func (r *Registry) TransparencyLog() TransparencyLog { return r.tlog }
 
 // SigningKID is the kid of the entity key, the key that signs every
 // record: what the record route reports and what a relying party

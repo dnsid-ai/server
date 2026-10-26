@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dnsid-ai/server/components/tlog/tessera"
 	"github.com/dnsid-ai/server/config"
 	"github.com/dnsid-ai/server/dnsprovider/zonefile"
 	"github.com/dnsid-ai/server/registry"
@@ -218,6 +220,62 @@ func openDNS(file *config.File) (registry.DNSProvider, error) {
 		return nil, fmt.Errorf("dns: %w", err)
 	}
 	return d, nil
+}
+
+// openedLog is what a transparency log constructor returns: the
+// registry's TransparencyLog plus its origin, which the start line names.
+type openedLog interface {
+	registry.TransparencyLog
+	Origin() string
+}
+
+// logConstructor opens the transparency log a tlog block selects. prefix is the log's
+// URL, the external URL plus registry.LogPath; dataDir is for the
+// plugin's default locations. The scope is the plugin's own setting.
+type logConstructor func(ctx context.Context, plugin config.Plugin, dataDir, prefix string) (openedLog, error)
+
+// defaultLog is selected when a file has no tlog block, and is the only
+// log plugin.
+const defaultLog = "tessera"
+
+// The tessera plugin's locations under the data directory when its block
+// names none: the log's directory, the log key and the witness key.
+const (
+	logDir            = "log"
+	logKeyFile        = "log.key"
+	logWitnessKeyFile = "log-witness.key"
+)
+
+var logs = map[string]logConstructor{
+	defaultLog: openTesseraLog,
+}
+
+func openTesseraLog(ctx context.Context, plugin config.Plugin, dataDir, prefix string) (openedLog, error) {
+	var c tessera.Config
+	if err := plugin.Decode(&c); err != nil {
+		return nil, err
+	}
+	return tessera.Open(ctx, tessera.Options{
+		Dir:            cmp.Or(c.Dir, filepath.Join(dataDir, logDir)),
+		Prefix:         prefix,
+		Scope:          c.Scope,
+		LogKeyFile:     cmp.Or(c.Key, filepath.Join(dataDir, logKeyFile)),
+		WitnessKeyFile: cmp.Or(c.WitnessKey, filepath.Join(dataDir, logWitnessKeyFile)),
+	})
+}
+
+// openLog opens the log the file selects at prefix; serve has filled in
+// the default name.
+func openLog(ctx context.Context, file *config.File, prefix string) (openedLog, error) {
+	open, err := pick("tlog", file.TLog.Name, logs)
+	if err != nil {
+		return nil, err
+	}
+	l, err := open(ctx, file.TLog, file.DataDir, prefix)
+	if err != nil {
+		return nil, fmt.Errorf("tlog: %w", err)
+	}
+	return l, nil
 }
 
 // pick returns table's entry for the plugin name, or an error naming the
