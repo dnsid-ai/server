@@ -6,12 +6,11 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 )
 
-// TransparencyLog is the log the registry appends lifecycle entries to
-// and whose reference every record's lr carries. It is defined here
-// because the registry is its consumer; tlog.Log, tessera on posix
-// storage under the data directory, is the one implementation shipped,
-// and a log run elsewhere, one shared by many registries, attaches
-// through the same interface.
+// TransparencyLog is the log the registry appends lifecycle entries to,
+// and whose reference every record's lr carries. tessera.Log in
+// components/tlog/tessera is the implementation shipped, and a log run
+// elsewhere, such as one shared by many registries, attaches through the
+// same interface.
 type TransparencyLog interface {
 	// Prefix is the log's URL as the record's lr names it: absolute, a
 	// lower-cased host, no trailing slash, https under the public scope.

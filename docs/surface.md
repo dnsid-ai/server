@@ -33,7 +33,7 @@ This server's own API. The wire shapes and the `/api/v1` prefix follow the dnsid
 
 ## Replaceable parts
 
-Each replaceable part is an interface defined in the package that consumes it, with a working default, so the server runs with nothing else configured. A plugin is one implementation of it, selected by `name` in the configuration file (ADR 0003). A program that imports the module supplies its own implementation through `server.New` or the `registry` constructors; nothing in the protocol core changes. The log is a part so that a log run elsewhere, one shared by many registries, can attach through `registry.TransparencyLog` with its own prefix in every record's `lr`; the plugin for that, and the submission API a shared log needs, wait for a design.
+Each replaceable part is an interface defined in the package that consumes it, with a working default, so the server runs with nothing else configured. A plugin is one implementation of it, selected by `name` in the configuration file (ADR 0003). A program that imports the module supplies its own implementation through `server.New` or the `registry` constructors; nothing in the protocol core changes. The log is a part so that a log run elsewhere, such as one shared by many registries, can attach through `registry.TransparencyLog` and put its own prefix in every record's `lr`. The plugin for that, and the submission API that a shared log needs, wait for a design.
 
 | Replaceable part | Consumed by | Default plugin | Also here |
 |---|---|---|---|
