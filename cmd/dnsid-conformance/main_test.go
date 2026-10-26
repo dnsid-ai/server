@@ -402,7 +402,7 @@ func TestReport(t *testing.T) {
 		assert.Contains(t, stdout, "36 passed, 0 failed, 0 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Contains(t, string(md), "36 scenarios: 36 passed, 0 failed, 0 skipped\n\n<details><summary>core: 36/36 passed</summary>\n\n")
+		assert.Contains(t, string(md), "36 scenarios: 36 passed, 0 failed, 0 skipped\n\n## core: 36/36 passed\n\n")
 		assert.NotContains(t, string(md), "did not pass")
 		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 		assert.Contains(t, string(md), "| agent-register | a malformed registration is refused: a private key | PASS | - | - |")

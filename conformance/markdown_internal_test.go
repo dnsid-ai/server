@@ -11,23 +11,23 @@ func TestRenderMarkdown(t *testing.T) {
 		return row{suite: suite, feature: feature, title: title, status: "PASS"}
 	}
 
-	t.Run("a passing run has no table of failures and folds every suite", func(t *testing.T) {
+	t.Run("a passing run has no table of failures and a heading per suite", func(t *testing.T) {
 		all := []row{pass("core", "server-health", "healthy"), pass("core", "server-health", "version"), pass("spec", "record", "served")}
 		assert.Equal(t, "# DNSid conformance report\n\n"+
 			"3 scenarios: 3 passed, 0 failed, 0 skipped\n\n"+
-			"<details><summary>core: 2/2 passed</summary>\n\n"+
+			"## core: 2/2 passed\n\n"+
 			"| Feature | Scenario | Status | Step | Detail |\n|---|---|---|---|---|\n"+
 			"| server-health | healthy | PASS | - | - |\n"+
 			"| server-health | version | PASS | - | - |\n"+
-			"\n</details>\n\n"+
-			"<details><summary>spec: 1/1 passed</summary>\n\n"+
+			"\n"+
+			"## spec: 1/1 passed\n\n"+
 			"| Feature | Scenario | Status | Step | Detail |\n|---|---|---|---|---|\n"+
 			"| record | served | PASS | - | - |\n"+
-			"\n</details>\n\n",
+			"\n",
 			renderMarkdown(all, map[string]int{"PASS": 3}))
 	})
 
-	t.Run("a failure is listed first and its suite's block stays folded", func(t *testing.T) {
+	t.Run("a failure is listed first and again under its suite", func(t *testing.T) {
 		all := []row{
 			pass("core", "server-health", "healthy"),
 			{suite: "spec", feature: "record", title: "served", status: "FAIL", step: "the record is served", detail: "no TXT | at all"},
@@ -41,18 +41,18 @@ func TestRenderMarkdown(t *testing.T) {
 			"| spec | record | served | FAIL | the record is served | no TXT \\| at all |\n"+
 			"| spec | record | signed | SKIPPED | - | - |\n"+
 			"| spec | record | later | NOT RUN | - | - |\n\n"+
-			"<details><summary>core: 1/1 passed</summary>\n\n"+
+			"## core: 1/1 passed\n\n"+
 			"| Feature | Scenario | Status | Step | Detail |\n|---|---|---|---|---|\n"+
 			"| server-health | healthy | PASS | - | - |\n"+
-			"\n</details>\n\n"+
-			"<details><summary>spec: 0/3 passed, 1 failed, 1 skipped, 1 not run</summary>\n\n"+
+			"\n"+
+			"## spec: 0/3 passed, 1 failed, 1 skipped, 1 not run\n\n"+
 			"| Feature | Scenario | Status | Step | Detail |\n|---|---|---|---|---|\n"+
 			"| record | served | FAIL | the record is served | no TXT \\| at all |\n"+
 			"| record | signed | SKIPPED | - | - |\n"+
 			"| record | later | NOT RUN | - | - |\n"+
-			"\n</details>\n\n",
+			"\n",
 			renderMarkdown(all, map[string]int{"PASS": 1, "FAIL": 1, "SKIPPED": 1, "NOT RUN": 1}))
-		assert.NotContains(t, renderMarkdown(all, nil), "<details open>")
+		assert.NotContains(t, renderMarkdown(all, nil), "<details")
 	})
 
 	t.Run("a run with no scenarios is the tally alone", func(t *testing.T) {

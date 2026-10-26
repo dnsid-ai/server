@@ -60,9 +60,9 @@ jobs:
 
       # The token is read-only for a pull request from a fork, so the
       # comment is posted only for branches of this repository. The comment
-      # is one line per profile with each report folded beneath, open only
-      # for a profile that did not pass; the job summary carries the same
-      # reports in every case. The comment is found by the marker on its
+      # is one folded section per profile, its outcome as the summary and
+      # its report as the body, open only for a profile that did not pass;
+      # the job summary carries the same reports in every case. The comment is found by the marker on its
       # first line, so other automation commenting on the same pull request
       # is left alone.
       - name: Comment the report on the pull request

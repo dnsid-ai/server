@@ -18,8 +18,8 @@ import (
 //     at a terminal. godog's own pretty lists every step.
 //   - FormatMarkdown is a tally, the scenarios that did not pass with the
 //     step that stopped each, then one table per suite with a scenario per
-//     row, folded under a line of the suite's counts, for a pull request
-//     or a job summary.
+//     row under a heading of the suite's counts, for a pull request or a
+//     job summary.
 //
 // --format dnsid-pretty,dnsid-markdown:report.md writes both in one run.
 const (

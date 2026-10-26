@@ -26,7 +26,7 @@ func (f *markdown) Summary() {
 }
 
 // renderMarkdown is the report: the tally, the scenarios that did not pass
-// when there are any, then each suite's table folded under its count line.
+// when there are any, then each suite's table under a heading of its counts.
 func renderMarkdown(all []row, tally map[string]int) string {
 	var b strings.Builder
 	b.WriteString("# DNSid conformance report\n\n")
@@ -44,11 +44,11 @@ func renderMarkdown(all []row, tally map[string]int) string {
 			end++
 		}
 		suite := all[start:end]
-		fmt.Fprintf(&b, "<details><summary>%s</summary>\n\n| Feature | Scenario | Status | Step | Detail |\n|---|---|---|---|---|\n", suiteLine(suite))
+		fmt.Fprintf(&b, "## %s\n\n| Feature | Scenario | Status | Step | Detail |\n|---|---|---|---|---|\n", suiteLine(suite))
 		for _, r := range suite {
 			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", r.feature, cell(r.title), r.status, cell(r.step), cell(r.detail))
 		}
-		b.WriteString("\n</details>\n\n")
+		b.WriteString("\n")
 		start = end
 	}
 	return b.String()

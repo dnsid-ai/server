@@ -5,10 +5,11 @@
 #
 # Reads DIR/conformance-report-PROFILE.md for each profile, the
 # dnsid-markdown report scripts/conformance-image.sh writes, and prints
-# one line per profile with its outcome read from the report's tally,
-# then each profile's report folded, open only when the profile did not
-# pass. MARKER, SHA and RUN_URL from the environment head the comment;
-# the workflow finds its earlier comment by MARKER.
+# one folded section per profile: its summary is the profile's outcome,
+# read from the report's tally, and its body the report. A section is
+# open only when the profile did not pass. MARKER, SHA and RUN_URL from
+# the environment head the comment; the workflow finds its earlier
+# comment by MARKER.
 
 set -euo pipefail
 
@@ -17,13 +18,13 @@ shift
 
 echo "${MARKER:?}"
 echo "Conformance run of every suite against the image built from ${SHA:?} ([workflow run](${RUN_URL:?}))."
-echo
 
-details=()
 for profile in "$@"; do
   report="$DIR/conformance-report-$profile.md"
   if [ ! -f "$report" ]; then
-    echo "- Profile $profile: no report; the server did not start or the build failed. See the workflow run."
+    printf '\n<details open><summary>Profile %s: no report</summary>\n\n' "$profile"
+    echo "The runner produced no report; the server did not start or the build failed. See the workflow run."
+    printf '\n</details>\n'
     continue
   fi
   tally="$(grep -m1 -E '^[0-9]+ scenarios: ' "$report" || true)"
@@ -34,17 +35,10 @@ for profile in "$@"; do
   else
     outcome="FAIL, $tally"
   fi
-  echo "- Profile $profile: $outcome"
   open=""
   [[ "$outcome" == PASS* ]] || open=" open"
-  details+=("$(
-    printf '<details%s><summary>Profile %s report</summary>\n\n' "$open" "$profile"
-    # The heading would repeat once per profile; the tally line stays.
-    sed '1{/^# DNSid conformance report$/{N;d;};}' "$report"
-    printf '\n</details>'
-  )")
-done
-
-for d in "${details[@]}"; do
-  printf '\n%s\n' "$d"
+  printf '\n<details%s><summary>Profile %s: %s</summary>\n\n' "$open" "$profile" "$outcome"
+  # The heading would repeat once per profile, and the tally is in the summary.
+  sed -E '1{/^# DNSid conformance report$/{N;d;};}; /^[0-9]+ scenarios: /{N;d;}' "$report"
+  printf '\n</details>\n'
 done
