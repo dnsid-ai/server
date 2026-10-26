@@ -108,7 +108,7 @@ func (s *server) logPolicy(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(l.PolicyDocument())
 }
 
-// logTile serves the hash tile at /log/tile/{level}/{index}, with the
+// logTile serves the hash tile at /tlog/tile/{level}/{index}, with the
 // index spelt as c2sp.org/tlog-tiles says (x001/x234/067, .p/8 for a
 // partial tile). A path that does not parse, and a tile the log does not
 // have, are 404 in the error shape.
@@ -125,7 +125,7 @@ func (s *server) logTile(w http.ResponseWriter, r *http.Request) {
 	s.writeTile(w, r, func(ctx context.Context) ([]byte, error) { return l.ReadTile(ctx, level, index, width) })
 }
 
-// logEntryBundle serves the entry bundle at /log/tile/entries/{index},
+// logEntryBundle serves the entry bundle at /tlog/tile/entries/{index},
 // with the index spelt and refused as logTile spells it.
 func (s *server) logEntryBundle(w http.ResponseWriter, r *http.Request) {
 	l := s.logRead(w, r, "entry bundle")

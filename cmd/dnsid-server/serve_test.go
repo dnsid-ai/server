@@ -241,7 +241,7 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Contains(t, logs.String(), "zone=test entity=registry.test external_url=https://test")
 	assert.Contains(t, logs.String(), "signer=memory")
 	assert.Contains(t, logs.String(), "dns=memory")
-	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=test/log tlog_scope=public")
+	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=test/tlog tlog_scope=public")
 	dir := logDirFromLogs(t, logs)
 	assert.NoDirExists(t, dir, "the local profile's log is removed at exit")
 }
@@ -771,7 +771,7 @@ func TestLogKeysSurviveRestart(t *testing.T) {
 
 	logs := captureLog(t)
 	serveOnce(t, addr, path, func() {})
-	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=registry.example.test/log tlog_scope=testnet")
+	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=registry.example.test/tlog tlog_scope=testnet")
 	for _, name := range []string{logKeyFile, logWitnessKeyFile} {
 		info, err := os.Stat(filepath.Join(data, name))
 		require.NoError(t, err, name)
@@ -783,8 +783,8 @@ func TestLogKeysSurviveRestart(t *testing.T) {
 	require.NoError(t, err)
 	firstWitness, err := os.ReadFile(filepath.Join(data, logWitnessKeyFile))
 	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(string(first), "PRIVATE+KEY+registry.example.test/log+"), "a note signing key named for the origin: %s", first)
-	assert.True(t, strings.HasPrefix(string(firstWitness), "PRIVATE+KEY+witness.registry.example.test/log+"), "a note signing key named for the witness: %s", firstWitness)
+	assert.True(t, strings.HasPrefix(string(first), "PRIVATE+KEY+registry.example.test/tlog+"), "a note signing key named for the origin: %s", first)
+	assert.True(t, strings.HasPrefix(string(firstWitness), "PRIVATE+KEY+witness.registry.example.test/tlog+"), "a note signing key named for the witness: %s", firstWitness)
 
 	serveOnce(t, addr, path, func() {})
 	second, err := os.ReadFile(filepath.Join(data, logKeyFile))
@@ -798,8 +798,8 @@ func TestLogKeysSurviveRestart(t *testing.T) {
 		path := writeConfig(t, "data: "+data+"\nzone: agents.example.test\nexternal_url: https://moved.example.test\n")
 		err := newApp().Run(context.Background(), []string{"dnsid-server", "serve", "--config", path, "--listen", addr})
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "registry.example.test/log")
-		assert.Contains(t, err.Error(), "moved.example.test/log")
+		assert.Contains(t, err.Error(), "registry.example.test/tlog")
+		assert.Contains(t, err.Error(), "moved.example.test/tlog")
 	})
 
 	t.Run("the tessera block names the locations", func(t *testing.T) {

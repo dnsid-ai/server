@@ -28,8 +28,8 @@ import (
 // The stub's log: its prefix as the record's lr names it, under the
 // API's host, and the origin that prefix derives.
 const (
-	stubLogPrefix = "https://registry.test/log"
-	stubLogOrigin = "registry.test/log"
+	stubLogPrefix = "https://registry.test/tlog"
+	stubLogOrigin = "registry.test/tlog"
 )
 
 // stubLog is the log the stub registry serves under its prefix: a policy
@@ -114,8 +114,8 @@ func (l *stubLog) register(t *testing.T, api *http.ServeMux, write func(http.Res
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		write(w, answer{http.StatusOK, body})
 	}
-	api.HandleFunc("/log/dnsid-policy", get(func(w http.ResponseWriter, _ *http.Request) { text(w, l.policyDocument()) }))
-	api.HandleFunc("/log/checkpoint", get(func(w http.ResponseWriter, _ *http.Request) { text(w, l.signedCheckpoint(t)) }))
+	api.HandleFunc("/tlog/dnsid-policy", get(func(w http.ResponseWriter, _ *http.Request) { text(w, l.policyDocument()) }))
+	api.HandleFunc("/tlog/checkpoint", get(func(w http.ResponseWriter, _ *http.Request) { text(w, l.signedCheckpoint(t)) }))
 	tile := func(body []byte) func(http.ResponseWriter, *http.Request) {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if body == nil || r.PathValue("index") != l.tileSuffix() {
@@ -127,8 +127,8 @@ func (l *stubLog) register(t *testing.T, api *http.ServeMux, write func(http.Res
 			_, _ = w.Write(body)
 		}
 	}
-	api.HandleFunc("/log/tile/entries/{index...}", get(tile(l.entryBundle())))
-	api.HandleFunc("/log/tile/{level}/{index...}", get(func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("/tlog/tile/entries/{index...}", get(tile(l.entryBundle())))
+	api.HandleFunc("/tlog/tile/{level}/{index...}", get(func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("level") != "0" {
 			write(w, answer{http.StatusNotFound, noDocument})
 			return
@@ -298,7 +298,7 @@ func TestLogFails(t *testing.T) {
 	}{
 		"signed by another key": {log: stubLog{otherKey: true}, detail: "the checkpoint at " + stubLogPrefix + "/checkpoint does not verify under the policy document"},
 		"cosignature too old":   {log: stubLog{cosignAt: time.Now().Add(-11 * time.Minute)}, detail: "carries a witness timestamp older than ten minutes"},
-		"another origin":        {log: stubLog{origin: "other.test/log"}, detail: `got Origin "other.test/log" but expected "` + stubLogOrigin + `"`},
+		"another origin":        {log: stubLog{origin: "other.test/tlog"}, detail: `got Origin "other.test/tlog" but expected "` + stubLogOrigin + `"`},
 		"root does not match": {log: stubLog{entries: [][]byte{[]byte(`{"kind":"dnsid.lifecycle"}`)}, root: merkleRoot([][]byte{[]byte("other")})},
 			detail: "the tiles and entry bundles under " + stubLogPrefix + " do not reproduce the checkpoint's root", passed: 1},
 	}

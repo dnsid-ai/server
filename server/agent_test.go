@@ -105,7 +105,7 @@ func TestCreateAgent(t *testing.T) {
 	assert.Equal(t, "https://"+fqdn+"/.well-known/jwks.json", pc.KuUrl)
 	assert.Equal(t, "https://example.test/.well-known/dnsid/entity.jwks", pc.EkUrl)
 	assert.Equal(t, "https://agents.example.test/.well-known/dnsid/status/"+fqdn, pc.StatusUrl)
-	assert.Equal(t, "c2sp-tlog:https://agents.example.test/log", pc.LogRef)
+	assert.Equal(t, "c2sp-tlog:https://agents.example.test/tlog", pc.LogRef)
 	require.NotNil(t, pc.CapabilitiesUrl)
 	assert.Equal(t, "https://alice.example.test/caps", *pc.CapabilitiesUrl)
 	assert.Nil(t, pc.MaxKeyAge)
@@ -139,7 +139,7 @@ func TestCreateAgentPublicationWithExternalURL(t *testing.T) {
 	assert.Equal(t, "https://alice.agents.example.test/.well-known/jwks.json", pc.KuUrl)
 	assert.Equal(t, "https://example.test/.well-known/dnsid/entity.jwks", pc.EkUrl)
 	assert.Equal(t, "https://registry.example.test/.well-known/dnsid/status/alice.agents.example.test", pc.StatusUrl)
-	assert.Equal(t, "c2sp-tlog:https://registry.example.test/log", pc.LogRef)
+	assert.Equal(t, "c2sp-tlog:https://registry.example.test/tlog", pc.LogRef)
 	assert.Nil(t, pc.CapabilitiesUrl)
 
 	detail, _ := decodeDetail(t, getStatus(t, h, "alice.agents.example.test"))

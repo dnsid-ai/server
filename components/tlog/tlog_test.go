@@ -17,27 +17,27 @@ import (
 	"github.com/dnsid-ai/server/components/tlog"
 )
 
-const origin = "registry.example.test/log"
+const origin = "registry.example.test/tlog"
 
 // emptyCheckpoint is the checkpoint of an empty tree at origin, unsigned.
 var emptyCheckpoint = formatlog.Checkpoint{Origin: origin, Size: 0, Hash: make([]byte, 32)}.Marshal()
 
 func TestOrigin(t *testing.T) {
-	got, scope, err := tlog.Origin("https://registry.example.test/log", "")
+	got, scope, err := tlog.Origin("https://registry.example.test/tlog", "")
 	require.NoError(t, err)
 	assert.Equal(t, origin, got)
 	assert.Equal(t, tlog.DefaultScope, scope)
 
-	got, scope, err = tlog.Origin("http://127.0.0.1:8080/log", "private-lab")
+	got, scope, err = tlog.Origin("http://127.0.0.1:8080/tlog", "private-lab")
 	require.NoError(t, err)
-	assert.Equal(t, "127.0.0.1:8080/log", got)
+	assert.Equal(t, "127.0.0.1:8080/tlog", got)
 	assert.Equal(t, "private-lab", scope)
 
-	for _, prefix := range []string{"https://registry.example.test/log/", "https://Registry.example.test/log", "http://registry.example.test/log"} {
+	for _, prefix := range []string{"https://registry.example.test/tlog/", "https://Registry.example.test/tlog", "http://registry.example.test/tlog"} {
 		_, _, err := tlog.Origin(prefix, "public")
 		assert.ErrorContains(t, err, prefix)
 	}
-	_, _, err = tlog.Origin("https://registry.example.test/log", "staging")
+	_, _, err = tlog.Origin("https://registry.example.test/tlog", "staging")
 	assert.ErrorContains(t, err, "staging")
 }
 
@@ -75,12 +75,12 @@ func TestCosign(t *testing.T) {
 func TestOpenKeysRefusesAnotherOrigin(t *testing.T) {
 	data := t.TempDir()
 	keyFile := filepath.Join(data, "log.key")
-	skey, _, err := note.GenerateKey(rand.Reader, "other.example.test/log")
+	skey, _, err := note.GenerateKey(rand.Reader, "other.example.test/tlog")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(keyFile, []byte(skey+"\n"), 0o600))
 
 	_, err = tlog.OpenKeys(origin, keyFile, filepath.Join(data, "log-witness.key"), nil)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "other.example.test/log")
+	assert.Contains(t, err.Error(), "other.example.test/tlog")
 	assert.Contains(t, err.Error(), origin)
 }

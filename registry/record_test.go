@@ -24,7 +24,7 @@ const (
 	recordFQDN      = "abababababababab.agents.example.test"
 	recordCanonical = "ek=https://example.test/.well-known/dnsid/entity.jwks;gi=example.test;" +
 		"ku=https://" + recordFQDN + "/.well-known/jwks.json;" +
-		"lr=c2sp-tlog:https://registry.example.test/log;" +
+		"lr=c2sp-tlog:https://registry.example.test/tlog;" +
 		"su=https://registry.example.test/.well-known/dnsid/status/" + recordFQDN + ";v=dnsid-draft-01"
 )
 
@@ -68,7 +68,7 @@ func TestRecord(t *testing.T) {
 			"ek": "https://example.test/.well-known/dnsid/entity.jwks",
 			"ku": "https://" + recordFQDN + "/.well-known/jwks.json",
 			"su": "https://registry.example.test/.well-known/dnsid/status/" + recordFQDN,
-			"lr": "c2sp-tlog:https://registry.example.test/log",
+			"lr": "c2sp-tlog:https://registry.example.test/tlog",
 		}, dnsid.Tags(rec))
 		assert.Equal(t, recordCanonical, string(rec.CanonicalContent()))
 		parsed, err := dnsid.ParseUnsignedCanonical(string(rec.CanonicalContent()))

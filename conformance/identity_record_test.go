@@ -188,7 +188,7 @@ func TestCanonicalRecordFails(t *testing.T) {
 			`returned signingKid "not-the-entity-key", want the entity key's`},
 		"no tags":                  {stubRegistrar{record: answer{http.StatusOK, replace(passing, `"tags":{`, `"tag":{`)}}, "returned no tags"},
 		"tags not the canonical's": {stubRegistrar{record: answer{http.StatusOK, replace(passing, `"tags":{`, `"tags":{"fl":"x",`)}}, "want the canonical content's"},
-		"lr not as published":      {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, logRef, "c2sp-tlog:https://other.test/log")}}, `want the published publication_config.log_ref "c2sp-tlog:https://other.test/log"`},
+		"lr not as published":      {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, logRef, "c2sp-tlog:https://other.test/tlog")}}, `want the published publication_config.log_ref "c2sp-tlog:https://other.test/tlog"`},
 		"su not as published":      {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, statusURL, "https://other.test/status")}}, `want the published publication_config.status_url "https://other.test/status"`},
 		"no status_url published":  {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `"status_url":"`+statusURL+`",`, ``)}}, "the status published no publication_config.status_url to check su against"},
 	}

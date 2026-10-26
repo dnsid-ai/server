@@ -111,7 +111,7 @@ func stubRecord() *dnsid.TXTRecord {
 		EntityKeyURI: "https://" + zone + "/.well-known/dnsid/entity.jwks",
 		KeyURI:       "https://" + fqdn + "/.well-known/jwks.json",
 		StatusURI:    "https://" + zone + "/.well-known/dnsid/status/" + fqdn,
-		LogRef:       "c2sp-tlog:https://" + zone + "/log",
+		LogRef:       "c2sp-tlog:https://" + zone + "/tlog",
 	}
 }
 
@@ -253,7 +253,7 @@ func stub(t *testing.T, healthy bool) string {
 // every other path is 404, and every method but GET is 405.
 func stubLog(t *testing.T, mux *http.ServeMux) {
 	t.Helper()
-	origin := zone + "/log"
+	origin := zone + "/tlog"
 	logKey, logVKey, err := note.GenerateKey(nil, origin)
 	require.NoError(t, err)
 	logSigner, err := note.NewSigner(logKey)
@@ -266,7 +266,7 @@ func stubLog(t *testing.T, mux *http.ServeMux) {
 	require.NoError(t, err)
 	empty := sha256.Sum256(nil)
 	checkpoint := formatlog.Checkpoint{Origin: origin, Size: 0, Hash: empty[:]}.Marshal()
-	mux.HandleFunc("/log/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/tlog/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", http.MethodGet)
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -274,10 +274,10 @@ func stubLog(t *testing.T, mux *http.ServeMux) {
 			return
 		}
 		switch r.URL.Path {
-		case "/log/dnsid-policy":
+		case "/tlog/dnsid-policy":
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			_, _ = fmt.Fprintf(w, "log %s\nwitness self %s\nquorum self\n", logVKey, cosigVKey)
-		case "/log/checkpoint":
+		case "/tlog/checkpoint":
 			signed, err := note.Sign(&note.Note{Text: string(checkpoint)}, logSigner, witness)
 			if !assert.NoError(t, err) {
 				w.WriteHeader(http.StatusInternalServerError)

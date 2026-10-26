@@ -28,8 +28,8 @@ import (
 var _ registry.TransparencyLog = (*tessera.Log)(nil)
 
 const (
-	prefix = "https://registry.example.test/log"
-	origin = "registry.example.test/log"
+	prefix = "https://registry.example.test/tlog"
+	origin = "registry.example.test/tlog"
 )
 
 // sdkCheckpointMaxAge is the freshness rule dnsid-go's environment-
@@ -198,14 +198,14 @@ func TestMemoryKeysAreFresh(t *testing.T) {
 
 func TestRefusesKeyForAnotherOrigin(t *testing.T) {
 	data := t.TempDir()
-	skey, _, err := note.GenerateKey(rand.Reader, "other.example.test/log")
+	skey, _, err := note.GenerateKey(rand.Reader, "other.example.test/tlog")
 	require.NoError(t, err)
 	keyFile := filepath.Join(data, "log.key")
 	require.NoError(t, os.WriteFile(keyFile, []byte(skey+"\n"), 0o600))
 
 	_, err = tessera.Open(context.Background(), tessera.Options{Dir: filepath.Join(data, "log"), Prefix: prefix, Scope: "public", LogKeyFile: keyFile, WitnessKeyFile: filepath.Join(data, "log-witness.key")})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "other.example.test/log")
+	assert.Contains(t, err.Error(), "other.example.test/tlog")
 	assert.Contains(t, err.Error(), origin)
 	assert.Contains(t, err.Error(), keyFile)
 }
@@ -236,11 +236,11 @@ func TestRefusesBadPrefixOrScope(t *testing.T) {
 	tests := []struct {
 		name, prefix, scope string
 	}{
-		{"trailing slash", "https://registry.example.test/log/", "public"},
-		{"upper-case host", "https://Registry.example.test/log", "public"},
-		{"http under public", "http://registry.example.test/log", "public"},
-		{"default port", "https://registry.example.test:443/log", "public"},
-		{"query", "https://registry.example.test/log?x", "public"},
+		{"trailing slash", "https://registry.example.test/tlog/", "public"},
+		{"upper-case host", "https://Registry.example.test/tlog", "public"},
+		{"http under public", "http://registry.example.test/tlog", "public"},
+		{"default port", "https://registry.example.test:443/tlog", "public"},
+		{"query", "https://registry.example.test/tlog?x", "public"},
 		{"relative", "log", "public"},
 		{"unknown scope", prefix, "staging"},
 	}
@@ -257,15 +257,15 @@ func TestRefusesBadPrefixOrScope(t *testing.T) {
 		require.NoError(t, err)
 		defer l.Close(context.Background())
 		assert.Equal(t, tlog.DefaultScope, l.Scope())
-		_, err = tessera.Open(context.Background(), tessera.Options{Dir: t.TempDir(), Prefix: "http://registry.example.test/log"})
+		_, err = tessera.Open(context.Background(), tessera.Options{Dir: t.TempDir(), Prefix: "http://registry.example.test/tlog"})
 		require.Error(t, err, "and so refuses http")
 	})
 
 	t.Run("http is accepted under a private scope", func(t *testing.T) {
-		l, err := tessera.Open(context.Background(), tessera.Options{Dir: t.TempDir(), Prefix: "http://127.0.0.1:8080/log", Scope: "private-lab"})
+		l, err := tessera.Open(context.Background(), tessera.Options{Dir: t.TempDir(), Prefix: "http://127.0.0.1:8080/tlog", Scope: "private-lab"})
 		require.NoError(t, err)
 		defer l.Close(context.Background())
-		assert.Equal(t, "127.0.0.1:8080/log", l.Origin())
+		assert.Equal(t, "127.0.0.1:8080/tlog", l.Origin())
 	})
 }
 

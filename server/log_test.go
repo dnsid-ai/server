@@ -22,8 +22,8 @@ import (
 // The log the server tests serve: its prefix, the external URL plus the
 // log path, and the origin that prefix derives.
 const (
-	logPrefix = "https://registry.example.test/log"
-	logOrigin = "registry.example.test/log"
+	logPrefix = "https://registry.example.test/tlog"
+	logOrigin = "registry.example.test/tlog"
 )
 
 // logNow is the clock the test log cosigns with, so the timestamp can be
@@ -76,7 +76,7 @@ func TestLogReadSurface(t *testing.T) {
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r, Log: l})
 
 	t.Run("policy document", func(t *testing.T) {
-		resp, body := read(t, h, http.MethodGet, "/log/dnsid-policy")
+		resp, body := read(t, h, http.MethodGet, "/tlog/dnsid-policy")
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		assert.Equal(t, "text/plain; charset=utf-8", resp.Header.Get("Content-Type"))
 		assert.Equal(t, "public, max-age=300", resp.Header.Get("Cache-Control"))
@@ -86,10 +86,10 @@ func TestLogReadSurface(t *testing.T) {
 	})
 
 	t.Run("checkpoint", func(t *testing.T) {
-		_, doc := read(t, h, http.MethodGet, "/log/dnsid-policy")
+		_, doc := read(t, h, http.MethodGet, "/tlog/dnsid-policy")
 		policy, err := c2sptlog.ParsePolicy(doc)
 		require.NoError(t, err)
-		resp, body := read(t, h, http.MethodGet, "/log/checkpoint")
+		resp, body := read(t, h, http.MethodGet, "/tlog/checkpoint")
 		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 		assert.Equal(t, "text/plain; charset=utf-8", resp.Header.Get("Content-Type"))
 		assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
@@ -109,7 +109,7 @@ func TestLogReadSurface(t *testing.T) {
 	t.Run("entry bundle", func(t *testing.T) {
 		want, err := l.ReadEntryBundle(context.Background(), 0, 1)
 		require.NoError(t, err)
-		resp, body := read(t, h, http.MethodGet, "/log/tile/entries/000.p/1")
+		resp, body := read(t, h, http.MethodGet, "/tlog/tile/entries/000.p/1")
 		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 		assert.Equal(t, "application/octet-stream", resp.Header.Get("Content-Type"))
 		assert.Equal(t, "public, max-age=31536000, immutable", resp.Header.Get("Cache-Control"))
@@ -119,7 +119,7 @@ func TestLogReadSurface(t *testing.T) {
 	t.Run("partial tile", func(t *testing.T) {
 		want, err := l.ReadTile(context.Background(), 0, 0, 1)
 		require.NoError(t, err)
-		resp, body := read(t, h, http.MethodGet, "/log/tile/0/000.p/1")
+		resp, body := read(t, h, http.MethodGet, "/tlog/tile/0/000.p/1")
 		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 		assert.Equal(t, "application/octet-stream", resp.Header.Get("Content-Type"))
 		assert.Equal(t, "public, max-age=31536000, immutable", resp.Header.Get("Cache-Control"))
@@ -128,10 +128,10 @@ func TestLogReadSurface(t *testing.T) {
 	})
 
 	t.Run("checkpoint after the append", func(t *testing.T) {
-		_, doc := read(t, h, http.MethodGet, "/log/dnsid-policy")
+		_, doc := read(t, h, http.MethodGet, "/tlog/dnsid-policy")
 		policy, err := c2sptlog.ParsePolicy(doc)
 		require.NoError(t, err)
-		_, body := read(t, h, http.MethodGet, "/log/checkpoint")
+		_, body := read(t, h, http.MethodGet, "/tlog/checkpoint")
 		cp, _, _, err := formatlog.ParseCheckpoint(body, logOrigin, policy.LogVerifier, policy.WitnessVerifiers...)
 		require.NoError(t, err)
 		assert.Equal(t, uint64(1), cp.Size)
@@ -139,13 +139,13 @@ func TestLogReadSurface(t *testing.T) {
 
 	t.Run("no principal needed", func(t *testing.T) {
 		denied := New(Deps{Registry: r, Log: l})
-		resp, _ := read(t, denied, http.MethodGet, "/log/checkpoint")
+		resp, _ := read(t, denied, http.MethodGet, "/tlog/checkpoint")
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 	})
 
 	t.Run("an agent's host serves no log", func(t *testing.T) {
 		fqdn := registerAgent(t, h)
-		resp := serveOn(t, h, fqdn, "/log/checkpoint")
+		resp := serveOn(t, h, fqdn, "/tlog/checkpoint")
 		defer resp.Body.Close()
 		require.Equal(t, http.StatusNotFound, resp.StatusCode)
 		body, err := io.ReadAll(resp.Body)
@@ -160,7 +160,7 @@ func TestLogReadSurface(t *testing.T) {
 // answers 503 log_unavailable in the error shape.
 func TestLogUnavailable(t *testing.T) {
 	h := New(Deps{Authenticator: Anonymous{}})
-	for _, path := range []string{"/log/checkpoint", "/log/dnsid-policy", "/log/tile/0/000", "/log/tile/entries/000"} {
+	for _, path := range []string{"/tlog/checkpoint", "/tlog/dnsid-policy", "/tlog/tile/0/000", "/tlog/tile/entries/000"} {
 		t.Run(path, func(t *testing.T) {
 			resp, body := read(t, h, http.MethodGet, path)
 			require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
