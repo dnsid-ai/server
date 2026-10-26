@@ -68,10 +68,10 @@ type Log struct {
 	cancel   context.CancelFunc
 }
 
-// PosixConfig is the posix block of the log part in the configuration
-// file (ADR 0003). The composition root decodes the block into it and
-// builds Options from it.
-type PosixConfig struct {
+// TesseraConfig is the tessera block of the log part in the
+// configuration file (ADR 0003): tessera on its posix driver. The
+// composition root decodes the block into it and builds Options from it.
+type TesseraConfig struct {
 	// Dir is the log's directory. Empty means a directory named by the
 	// composition root under the data directory.
 	Dir string `yaml:"dir"`

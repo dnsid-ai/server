@@ -28,7 +28,7 @@
 //	    zones: [other.example.com]
 //	log_scope: public
 //	log:
-//	  name: posix
+//	  name: tessera
 //
 // The loader reads the file as written: nothing in it is expanded from
 // the environment, and the file carries no secret.
@@ -98,7 +98,7 @@ type File struct {
 	// testnet or private-<name>. Empty means public; the log checks the
 	// form.
 	LogScope string `yaml:"log_scope"`
-	// Log selects and configures the log's storage. No block means posix
+	// Log selects and configures the log's storage. No block means tessera
 	// under the data directory.
 	Log Plugin `yaml:"log"`
 }

@@ -41,7 +41,7 @@ Each replaceable part is an interface defined in the package that consumes it, w
 | `DNSProvider` | `registry` | memory: holds the configured zone and any the `dns` block lists, where nothing resolves them | `zonefile`: a zone file per zone for CoreDNS, BIND, NSD or Knot to serve, meant for local testing; Route 53, Name.com |
 | `Authenticator` | `server` | none: every `/api/v1` request is refused; the local profile selects anonymous | API keys |
 | `EntitySigner` for the entity key | `registry` | `file`: an Ed25519 private JWK in a file under the data directory, generated on first start | `memory`: a fresh key per start, the local profile's |
-| `Log`, the transparency log | `registry` | `posix`: tessera's posix driver on a directory under the data directory, the log key and the witness key as note signing key files beside it, generated on first start and named for the origin, and the witness the log's own cosignature until an operator configures independent witnesses; the local profile runs it on a temporary directory | |
+| `Log`, the transparency log | `registry` | `tessera`: tessera's posix driver on a directory under the data directory, the log key and the witness key as note signing key files beside it, generated on first start and named for the origin, and the witness the log's own cosignature until an operator configures independent witnesses; the local profile runs it on a temporary directory | |
 | `Observer` of lifecycle events | `registry` | no-op; the event store records every transition regardless | |
 | Routes | `server` | the surfaces above | an option on `server.New` mounts extra handlers on the same mux |
 

@@ -56,7 +56,7 @@ signer:
     path: /srv/dnsid/entity.jwk
 log_scope: testnet
 log:
-  name: posix
+  name: tessera
   config:
     dir: /srv/dnsid/log
 `,
@@ -73,7 +73,7 @@ log:
 				},
 				Auth:   config.Plugin{Name: "anonymous"},
 				Signer: config.Plugin{Name: "file", Config: map[string]any{"path": "/srv/dnsid/entity.jwk"}},
-				Log:    config.Plugin{Name: "posix", Config: map[string]any{"dir": "/srv/dnsid/log"}},
+				Log:    config.Plugin{Name: "tessera", Config: map[string]any{"dir": "/srv/dnsid/log"}},
 			},
 		},
 		{
@@ -112,7 +112,7 @@ dns:
 			doc: `
 zone: agents.example.test
 log:
-  name: posix
+  name: tessera
   config:
     key: /srv/keys/log.key
     witness_key: /srv/keys/log-witness.key
@@ -124,7 +124,7 @@ log:
 				Entity:   "agents.example.test",
 				LogScope: config.DefaultLogScope,
 				Log: config.Plugin{
-					Name:   "posix",
+					Name:   "tessera",
 					Config: map[string]any{"key": "/srv/keys/log.key", "witness_key": "/srv/keys/log-witness.key"},
 				},
 			},

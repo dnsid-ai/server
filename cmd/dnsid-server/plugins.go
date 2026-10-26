@@ -236,9 +236,9 @@ type logConstructor func(ctx context.Context, plugin config.Plugin, dataDir, pre
 
 // defaultLog is selected when a file has no log block, and is the only
 // log plugin.
-const defaultLog = "posix"
+const defaultLog = "tessera"
 
-// The posix plugin's locations under the data directory when its block
+// The tessera plugin's locations under the data directory when its block
 // names none: the log's directory, the log key and the witness key.
 const (
 	logDir            = "log"
@@ -247,11 +247,11 @@ const (
 )
 
 var logs = map[string]logConstructor{
-	defaultLog: openPosixLog,
+	defaultLog: openTesseraLog,
 }
 
-func openPosixLog(ctx context.Context, plugin config.Plugin, dataDir, prefix, scope string) (openedLog, error) {
-	var c tlog.PosixConfig
+func openTesseraLog(ctx context.Context, plugin config.Plugin, dataDir, prefix, scope string) (openedLog, error) {
+	var c tlog.TesseraConfig
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
 	}

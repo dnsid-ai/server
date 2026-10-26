@@ -37,11 +37,11 @@ The top level is closed. A field that is not in the following table fails the st
 | `signer` | the file plugin | The entity key, which signs every record. See [Blocks](#blocks). |
 | `dns` | the memory plugin holding `zone` | The registry's DNS provider, which says which zones exist and publishes the records. See [Blocks](#blocks). |
 | `log_scope` | `public` | The scope every record's `lr` names the log under: `public`, `testnet` or `private-<name>`, as dnsid-go reads it. A `public` log must be reached over `https`. The loader takes any string; the log checks the form at start. See [The log](#the-log). |
-| `log` | the posix plugin | The transparency log's storage. See [Blocks](#blocks). |
+| `log` | the tessera plugin | The transparency log's storage. See [Blocks](#blocks). |
 
 ## Without a file
 
-With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the zone `test` with `registry.test` as the entity and `https://test` as the external URL, the sqlite plugin at `:memory:`, the anonymous authenticator, the memory signer, the memory DNS provider holding `test`, and the posix log on a directory under the system's temporary directory with both of its keys generated in memory, named in the start lines and removed at exit. Nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
+With no `--config`, the server runs the local profile: the `listen` and `data` fields at their defaults, the zone `test` with `registry.test` as the entity and `https://test` as the external URL, the sqlite plugin at `:memory:`, the anonymous authenticator, the memory signer, the memory DNS provider holding `test`, and the tessera log on a directory under the system's temporary directory with both of its keys generated in memory, named in the start lines and removed at exit. Nothing survives exit, and no request needs a credential. The container image starts in this profile, and the conformance workflow's first run uses it.
 
 ## Managed zones
 
@@ -141,14 +141,14 @@ The providers that publish into hosted DNS land with slice 11 of the implementat
 
 | Plugin | `config` keys | Default |
 |---|---|---|
-| `posix` | `dir`: the log's directory; `key`: the log key file; `witness_key`: the witness key file | `log`, `log.key` and `log-witness.key` under `data` |
+| `tessera` | `dir`: the log's directory; `key`: the log key file; `witness_key`: the witness key file | `log`, `log.key` and `log-witness.key` under `data` |
 
-The log is a C2SP tiled transparency log on tessera's posix driver: the checkpoint, the tiles and the entry bundles are files under `dir`, written by this server alone. A file with no `log` block, and the no-file profile, run the `posix` plugin, the only one. The two key files hold note signing keys, the format the note library that tessera and dnsid-go use reads: one line, `PRIVATE+KEY+<name>+<hash>+<key>`. The log key is named for the origin and signs every checkpoint; the witness key is named `witness.<origin>` and cosigns the checkpoint, with the time of the read, whenever one is served, which is what a relying party's freshness rule needs. Each file is generated with mode `0600` when there is none and read back after; a file that is not such a key fails the start rather than being replaced, and a key named for another origin fails the start naming both origins. Back the key files up with the store: a log that loses its log key starts a new log that no record's `lr` matches, and a log key that leaks lets anyone sign checkpoints in the log's name. The log's policy document, which a relying party builds its trust from, lists the log key, the witness key and a quorum of that one witness; independent witnesses are a later step of the implementation plan.
+The log is a C2SP tiled transparency log on tessera's posix driver: the checkpoint, the tiles and the entry bundles are files under `dir`, written by this server alone. A file with no `log` block, and the no-file profile, run the `tessera` plugin, the only one. The plugin is named for the library that writes the log, as `sqlite` is; tessera's other storage drivers, or its own settings such as witnesses, become keys under this block when they are surfaced, and a log written another way, such as one on the Go module checksum database's `sumdb/tlog` package, would be a plugin of its own beside it. The two key files hold note signing keys, the format the note library that tessera and dnsid-go use reads: one line, `PRIVATE+KEY+<name>+<hash>+<key>`. The log key is named for the origin and signs every checkpoint; the witness key is named `witness.<origin>` and cosigns the checkpoint, with the time of the read, whenever one is served, which is what a relying party's freshness rule needs. Each file is generated with mode `0600` when there is none and read back after; a file that is not such a key fails the start rather than being replaced, and a key named for another origin fails the start naming both origins. Back the key files up with the store: a log that loses its log key starts a new log that no record's `lr` matches, and a log key that leaks lets anyone sign checkpoints in the log's name. The log's policy document, which a relying party builds its trust from, lists the log key, the witness key and a quorum of that one witness; independent witnesses are a later step of the implementation plan.
 
 ```yaml
 log_scope: public
 log:
-  name: posix
+  name: tessera
   config:
     dir: /data/log
 ```

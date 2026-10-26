@@ -194,7 +194,7 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 }
 
 // openProfileLog opens the log the file selects, or for the local
-// profile the posix plugin on a temporary directory with both keys
+// profile the tessera plugin on a temporary directory with both keys
 // generated in memory, which the returned log removes when closed.
 func openProfileLog(ctx context.Context, file *config.File, prefix string, local bool) (*profileLog, error) {
 	if !local {
