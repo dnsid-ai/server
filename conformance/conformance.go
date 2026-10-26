@@ -98,6 +98,8 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^the runner fetches the (ku|ek|su) document the record names$`, w.fetchFromRecord)
 	sc.When(`^the runner fetches the policy document and the checkpoint the record's lr names$`, w.fetchLogPolicyAndCheckpoint)
 	sc.When(`^the runner reads the log's tiles and entry bundles the record's lr names$`, w.readLogTiles)
+	sc.When(`^it fetches "([^"]+)" under the log its status names$`, w.fetchLogPath)
+	sc.When(`^it posts to "([^"]+)" under the log its status names$`, w.postLogPath)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)
@@ -114,6 +116,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^the registry refuses with (\d+)(?: "([^"]+)")?$`, w.refuses)
 	sc.Then(`^the checkpoint verifies under the policy$`, w.checkpointVerifies)
 	sc.Then(`^they reproduce the checkpoint's root$`, w.tilesReproduceRoot)
+	sc.Then(`^the answer allows GET alone$`, w.allowsGETAlone)
 }
 
 // RegisterAgent registers a managed agent with a fresh operational key

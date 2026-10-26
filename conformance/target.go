@@ -215,14 +215,19 @@ func (t *Target) Get(ctx context.Context, path string) (int, http.Header, []byte
 // which is what a laptop and CI do until a TLS terminator sits in front
 // of the server; this is the one place that workaround lives.
 func (t *Target) Fetch(ctx context.Context, rawURL string) (int, http.Header, []byte, error) {
+	return t.sendTo(ctx, http.MethodGet, rawURL)
+}
+
+// sendTo is Fetch with any method and no body.
+func (t *Target) sendTo(ctx context.Context, method, rawURL string) (int, http.Header, []byte, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" {
 		return 0, nil, nil, fmt.Errorf("%q is not a URL the runner can fetch", rawURL)
 	}
 	if t.BaseURL == "" && t.Resolver != "" {
-		return t.send(ctx, http.MethodGet, u.String(), "", nil)
+		return t.send(ctx, method, u.String(), "", nil)
 	}
-	return t.request(ctx, http.MethodGet, u.Host, u.RequestURI(), nil)
+	return t.request(ctx, method, u.Host, u.RequestURI(), nil)
 }
 
 // Post sends body to path under BaseURL as application/json, exactly as

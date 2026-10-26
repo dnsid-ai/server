@@ -249,7 +249,8 @@ func stub(t *testing.T, healthy bool) string {
 // stubLog mounts an empty log under the prefix the stub's record names:
 // a policy document naming a log key and one witness, both generated
 // here, and a checkpoint of size zero signed by the log key and cosigned
-// by the witness at the time of the read. An empty log has no tiles.
+// by the witness at the time of the read. An empty log has no tiles, so
+// every other path is 404, and every method but GET is 405.
 func stubLog(t *testing.T, mux *http.ServeMux) {
 	t.Helper()
 	origin := zone + "/log"
@@ -265,18 +266,29 @@ func stubLog(t *testing.T, mux *http.ServeMux) {
 	require.NoError(t, err)
 	empty := sha256.Sum256(nil)
 	checkpoint := formatlog.Checkpoint{Origin: origin, Size: 0, Hash: empty[:]}.Marshal()
-	mux.HandleFunc("GET /log/dnsid-policy", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = fmt.Fprintf(w, "log %s\nwitness self %s\nquorum self\n", logVKey, cosigVKey)
-	})
-	mux.HandleFunc("GET /log/checkpoint", func(w http.ResponseWriter, _ *http.Request) {
-		signed, err := note.Sign(&note.Note{Text: string(checkpoint)}, logSigner, witness)
-		if !assert.NoError(t, err) {
-			w.WriteHeader(http.StatusInternalServerError)
+	mux.HandleFunc("/log/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_, _ = w.Write([]byte(`{"error":"method_not_allowed","message":"stub"}`))
 			return
 		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write(signed)
+		switch r.URL.Path {
+		case "/log/dnsid-policy":
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			_, _ = fmt.Fprintf(w, "log %s\nwitness self %s\nquorum self\n", logVKey, cosigVKey)
+		case "/log/checkpoint":
+			signed, err := note.Sign(&note.Note{Text: string(checkpoint)}, logSigner, witness)
+			if !assert.NoError(t, err) {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			_, _ = w.Write(signed)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not_found","message":"stub"}`))
+		}
 	})
 }
 
@@ -382,13 +394,13 @@ func TestReport(t *testing.T) {
 		assert.Contains(t, stdout, "    jwks-host: the zone apex                                PASS\n  agent-register\n    register                                                PASS\n")
 		assert.Contains(t, stdout, "    register-malformed: a private key                       PASS\n")
 		assert.Contains(t, stdout, "  server-health\n    health                                                  PASS\n    version                                                 PASS\n  status-service\n    status-service                                          PASS\n    status-service-unknown                                  PASS\n")
-		assert.Contains(t, stdout, "\n36 passed, 0 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\n44 passed, 0 failed, 0 skipped\n")
 	})
 
 	t.Run("the apex scenario is skipped without --apex-zone", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", url)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "35 passed, 0 failed, 1 skipped")
+		assert.Contains(t, stdout, "43 passed, 0 failed, 1 skipped")
 	})
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
@@ -422,25 +434,27 @@ func TestReport(t *testing.T) {
 			} `json:"elements"`
 		}
 		require.NoErrorf(t, json.Unmarshal([]byte(stdout), &features), "stdout:\n%s", stdout)
-		require.Len(t, features, 5)
+		require.Len(t, features, 6)
 		assert.Equal(t, "agent-jwks", features[0].Name)
 		assert.Len(t, features[0].Elements, 7, "two scenarios and the five rows of the host outline")
 		assert.Equal(t, "agent-register", features[1].Name)
 		assert.Len(t, features[1].Elements, 21, "five scenarios and the sixteen rows of the malformed outline")
 		assert.Equal(t, "identity-record", features[2].Name)
 		assert.Len(t, features[2].Elements, 4, "the entity key, record, signature and republish scenarios")
-		assert.Equal(t, "status-service", features[4].Name)
-		assert.Len(t, features[4].Elements, 2)
+		assert.Equal(t, "log-read-surface", features[3].Name)
+		assert.Len(t, features[3].Elements, 8, "the four refused paths and the four read-only routes")
+		assert.Equal(t, "status-service", features[5].Name)
+		assert.Len(t, features[5].Elements, 2)
 	})
 
 	t.Run("dnsid-markdown beside dnsid-pretty", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
 		code, stdout, _ := runArgs(t, "--base-url", url, "--apex-zone", fqdn, "--format", "dnsid-pretty,dnsid-markdown:"+path)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "36 passed, 0 failed, 0 skipped")
+		assert.Contains(t, stdout, "44 passed, 0 failed, 0 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Contains(t, string(md), "36 scenarios: 36 passed, 0 failed, 0 skipped\n\n## core: 36/36 passed\n\n")
+		assert.Contains(t, string(md), "44 scenarios: 44 passed, 0 failed, 0 skipped\n\n## core: 44/44 passed\n\n")
 		assert.NotContains(t, string(md), "did not pass")
 		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 		assert.Contains(t, string(md), "| agent-register | a malformed registration is refused: a private key | PASS | - | - |")
@@ -482,7 +496,7 @@ func TestReport(t *testing.T) {
 // named one, registering nothing, when one is.
 func TestSpecSuite(t *testing.T) {
 	resolver := stubNameserver(t)
-	specReport := "    status-service-unknown                                  PASS\n\nspec\n  ek-entity-key\n    ek-entity-key                                           PASS\n  ku-operational-key\n    ku-operational-key                                      PASS\n  log-checkpoint\n    log-checkpoint                                          PASS\n  log-tiles\n    log-tiles                                               PASS\n  record-published\n    record-published                                        PASS\n  su-status\n    su-status                                               PASS\n\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n41 passed, 0 failed, 1 skipped\n"
+	specReport := "    status-service-unknown                                  PASS\n\nspec\n  ek-entity-key\n    ek-entity-key                                           PASS\n  ku-operational-key\n    ku-operational-key                                      PASS\n  log-checkpoint\n    log-checkpoint                                          PASS\n  log-tiles\n    log-tiles                                               PASS\n  record-published\n    record-published                                        PASS\n  su-status\n    su-status                                               PASS\n\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n49 passed, 0 failed, 1 skipped\n"
 
 	t.Run("with a resolver the spec suite joins the run", func(t *testing.T) {
 		code, stdout, stderr := runArgs(t, "--base-url", stub(t, true), "--resolver", resolver)
@@ -494,7 +508,7 @@ func TestSpecSuite(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", stub(t, true))
 		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "spec\n")
-		assert.Contains(t, stdout, "\n35 passed, 0 failed, 1 skipped\n")
+		assert.Contains(t, stdout, "\n43 passed, 0 failed, 1 skipped\n")
 	})
 
 	t.Run("the hand-over registers one agent", func(t *testing.T) {

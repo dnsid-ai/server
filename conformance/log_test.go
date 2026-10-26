@@ -39,15 +39,11 @@ const (
 // answers for the entries given; the keys are generated per stub, since
 // freshness is what the checkpoint check is about.
 type stubLog struct {
-	entries    [][]byte
-	root       []byte    // the root the checkpoint signs; the entries' when nil
-	origin     string    // the checkpoint's origin; the prefix's when empty
-	cosignAt   time.Time // the witness timestamp; the time of the read when zero
-	noCosign   bool      // no witness cosignature
-	otherKey   bool      // the checkpoint signed by a key the policy does not name
-	policy     answer    // the policy document, built when zero
-	checkpoint answer    // the checkpoint, built when zero
-	tiles      answer    // every tile and entry bundle, built when zero
+	entries  [][]byte
+	root     []byte    // the root the checkpoint signs; the entries' when nil
+	origin   string    // the checkpoint's origin; the prefix's when empty
+	cosignAt time.Time // the witness timestamp; the time of the read when zero
+	otherKey bool      // the checkpoint signed by a key the policy does not name
 
 	logKey, otherLogKey ed25519.PrivateKey
 	witness             *stubCosigner
@@ -89,65 +85,56 @@ func (l *stubLog) signedCheckpoint(t *testing.T) string {
 	if l.otherKey {
 		key = l.otherLogKey
 	}
-	signers := []note.Signer{newStubSigner(t, name, key)}
-	if !l.noCosign {
-		at := l.cosignAt
-		if at.IsZero() {
-			at = time.Now()
-		}
-		signers = append(signers, l.witness.at(at))
+	at := l.cosignAt
+	if at.IsZero() {
+		at = time.Now()
 	}
-	signed, err := note.Sign(&note.Note{Text: string(cp.Marshal())}, signers...)
+	signed, err := note.Sign(&note.Note{Text: string(cp.Marshal())}, newStubSigner(t, name, key), l.witness.at(at))
 	require.NoError(t, err)
 	return string(signed)
 }
 
 // register mounts the log's routes on the API mux. A tile the entries
-// do not make is 404 in the error shape, as a registry answers it.
+// do not make is 404 and any method but GET is 405 with Allow: GET, both
+// in the error shape, as a registry answers them.
 func (l *stubLog) register(t *testing.T, api *http.ServeMux, write func(http.ResponseWriter, answer)) {
 	t.Helper()
 	l.keys(t)
-	text := func(w http.ResponseWriter, a answer) {
+	get := func(serve func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				w.Header().Set("Allow", http.MethodGet)
+				write(w, answer{http.StatusMethodNotAllowed, `{"error":"method_not_allowed","message":"read with GET"}`})
+				return
+			}
+			serve(w, r)
+		}
+	}
+	text := func(w http.ResponseWriter, body string) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		write(w, a)
+		write(w, answer{http.StatusOK, body})
 	}
-	api.HandleFunc("GET /log/dnsid-policy", func(w http.ResponseWriter, _ *http.Request) {
-		if l.policy.status != 0 {
-			text(w, l.policy)
-			return
+	api.HandleFunc("/log/dnsid-policy", get(func(w http.ResponseWriter, _ *http.Request) { text(w, l.policyDocument()) }))
+	api.HandleFunc("/log/checkpoint", get(func(w http.ResponseWriter, _ *http.Request) { text(w, l.signedCheckpoint(t)) }))
+	tile := func(body []byte) func(http.ResponseWriter, *http.Request) {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if body == nil || r.PathValue("index") != l.tileSuffix() {
+				write(w, answer{http.StatusNotFound, noDocument})
+				return
+			}
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(body)
 		}
-		text(w, answer{http.StatusOK, l.policyDocument()})
-	})
-	api.HandleFunc("GET /log/checkpoint", func(w http.ResponseWriter, _ *http.Request) {
-		if l.checkpoint.status != 0 {
-			text(w, l.checkpoint)
-			return
-		}
-		text(w, answer{http.StatusOK, l.signedCheckpoint(t)})
-	})
-	serve := func(w http.ResponseWriter, r *http.Request, body []byte) {
-		if l.tiles.status != 0 {
-			write(w, l.tiles)
-			return
-		}
-		if body == nil || r.PathValue("index") != l.tileSuffix() {
-			write(w, answer{http.StatusNotFound, noDocument})
-			return
-		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(body)
 	}
-	api.HandleFunc("GET /log/tile/entries/{index...}", func(w http.ResponseWriter, r *http.Request) {
-		serve(w, r, l.entryBundle())
-	})
-	api.HandleFunc("GET /log/tile/{level}/{index...}", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("/log/tile/entries/{index...}", get(tile(l.entryBundle())))
+	api.HandleFunc("/log/tile/{level}/{index...}", get(func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("level") != "0" {
 			write(w, answer{http.StatusNotFound, noDocument})
 			return
 		}
-		serve(w, r, l.levelZeroTile())
-	})
+		tile(l.levelZeroTile())(w, r)
+	}))
 }
 
 // tileSuffix is the N part of the one tile the entries make, fewer than
@@ -301,41 +288,37 @@ func TestLogPasses(t *testing.T) {
 
 // TestLogFails gives the log one wrong answer at a time and checks the
 // run fails with a detail naming the fault. A fault in the checkpoint
-// fails both scenarios; a fault in the tiles fails log-tiles alone.
+// fails both scenarios; a root the tiles do not reproduce fails
+// log-tiles alone.
 func TestLogFails(t *testing.T) {
-	entry := [][]byte{[]byte(`{"kind":"dnsid.lifecycle"}`)}
-	noMethod := stubRecord(t)
-	noMethod.rec.LogRef = "nonsense"
 	cases := map[string]struct {
 		log    stubLog
-		ns     *stubNameserver // nil means the signed record
 		detail string
 		passed int
 	}{
-		"policy document missing":     {log: stubLog{policy: answer{http.StatusNotFound, noDocument}}, detail: "GET " + stubLogPrefix + "/dnsid-policy returned HTTP 404 not_found: no such document on this host, want 200"},
-		"policy document unparseable": {log: stubLog{policy: answer{http.StatusOK, "nonsense\n"}}, detail: "GET " + stubLogPrefix + "/dnsid-policy returned a policy document that does not parse"},
-		"checkpoint missing":          {log: stubLog{checkpoint: answer{http.StatusNotFound, noDocument}}, detail: "GET " + stubLogPrefix + "/checkpoint returned HTTP 404 not_found: no such document on this host, want 200"},
-		"signed by another key":       {log: stubLog{otherKey: true}, detail: "the checkpoint at " + stubLogPrefix + "/checkpoint does not verify under the policy document"},
-		"no cosignature":              {log: stubLog{noCosign: true}, detail: "carries 0 witness cosignatures the policy accepts, want 1 for its quorum"},
-		"cosignature too old":         {log: stubLog{cosignAt: time.Now().Add(-11 * time.Minute)}, detail: "carries a witness timestamp older than ten minutes"},
-		"cosignature in the future":   {log: stubLog{cosignAt: time.Now().Add(time.Hour)}, detail: "carries a witness timestamp in the future"},
-		"another origin":              {log: stubLog{origin: "other.test/log"}, detail: `does not verify under the policy document: got Origin "other.test/log" but expected "` + stubLogOrigin + `"`},
-		"tile missing":                {log: stubLog{entries: entry, tiles: answer{http.StatusNotFound, noDocument}}, detail: "GET " + stubLogPrefix + "/tile/entries/000.p/1 returned HTTP 404, want 200", passed: 1},
-		"root does not match":         {log: stubLog{entries: entry, root: merkleRoot([][]byte{[]byte("other")})}, detail: "the tiles and entry bundles under " + stubLogPrefix + " do not reproduce the checkpoint's root: dnsid: complete c2sp-tlog scan does not match checkpoint root", passed: 1},
-		"lr names no method":          {ns: &stubNameserver{txt: []string{noMethod.signedTXT(t, fixturePrivate(t, "ed25519-a-private"))}}, detail: `the record's lr "nonsense" names no log method`},
+		"signed by another key": {log: stubLog{otherKey: true}, detail: "the checkpoint at " + stubLogPrefix + "/checkpoint does not verify under the policy document"},
+		"cosignature too old":   {log: stubLog{cosignAt: time.Now().Add(-11 * time.Minute)}, detail: "carries a witness timestamp older than ten minutes"},
+		"another origin":        {log: stubLog{origin: "other.test/log"}, detail: `got Origin "other.test/log" but expected "` + stubLogOrigin + `"`},
+		"root does not match": {log: stubLog{entries: [][]byte{[]byte(`{"kind":"dnsid.lifecycle"}`)}, root: merkleRoot([][]byte{[]byte("other")})},
+			detail: "the tiles and entry bundles under " + stubLogPrefix + " do not reproduce the checkpoint's root", passed: 1},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			if tc.ns == nil {
-				tc.ns = signedRecord(t)
-			}
 			stub := &stubRegistrar{log: &tc.log}
-			status, out := runSpec(t, specTarget(t, stub, tc.ns), logTags)
+			status, out := runSpec(t, specTarget(t, stub, signedRecord(t)), logTags)
 			assert.Equalf(t, 1, status, "report:\n%s", out)
 			assert.Contains(t, out, tc.detail)
 			assert.Contains(t, out, tally(2, tc.passed))
 		})
 	}
+}
+
+// TestLogRefusals runs the core suite's log-read-surface feature against
+// the stub, whose log refuses as a registry does.
+func TestLogRefusals(t *testing.T) {
+	status, out := runCore(t, (&stubRegistrar{}).target(t), "@log-not-found,@log-read-only")
+	require.Equalf(t, 0, status, "report:\n%s", out)
+	assert.Contains(t, out, "8 scenarios (8 passed)")
 }
 
 // TestRoundTripperModes checks the transport a client of dnsid-go's

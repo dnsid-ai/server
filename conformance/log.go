@@ -198,3 +198,38 @@ func (w *world) tilesReproduceRoot() error {
 	}
 	return nil
 }
+
+// logPath sends method to path under the log prefix the agent's status
+// names in publication_config.log_ref, as a published URL is reached.
+func (w *world) logPath(ctx context.Context, method, path string) error {
+	lr, err := w.publishedURL(ctx, "publication_config.log_ref")
+	if err != nil {
+		return err
+	}
+	ref, err := logReference(lr)
+	if err != nil {
+		return err
+	}
+	rawURL := ref.LogPrefix + "/" + path
+	status, header, raw, err := TargetFrom(ctx).sendTo(ctx, method, rawURL)
+	return w.sent(method+" "+rawURL, status, header, raw, err)
+}
+
+// fetchLogPath is the When that GETs a path under the log.
+func (w *world) fetchLogPath(ctx context.Context, path string) error {
+	return w.logPath(ctx, http.MethodGet, path)
+}
+
+// postLogPath is the When that POSTs an empty body to a path under the log.
+func (w *world) postLogPath(ctx context.Context, path string) error {
+	return w.logPath(ctx, http.MethodPost, path)
+}
+
+// allowsGETAlone checks that the last answer's Allow header names GET
+// and no other method.
+func (w *world) allowsGETAlone() error {
+	if got := w.header.Get("Allow"); got != http.MethodGet {
+		return fmt.Errorf("%s returned Allow %q, want %q", w.what, got, http.MethodGet)
+	}
+	return nil
+}

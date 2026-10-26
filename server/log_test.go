@@ -68,8 +68,8 @@ func errorBody(t *testing.T, body []byte) generated.ErrorResponse {
 
 // TestLogReadSurface is the server side of step 5.2: the checkpoint,
 // the policy document, the tiles and the entry bundles under the log
-// path, with the headers a relying party's cache follows, and the
-// refusals.
+// path, with the headers a relying party's cache follows. The core
+// suite's log-read-surface feature checks the 404 and 405 refusals.
 func TestLogReadSurface(t *testing.T) {
 	l := openLog(t)
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
@@ -137,34 +137,6 @@ func TestLogReadSurface(t *testing.T) {
 		assert.Equal(t, uint64(1), cp.Size)
 	})
 
-	for name, path := range map[string]string{
-		"a full tile the log does not have":     "/log/tile/0/000",
-		"a level the log does not have":         "/log/tile/1/000",
-		"an entry bundle the log does not have": "/log/tile/entries/001.p/1",
-		"an index that does not parse":          "/log/tile/0/abc",
-		"a width that does not parse":           "/log/tile/0/000.p/0",
-		"a level that does not parse":           "/log/tile/64/000",
-		"an entry index that does not parse":    "/log/tile/entries/x1/000",
-	} {
-		t.Run(name, func(t *testing.T) {
-			resp, body := read(t, h, http.MethodGet, path)
-			require.Equal(t, http.StatusNotFound, resp.StatusCode)
-			assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
-			e := errorBody(t, body)
-			assert.Equal(t, codeNotFound, e.Error)
-			assert.Contains(t, e.Message, path)
-		})
-	}
-
-	for _, path := range []string{"/log/checkpoint", "/log/dnsid-policy", "/log/tile/0/000.p/1", "/log/tile/entries/000.p/1"} {
-		t.Run("POST "+path, func(t *testing.T) {
-			resp, body := read(t, h, http.MethodPost, path)
-			require.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode)
-			assert.Equal(t, "GET", resp.Header.Get("Allow"))
-			assert.Equal(t, codeMethodNotAllowed, errorBody(t, body).Error)
-		})
-	}
-
 	t.Run("no principal needed", func(t *testing.T) {
 		denied := New(Deps{Registry: r, Log: l})
 		resp, _ := read(t, denied, http.MethodGet, "/log/checkpoint")
@@ -185,8 +157,7 @@ func TestLogReadSurface(t *testing.T) {
 }
 
 // TestLogUnavailable checks a server built with no log: every log route
-// answers 503 log_unavailable in the error shape, and a method other
-// than GET is still 405.
+// answers 503 log_unavailable in the error shape.
 func TestLogUnavailable(t *testing.T) {
 	h := New(Deps{Authenticator: Anonymous{}})
 	for _, path := range []string{"/log/checkpoint", "/log/dnsid-policy", "/log/tile/0/000", "/log/tile/entries/000"} {
@@ -197,6 +168,4 @@ func TestLogUnavailable(t *testing.T) {
 			assert.Equal(t, codeLogUnavailable, errorBody(t, body).Error)
 		})
 	}
-	resp, _ := read(t, h, http.MethodPost, "/log/checkpoint")
-	assert.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode)
 }
