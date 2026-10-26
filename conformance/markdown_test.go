@@ -15,7 +15,7 @@ func TestMarkdownReport(t *testing.T) {
 		target := stubRegistry(t, jsonHandler(`{"status":"ok"}`), jsonHandler(`{"version":"dev"}`))
 		status, out := runFormat(t, target, healthTags, conformance.FormatMarkdown)
 		require.Equalf(t, 0, status, "report:\n%s", out)
-		assert.Contains(t, out, "# DNSid conformance report\n\n2 scenarios: 2 passed, 0 failed, 0 skipped\n\n## Suite `core`\n\n")
+		assert.Contains(t, out, "# DNSid conformance report\n\n2 scenarios: 2 passed, 0 failed, 0 skipped\n\n## core: 2/2 passed\n\n")
 		assert.Contains(t, out, "| server-health | the server reports it is healthy | PASS | - | - |\n")
 		assert.NotContains(t, out, "did not pass")
 	})
@@ -28,6 +28,7 @@ func TestMarkdownReport(t *testing.T) {
 		assert.Contains(t, out, "## Scenarios that did not pass\n\n| Suite | Feature | Scenario | Status | Step | Detail |\n|---|---|---|---|---|---|\n"+
 			"| core | server-health | the server reports it is healthy | FAIL | the registry answers 200 with: | GET /health returned status \"degraded\", want \"ok\" |\n")
 		assert.Contains(t, out, "| server-health | the server reports its version | PASS | - | - |\n")
+		assert.Contains(t, out, "## core: 1/2 passed, 1 failed\n\n")
 	})
 
 	t.Run("a skip is a skip, not a pass", func(t *testing.T) {
@@ -36,5 +37,6 @@ func TestMarkdownReport(t *testing.T) {
 		require.Equalf(t, 0, status, "report:\n%s", out)
 		assert.Contains(t, out, "3 scenarios: 1 passed, 0 failed, 2 skipped")
 		assert.Contains(t, out, "| core | agent-register | a registered agent is provisioning | SKIPPED | - | - |\n")
+		assert.Contains(t, out, "## core: 1/3 passed, 2 skipped\n\n")
 	})
 }

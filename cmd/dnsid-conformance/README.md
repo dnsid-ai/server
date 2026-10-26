@@ -46,7 +46,7 @@ dnsid-conformance --definitions                                               # 
 
 `--tui` pauses before each step until you advance it and shows the requests, the answers, the server's state and, with `--resolver`, the agent's DNS records as the nameserver serves them; [docs/conformance.md](../../docs/conformance.md#step-through-a-run) lists the keys. The report is printed when the screen closes and the exit code is the run's.
 
-`--format` takes `dnsid-pretty` (the default: one line per scenario under its suite, coloured unless `--no-colors`), `dnsid-markdown` (the tables CI posts on a pull request), or godog's `pretty` (step by step), `progress`, `cucumber`, `events` and `junit`. `name:file` sends a format to a file, and a comma runs several at once. Run `dnsid-conformance -h` for every flag.
+`--format` takes `dnsid-pretty` (the default: one line per scenario under its suite, coloured unless `--no-colors`), `dnsid-markdown` (the tally, the scenarios that did not pass, and a table per suite, which CI posts on a pull request), or godog's `pretty` (step by step), `progress`, `cucumber`, `events` and `junit`. `name:file` sends a format to a file, and a comma runs several at once. Run `dnsid-conformance -h` for every flag.
 
 ## Add a scenario
 

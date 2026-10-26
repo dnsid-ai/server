@@ -22,6 +22,12 @@ func newMarkdown(suite string, out io.Writer) godog.Formatter {
 // Summary writes the whole report.
 func (f *markdown) Summary() {
 	all, tally := rows(f.BaseFmt)
+	_, _ = io.WriteString(f.out, renderMarkdown(all, tally))
+}
+
+// renderMarkdown is the report: the tally, the scenarios that did not pass
+// when there are any, then each suite's table under a heading of its counts.
+func renderMarkdown(all []row, tally map[string]int) string {
 	var b strings.Builder
 	b.WriteString("# DNSid conformance report\n\n")
 	fmt.Fprintf(&b, "%d scenarios: %s\n\n", len(all), tallyLine(tally))
@@ -32,13 +38,35 @@ func (f *markdown) Summary() {
 		}
 		b.WriteString("\n")
 	}
-	suite := ""
-	for _, r := range all {
-		if r.suite != suite {
-			suite = r.suite
-			fmt.Fprintf(&b, "## Suite `%s`\n\n| Feature | Scenario | Status | Step | Detail |\n|---|---|---|---|---|\n", suite)
+	for start := 0; start < len(all); {
+		end := start
+		for end < len(all) && all[end].suite == all[start].suite {
+			end++
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", r.feature, cell(r.title), r.status, cell(r.step), cell(r.detail))
+		suite := all[start:end]
+		fmt.Fprintf(&b, "## %s\n\n| Feature | Scenario | Status | Step | Detail |\n|---|---|---|---|---|\n", suiteLine(suite))
+		for _, r := range suite {
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", r.feature, cell(r.title), r.status, cell(r.step), cell(r.detail))
+		}
+		b.WriteString("\n")
+		start = end
 	}
-	_, _ = io.WriteString(f.out, b.String())
+	return b.String()
+}
+
+// suiteLine counts one suite's scenarios: "core: 42/42 passed", with each
+// status other than PASS that occurred appended, as in
+// "spec: 6/7 passed, 1 failed".
+func suiteLine(suite []row) string {
+	tally := map[string]int{}
+	for _, r := range suite {
+		tally[r.status]++
+	}
+	s := fmt.Sprintf("%s: %d/%d passed", suite[0].suite, tally["PASS"], len(suite))
+	for _, st := range []struct{ status, word string }{{"FAIL", "failed"}, {"SKIPPED", "skipped"}, {"NOT RUN", "not run"}} {
+		if n := tally[st.status]; n > 0 {
+			s += fmt.Sprintf(", %d %s", n, st.word)
+		}
+	}
+	return s
 }
