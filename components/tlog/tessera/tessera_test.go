@@ -1,4 +1,4 @@
-package tlog_test
+package tessera_test
 
 import (
 	"context"
@@ -18,12 +18,13 @@ import (
 	"github.com/transparency-dev/tessera/client"
 	"golang.org/x/mod/sumdb/note"
 
+	"github.com/dnsid-ai/server/components/tlog"
+	"github.com/dnsid-ai/server/components/tlog/tessera"
 	"github.com/dnsid-ai/server/registry"
-	"github.com/dnsid-ai/server/tlog"
 )
 
-// A tlog.Log is the transparency log the registry consumes.
-var _ registry.TransparencyLog = (*tlog.Log)(nil)
+// A tessera.Log is the transparency log the registry consumes.
+var _ registry.TransparencyLog = (*tessera.Log)(nil)
 
 const (
 	prefix = "https://registry.example.test/log"
@@ -40,9 +41,9 @@ var fixedNow = time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 
 // open opens a log in dir with the keys at the given files, or in memory
 // when they are empty, on the fixed clock.
-func open(t *testing.T, dir, keyFile, witnessFile string) *tlog.Log {
+func open(t *testing.T, dir, keyFile, witnessFile string) *tessera.Log {
 	t.Helper()
-	l, err := tlog.Open(context.Background(), tlog.Options{
+	l, err := tessera.Open(context.Background(), tessera.Options{
 		Dir: dir, Prefix: prefix, Scope: "public",
 		LogKeyFile: keyFile, WitnessKeyFile: witnessFile,
 		Now: func() time.Time { return fixedNow },
@@ -54,7 +55,7 @@ func open(t *testing.T, dir, keyFile, witnessFile string) *tlog.Log {
 
 // verifierPolicy is the policy a relying party builds from the log's
 // document, with the SDK's freshness rule and the clock at now.
-func verifierPolicy(t *testing.T, l *tlog.Log, now time.Time) c2sptlog.Policy {
+func verifierPolicy(t *testing.T, l *tessera.Log, now time.Time) c2sptlog.Policy {
 	t.Helper()
 	policy, err := c2sptlog.ParsePolicy(l.PolicyDocument())
 	require.NoError(t, err)
@@ -65,7 +66,7 @@ func verifierPolicy(t *testing.T, l *tlog.Log, now time.Time) c2sptlog.Policy {
 
 // parseCheckpoint opens cp against the log key and the witness key and
 // returns the parsed checkpoint and the note with its two signatures.
-func parseCheckpoint(t *testing.T, l *tlog.Log, cp []byte) (*formatlog.Checkpoint, *note.Note) {
+func parseCheckpoint(t *testing.T, l *tessera.Log, cp []byte) (*formatlog.Checkpoint, *note.Note) {
 	t.Helper()
 	logVerifier, err := note.NewVerifier(l.LogKey())
 	require.NoError(t, err)
@@ -78,7 +79,7 @@ func parseCheckpoint(t *testing.T, l *tlog.Log, cp []byte) (*formatlog.Checkpoin
 
 // inclusionProof builds the tlog-proof for the entry at index from the
 // log's own tiles and the cosigned checkpoint, as a client would.
-func inclusionProof(t *testing.T, l *tlog.Log, index uint64, cp []byte) []byte {
+func inclusionProof(t *testing.T, l *tessera.Log, index uint64, cp []byte) []byte {
 	t.Helper()
 	parsed, _ := parseCheckpoint(t, l, cp)
 	builder, err := client.NewProofBuilder(context.Background(), parsed.Size, l.Reader().ReadTile)
@@ -176,7 +177,7 @@ func TestKeysSurviveReopen(t *testing.T) {
 		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), path)
 	}
 
-	second, err := tlog.Open(context.Background(), tlog.Options{Dir: dir, Prefix: prefix, Scope: "public", LogKeyFile: keyFile, WitnessKeyFile: witnessFile})
+	second, err := tessera.Open(context.Background(), tessera.Options{Dir: dir, Prefix: prefix, Scope: "public", LogKeyFile: keyFile, WitnessKeyFile: witnessFile})
 	require.NoError(t, err)
 	defer second.Close(context.Background())
 	assert.Equal(t, logKey, second.LogKey())
@@ -201,7 +202,7 @@ func TestRefusesKeyForAnotherOrigin(t *testing.T) {
 	keyFile := filepath.Join(data, "log.key")
 	require.NoError(t, os.WriteFile(keyFile, []byte(skey+"\n"), 0o600))
 
-	_, err = tlog.Open(context.Background(), tlog.Options{Dir: filepath.Join(data, "log"), Prefix: prefix, Scope: "public", LogKeyFile: keyFile, WitnessKeyFile: filepath.Join(data, "log-witness.key")})
+	_, err = tessera.Open(context.Background(), tessera.Options{Dir: filepath.Join(data, "log"), Prefix: prefix, Scope: "public", LogKeyFile: keyFile, WitnessKeyFile: filepath.Join(data, "log-witness.key")})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "other.example.test/log")
 	assert.Contains(t, err.Error(), origin)
@@ -214,13 +215,13 @@ func TestRefusesFileThatIsNotAKey(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			keyFile := filepath.Join(data, name)
 			require.NoError(t, os.WriteFile(keyFile, []byte("not a key\n"), 0o600))
-			opts := tlog.Options{Dir: filepath.Join(t.TempDir(), "log"), Prefix: prefix, Scope: "public", LogKeyFile: filepath.Join(t.TempDir(), "log.key"), WitnessKeyFile: filepath.Join(t.TempDir(), "log-witness.key")}
+			opts := tessera.Options{Dir: filepath.Join(t.TempDir(), "log"), Prefix: prefix, Scope: "public", LogKeyFile: filepath.Join(t.TempDir(), "log.key"), WitnessKeyFile: filepath.Join(t.TempDir(), "log-witness.key")}
 			if name == "log.key" {
 				opts.LogKeyFile = keyFile
 			} else {
 				opts.WitnessKeyFile = keyFile
 			}
-			_, err := tlog.Open(context.Background(), opts)
+			_, err := tessera.Open(context.Background(), opts)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), keyFile)
 			raw, err := os.ReadFile(keyFile)
@@ -244,23 +245,23 @@ func TestRefusesBadPrefixOrScope(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := tlog.Open(context.Background(), tlog.Options{Dir: t.TempDir(), Prefix: tt.prefix, Scope: tt.scope})
+			_, err := tessera.Open(context.Background(), tessera.Options{Dir: t.TempDir(), Prefix: tt.prefix, Scope: tt.scope})
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.prefix)
 		})
 	}
 
 	t.Run("no scope means public", func(t *testing.T) {
-		l, err := tlog.Open(context.Background(), tlog.Options{Dir: t.TempDir(), Prefix: prefix})
+		l, err := tessera.Open(context.Background(), tessera.Options{Dir: t.TempDir(), Prefix: prefix})
 		require.NoError(t, err)
 		defer l.Close(context.Background())
 		assert.Equal(t, tlog.DefaultScope, l.Scope())
-		_, err = tlog.Open(context.Background(), tlog.Options{Dir: t.TempDir(), Prefix: "http://registry.example.test/log"})
+		_, err = tessera.Open(context.Background(), tessera.Options{Dir: t.TempDir(), Prefix: "http://registry.example.test/log"})
 		require.Error(t, err, "and so refuses http")
 	})
 
 	t.Run("http is accepted under a private scope", func(t *testing.T) {
-		l, err := tlog.Open(context.Background(), tlog.Options{Dir: t.TempDir(), Prefix: "http://127.0.0.1:8080/log", Scope: "private-lab"})
+		l, err := tessera.Open(context.Background(), tessera.Options{Dir: t.TempDir(), Prefix: "http://127.0.0.1:8080/log", Scope: "private-lab"})
 		require.NoError(t, err)
 		defer l.Close(context.Background())
 		assert.Equal(t, "127.0.0.1:8080/log", l.Origin())

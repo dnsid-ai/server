@@ -11,12 +11,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dnsid-ai/server/components/tlog/tessera"
 	"github.com/dnsid-ai/server/config"
 	"github.com/dnsid-ai/server/dnsprovider/zonefile"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server"
 	"github.com/dnsid-ai/server/sqlite"
-	"github.com/dnsid-ai/server/tlog"
 )
 
 // One table per replaceable part, from the plugin name in the
@@ -251,11 +251,11 @@ var logs = map[string]logConstructor{
 }
 
 func openTesseraLog(ctx context.Context, plugin config.Plugin, dataDir, prefix string) (openedLog, error) {
-	var c tlog.TesseraConfig
+	var c tessera.Config
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
 	}
-	return tlog.Open(ctx, tlog.Options{
+	return tessera.Open(ctx, tessera.Options{
 		Dir:            cmp.Or(c.Dir, filepath.Join(dataDir, logDir)),
 		Prefix:         prefix,
 		Scope:          c.Scope,

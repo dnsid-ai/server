@@ -12,11 +12,11 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/dnsid-ai/server/buildinfo"
+	"github.com/dnsid-ai/server/components/tlog/tessera"
 	"github.com/dnsid-ai/server/config"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server"
 	"github.com/dnsid-ai/server/sqlite"
-	"github.com/dnsid-ai/server/tlog"
 )
 
 func serveCommand() *cli.Command {
@@ -207,12 +207,12 @@ func openProfileLog(ctx context.Context, file *config.File, prefix string, local
 	if err != nil {
 		return nil, fmt.Errorf("tlog: %w", err)
 	}
-	var c tlog.TesseraConfig
+	var c tessera.Config
 	if err := file.TLog.Decode(&c); err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, fmt.Errorf("tlog: %w", err)
 	}
-	l, err := tlog.Open(ctx, tlog.Options{Dir: dir, Prefix: prefix, Scope: c.Scope})
+	l, err := tessera.Open(ctx, tessera.Options{Dir: dir, Prefix: prefix, Scope: c.Scope})
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, fmt.Errorf("tlog: %w", err)

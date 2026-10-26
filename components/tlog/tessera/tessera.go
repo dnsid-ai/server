@@ -1,21 +1,19 @@
-// Package tlog is the transparency log: tessera on posix storage under
-// the data directory, one log per server, its checkpoint signed by a log
-// key generated on first start and cosigned by the log's own witness key
-// when it is read. It is the only package that imports tessera.
-package tlog
+// Package tessera is the tessera plugin of the transparency log: one log
+// per server on tessera's posix driver under the data directory, its
+// checkpoint signed by the log key and cosigned by the witness key when
+// it is read. It is the only package that imports tessera.
+package tessera
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"time"
 
-	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
-	formatlog "github.com/transparency-dev/formats/log"
 	"github.com/transparency-dev/tessera"
 	"github.com/transparency-dev/tessera/storage/posix"
-	"golang.org/x/mod/sumdb/note"
+
+	"github.com/dnsid-ai/server/components/tlog"
 )
 
 // The appender's timing. One entry per batch with a short age sequences an
@@ -29,13 +27,22 @@ const (
 	checkpointPoll              = 25 * time.Millisecond
 )
 
-// DefaultScope is the scope of a log whose options name none: a relying
-// party verifies a public log with its default trust rules.
-const DefaultScope = "public"
-
-// witnessLabel names the witness in the policy document. It is a label
-// the quorum line refers to; the key carries its own name.
-const witnessLabel = "self"
+// Config is the tessera block of the transparency log part in the
+// configuration file (ADR 0003). The composition root decodes the block
+// into it and builds Options from it.
+type Config struct {
+	// Dir is the log's directory. Empty means a directory named by the
+	// composition root under the data directory.
+	Dir string `yaml:"dir"`
+	// Key is the log key file. Empty means a file named by the
+	// composition root under the data directory.
+	Key string `yaml:"key"`
+	// WitnessKey is the witness key file, with the same default.
+	WitnessKey string `yaml:"witness_key"`
+	// Scope is the scope every record's lr names the log under: public,
+	// testnet or private-<name>. Empty means tlog.DefaultScope.
+	Scope string `yaml:"scope"`
+}
 
 // Options configures Open.
 type Options struct {
@@ -45,7 +52,7 @@ type Options struct {
 	// every record's lr names it.
 	Prefix string
 	// Scope is the reference's scope: public, testnet or private-<name>.
-	// Empty means DefaultScope.
+	// Empty means tlog.DefaultScope.
 	Scope string
 	// LogKeyFile holds the log key as note signing key text, written on
 	// first open. Empty generates a key for this process alone.
@@ -57,38 +64,17 @@ type Options struct {
 	Now func() time.Time
 }
 
-// Log is one transparency log. A checkpoint it hands out is signed by
-// the log key and cosigned by the witness key, so a verifier that
-// requires an accepted checkpoint timestamp has one.
+// Log is one transparency log on tessera. It implements
+// registry.TransparencyLog.
 type Log struct {
 	origin, prefix, scope string
-	logVerifier           note.Verifier
-	logKey, witnessKey    string
-	witness               *cosigner
-	policy                []byte
+	keys                  *tlog.Keys
 
 	appender *tessera.Appender
 	reader   tessera.LogReader
 	awaiter  *tessera.PublicationAwaiter
 	shutdown func(context.Context) error
 	cancel   context.CancelFunc
-}
-
-// TesseraConfig is the tessera block of the log part in the
-// configuration file (ADR 0003): tessera on its posix driver. The
-// composition root decodes the block into it and builds Options from it.
-type TesseraConfig struct {
-	// Dir is the log's directory. Empty means a directory named by the
-	// composition root under the data directory.
-	Dir string `yaml:"dir"`
-	// Key is the log key file. Empty means a file named by the
-	// composition root under the data directory.
-	Key string `yaml:"key"`
-	// WitnessKey is the witness key file, with the same default.
-	WitnessKey string `yaml:"witness_key"`
-	// Scope is the scope every record's lr names the log under: public,
-	// testnet or private-<name>. Empty means DefaultScope.
-	Scope string `yaml:"scope"`
 }
 
 // Open opens the log in opts.Dir, creating it when the directory is
@@ -98,51 +84,13 @@ type TesseraConfig struct {
 // origin, naming both, so a changed external URL fails the start rather
 // than serving a log no verifier accepts.
 func Open(ctx context.Context, opts Options) (*Log, error) {
-	scope := cmp.Or(opts.Scope, DefaultScope)
-	ref := c2sptlog.Reference{Scope: scope, LogPrefix: opts.Prefix, StreamID: "-"}
-	if err := ref.Validate(); err != nil {
-		return nil, fmt.Errorf("tlog: prefix %q with scope %q: %w", opts.Prefix, scope, err)
-	}
-	origin, err := ref.Origin()
+	origin, scope, err := tlog.Origin(opts.Prefix, opts.Scope)
 	if err != nil {
-		return nil, fmt.Errorf("tlog: prefix %q: %w", opts.Prefix, err)
+		return nil, err
 	}
-	now := opts.Now
-	if now == nil {
-		now = time.Now
-	}
-
-	logKey, err := loadKey(opts.LogKeyFile, origin)
+	keys, err := tlog.OpenKeys(origin, opts.LogKeyFile, opts.WitnessKeyFile, opts.Now)
 	if err != nil {
-		return nil, fmt.Errorf("tlog: log key: %w", err)
-	}
-	logSigner, err := note.NewSigner(logKey)
-	if err != nil {
-		return nil, fmt.Errorf("tlog: log key: %w", err)
-	}
-	if logSigner.Name() != origin {
-		return nil, fmt.Errorf("tlog: log key %s is named for the origin %q, but the external URL gives %q", opts.LogKeyFile, logSigner.Name(), origin)
-	}
-	logVKey, err := verifierKey(logKey)
-	if err != nil {
-		return nil, fmt.Errorf("tlog: log key: %w", err)
-	}
-	logVerifier, err := note.NewVerifier(logVKey)
-	if err != nil {
-		return nil, fmt.Errorf("tlog: log key: %w", err)
-	}
-
-	witnessName := "witness." + origin
-	witnessKey, err := loadKey(opts.WitnessKeyFile, witnessName)
-	if err != nil {
-		return nil, fmt.Errorf("tlog: witness key: %w", err)
-	}
-	witness, err := newCosigner(witnessKey, now)
-	if err != nil {
-		return nil, fmt.Errorf("tlog: witness key: %w", err)
-	}
-	if witness.Name() != witnessName {
-		return nil, fmt.Errorf("tlog: witness key %s is named %q, but the external URL gives %q", opts.WitnessKeyFile, witness.Name(), witnessName)
+		return nil, err
 	}
 
 	// The lifecycle context is the log's own: tessera must be shut down
@@ -154,7 +102,7 @@ func Open(ctx context.Context, opts Options) (*Log, error) {
 		return nil, fmt.Errorf("tlog: opening %s: %w", opts.Dir, err)
 	}
 	appendOpts := tessera.NewAppendOptions().
-		WithCheckpointSigner(logSigner).
+		WithCheckpointSigner(keys.LogSigner()).
 		WithBatching(1, batchMaxAge).
 		WithCheckpointInterval(checkpointInterval).
 		WithCheckpointRepublishInterval(checkpointRepublishInterval)
@@ -164,19 +112,15 @@ func Open(ctx context.Context, opts Options) (*Log, error) {
 		return nil, fmt.Errorf("tlog: opening %s: %w", opts.Dir, err)
 	}
 	return &Log{
-		origin:      origin,
-		prefix:      opts.Prefix,
-		scope:       scope,
-		logVerifier: logVerifier,
-		logKey:      logVKey,
-		witnessKey:  witness.verifierKey,
-		witness:     witness,
-		policy:      []byte("log " + logVKey + "\nwitness " + witnessLabel + " " + witness.verifierKey + "\nquorum " + witnessLabel + "\n"),
-		appender:    appender,
-		reader:      reader,
-		awaiter:     tessera.NewPublicationAwaiter(lifecycle, reader.ReadCheckpoint, checkpointPoll),
-		shutdown:    shutdown,
-		cancel:      cancel,
+		origin:   origin,
+		prefix:   opts.Prefix,
+		scope:    scope,
+		keys:     keys,
+		appender: appender,
+		reader:   reader,
+		awaiter:  tessera.NewPublicationAwaiter(lifecycle, reader.ReadCheckpoint, checkpointPoll),
+		shutdown: shutdown,
+		cancel:   cancel,
 	}, nil
 }
 
@@ -202,16 +146,15 @@ func (l *Log) Scope() string { return l.scope }
 
 // LogKey is the log key's note verifier key, as the policy document
 // lists it.
-func (l *Log) LogKey() string { return l.logKey }
+func (l *Log) LogKey() string { return l.keys.LogKey() }
 
 // WitnessKey is the witness key's cosignature/v1 verifier key, as the
 // policy document lists it.
-func (l *Log) WitnessKey() string { return l.witnessKey }
+func (l *Log) WitnessKey() string { return l.keys.WitnessKey() }
 
 // PolicyDocument is the tlog-policy document a verifier builds its
-// policy from: the log key, the witness key and a quorum of that one
-// witness.
-func (l *Log) PolicyDocument() []byte { return append([]byte(nil), l.policy...) }
+// policy from.
+func (l *Log) PolicyDocument() []byte { return l.keys.PolicyDocument() }
 
 // Reader reads the tiles and entry bundles tessera wrote.
 func (l *Log) Reader() tessera.LogReader { return l.reader }
@@ -225,15 +168,7 @@ func (l *Log) Checkpoint(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tlog: reading the checkpoint: %w", err)
 	}
-	_, _, n, err := formatlog.ParseCheckpoint(raw, l.origin, l.logVerifier)
-	if err != nil {
-		return nil, fmt.Errorf("tlog: the published checkpoint is not signed by the log key: %w", err)
-	}
-	signed, err := note.Sign(n, l.witness)
-	if err != nil {
-		return nil, fmt.Errorf("tlog: cosigning the checkpoint: %w", err)
-	}
-	return signed, nil
+	return l.keys.Cosign(raw)
 }
 
 // Append adds entry to the log and returns its index once a published
