@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 )
 
 // Target is the registry under test and the client the steps reach it
@@ -213,14 +215,19 @@ func (t *Target) Get(ctx context.Context, path string) (int, http.Header, []byte
 // which is what a laptop and CI do until a TLS terminator sits in front
 // of the server; this is the one place that workaround lives.
 func (t *Target) Fetch(ctx context.Context, rawURL string) (int, http.Header, []byte, error) {
+	return t.sendTo(ctx, http.MethodGet, rawURL)
+}
+
+// sendTo is Fetch with any method and no body.
+func (t *Target) sendTo(ctx context.Context, method, rawURL string) (int, http.Header, []byte, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" {
 		return 0, nil, nil, fmt.Errorf("%q is not a URL the runner can fetch", rawURL)
 	}
 	if t.BaseURL == "" && t.Resolver != "" {
-		return t.send(ctx, http.MethodGet, u.String(), "", nil)
+		return t.send(ctx, method, u.String(), "", nil)
 	}
-	return t.request(ctx, http.MethodGet, u.Host, u.RequestURI(), nil)
+	return t.request(ctx, method, u.Host, u.RequestURI(), nil)
 }
 
 // Post sends body to path under BaseURL as application/json, exactly as
@@ -299,4 +306,66 @@ func isUnreachable(err error) bool {
 	}
 	var netErr net.Error
 	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+// RoundTripper is the transport for a client that fetches published URLs
+// itself, such as dnsid-go's log reader, and does what Fetch does: with
+// a Resolver and no BaseURL it is Transport, so the URL's host is resolved
+// through the resolver and dialled; otherwise every request goes to
+// BaseURL with the URL's host in the Host header. It sends through
+// HTTPClient's transport when one is set, so a recorder on the client
+// sees these requests too.
+func (t *Target) RoundTripper() http.RoundTripper {
+	next := t.Transport()
+	if t.HTTPClient != nil && t.HTTPClient.Transport != nil {
+		next = t.HTTPClient.Transport
+	}
+	if t.BaseURL == "" && t.Resolver != "" {
+		return next
+	}
+	return &viaBaseURL{base: t.BaseURL, next: next}
+}
+
+// viaBaseURL sends every request to base with the request URL's host in
+// the Host header, as Fetch does with a BaseURL.
+type viaBaseURL struct {
+	base string
+	next http.RoundTripper
+}
+
+func (v *viaBaseURL) RoundTrip(req *http.Request) (*http.Response, error) {
+	if v.base == "" {
+		return nil, errors.New("the scenario needs --base-url")
+	}
+	base, err := url.Parse(v.base)
+	if err != nil {
+		return nil, fmt.Errorf("--base-url %q: %w", v.base, err)
+	}
+	r := req.Clone(req.Context())
+	r.Host = req.URL.Host
+	r.URL.Scheme, r.URL.Host = base.Scheme, base.Host
+	r.URL.Path = strings.TrimRight(base.Path, "/") + "/" + strings.TrimLeft(req.URL.Path, "/")
+	r.URL.RawPath = ""
+	return v.next.RoundTrip(r)
+}
+
+// fetchFailure turns a fetch dnsid-go's log reader could not complete
+// into the error a step reports: an HTTP status names the request as
+// Target.Get does, and a transport failure is target_unreachable.
+func (t *Target) fetchFailure(err *c2sptlog.ResourceFetchError) error {
+	switch err.Kind {
+	case c2sptlog.ResourceFetchHTTPStatus:
+		return fmt.Errorf("GET %s returned HTTP %d, want 200", err.URL, err.HTTPStatus)
+	case c2sptlog.ResourceFetchUnavailable:
+		var dnsErr *net.DNSError
+		if t.Resolver != "" && errors.As(err.Cause, &dnsErr) {
+			return t.unresolved(err.Cause)
+		}
+		if isUnreachable(err.Cause) {
+			return fmt.Errorf("target_unreachable: %w", err.Cause)
+		}
+		return err
+	default:
+		return err
+	}
 }

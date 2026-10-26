@@ -10,7 +10,7 @@ const (
 	OperationalKeyPath = "/.well-known/jwks.json"
 	EntityKeyPath      = "/.well-known/dnsid/entity.jwks"
 	StatusDocumentPath = "/.well-known/dnsid/status/"
-	LogPath            = "/log"
+	LogPath            = "/tlog"
 )
 
 // Publication is what an agent's record carries, derived from the

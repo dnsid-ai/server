@@ -17,6 +17,7 @@ import (
 	formatproof "github.com/transparency-dev/formats/proof"
 	"github.com/transparency-dev/tessera/client"
 	"golang.org/x/mod/sumdb/note"
+	sumdbtlog "golang.org/x/mod/sumdb/tlog"
 
 	"github.com/dnsid-ai/server/components/tlog"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
@@ -27,8 +28,8 @@ import (
 var _ registry.TransparencyLog = (*tessera.Log)(nil)
 
 const (
-	prefix = "https://registry.example.test/log"
-	origin = "registry.example.test/log"
+	prefix = "https://registry.example.test/tlog"
+	origin = "registry.example.test/tlog"
 )
 
 // sdkCheckpointMaxAge is the freshness rule dnsid-go's environment-
@@ -82,7 +83,7 @@ func parseCheckpoint(t *testing.T, l *tessera.Log, cp []byte) (*formatlog.Checkp
 func inclusionProof(t *testing.T, l *tessera.Log, index uint64, cp []byte) []byte {
 	t.Helper()
 	parsed, _ := parseCheckpoint(t, l, cp)
-	builder, err := client.NewProofBuilder(context.Background(), parsed.Size, l.Reader().ReadTile)
+	builder, err := client.NewProofBuilder(context.Background(), parsed.Size, l.ReadTile)
 	require.NoError(t, err)
 	hashes, err := builder.InclusionProof(context.Background(), index)
 	require.NoError(t, err)
@@ -197,14 +198,14 @@ func TestMemoryKeysAreFresh(t *testing.T) {
 
 func TestRefusesKeyForAnotherOrigin(t *testing.T) {
 	data := t.TempDir()
-	skey, _, err := note.GenerateKey(rand.Reader, "other.example.test/log")
+	skey, _, err := note.GenerateKey(rand.Reader, "other.example.test/tlog")
 	require.NoError(t, err)
 	keyFile := filepath.Join(data, "log.key")
 	require.NoError(t, os.WriteFile(keyFile, []byte(skey+"\n"), 0o600))
 
 	_, err = tessera.Open(context.Background(), tessera.Options{Dir: filepath.Join(data, "log"), Prefix: prefix, Scope: "public", LogKeyFile: keyFile, WitnessKeyFile: filepath.Join(data, "log-witness.key")})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "other.example.test/log")
+	assert.Contains(t, err.Error(), "other.example.test/tlog")
 	assert.Contains(t, err.Error(), origin)
 	assert.Contains(t, err.Error(), keyFile)
 }
@@ -235,11 +236,11 @@ func TestRefusesBadPrefixOrScope(t *testing.T) {
 	tests := []struct {
 		name, prefix, scope string
 	}{
-		{"trailing slash", "https://registry.example.test/log/", "public"},
-		{"upper-case host", "https://Registry.example.test/log", "public"},
-		{"http under public", "http://registry.example.test/log", "public"},
-		{"default port", "https://registry.example.test:443/log", "public"},
-		{"query", "https://registry.example.test/log?x", "public"},
+		{"trailing slash", "https://registry.example.test/tlog/", "public"},
+		{"upper-case host", "https://Registry.example.test/tlog", "public"},
+		{"http under public", "http://registry.example.test/tlog", "public"},
+		{"default port", "https://registry.example.test:443/tlog", "public"},
+		{"query", "https://registry.example.test/tlog?x", "public"},
 		{"relative", "log", "public"},
 		{"unknown scope", prefix, "staging"},
 	}
@@ -256,15 +257,15 @@ func TestRefusesBadPrefixOrScope(t *testing.T) {
 		require.NoError(t, err)
 		defer l.Close(context.Background())
 		assert.Equal(t, tlog.DefaultScope, l.Scope())
-		_, err = tessera.Open(context.Background(), tessera.Options{Dir: t.TempDir(), Prefix: "http://registry.example.test/log"})
+		_, err = tessera.Open(context.Background(), tessera.Options{Dir: t.TempDir(), Prefix: "http://registry.example.test/tlog"})
 		require.Error(t, err, "and so refuses http")
 	})
 
 	t.Run("http is accepted under a private scope", func(t *testing.T) {
-		l, err := tessera.Open(context.Background(), tessera.Options{Dir: t.TempDir(), Prefix: "http://127.0.0.1:8080/log", Scope: "private-lab"})
+		l, err := tessera.Open(context.Background(), tessera.Options{Dir: t.TempDir(), Prefix: "http://127.0.0.1:8080/tlog", Scope: "private-lab"})
 		require.NoError(t, err)
 		defer l.Close(context.Background())
-		assert.Equal(t, "127.0.0.1:8080/log", l.Origin())
+		assert.Equal(t, "127.0.0.1:8080/tlog", l.Origin())
 	})
 }
 
@@ -272,4 +273,33 @@ func TestAppendRefusesEmptyEntry(t *testing.T) {
 	l := open(t, t.TempDir(), "", "")
 	_, err := l.Append(context.Background(), nil)
 	require.Error(t, err)
+}
+
+// TestReadsTilesAndBundles checks the two reads the server's read
+// surface delegates to tessera: after one append, the partial level-zero
+// tile is the entry's leaf hash and the partial entry bundle is the
+// entry behind its length; a tile the log has not written is
+// os.ErrNotExist.
+func TestReadsTilesAndBundles(t *testing.T) {
+	l := open(t, t.TempDir(), "", "")
+	entry := []byte(`{"kind":"dnsid.lifecycle"}`)
+	index, err := l.Append(context.Background(), entry)
+	require.NoError(t, err)
+	require.Equal(t, uint64(0), index)
+
+	tile, err := l.ReadTile(context.Background(), 0, 0, 1)
+	require.NoError(t, err)
+	leaf := sumdbtlog.RecordHash(entry)
+	assert.Equal(t, leaf[:], tile)
+
+	bundle, err := l.ReadEntryBundle(context.Background(), 0, 1)
+	require.NoError(t, err)
+	assert.Equal(t, append([]byte{0, byte(len(entry))}, entry...), bundle)
+
+	_, err = l.ReadTile(context.Background(), 0, 0, 0)
+	assert.ErrorIs(t, err, os.ErrNotExist, "no full tile yet")
+	_, err = l.ReadTile(context.Background(), 1, 0, 0)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	_, err = l.ReadEntryBundle(context.Background(), 1, 0)
+	assert.ErrorIs(t, err, os.ErrNotExist)
 }

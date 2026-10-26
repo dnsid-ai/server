@@ -18,10 +18,11 @@ type jwks struct {
 	Keys []registry.PublicJWK `json:"keys"`
 }
 
-// operationalKeyDocument serves the agent's operational key as a JWKS
-// with exactly one key, completed with kid and alg at acceptance. It is
-// served in every state today; what a REVOKED or RETIRED agent's host
-// answers is for slice 5.
+// operationalKeyDocument answers GET /.well-known/jwks.json on an agent's
+// host with the agent's operational key as a JWKS holding exactly one
+// key, completed with kid and alg at acceptance. It is served in every
+// state today; what a REVOKED or RETIRED agent's host answers is for
+// slice 5.
 func operationalKeyDocument(w http.ResponseWriter, r *http.Request) {
 	agent, ok := agentFrom(r.Context())
 	if !ok {
@@ -31,9 +32,10 @@ func operationalKeyDocument(w http.ResponseWriter, r *http.Request) {
 	keyDocument(w, r, "operational", agent.OperationalKey.PublicJWK)
 }
 
-// entityKeyDocument serves the entity key as a JWKS with exactly one
-// key. The entity key is one for the whole registry, so the document is
-// the same on every host that reaches the API, the entity's among them.
+// entityKeyDocument answers GET /.well-known/dnsid/entity.jwks with the
+// entity key as a JWKS holding exactly one key. The entity key is one for
+// the whole registry, so the document is the same on every host that
+// reaches the API, the entity's among them.
 func (s *server) entityKeyDocument(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Registry == nil {
 		responseError(w, r, errNoRegistry)

@@ -125,7 +125,7 @@ func signedRecord(t *testing.T) *stubNameserver {
 	return &stubNameserver{txt: []string{stubRecord(t).signedTXT(t, fixturePrivate(t, "ed25519-a-private"))}}
 }
 
-// TestSpecPasses checks the passing shape of the four spec scenarios:
+// TestSpecPasses checks the passing shape of the six spec scenarios:
 // the record was resolved once, before the run, and came back as one
 // value from two character-strings; the documents were fetched on the
 // hosts the record names; and the API was never asked anything.
@@ -138,7 +138,7 @@ func TestSpecPasses(t *testing.T) {
 
 	status, out := runSpec(t, target, "")
 	require.Equalf(t, 0, status, "report:\n%s", out)
-	assert.Contains(t, out, "4 scenarios (4 passed)")
+	assert.Contains(t, out, "6 scenarios (6 passed)")
 	assert.Equal(t, []string{"TXT " + recordName}, ns.queries(), "the record is resolved once per run")
 	assert.Contains(t, stub.hosts, stubFQDN, "ku fetched on the agent's name")
 	assert.Contains(t, stub.hosts, stubEntity, "ek fetched on the entity's name")
@@ -173,30 +173,30 @@ func TestSpecFails(t *testing.T) {
 		"two records":           {ns: &stubNameserver{txt: []string{signed, signed}}, detail: "_dnsid." + stubFQDN + " has 2 TXT records, want exactly one", passed: 0},
 		"record does not parse": {ns: &stubNameserver{txt: []string{"nonsense"}}, detail: "the TXT record at _dnsid." + stubFQDN + " does not parse", passed: 0},
 		"record of another agent": {ns: &stubNameserver{txt: []string{otherAgent.signedTXT(t, entityPrivate)}},
-			detail: "does not validate for " + stubFQDN + ": dnsid: ku host \"other." + stubZone + "\" must equal identity FQDN", passed: 1},
+			detail: "does not validate for " + stubFQDN + ": dnsid: ku host \"other." + stubZone + "\" must equal identity FQDN", passed: 3},
 		"ek outside gi": {ns: &stubNameserver{txt: []string{outsideEntity.signedTXT(t, entityPrivate)}},
-			detail: `is on host "other.test", want the governance_id "example.test" or a name under it`, passed: 2},
-		"old profile":           {ns: &stubNameserver{txt: []string{oldProfile.signedTXT(t, entityPrivate)}}, detail: `has v "DNSid1", want "dnsid-draft-01"`, passed: 3},
-		"signed by another key": {ns: &stubNameserver{txt: []string{rec.signedTXT(t, fixturePrivate(t, "rfc8037-private"))}}, detail: "carries a signature that does not verify against the entity key", passed: 3},
+			detail: `is on host "other.test", want the governance_id "example.test" or a name under it`, passed: 4},
+		"old profile":           {ns: &stubNameserver{txt: []string{oldProfile.signedTXT(t, entityPrivate)}}, detail: `has v "DNSid1", want "dnsid-draft-01"`, passed: 5},
+		"signed by another key": {ns: &stubNameserver{txt: []string{rec.signedTXT(t, fixturePrivate(t, "rfc8037-private"))}}, detail: "carries a signature that does not verify against the entity key", passed: 5},
 		"padded signature": {ns: &stubNameserver{txt: []string{rec.withSignature(t, base64.URLEncoding.EncodeToString(ed25519.Sign(entityPrivate, rec.rec.CanonicalContent())))}},
-			detail: "want bare base64url without padding", passed: 3},
+			detail: "want bare base64url without padding", passed: 5},
 		"short signature": {ns: &stubNameserver{txt: []string{rec.withSignature(t, base64.RawURLEncoding.EncodeToString([]byte("short")))}},
-			detail: "carries a 5-byte signature, want 64", passed: 3},
+			detail: "carries a 5-byte signature, want 64", passed: 5},
 
-		"ek document missing":    {stub: stubRegistrar{entityJWKS: answer{http.StatusNotFound, noDocument}}, detail: "returned HTTP 404 not_found: no such document on this host, want 200", passed: 2},
-		"ek no keys":             {stub: stubRegistrar{entityJWKS: answer{http.StatusOK, `{"keys":[]}`}}, detail: "returned 0 signing keys, want exactly one", passed: 2},
-		"ek is the ku key":       {stub: stubRegistrar{entityIsAgent: true}, detail: "returned the agent's operational key", passed: 2},
-		"ku document missing":    {stub: stubRegistrar{jwks: answer{http.StatusNotFound, noDocument}}, detail: "GET " + jwksURL + " returned HTTP 404 not_found: no such document on this host, want 200", passed: 2},
-		"ku two keys":            {stub: stubRegistrar{jwks: answer{http.StatusOK, `{"keys":[` + fixture(t, "ed25519-a") + `,` + fixture(t, "ed25519-b") + `]}`}}, detail: "returned 2 signing keys, want exactly one", passed: 2},
-		"ku no kid":              {stub: stubRegistrar{jwksEdit: func(key map[string]any) { delete(key, "kid") }}, detail: "returned a key with no kid", passed: 2},
-		"ku no alg":              {stub: stubRegistrar{jwksEdit: func(key map[string]any) { delete(key, "alg") }}, detail: "returned a key with no alg", passed: 2},
-		"ku wrong content type":  {stub: stubRegistrar{jwksContentType: "text/plain"}, detail: `returned Content-Type "text/plain", want application/json`, passed: 2},
-		"su document missing":    {stub: stubRegistrar{document: answer{http.StatusNotFound, notFound}}, detail: "returned HTTP 404 not_found: no agent at this name, want 200", passed: 3},
-		"su unknown state":       {stub: stubRegistrar{document: answer{http.StatusOK, replace(document, `PROVISIONING`, `VERIFICATION`)}}, detail: `unknown agent status state "VERIFICATION"`, passed: 3},
-		"su no lastTransitionAt": {stub: stubRegistrar{document: answer{http.StatusOK, replace(document, `,"lastTransitionAt":"2026-10-14T12:00:00Z"`, ``)}}, detail: "missing lastTransitionAt", passed: 3},
+		"ek document missing":    {stub: stubRegistrar{entityJWKS: answer{http.StatusNotFound, noDocument}}, detail: "returned HTTP 404 not_found: no such document on this host, want 200", passed: 4},
+		"ek no keys":             {stub: stubRegistrar{entityJWKS: answer{http.StatusOK, `{"keys":[]}`}}, detail: "returned 0 signing keys, want exactly one", passed: 4},
+		"ek is the ku key":       {stub: stubRegistrar{entityIsAgent: true}, detail: "returned the agent's operational key", passed: 4},
+		"ku document missing":    {stub: stubRegistrar{jwks: answer{http.StatusNotFound, noDocument}}, detail: "GET " + jwksURL + " returned HTTP 404 not_found: no such document on this host, want 200", passed: 4},
+		"ku two keys":            {stub: stubRegistrar{jwks: answer{http.StatusOK, `{"keys":[` + fixture(t, "ed25519-a") + `,` + fixture(t, "ed25519-b") + `]}`}}, detail: "returned 2 signing keys, want exactly one", passed: 4},
+		"ku no kid":              {stub: stubRegistrar{jwksEdit: func(key map[string]any) { delete(key, "kid") }}, detail: "returned a key with no kid", passed: 4},
+		"ku no alg":              {stub: stubRegistrar{jwksEdit: func(key map[string]any) { delete(key, "alg") }}, detail: "returned a key with no alg", passed: 4},
+		"ku wrong content type":  {stub: stubRegistrar{jwksContentType: "text/plain"}, detail: `returned Content-Type "text/plain", want application/json`, passed: 4},
+		"su document missing":    {stub: stubRegistrar{document: answer{http.StatusNotFound, notFound}}, detail: "returned HTTP 404 not_found: no agent at this name, want 200", passed: 5},
+		"su unknown state":       {stub: stubRegistrar{document: answer{http.StatusOK, replace(document, `PROVISIONING`, `VERIFICATION`)}}, detail: `unknown agent status state "VERIFICATION"`, passed: 5},
+		"su no lastTransitionAt": {stub: stubRegistrar{document: answer{http.StatusOK, replace(document, `,"lastTransitionAt":"2026-10-14T12:00:00Z"`, ``)}}, detail: "missing lastTransitionAt", passed: 5},
 		"su reason while provisioning": {stub: stubRegistrar{document: answer{http.StatusOK, replace(document, `"state":"PROVISIONING",`, `"state":"PROVISIONING","revocationReason":"keyCompromise",`)}},
-			detail: "a revocationReason for an agent in state PROVISIONING", passed: 3},
-		"su wrong content type": {stub: stubRegistrar{documentType: "text/html"}, detail: `returned Content-Type "text/html", want application/json`, passed: 3},
+			detail: "a revocationReason for an agent in state PROVISIONING", passed: 5},
+		"su wrong content type": {stub: stubRegistrar{documentType: "text/html"}, detail: `returned Content-Type "text/html", want application/json`, passed: 5},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -206,7 +206,7 @@ func TestSpecFails(t *testing.T) {
 			status, out := runSpec(t, specTarget(t, &tc.stub, tc.ns), "")
 			assert.Equalf(t, 1, status, "report:\n%s", out)
 			assert.Contains(t, out, tc.detail)
-			assert.Contains(t, out, tally(4, tc.passed))
+			assert.Contains(t, out, tally(6, tc.passed))
 		})
 	}
 }
@@ -218,7 +218,7 @@ func TestSpecNeedsARecord(t *testing.T) {
 		status, out := runSpec(t, specStub(t, &stubRegistrar{}).target(t), "")
 		assert.Equalf(t, 1, status, "report:\n%s", out)
 		assert.Contains(t, out, "the spec suite needs --agent-fqdn and --resolver")
-		assert.Contains(t, out, tally(4, 0))
+		assert.Contains(t, out, tally(6, 0))
 	})
 	t.Run("no resolver", func(t *testing.T) {
 		rec := (&conformance.Target{}).ResolveRecord(context.Background(), stubFQDN)

@@ -26,7 +26,7 @@ func TestPublication(t *testing.T) {
 				EntityKeyURL:      "https://agents.example.test/.well-known/dnsid/entity.jwks",
 				OperationalKeyURL: "https://" + fqdn + "/.well-known/jwks.json",
 				StatusURL:         "https://agents.example.test/.well-known/dnsid/status/" + fqdn,
-				LogRef:            "c2sp-tlog:https://agents.example.test/log",
+				LogRef:            "c2sp-tlog:https://agents.example.test/tlog",
 			},
 		},
 		"entity another name": {
@@ -36,7 +36,7 @@ func TestPublication(t *testing.T) {
 				EntityKeyURL:      "https://example.test/.well-known/dnsid/entity.jwks",
 				OperationalKeyURL: "https://" + fqdn + "/.well-known/jwks.json",
 				StatusURL:         "https://agents.example.test/.well-known/dnsid/status/" + fqdn,
-				LogRef:            "c2sp-tlog:https://agents.example.test/log",
+				LogRef:            "c2sp-tlog:https://agents.example.test/tlog",
 			},
 		},
 		"external URL set": {
@@ -46,7 +46,7 @@ func TestPublication(t *testing.T) {
 				EntityKeyURL:      "https://example.test/.well-known/dnsid/entity.jwks",
 				OperationalKeyURL: "https://" + fqdn + "/.well-known/jwks.json",
 				StatusURL:         "https://registry.example.test/.well-known/dnsid/status/" + fqdn,
-				LogRef:            "c2sp-tlog:https://registry.example.test/log",
+				LogRef:            "c2sp-tlog:https://registry.example.test/tlog",
 			},
 		},
 		"external URL with a port": {
@@ -56,7 +56,7 @@ func TestPublication(t *testing.T) {
 				EntityKeyURL:      "https://agents.example.test/.well-known/dnsid/entity.jwks",
 				OperationalKeyURL: "https://" + fqdn + "/.well-known/jwks.json",
 				StatusURL:         "https://localhost:8443/.well-known/dnsid/status/" + fqdn,
-				LogRef:            "c2sp-tlog:https://localhost:8443/log",
+				LogRef:            "c2sp-tlog:https://localhost:8443/tlog",
 			},
 		},
 	}

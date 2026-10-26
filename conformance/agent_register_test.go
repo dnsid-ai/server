@@ -56,7 +56,7 @@ const (
 	notFound      = `{"error":"not_found","message":"no agent at this name"}`
 	noDocument    = `{"error":"not_found","message":"no such document on this host"}`
 	statusURL     = "https://registry.test/.well-known/dnsid/status/" + stubFQDN
-	logRef        = "c2sp-tlog:https://registry.test/log"
+	logRef        = "c2sp-tlog:https://registry.test/tlog"
 	provisioning  = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},"dns_published":true,` +
 		`"publication_config":{"publish_profile":"dnsid-draft-01","ku_url":"` + jwksURL + `","ek_url":"` + entityKeyURL + `","governance_id":"` + stubEntity + `","status_url":"` + statusURL + `","log_ref":"` + logRef + `"},` +
 		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
@@ -83,16 +83,17 @@ type stubRegistrar struct {
 	jwks            answer // the operational key document, built from the registered key when zero
 	jwksEdit        func(key map[string]any)
 	jwksContentType string
-	entityJWKS      answer   // the entity key document, the ed25519-a fixture when zero
-	entityHosts     []string // the hosts the entity key document is served on; nil means every API host
-	entityIsAgent   bool     // serve the registered operational key as the entity key
-	record          answer   // the record route's answer, built from the stub's record when zero
-	signature       answer   // the signature route's answer, the stub's record signed by its entity key when zero
-	document        answer   // the registered agent's status document
-	documentType    string   // its Content-Type
-	documentFor     string   // the name the last status document request named
-	signatureAgain  answer   // the signature route's answer from the second call on, the first's when zero
-	signatures      int      // how many times the signature route was called
+	entityJWKS      answer    // the entity key document, the ed25519-a fixture when zero
+	entityHosts     []string  // the hosts the entity key document is served on; nil means every API host
+	entityIsAgent   bool      // serve the registered operational key as the entity key
+	record          answer    // the record route's answer, built from the stub's record when zero
+	signature       answer    // the signature route's answer, the stub's record signed by its entity key when zero
+	document        answer    // the registered agent's status document
+	documentType    string    // its Content-Type
+	documentFor     string    // the name the last status document request named
+	signatureAgain  answer    // the signature route's answer from the second call on, the first's when zero
+	tlog            *stubTLog // the log under the API's host; an empty one when nil
+	signatures      int       // how many times the signature route was called
 	got             createRequest
 	bodies          [][]byte // every registration body, as received
 	gotHost         string   // the last host a request for the agent's documents came in on
@@ -311,6 +312,10 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 			write(w, answer{http.StatusOK, `{"keys":[` + entityKey + `]}`})
 		}
 	})
+	if s.tlog == nil {
+		s.tlog = &stubTLog{}
+	}
+	s.tlog.register(t, api, write)
 	api.HandleFunc("GET "+statusDir+"{fqdn}", func(w http.ResponseWriter, r *http.Request) {
 		s.documentFor = r.PathValue("fqdn")
 		if s.documentFor != stubFQDN {
