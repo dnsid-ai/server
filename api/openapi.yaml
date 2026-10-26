@@ -440,14 +440,18 @@ paths:
             DNSID-Log-Reference:
               $ref: "#/components/headers/DNSID-Log-Reference"
           content:
-            application/json: {}
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreparedEntry"
         "201":
           description: The canonical bytes of the prepared entry, exactly as the agent must sign them.
           headers:
             DNSID-Log-Reference:
               $ref: "#/components/headers/DNSID-Log-Reference"
           content:
-            application/json: {}
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreparedEntry"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -486,14 +490,18 @@ paths:
             DNSID-Log-Reference:
               $ref: "#/components/headers/DNSID-Log-Reference"
           content:
-            application/json: {}
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreparedEntry"
         "201":
           description: The canonical bytes of the prepared entry, exactly as the agent must sign them.
           headers:
             DNSID-Log-Reference:
               $ref: "#/components/headers/DNSID-Log-Reference"
           content:
-            application/json: {}
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreparedEntry"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -525,7 +533,9 @@ paths:
       requestBody:
         required: true
         content:
-          application/json: {}
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PreparedEntry"
       responses:
         "200":
           description: The submission already accepted for this `Idempotency-Key`.
@@ -1213,6 +1223,18 @@ components:
     SubmissionState:
       type: string
       enum: [pending, prepared, submitting, accepted, rejected, indeterminate]
+
+    PreparedEntry:
+      type: object
+      additionalProperties: true
+      description: |
+        A lifecycle log entry as the c2sp-tlog method encodes it: the
+        canonical JSON envelope dnsid-go prepares, parses and signs. A
+        prepare route answers it with the entity's signature for the
+        agent to countersign; the events route takes it back with the
+        countersignature added and nothing else changed, so the server
+        keeps the exact bytes rather than a decoded object.
+      x-go-type: json.RawMessage
 
     SubmissionResult:
       type: object

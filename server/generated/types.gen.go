@@ -4,6 +4,7 @@
 package generated
 
 import (
+	"encoding/json"
 	"time"
 )
 
@@ -558,6 +559,14 @@ type PrepareKeyRotationRequest struct {
 	PublicKey map[string]interface{} `json:"public_key"`
 }
 
+// PreparedEntry A lifecycle log entry as the c2sp-tlog method encodes it: the
+// canonical JSON envelope dnsid-go prepares, parses and signs. A
+// prepare route answers it with the entity's signature for the
+// agent to countersign; the events route takes it back with the
+// countersignature added and nothing else changed, so the server
+// keeps the exact bytes rather than a decoded object.
+type PreparedEntry = json.RawMessage
+
 // ProtocolRevocationReason The specification's revocation reason codes.
 type ProtocolRevocationReason string
 
@@ -693,9 +702,6 @@ type GetAgentEventsParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
-// SubmitPreparedEventJSONBody defines parameters for SubmitPreparedEvent.
-type SubmitPreparedEventJSONBody interface{}
-
 // SubmitPreparedEventParams defines parameters for SubmitPreparedEvent.
 type SubmitPreparedEventParams struct {
 	// IdempotencyKey A stable key for one signing transaction; retries must reuse it.
@@ -730,7 +736,7 @@ type RevokeAgentJSONRequestBody = RevokeRequest
 type SubmitSignatureJSONRequestBody = SignatureRequest
 
 // SubmitPreparedEventJSONRequestBody defines body for SubmitPreparedEvent for application/json ContentType.
-type SubmitPreparedEventJSONRequestBody SubmitPreparedEventJSONBody
+type SubmitPreparedEventJSONRequestBody = PreparedEntry
 
 // PrepareKeyRotationJSONRequestBody defines body for PrepareKeyRotation for application/json ContentType.
 type PrepareKeyRotationJSONRequestBody = PrepareKeyRotationRequest

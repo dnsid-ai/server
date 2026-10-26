@@ -120,7 +120,11 @@ func TestEntityKeyDocument(t *testing.T) {
 	})
 
 	t.Run("not on an agent host", func(t *testing.T) {
-		fqdn := registerAgent(t, h)
+		// The agent's key is the ed25519-b fixture, since the entity key is ed25519-a.
+		created := create(t, h, `{"managed":true,"public_key":`+string(testkeys.JWK(t, "ed25519-b"))+`}`)
+		created.Body.Close()
+		require.Equal(t, http.StatusCreated, created.StatusCode)
+		fqdn := "abababababababab.agents.example.test"
 		resp := serveOn(t, h, fqdn, registry.EntityKeyPath)
 		defer resp.Body.Close()
 		require.Equal(t, http.StatusNotFound, resp.StatusCode)

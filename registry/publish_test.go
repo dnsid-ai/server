@@ -70,7 +70,7 @@ func publishingRegistry(t *testing.T, externalURL string) (*registry.Registry, *
 // verifies as a relying party verifies it.
 func TestCreatePublishes(t *testing.T) {
 	r, provider, _ := publishingRegistry(t, "https://registry.example.test")
-	key, _ := publicJWK(t)
+	key := otherKey(t)
 	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
 	require.Equal(t, recordFQDN, agent.FQDN)
@@ -119,7 +119,7 @@ func TestCreatePublishes(t *testing.T) {
 // name; with a name as the host it is refused and nothing is stored,
 // since a CNAME cannot sit beside the SOA and NS.
 func TestCreateApex(t *testing.T) {
-	key, _ := publicJWK(t)
+	key := otherKey(t)
 	for externalURL, want := range map[string]registry.Record{
 		"https://192.0.2.10":     {Name: "other.example.test", Type: "A", TTL: 300 * time.Second, Value: "192.0.2.10"},
 		"https://[2001:db8::10]": {Name: "other.example.test", Type: "AAAA", TTL: 300 * time.Second, Value: "2001:db8::10"},
@@ -180,7 +180,7 @@ func TestAddressRecord(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, provider, _ := publishingRegistry(t, tc.externalURL)
-			key, _ := publicJWK(t)
+			key := otherKey(t)
 			_, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 			require.NoError(t, err)
 			assert.Len(t, provider.Lookup("_dnsid."+recordFQDN), 1)
@@ -197,7 +197,7 @@ func TestAddressRecord(t *testing.T) {
 func TestCreateRollsBackWhenPublishRefused(t *testing.T) {
 	r, provider, store := publishingRegistry(t, "https://registry.example.test")
 	provider.refuse = errors.New("the DNS API is away")
-	key, _ := publicJWK(t)
+	key := otherKey(t)
 	_, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.ErrorIs(t, err, provider.refuse)
 	assert.ErrorContains(t, err, "publishing the records of "+recordFQDN)
@@ -215,7 +215,7 @@ func TestCreateRollsBackWhenPublishRefused(t *testing.T) {
 // or not a name, and an agent whose records are withdrawn, are refused.
 func TestRepublish(t *testing.T) {
 	r, provider, store := publishingRegistry(t, "https://registry.example.test")
-	key, _ := publicJWK(t)
+	key := otherKey(t)
 	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
 

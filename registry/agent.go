@@ -88,6 +88,10 @@ type Agent struct {
 	// the next move of an agent from before streams, and the caller
 	// never does.
 	StreamID string
+
+	// Issuance is the agent's ISSUANCE preparation and what became of it,
+	// nil until PrepareIssuance makes one.
+	Issuance *Issuance
 }
 
 // NewAgent returns an agent at fqdn in PENDING, created and last

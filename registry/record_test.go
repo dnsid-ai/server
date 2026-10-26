@@ -28,6 +28,15 @@ const (
 		"su=https://registry.example.test/.well-known/dnsid/status/" + recordFQDN + ";v=dnsid-draft-01"
 )
 
+// otherKey is the ed25519-b fixture as an operational key: the one an
+// agent registers under the fixture entity key, which it may not share.
+func otherKey(t *testing.T) registry.OperationalKey {
+	t.Helper()
+	key, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-b"))
+	require.NoError(t, err)
+	return key
+}
+
 // fixtureSigner is a file signer over the ed25519-a-private fixture, so
 // the signing key is known.
 func fixtureSigner(t *testing.T) *registry.FileSigner {
@@ -47,7 +56,7 @@ func recordRegistry(t *testing.T, signer registry.EntitySigner, capabilities str
 	r := newRegistry(t, memoryStore(t), registry.Options{
 		Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test", Signer: signer,
 	})
-	key, _ := publicJWK(t)
+	key := otherKey(t)
 	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key, CapabilitiesURL: capabilities})
 	require.NoError(t, err)
 	require.Equal(t, recordFQDN, agent.FQDN)
@@ -154,7 +163,7 @@ func TestSignedRecordSignerFailure(t *testing.T) {
 			if signer.err != nil {
 				assert.ErrorIs(t, err, signer.err)
 			}
-			opKey, _ := publicJWK(t)
+			opKey := otherKey(t)
 			_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: opKey})
 			assert.ErrorContains(t, err, "signing the record for "+recordFQDN)
 			_, err = store.GetAgent(context.Background(), recordFQDN)

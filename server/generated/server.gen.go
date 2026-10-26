@@ -1914,7 +1914,7 @@ type PrepareIssuance200ResponseHeaders struct {
 }
 
 type PrepareIssuance200JSONResponse struct {
-	Body    interface{}
+	Body    PreparedEntry
 	Headers PrepareIssuance200ResponseHeaders
 }
 
@@ -1936,7 +1936,7 @@ type PrepareIssuance201ResponseHeaders struct {
 }
 
 type PrepareIssuance201JSONResponse struct {
-	Body    interface{}
+	Body    PreparedEntry
 	Headers PrepareIssuance201ResponseHeaders
 }
 
@@ -2055,7 +2055,7 @@ type PrepareKeyRotation200ResponseHeaders struct {
 }
 
 type PrepareKeyRotation200JSONResponse struct {
-	Body    interface{}
+	Body    PreparedEntry
 	Headers PrepareKeyRotation200ResponseHeaders
 }
 
@@ -2077,7 +2077,7 @@ type PrepareKeyRotation201ResponseHeaders struct {
 }
 
 type PrepareKeyRotation201JSONResponse struct {
-	Body    interface{}
+	Body    PreparedEntry
 	Headers PrepareKeyRotation201ResponseHeaders
 }
 

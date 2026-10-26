@@ -20,13 +20,14 @@ server/
 │                            caller; the only edwards25519 import
 ├── registry/                the domain: Agent, states, transitions,
 │                            record build and sign, the record's hosts,
-│                            the agent's stream, events, executor, Store,
-│                            DNSProvider, EntitySigner and TransparencyLog
-│                            interfaces, memory DNSProvider, file and
-│                            memory signers
+│                            the agent's stream and its ISSUANCE
+│                            preparation, events, executor, Store,
+│                            DNSProvider, EntitySigner and
+│                            TransparencyLog interfaces, memory
+│                            DNSProvider, file and memory signers
 ├── server/                  HTTP: ServeMux, host routing, auth middleware,
 │   │                        API handlers, agent and zone host handlers,
-│   │                        log read handlers, OIDC, API keys,
+│   │                        log read and write handlers, OIDC, API keys,
 │   │                        Authenticator interface, anonymous and key authenticators
 │   └── generated/           the Go form of the contract, generated from
 │                            api/openapi.yaml: types, StrictServerInterface,

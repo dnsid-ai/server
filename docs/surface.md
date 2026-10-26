@@ -27,7 +27,9 @@ This server's own API. The wire shapes and the `/api/v1` prefix follow the dnsid
 | `POST .../retire`, key rotation | `lifecycle` | |
 | `/api/v1/api-keys`, roles admin and member, `POST .../reject` | `auth` | No organisations: keys belong to the one tenant. |
 | OIDC discovery, issuer JWKS, token endpoint | `oidc` | Issuer URL from configuration. |
-| `POST .../tlog/issuance/prepare`, `.../tlog/key-rotation/prepare`, `.../tlog/events` | `tlog-write` | Entries are signed by the agent. |
+| `POST .../tlog/issuance/prepare` | `tlog-write` | The first half of activation (ADR 0001). It takes an `Idempotency-Key` the agent chooses for the one signing transaction; a missing or over-long one is 400. It builds the agent's ISSUANCE entry for its stream, the event dnsid-go defines with the entity as `gi`, the entity key and the agent's operational key, timestamped to the second, signs it with the entity key and keeps it on the agent: 201 with the entry's exact bytes as the JSON body, the stream's reference in `DNSID-Log-Reference` and `Cache-Control: no-store`; the same key again is 200 with the same bytes, whatever happened since; another key is 409 `issuance_exists`; an agent not in PROVISIONING with no preparation is 409 `wrong_state`; 404 `not_found` for a name it does not hold; 503 `tlog_unavailable` with no log. An operational key equal to the entity key is refused at registration with `invalid_public_key`, since one key cannot sign the entry twice. |
+| `POST .../tlog/events` | `tlog-write` | Not yet; 501. |
+| `POST .../tlog/key-rotation/prepare` | `lifecycle` | Not yet; 501. |
 | Self-managed registration | `self-managed` | Off by default; refused with `self_managed_disabled`. |
 | `GET /health`, `GET /version` | `core` | |
 

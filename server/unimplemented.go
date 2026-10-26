@@ -52,11 +52,6 @@ func (unimplemented) SubmitPreparedEvent(context.Context, generated.SubmitPrepar
 	return generated.SubmitPreparedEventdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
 }
 
-// PrepareIssuance answers POST /api/v1/agent/{fqdn}/tlog/issuance/prepare with 501.
-func (unimplemented) PrepareIssuance(context.Context, generated.PrepareIssuanceRequestObject) (generated.PrepareIssuanceResponseObject, error) {
-	return generated.PrepareIssuancedefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
-}
-
 // PrepareKeyRotation answers POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare with 501.
 func (unimplemented) PrepareKeyRotation(context.Context, generated.PrepareKeyRotationRequestObject) (generated.PrepareKeyRotationResponseObject, error) {
 	return generated.PrepareKeyRotationdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
