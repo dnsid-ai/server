@@ -437,8 +437,6 @@ paths:
         "200":
           description: The byte-identical preparation already made for this agent.
           headers:
-            DNSID-Log-Reference:
-              $ref: "#/components/headers/DNSID-Log-Reference"
             Cache-Control:
               $ref: "#/components/headers/Cache-Control-No-Store"
           content:
@@ -448,8 +446,6 @@ paths:
         "201":
           description: The canonical bytes of the prepared entry, exactly as the agent must sign them.
           headers:
-            DNSID-Log-Reference:
-              $ref: "#/components/headers/DNSID-Log-Reference"
             Cache-Control:
               $ref: "#/components/headers/Cache-Control-No-Store"
           content:
@@ -489,18 +485,12 @@ paths:
       responses:
         "200":
           description: The byte-identical preparation already made for this rotation.
-          headers:
-            DNSID-Log-Reference:
-              $ref: "#/components/headers/DNSID-Log-Reference"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/PreparedEntry"
         "201":
           description: The canonical bytes of the prepared entry, exactly as the agent must sign them.
-          headers:
-            DNSID-Log-Reference:
-              $ref: "#/components/headers/DNSID-Log-Reference"
           content:
             application/json:
               schema:
@@ -678,11 +668,6 @@ components:
         Accepted because the SDK sends one.
 
   headers:
-    DNSID-Log-Reference:
-      description: The log reference (`lr`) the prepared entry is bound to.
-      required: true
-      schema:
-        type: string
     Cache-Control-No-Store:
       description: Always `no-store`, since a replay must reach the server.
       required: true

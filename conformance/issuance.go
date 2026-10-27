@@ -3,6 +3,7 @@ package conformance
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -21,14 +22,10 @@ func issuancePreparePath(fqdn string) string {
 	return "/api/v1/agent/" + url.PathEscape(fqdn) + "/tlog/issuance/prepare"
 }
 
-// logReferenceHeader carries the log reference a prepared entry is bound
-// to.
-const logReferenceHeader = "DNSID-Log-Reference"
-
 // prepareIssuance reads the agent's status, for the log reference the
 // registry published, then asks the prepare route for the agent's
-// ISSUANCE entry under the runner's Idempotency-Key. The sentence may
-// end in "again"; the request is the same.
+// ISSUANCE entry. The sentence may end in "again"; the request is the
+// same.
 func (w *world) prepareIssuance(ctx context.Context, _ string) error {
 	if err := w.readOwnStatus(ctx); err != nil {
 		return err
@@ -62,19 +59,14 @@ func (w *world) answersPreparedEntry(want int) error {
 }
 
 // answersSamePreparedEntry checks the answer as answersPreparedEntry does
-// and that it is byte for byte the entry prepared before, under the same
-// log reference.
+// and that it is byte for byte the entry prepared before.
 func (w *world) answersSamePreparedEntry(want int) error {
-	before, lrBefore := w.prepared, w.issuanceLR
+	before := w.prepared
 	if before == nil {
 		return errors.New("the runner holds no prepared entry: the scenario asks the registry to prepare one first")
 	}
-	lr, err := w.preparedEntry(want)
-	if err != nil {
+	if _, err := w.preparedEntry(want); err != nil {
 		return err
-	}
-	if lr != lrBefore {
-		return fmt.Errorf("%s returned %s %q, want %q as before", w.what, logReferenceHeader, lr, lrBefore)
 	}
 	if !bytes.Equal(w.raw, before) {
 		return fmt.Errorf("%s returned a prepared entry that differs from the one prepared before", w.what)
@@ -83,7 +75,7 @@ func (w *world) answersSamePreparedEntry(want int) error {
 }
 
 // preparedEntry checks the last answer the way dnsid-go's client reads a
-// preparation: the status is want, DNSID-Log-Reference is a c2sp-tlog
+// preparation: the status is want, the entry's lr is a c2sp-tlog
 // reference, the one the status published, and the body parses under it
 // as an ISSUANCE for the agent that names the entity, carries the
 // registered operational key and the entity's signature, and wants the
@@ -92,19 +84,25 @@ func (w *world) preparedEntry(want int) (string, error) {
 	if err := w.answers(want); err != nil {
 		return "", err
 	}
-	lr := w.header.Get(logReferenceHeader)
+	var envelope struct {
+		LR string `json:"lr"`
+	}
+	if err := json.Unmarshal(w.raw, &envelope); err != nil {
+		return "", fmt.Errorf("%s returned a body dnsid-go does not accept as a prepared entry: %w", w.what, err)
+	}
+	lr := envelope.LR
 	if lr == "" {
-		return "", fmt.Errorf("%s returned no %s header", w.what, logReferenceHeader)
+		return "", fmt.Errorf("%s returned a body dnsid-go does not accept as a prepared entry: it names no lr", w.what)
 	}
 	if _, err := c2sptlog.ParseReference(lr); err != nil {
-		return "", fmt.Errorf("%s returned %s %q, which is not a c2sp-tlog reference: %w", w.what, logReferenceHeader, lr, err)
+		return "", fmt.Errorf("%s returned an entry naming lr %q, which is not a c2sp-tlog reference: %w", w.what, lr, err)
 	}
 	if published, _ := w.publication["log_ref"].(string); published != "" && published != lr {
-		return "", fmt.Errorf("%s returned %s %q, want the published publication_config.log_ref %q", w.what, logReferenceHeader, lr, published)
+		return "", fmt.Errorf("%s returned an entry naming lr %q, want the published publication_config.log_ref %q", w.what, lr, published)
 	}
 	client, err := c2sptlog.New(lr)
 	if err != nil {
-		return "", fmt.Errorf("%s returned %s %q that dnsid-go refuses: %w", w.what, logReferenceHeader, lr, err)
+		return "", fmt.Errorf("%s returned an entry naming lr %q that dnsid-go refuses: %w", w.what, lr, err)
 	}
 	prepared, err := client.ParsePreparedEvent(w.raw)
 	if err != nil {

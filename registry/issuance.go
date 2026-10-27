@@ -39,19 +39,18 @@ type Issuance struct {
 // PrepareIssuance builds the agent's ISSUANCE entry, signs it with the
 // entity key and keeps it on the agent for the agent to countersign. An
 // agent has one preparation: a later call returns the same bytes with
-// replayed true, whatever has happened to it since. It returns the entry,
-// the log reference the entry is bound to, which the caller passes to
-// dnsid-go to parse and sign it, and whether it was a replay. It returns
-// ErrNoLog, ErrInvalidDomain, ErrAgentNotFound, or a *TransitionError
-// for an agent not in PROVISIONING, since the entry is what moves it to
-// ACTIVE.
-func (r *Registry) PrepareIssuance(ctx context.Context, fqdn string) (entry []byte, lr string, replayed bool, err error) {
+// replayed true, whatever has happened to it since. The entry names the
+// agent's stream in its lr member. It returns the entry and whether it
+// was a replay, or ErrNoLog, ErrInvalidDomain, ErrAgentNotFound, or a
+// *TransitionError for an agent not in PROVISIONING, since the entry is
+// what moves it to ACTIVE.
+func (r *Registry) PrepareIssuance(ctx context.Context, fqdn string) (entry []byte, replayed bool, err error) {
 	if r.tlog == nil {
-		return nil, "", false, ErrNoLog
+		return nil, false, ErrNoLog
 	}
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {
-		return nil, "", false, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
+		return nil, false, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
 	}
 	err = r.store.InTransaction(ctx, func(tx Store) error {
 		agent, err := tx.GetAgent(ctx, name)
@@ -59,7 +58,7 @@ func (r *Registry) PrepareIssuance(ctx context.Context, fqdn string) (entry []by
 			return err
 		}
 		if agent.Issuance != nil {
-			entry, lr, replayed = bytes.Clone(agent.Issuance.Prepared), r.streamReference(agent).String(), true
+			entry, replayed = bytes.Clone(agent.Issuance.Prepared), true
 			return nil
 		}
 		if agent.State != dnsidlog.AgentStateProvisioning {
@@ -76,13 +75,13 @@ func (r *Registry) PrepareIssuance(ctx context.Context, fqdn string) (entry []by
 		if err := tx.UpdateAgent(ctx, agent); err != nil {
 			return err
 		}
-		entry, lr = bytes.Clone(prepared), r.streamReference(agent).String()
+		entry = bytes.Clone(prepared)
 		return nil
 	})
 	if err != nil {
-		return nil, "", false, err
+		return nil, false, err
 	}
-	return entry, lr, replayed, nil
+	return entry, replayed, nil
 }
 
 // prepareIssuance builds and entity-signs the agent's ISSUANCE entry: the

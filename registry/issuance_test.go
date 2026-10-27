@@ -2,6 +2,7 @@ package registry_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -20,6 +21,16 @@ func issuanceRegistry(t *testing.T, l registry.TransparencyLog) (*registry.Regis
 	return logRegistry(t, l)
 }
 
+// entryLR is the lr member of an entry: the stream it names.
+func entryLR(t *testing.T, entry []byte) string {
+	t.Helper()
+	var envelope struct {
+		LR string `json:"lr"`
+	}
+	require.NoError(t, json.Unmarshal(entry, &envelope))
+	return envelope.LR
+}
+
 // TestPrepareIssuance: the preparation is an entity-signed ISSUANCE for
 // the agent's stream that dnsid-go parses and that wants the operational
 // countersignature, kept on the agent; a replay returns the same bytes;
@@ -28,10 +39,11 @@ func TestPrepareIssuance(t *testing.T) {
 	r, _, store, agent := issuanceRegistry(t, openLog(t))
 	ctx := context.Background()
 
-	prepared, lr, replayed, err := r.PrepareIssuance(ctx, recordFQDN)
+	prepared, replayed, err := r.PrepareIssuance(ctx, recordFQDN)
 	require.NoError(t, err)
 	assert.False(t, replayed)
-	assert.Equal(t, r.Publication(agent).LogRef, lr, "the entry is bound to the record's lr")
+	lr := entryLR(t, prepared)
+	assert.Equal(t, r.Publication(agent).LogRef, lr, "the entry names the record's lr")
 	ref, err := c2sptlog.ParseReference(lr)
 	require.NoError(t, err)
 	assert.Equal(t, c2sptlog.Reference{Scope: "public", LogPrefix: issuancePrefix, StreamID: agent.StreamID}, ref)
@@ -61,31 +73,30 @@ func TestPrepareIssuance(t *testing.T) {
 	assert.Equal(t, dnsidlog.AgentStateProvisioning, stored.State, "preparing moves nothing")
 
 	t.Run("replay", func(t *testing.T) {
-		again, lrAgain, replayed, err := r.PrepareIssuance(ctx, "Abababababababab.Agents.Example.Test.")
+		again, replayed, err := r.PrepareIssuance(ctx, "Abababababababab.Agents.Example.Test.")
 		require.NoError(t, err)
 		assert.True(t, replayed)
 		assert.Equal(t, prepared, again)
-		assert.Equal(t, lr, lrAgain)
 	})
 	t.Run("unknown agent", func(t *testing.T) {
-		_, _, _, err := r.PrepareIssuance(ctx, "nobody.agents.example.test")
+		_, _, err := r.PrepareIssuance(ctx, "nobody.agents.example.test")
 		assert.ErrorIs(t, err, registry.ErrAgentNotFound)
 	})
 	t.Run("not a name", func(t *testing.T) {
-		_, _, _, err := r.PrepareIssuance(ctx, "not a name")
+		_, _, err := r.PrepareIssuance(ctx, "not a name")
 		assert.ErrorIs(t, err, registry.ErrInvalidDomain)
 	})
 	t.Run("an active agent with no preparation", func(t *testing.T) {
 		r, _, store, _ := issuanceRegistry(t, openLog(t))
 		putInState(t, store, dnsidlog.AgentStateActive)
-		_, _, _, err := r.PrepareIssuance(ctx, recordFQDN)
+		_, _, err := r.PrepareIssuance(ctx, recordFQDN)
 		var refused *registry.TransitionError
 		require.ErrorAs(t, err, &refused)
 		assert.Equal(t, dnsidlog.AgentStateActive, refused.From)
 	})
 	t.Run("no log", func(t *testing.T) {
 		r, _, _, _ := issuanceRegistry(t, nil)
-		_, _, _, err := r.PrepareIssuance(ctx, recordFQDN)
+		_, _, err := r.PrepareIssuance(ctx, recordFQDN)
 		assert.ErrorIs(t, err, registry.ErrNoLog)
 	})
 }
@@ -106,12 +117,12 @@ func TestPrepareAssignsStream(t *testing.T) {
 	r, _, store, agent := issuanceRegistry(t, openLog(t))
 	agent.StreamID = ""
 	require.NoError(t, store.UpdateAgent(context.Background(), agent))
-	_, lr, _, err := r.PrepareIssuance(context.Background(), recordFQDN)
+	prepared, _, err := r.PrepareIssuance(context.Background(), recordFQDN)
 	require.NoError(t, err)
 	stored, err := store.GetAgent(context.Background(), recordFQDN)
 	require.NoError(t, err)
 	assert.NotEmpty(t, stored.StreamID)
-	assert.Equal(t, lr, r.Publication(stored).LogRef)
+	assert.Equal(t, entryLR(t, prepared), r.Publication(stored).LogRef)
 }
 
 // TestCreateRefusesEntityKey: an agent cannot register the registry's

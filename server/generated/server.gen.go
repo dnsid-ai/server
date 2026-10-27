@@ -1898,8 +1898,7 @@ type PrepareIssuanceResponseObject interface {
 }
 
 type PrepareIssuance200ResponseHeaders struct {
-	CacheControl      string
-	DNSIDLogReference string
+	CacheControl string
 }
 
 type PrepareIssuance200JSONResponse struct {
@@ -1915,15 +1914,13 @@ func (response PrepareIssuance200JSONResponse) VisitPrepareIssuanceResponse(w ht
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
-	w.Header().Set("DNSID-Log-Reference", fmt.Sprint(response.Headers.DNSIDLogReference))
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
 
 type PrepareIssuance201ResponseHeaders struct {
-	CacheControl      string
-	DNSIDLogReference string
+	CacheControl string
 }
 
 type PrepareIssuance201JSONResponse struct {
@@ -1939,7 +1936,6 @@ func (response PrepareIssuance201JSONResponse) VisitPrepareIssuanceResponse(w ht
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
-	w.Header().Set("DNSID-Log-Reference", fmt.Sprint(response.Headers.DNSIDLogReference))
 	w.WriteHeader(201)
 	_, err := buf.WriteTo(w)
 	return err
@@ -2042,45 +2038,29 @@ type PrepareKeyRotationResponseObject interface {
 	VisitPrepareKeyRotationResponse(w http.ResponseWriter) error
 }
 
-type PrepareKeyRotation200ResponseHeaders struct {
-	DNSIDLogReference string
-}
-
-type PrepareKeyRotation200JSONResponse struct {
-	Body    PreparedEntry
-	Headers PrepareKeyRotation200ResponseHeaders
-}
+type PrepareKeyRotation200JSONResponse PreparedEntry
 
 func (response PrepareKeyRotation200JSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("DNSID-Log-Reference", fmt.Sprint(response.Headers.DNSIDLogReference))
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
 
-type PrepareKeyRotation201ResponseHeaders struct {
-	DNSIDLogReference string
-}
-
-type PrepareKeyRotation201JSONResponse struct {
-	Body    PreparedEntry
-	Headers PrepareKeyRotation201ResponseHeaders
-}
+type PrepareKeyRotation201JSONResponse PreparedEntry
 
 func (response PrepareKeyRotation201JSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("DNSID-Log-Reference", fmt.Sprint(response.Headers.DNSIDLogReference))
 	w.WriteHeader(201)
 	_, err := buf.WriteTo(w)
 	return err

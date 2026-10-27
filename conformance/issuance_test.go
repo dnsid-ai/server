@@ -51,9 +51,8 @@ func TestIssuanceFails(t *testing.T) {
 		"prepare answers 200":     {stubRegistrar{prepare: answer{http.StatusOK, `{}`}}, "returned HTTP 200 with no error code in the body, want 201", 0},
 		"prepare not an entry":    {stubRegistrar{prepare: answer{http.StatusCreated, `{"kind":"other"}`}}, "returned a body dnsid-go does not accept as a prepared entry", 0},
 		"prepare not json":        {stubRegistrar{prepare: answer{http.StatusCreated, `entry`}}, "returned a body dnsid-go does not accept as a prepared entry", 0},
-		"no log reference":        {stubRegistrar{noLogRef: true}, "returned no DNSID-Log-Reference header", 0},
 		"log reference not as published": {stubRegistrar{otherLogRef: true},
-			`returned DNSID-Log-Reference "c2sp-tlog:public:https://other.test/log#` + stubStream + `", want the published publication_config.log_ref "` + logRef + `"`, 0},
+			`returned an entry naming lr "c2sp-tlog:public:https://other.test/log#` + stubStream + `", want the published publication_config.log_ref "` + logRef + `"`, 0},
 		"entry for another agent": {stubRegistrar{prepareFor: "other." + stubZone}, `returned an entry for "other.` + stubZone + `", want the agent "` + stubFQDN + `"`, 0},
 		"replay answers 201":      {stubRegistrar{replayStatus: http.StatusCreated}, "returned HTTP 201 with no error code in the body, want 200", 1},
 	}

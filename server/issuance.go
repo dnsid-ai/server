@@ -13,15 +13,15 @@ import (
 // PrepareIssuance answers POST /api/v1/agent/{fqdn}/tlog/issuance/prepare
 // with the agent's ISSUANCE entry as the registry prepared and signed it,
 // for the agent to countersign and submit unchanged: 201, or 200 for the
-// preparation already made, with the log reference the entry is bound to
-// in DNSID-Log-Reference. The deprecated Idempotency-Key is ignored; what
+// preparation already made. The entry names its stream in its own lr
+// member. The deprecated Idempotency-Key is ignored; what
 // the registry refuses is 404 not_found, 409 wrong_state for an agent not
 // in PROVISIONING, and 503 tlog_unavailable with no log.
 func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssuanceRequestObject) (generated.PrepareIssuanceResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
 	}
-	entry, lr, replayed, err := s.deps.Registry.PrepareIssuance(ctx, req.Fqdn)
+	entry, replayed, err := s.deps.Registry.PrepareIssuance(ctx, req.Fqdn)
 	if err != nil {
 		return refusePrepare(err, req.Fqdn)
 	}
@@ -29,21 +29,19 @@ func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssua
 	if replayed {
 		status = http.StatusOK
 	}
-	return preparedEntry{status: status, lr: lr, entry: entry}, nil
+	return preparedEntry{status: status, entry: entry}, nil
 }
 
 // preparedEntry is a prepare route's answer: the entry's exact bytes,
-// which the generated response type would re-encode, with the headers
-// the route sets. It is never cached, since a replay must come back here.
+// which the generated response type would re-encode. It is never
+// cached, since a replay must come back here.
 type preparedEntry struct {
 	status int
-	lr     string
 	entry  []byte
 }
 
 func (p preparedEntry) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("DNSID-Log-Reference", p.lr)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(p.status)
 	_, err := w.Write(p.entry)

@@ -59,8 +59,8 @@ type world struct {
 	tlogSize    uint64
 	tlogEntries [][]byte
 	scanErr     error
-	// issuanceLR is the log reference the prepare route bound the agent's
-	// ISSUANCE entry to, and prepared the entry as prepared.
+	// issuanceLR is the log reference the agent's ISSUANCE entry names,
+	// and prepared the entry as prepared.
 	issuanceLR string
 	prepared   []byte
 	// what names the last request, for messages: "GET /health".

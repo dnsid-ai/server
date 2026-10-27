@@ -254,7 +254,6 @@ func stub(t *testing.T, healthy bool) string {
 			refuse(w, http.StatusNotFound, "not_found")
 			return
 		}
-		w.Header().Set("DNSID-Log-Reference", stubRecord().LogRef)
 		if prepared != nil {
 			_, _ = w.Write(prepared)
 			return

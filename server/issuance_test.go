@@ -77,12 +77,22 @@ func postEntry(t *testing.T, h http.Handler, fqdn, route, key string, body []byt
 }
 
 // prepare asks the prepare route for the agent's entry and returns the
-// bytes and the log reference, expecting 201.
+// bytes and the log reference they name, expecting 201.
 func prepare(t *testing.T, h http.Handler) ([]byte, string) {
 	t.Helper()
 	resp, body := postEntry(t, h, issuanceFQDN, "issuance/prepare", "", nil)
 	require.Equalf(t, http.StatusCreated, resp.StatusCode, "body: %s", body)
-	return body, resp.Header.Get("DNSID-Log-Reference")
+	return body, entryLR(t, body)
+}
+
+// entryLR is the lr member of an entry: the stream it names.
+func entryLR(t *testing.T, entry []byte) string {
+	t.Helper()
+	var envelope struct {
+		LR string `json:"lr"`
+	}
+	require.NoError(t, json.Unmarshal(entry, &envelope))
+	return envelope.LR
 }
 
 func agentStatus(t *testing.T, h http.Handler) generated.AgentDetail {
@@ -96,7 +106,7 @@ func agentStatus(t *testing.T, h http.Handler) generated.AgentDetail {
 }
 
 // TestIssuanceRoutes: the prepare route answers the entity-signed entry
-// under the record's log reference, keeps it on the agent without moving
+// for the record's stream, keeps it on the agent without moving
 // it, and answers it again with or without the deprecated key.
 func TestIssuanceRoutes(t *testing.T) {
 	l := openTLog(t)
@@ -106,8 +116,8 @@ func TestIssuanceRoutes(t *testing.T) {
 	require.Equalf(t, http.StatusCreated, resp.StatusCode, "body: %s", prepared)
 	assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
 	assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
-	lr := resp.Header.Get("DNSID-Log-Reference")
-	assert.Equal(t, agentStatus(t, h).PublicationConfig.LogRef, lr, "the entry is bound to the published log reference")
+	lr := entryLR(t, prepared)
+	assert.Equal(t, agentStatus(t, h).PublicationConfig.LogRef, lr, "the entry names the published log reference")
 	client, err := c2sptlog.New(lr)
 	require.NoError(t, err)
 	event, err := client.ParsePreparedEvent(prepared)
@@ -125,7 +135,6 @@ func TestIssuanceRoutes(t *testing.T) {
 			resp, again := postEntry(t, h, issuanceFQDN, "issuance/prepare", key, nil)
 			assert.Equalf(t, http.StatusOK, resp.StatusCode, "Idempotency-Key %q is ignored", key)
 			assert.Equal(t, prepared, again)
-			assert.Equal(t, lr, resp.Header.Get("DNSID-Log-Reference"))
 		}
 	})
 

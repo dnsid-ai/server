@@ -101,8 +101,7 @@ type stubRegistrar struct {
 	tlog            *stubTLog     // the log under the API's host; an empty one when nil
 	signatures      int           // how many times the signature route was called
 	prepare         answer        // the prepare route's answer, built from the registered key when zero
-	noLogRef        bool          // prepare without the DNSID-Log-Reference header
-	otherLogRef     bool          // prepare under a log reference other than the published one
+	otherLogRef     bool          // prepare an entry for a stream other than the published one
 	prepareFor      string        // prepare an entry for this name instead of the agent's
 	replayStatus    int           // the status of a prepare replay, 200 when zero
 	issuance        *stubIssuance // the agent's preparation, nil until the prepare route made one
@@ -672,9 +671,6 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 		if r.PathValue("fqdn") != stubFQDN {
 			write(w, s.unknown)
 			return
-		}
-		if !s.noLogRef {
-			w.Header().Set("DNSID-Log-Reference", lr)
 		}
 		if s.prepare.status != 0 {
 			write(w, s.prepare)
