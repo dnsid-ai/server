@@ -76,6 +76,7 @@ The log comes first because activation is an ISSUANCE entry appended to it: unti
 - [ ] **5.5 Revoke and cancel.** `POST .../revoke` with a reason code, `POST .../cancel` for a PENDING or PROVISIONING agent. The `su` document carries the reason, and the REVOCATION entry is appended to the log on the transition. Done when `revoke`, `wait-revoked` and `jwks-tombstone` pass, `su-status` passes for a REVOKED agent, and the entry appears in the log after `agent-lifecycle`.
 - [ ] **5.6 List.** `GET /api/v1/agent` with paging. Done when `list-agents` passes.
 - [ ] **5.7 Retire.** `POST .../retire`, idempotent, refuses revoke after retire, JWKS still served for a retired agent, record withdrawn, the RETIREMENT entry appended to the log. Done when `agent-retirement` passes and the entry appears in the log.
+- [ ] **5.8 Signature-checked activation.** `POST .../tlog/events` accepts an ISSUANCE entry whose `ae` signature verifies against the registry's own entity key and whose `ek`, `fqdn`, `lr`, `gi` and `ku` match the agent, without comparing it to a stored preparation, so an entry prepared and entity-signed outside the server is accepted (#121). The prepare route and the stored preparation stay. Done when `tlog-issuance-not-prepared` refuses an entry the entity did not sign and the registry tests accept an entry prepared outside the server.
 
 ### Slice 6: API keys and roles
 
