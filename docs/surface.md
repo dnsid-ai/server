@@ -43,7 +43,7 @@ Each replaceable part is an interface defined in the package that consumes it, w
 | `Authenticator` | `server` | none: every `/api/v1` request is refused; the local profile selects anonymous | API keys |
 | `EntitySigner` for the entity key | `registry` | `file`: an Ed25519 private JWK in a file under the data directory, generated on first start | `memory`: a fresh key per start, the local profile's |
 | `TransparencyLog` | `registry` | `tessera`: tessera's posix driver on a directory under the data directory, the log key and the witness key as note signing key files beside it, generated on first start and named for the origin, and the witness the log's own cosignature until an operator configures independent witnesses; the local profile runs it on a temporary directory | |
-| `TransitionObserver` | `registry` | none: the registry keeps only the agent's current state, and the transparency log the entries the spec requires (ADR 0006) | an importer's observer, told of every transition inside its store transaction, for its own history or logging |
+| `EventSink` for the event of every transition | `registry` | `log`: one line per event in the server's log, after the transition commits; nothing is stored (ADR 0006) | `none`: events are dropped |
 | Routes | `server` | the surfaces above | an option on `server.New` mounts extra handlers on the same mux |
 
 The workflow executor is a concrete type that orders the steps around a transition. It becomes an interface when a second executor exists, not before.

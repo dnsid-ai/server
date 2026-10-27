@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -289,4 +290,51 @@ func pick[T any](block, name string, table map[string]T) (T, error) {
 		return entry, fmt.Errorf("unknown %s.name %q (known: %s)", block, name, strings.Join(known, ", "))
 	}
 	return entry, nil
+}
+
+// eventsConstructor builds the event sink an events block selects; nil
+// means none.
+type eventsConstructor func(plugin config.Plugin) (registry.EventSink, error)
+
+// The event sink plugins: log writes each event to the server's log and
+// is the default, none drops them.
+const (
+	eventsLog     = "log"
+	eventsNone    = "none"
+	defaultEvents = eventsLog
+)
+
+var eventSinks = map[string]eventsConstructor{
+	eventsLog:  openLogEvents,
+	eventsNone: openNoEvents,
+}
+
+func openLogEvents(plugin config.Plugin) (registry.EventSink, error) {
+	var c registry.LogEventsConfig
+	if err := plugin.Decode(&c); err != nil {
+		return nil, err
+	}
+	return registry.NewLogEventSink(log.Default()), nil
+}
+
+func openNoEvents(plugin config.Plugin) (registry.EventSink, error) {
+	var c struct{}
+	if err := plugin.Decode(&c); err != nil {
+		return nil, err
+	}
+	return nil, nil
+}
+
+// openEvents builds the event sink the file selects; serve has filled in
+// the default name.
+func openEvents(file *config.File) (registry.EventSink, error) {
+	open, err := pick("events", file.Events.Name, eventSinks)
+	if err != nil {
+		return nil, err
+	}
+	sink, err := open(file.Events)
+	if err != nil {
+		return nil, fmt.Errorf("events: %w", err)
+	}
+	return sink, nil
 }

@@ -62,10 +62,10 @@ const labelBytes = 8
 
 // Create registers a managed agent (ADR 0001): it validates the request,
 // stores the agent in PROVISIONING with its key, its zone and a fresh
-// stream, tells the TransitionObserver, if any, and publishes its records
-// into that zone, in one store transaction, so a registration whose
-// records cannot be published did not happen. It returns the agent as
-// stored. The agent stays PROVISIONING until the ISSUANCE entry it
+// stream, and publishes its records into that zone, in one store
+// transaction, so a registration whose records cannot be published did
+// not happen. Once that commits it emits the CREATED event. It returns
+// the agent as stored. The agent stays PROVISIONING until the ISSUANCE entry it
 // countersigns (Activate) makes it ACTIVE; nothing else moves it there.
 // It returns ErrAgentExists when the name is taken, ErrInvalidDomain,
 // ErrDomainReserved, ErrDomainOutsideZone or ErrApexNeedsAddress for the
@@ -107,14 +107,12 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error
 		if err := tx.CreateAgent(ctx, agent); err != nil {
 			return err
 		}
-		if err := r.observe(ctx, tx, agent, dnsidlog.AgentStatePending); err != nil {
-			return err
-		}
 		return r.publish(ctx, agent, dnsidlog.AgentStatePending)
 	})
 	if err != nil {
 		return nil, err
 	}
+	r.emit(ctx, eventFor(agent, dnsidlog.AgentStatePending))
 	return agent, nil
 }
 

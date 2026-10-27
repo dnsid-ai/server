@@ -115,9 +115,9 @@ func (r *Registry) Republish(ctx context.Context, fqdn string) ([]Record, error)
 
 // transition moves the agent named fqdn with move, Agent.Transition or
 // Agent.Revoke on the agent as stored, in one store transaction that
-// writes the agent back, tells the TransitionObserver, if any, and then
-// publishes or withdraws its records, so the state and DNS change
-// together or not at all. An agent from before streams gets one first,
+// writes the agent back and then publishes or withdraws its records, so
+// the state and DNS change together or not at all, and then emits the
+// transition's event. An agent from before streams gets one first,
 // so the records it republishes carry a full log reference. It returns
 // the agent as stored, ErrInvalidDomain, ErrAgentNotFound, move's error
 // as it is, or the provider's error wrapped. Activation goes through
@@ -127,13 +127,16 @@ func (r *Registry) transition(ctx context.Context, fqdn string, move func(*Agent
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
 	}
-	var agent *Agent
+	var (
+		agent *Agent
+		from  dnsidlog.AgentState
+	)
 	err = r.store.InTransaction(ctx, func(tx Store) error {
 		var err error
 		if agent, err = tx.GetAgent(ctx, name); err != nil {
 			return err
 		}
-		from := agent.State
+		from = agent.State
 		if err := assignStream(agent); err != nil {
 			return err
 		}
@@ -143,14 +146,12 @@ func (r *Registry) transition(ctx context.Context, fqdn string, move func(*Agent
 		if err := tx.UpdateAgent(ctx, agent); err != nil {
 			return err
 		}
-		if err := r.observe(ctx, tx, agent, from); err != nil {
-			return err
-		}
 		return r.publish(ctx, agent, from)
 	})
 	if err != nil {
 		return nil, err
 	}
+	r.emit(ctx, eventFor(agent, from))
 	return agent, nil
 }
 

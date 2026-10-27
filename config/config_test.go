@@ -59,6 +59,8 @@ tlog:
   config:
     dir: /srv/dnsid/log
     scope: testnet
+events:
+  name: none
 `,
 			want: config.File{
 				Listen:      "127.0.0.1:9090",
@@ -73,6 +75,7 @@ tlog:
 				Auth:   config.Plugin{Name: "anonymous"},
 				Signer: config.Plugin{Name: "file", Config: map[string]any{"path": "/srv/dnsid/entity.jwk"}},
 				TLog:   config.Plugin{Name: "tessera", Config: map[string]any{"dir": "/srv/dnsid/log", "scope": "testnet"}},
+				Events: config.Plugin{Name: "none"},
 			},
 		},
 		{

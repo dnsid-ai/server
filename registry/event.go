@@ -2,14 +2,35 @@ package registry
 
 import (
 	"context"
+	"fmt"
+	"log"
+	"strings"
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
+// EventType names what a transition was, in the reference contract's
+// vocabulary, so a reader of a timeline sees the names dnsid-go's
+// clients use.
+type EventType string
+
+// The event types a transition of this registry can have.
+const (
+	// EventCreated is the registration: PENDING to PROVISIONING, with the
+	// records published.
+	EventCreated EventType = "CREATED"
+	// EventReady is activation: the agent entered ACTIVE.
+	EventReady EventType = "READY"
+	// EventRevoked is a revocation, from any state that is not terminal.
+	EventRevoked EventType = "REVOKED"
+	// EventRetired is a retirement from ACTIVE.
+	EventRetired EventType = "RETIRED"
+)
+
 // Event describes one transition of an agent: the state it left, the
-// state it entered and when. The registry hands it to the
-// TransitionObserver and keeps no copy (ADR 0006).
+// state it entered and when. The registry hands it to the EventSink once
+// the transition has committed and keeps no copy (ADR 0006).
 type Event struct {
 	// FQDN is the agent that moved.
 	FQDN string
@@ -24,6 +45,23 @@ type Event struct {
 	// RevocationReason is the specification's reason code when To is
 	// REVOKED, and empty otherwise.
 	RevocationReason string
+}
+
+// Type is the event's type: CREATED for the registration, and READY,
+// REVOKED or RETIRED by the state entered otherwise.
+func (e Event) Type() EventType {
+	switch {
+	case e.From == dnsidlog.AgentStatePending && e.To == dnsidlog.AgentStateProvisioning:
+		return EventCreated
+	case e.To == dnsidlog.AgentStateActive:
+		return EventReady
+	case e.To == dnsidlog.AgentStateRevoked:
+		return EventRevoked
+	case e.To == dnsidlog.AgentStateRetired:
+		return EventRetired
+	default:
+		return EventType(e.To)
+	}
 }
 
 // LogEventType is the transparency log entry the transition calls for:
@@ -43,29 +81,65 @@ func (e Event) LogEventType() dnsidlog.LogEventType {
 	}
 }
 
-// TransitionObserver is told of every transition, registration
-// included, so that an importer can log or export the agent's history.
-// It is optional: with none, the registry records nothing beyond the
-// agent's current state.
-type TransitionObserver interface {
-	// OnTransition runs inside the store transaction that commits the
-	// transition, after the agent is written and before its records are
-	// published. An error rolls the transition back, so an observer that
-	// must not block a transition returns nil. Writes through tx commit
-	// with the transition; an observer does no network I/O while the
-	// transaction is open.
-	OnTransition(ctx context.Context, tx Store, e Event) error
+// EventSink receives an event for every transition, registration
+// included, after the store transaction that made it has committed. It
+// is a replaceable part: the log plugin writes each event to the
+// server's log, and nil means none. The registry stores no events.
+type EventSink interface {
+	// Emit is called once per committed transition, on the request that
+	// made it, so it returns quickly and reports its own failures: the
+	// transition has happened whatever Emit does. An event is lost if the
+	// process stops between the commit and the call.
+	Emit(ctx context.Context, e Event)
 }
 
-// observe tells the observer, if there is one, of the agent's move from
-// the state from into the state it is in now.
-func (r *Registry) observe(ctx context.Context, tx Store, agent *Agent, from dnsidlog.AgentState) error {
-	if r.observer == nil {
-		return nil
-	}
+// eventFor is the event of the agent's move from the state from into the
+// state it is in now.
+func eventFor(agent *Agent, from dnsidlog.AgentState) Event {
 	e := Event{FQDN: agent.FQDN, From: from, To: agent.State, At: agent.LastTransitionAt}
 	if agent.State == dnsidlog.AgentStateRevoked {
 		e.RevocationReason = agent.RevocationReason
 	}
-	return r.observer.OnTransition(ctx, tx, e)
+	return e
+}
+
+// emit hands e to the sink, if there is one.
+func (r *Registry) emit(ctx context.Context, e Event) {
+	if r.events != nil {
+		r.events.Emit(ctx, e)
+	}
+}
+
+// LogEventsConfig is the log plugin's block of the configuration file
+// (ADR 0003). It has no settings.
+type LogEventsConfig struct{}
+
+// LogEventSink is the EventSink that writes one line per event to a
+// logger, the server's own by default.
+type LogEventSink struct {
+	logger *log.Logger
+}
+
+// NewLogEventSink returns a sink writing to logger; nil means the
+// standard library's default logger.
+func NewLogEventSink(logger *log.Logger) *LogEventSink {
+	if logger == nil {
+		logger = log.Default()
+	}
+	return &LogEventSink{logger: logger}
+}
+
+// Emit writes the event as one line: its type, the agent, the two
+// states, the time in RFC 3339, and the reason and log entry type when
+// the transition has them.
+func (s *LogEventSink) Emit(_ context.Context, e Event) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "event %s agent=%s from=%s to=%s at=%s", e.Type(), e.FQDN, e.From, e.To, e.At.UTC().Format(time.RFC3339Nano))
+	if e.RevocationReason != "" {
+		fmt.Fprintf(&b, " reason=%s", e.RevocationReason)
+	}
+	if t := e.LogEventType(); t != "" {
+		fmt.Fprintf(&b, " log_entry=%s", t)
+	}
+	s.logger.Print(b.String())
 }

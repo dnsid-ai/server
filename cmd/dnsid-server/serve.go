@@ -115,6 +115,7 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 	file.Signer.Name = cmp.Or(file.Signer.Name, defaultSigner)
 	file.DNS.Name = cmp.Or(file.DNS.Name, defaultDNSProvider)
 	file.TLog.Name = cmp.Or(file.TLog.Name, defaultLog)
+	file.Events.Name = cmp.Or(file.Events.Name, defaultEvents)
 	st, err := openStore(file)
 	if err != nil {
 		return err
@@ -138,6 +139,10 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 	if file.DNS.Name == dnsProviderMemory {
 		log.Printf("WARNING: dns is memory: records are published nowhere a resolver can see")
 	}
+	events, err := openEvents(file)
+	if err != nil {
+		return err
+	}
 	// The log's prefix is the external URL as the records carry it, so
 	// it is derived the way the registry derives it.
 	externalURL, err := registry.ExternalOrigin(file.Zone, file.ExternalURL)
@@ -155,7 +160,7 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 			log.Printf("closing the log: %v", err)
 		}
 	}()
-	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity, ExternalURL: file.ExternalURL, Signer: signer, DNSProvider: dns, ZoneCacheTTL: file.ZoneCacheTTL, TransparencyLog: tl})
+	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity, ExternalURL: file.ExternalURL, Signer: signer, DNSProvider: dns, ZoneCacheTTL: file.ZoneCacheTTL, TransparencyLog: tl, Events: events})
 	if err != nil {
 		return err
 	}
@@ -171,7 +176,7 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 		return fmt.Errorf("dns: zone %s is not held by the %q provider", reg.Zone(), file.DNS.Name)
 	}
 
-	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s external_url=%s store=%s auth=%s signer=%s dns=%s tlog=%s tlog_origin=%s tlog_scope=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), reg.ExternalURL(), file.Store.Name, cmp.Or(file.Auth.Name, "none"), file.Signer.Name, file.DNS.Name, file.TLog.Name, tl.Origin(), tl.Scope())
+	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s external_url=%s store=%s auth=%s signer=%s dns=%s tlog=%s tlog_origin=%s tlog_scope=%s events=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), reg.ExternalURL(), file.Store.Name, cmp.Or(file.Auth.Name, "none"), file.Signer.Name, file.DNS.Name, file.TLog.Name, tl.Origin(), tl.Scope(), file.Events.Name)
 	httpSrv := &http.Server{
 		Addr:              file.Listen,
 		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg, TransparencyLog: tl}),

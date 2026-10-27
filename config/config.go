@@ -93,6 +93,9 @@ type File struct {
 	// TLog selects and configures the transparency log. No block means
 	// tessera under the data directory.
 	TLog Plugin `yaml:"tlog"`
+	// Events selects where the event of every transition goes. No block
+	// means the log plugin: one line per event in the server's log.
+	Events Plugin `yaml:"events"`
 }
 
 // Plugin is one block of the file: the implementation of a replaceable

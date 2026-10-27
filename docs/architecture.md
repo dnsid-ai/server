@@ -23,9 +23,10 @@ server/
 │                            the agent's stream and its ISSUANCE
 │                            preparation and activation, executor,
 │                            Store, DNSProvider, EntitySigner,
-│                            TransparencyLog and the optional
-│                            TransitionObserver interfaces, memory
-│                            DNSProvider, file and memory signers
+│                            TransparencyLog and EventSink
+│                            interfaces, the event of each
+│                            transition, memory DNSProvider, the
+│                            log event sink, file and memory signers
 ├── server/                  HTTP: ServeMux, host routing, auth middleware,
 │   │                        API handlers, agent and zone host handlers,
 │   │                        log read and write handlers, OIDC, API keys,

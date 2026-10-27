@@ -1,30 +1,117 @@
 package registry
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"log"
 	"testing"
+	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-// TestLogEventTypeForEveryTransition walks the transition table: entering
-// ACTIVE is ISSUANCE, REVOKED is REVOCATION, RETIRED is RETIREMENT, and
-// the registration has no entry.
-func TestLogEventTypeForEveryTransition(t *testing.T) {
-	want := map[dnsidlog.AgentState]dnsidlog.LogEventType{
-		dnsidlog.AgentStateActive:  dnsidlog.LogEventIssuance,
-		dnsidlog.AgentStateRevoked: dnsidlog.LogEventRevocation,
-		dnsidlog.AgentStateRetired: dnsidlog.LogEventRetirement,
+// TestEventTypesForEveryTransition walks the transition table: the
+// registration is CREATED with no log entry, entering ACTIVE is READY
+// and ISSUANCE, REVOKED is REVOKED and REVOCATION, RETIRED is RETIRED
+// and RETIREMENT.
+func TestEventTypesForEveryTransition(t *testing.T) {
+	type types struct {
+		event EventType
+		log   dnsidlog.LogEventType
+	}
+	want := map[dnsidlog.AgentState]types{
+		dnsidlog.AgentStateActive:  {EventReady, dnsidlog.LogEventIssuance},
+		dnsidlog.AgentStateRevoked: {EventRevoked, dnsidlog.LogEventRevocation},
+		dnsidlog.AgentStateRetired: {EventRetired, dnsidlog.LogEventRetirement},
 	}
 	moves := 0
 	for from, tos := range transitions {
 		for _, to := range tos {
 			moves++
-			e := &Event{FQDN: "alice.agents.example.test", From: from, To: to}
-			assert.Equalf(t, want[to], e.LogEventType(), "%s to %s", from, to)
+			e := Event{FQDN: "alice.agents.example.test", From: from, To: to}
+			if from == dnsidlog.AgentStatePending && to == dnsidlog.AgentStateProvisioning {
+				assert.Equal(t, EventCreated, e.Type(), "the registration")
+				assert.Empty(t, e.LogEventType(), "the registration appends no log entry")
+				continue
+			}
+			assert.Equalf(t, want[to].event, e.Type(), "%s to %s", from, to)
+			assert.Equalf(t, want[to].log, e.LogEventType(), "%s to %s", from, to)
 		}
 	}
 	assert.Equal(t, 6, moves, "every move the table allows was covered")
-	none := &Event{From: dnsidlog.AgentStatePending, To: dnsidlog.AgentStateProvisioning}
-	assert.Empty(t, none.LogEventType(), "the registration appends no log entry")
+}
+
+// recordingSink keeps every event it is given.
+type recordingSink struct{ events []Event }
+
+func (s *recordingSink) Emit(_ context.Context, e Event) { s.events = append(s.events, e) }
+
+// TestEventsEmittedAfterCommit: the registration, an activation and a
+// revoke each emit one event with the states, the time and the reason; a
+// refused move, an unknown agent and a transition the provider refuses
+// emit nothing, since nothing committed.
+func TestEventsEmittedAfterCommit(t *testing.T) {
+	const fqdn = "alice.agents.example.test"
+	provider := &countingProvider{MemoryDNSProvider: NewMemoryDNSProvider("agents.example.test")}
+	store := &fakeStore{agents: make(map[string]*Agent)}
+	sink := &recordingSink{}
+	r, err := New(store, Options{Zone: "agents.example.test", DNSProvider: provider, Events: sink, Now: func() time.Time { return t0 }})
+	require.NoError(t, err)
+	key, err := ParseOperationalKey([]byte(`{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}`))
+	require.NoError(t, err)
+
+	_, err = r.Create(context.Background(), CreateRequest{Domain: fqdn, OperationalKey: key})
+	require.NoError(t, err)
+	require.Len(t, sink.events, 1)
+	assert.Equal(t, Event{FQDN: fqdn, From: dnsidlog.AgentStatePending, To: dnsidlog.AgentStateProvisioning, At: t0}, sink.events[0])
+	assert.Equal(t, EventCreated, sink.events[0].Type())
+
+	provider.refuse = errors.New("the DNS API is away")
+	_, err = r.transition(context.Background(), fqdn, activate)
+	require.ErrorIs(t, err, provider.refuse)
+	_, err = r.Create(context.Background(), CreateRequest{Domain: "bob.agents.example.test", OperationalKey: key})
+	require.ErrorIs(t, err, provider.refuse)
+	assert.Len(t, sink.events, 1, "a rolled-back transition or registration emits nothing")
+	provider.refuse = nil
+
+	_, err = r.transition(context.Background(), fqdn, activate)
+	require.NoError(t, err)
+	require.Len(t, sink.events, 2)
+	assert.Equal(t, Event{FQDN: fqdn, From: dnsidlog.AgentStateProvisioning, To: dnsidlog.AgentStateActive, At: t0}, sink.events[1])
+
+	later := t0.Add(time.Hour)
+	_, err = r.transition(context.Background(), fqdn, func(a *Agent) error { return a.Revoke("keyCompromise", later) })
+	require.NoError(t, err)
+	require.Len(t, sink.events, 3)
+	assert.Equal(t, Event{FQDN: fqdn, From: dnsidlog.AgentStateActive, To: dnsidlog.AgentStateRevoked, At: later, RevocationReason: "keyCompromise"}, sink.events[2])
+
+	_, err = r.transition(context.Background(), fqdn, activate)
+	var refused *TransitionError
+	require.ErrorAs(t, err, &refused)
+	_, err = r.transition(context.Background(), "nobody.agents.example.test", activate)
+	require.ErrorIs(t, err, ErrAgentNotFound)
+	assert.Len(t, sink.events, 3, "a refused move and an unknown agent emit nothing")
+}
+
+// TestLogEventSink pins the line the log plugin writes: the type, the
+// agent, the states and the time, and the reason and log entry type only
+// when the transition has them.
+func TestLogEventSink(t *testing.T) {
+	var buf bytes.Buffer
+	sink := NewLogEventSink(log.New(&buf, "", 0))
+	at := time.Date(2026, time.October, 27, 12, 0, 0, 0, time.FixedZone("plus-two", 2*60*60))
+
+	sink.Emit(context.Background(), Event{FQDN: "alice.agents.example.test", From: dnsidlog.AgentStatePending, To: dnsidlog.AgentStateProvisioning, At: at})
+	sink.Emit(context.Background(), Event{FQDN: "alice.agents.example.test", From: dnsidlog.AgentStateProvisioning, To: dnsidlog.AgentStateActive, At: at})
+	sink.Emit(context.Background(), Event{FQDN: "alice.agents.example.test", From: dnsidlog.AgentStateActive, To: dnsidlog.AgentStateRevoked, At: at, RevocationReason: "keyCompromise"})
+	assert.Equal(t, ""+
+		"event CREATED agent=alice.agents.example.test from=PENDING to=PROVISIONING at=2026-10-27T10:00:00Z\n"+
+		"event READY agent=alice.agents.example.test from=PROVISIONING to=ACTIVE at=2026-10-27T10:00:00Z log_entry=ISSUANCE\n"+
+		"event REVOKED agent=alice.agents.example.test from=ACTIVE to=REVOKED at=2026-10-27T10:00:00Z reason=keyCompromise log_entry=REVOCATION\n",
+		buf.String())
+
+	assert.NotNil(t, NewLogEventSink(nil).logger, "nil means the default logger")
 }
