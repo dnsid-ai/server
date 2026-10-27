@@ -60,7 +60,7 @@ sleep 0.3
 shot "$WORK/run.png"
 convert "$WORK/run.png" -trim -bordercolor black -border 8 "$OUT/run.png"
 
-# report.png: the same run's dnsid-markdown report, rendered as GitHub renders a comment.
+# report.png: the same run's dnsid-markdown report, rendered by GitHub's Markdown API.
 {
   echo '<!doctype html><meta charset="utf-8"><style>'
   echo 'body{font:14px -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;color:#1f2328;margin:16px;width:880px}'

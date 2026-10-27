@@ -34,15 +34,15 @@ The flags that matter:
 
 | Flag | What it does |
 |---|---|
-| `--base-url` | The registry's HTTP API. The reference suites need it. |
-| `--resolver` | A nameserver, as `host:port`, that serves the registry's zones. The spec suite needs it. |
-| `--agent-fqdn` | An agent the registry has already published. Without it, the runner registers one through `--base-url`. |
-| `--apex-zone` | A zone the registry holds. It turns on the scenario that registers an agent at the zone's own name. |
-| `--tui` | Step through the run at the terminal. |
-| `--tags` | Run some scenarios and leave out others: `--tags=@register`, `--tags=~@apex`. |
-| `--format` | `dnsid-pretty` (the default), `dnsid-markdown`, or one of godog's formats. `name:file` writes to a file. |
+| `--base-url` | Names the registry's HTTP API. The reference suites need it. |
+| `--resolver` | Names a nameserver, as `host:port`, that serves the registry's zones. The spec suite needs it. |
+| `--agent-fqdn` | Names an agent the registry has already published. Without it, the runner registers one through `--base-url`. |
+| `--apex-zone` | Names a zone the registry holds, which turns on the scenario that registers an agent at the zone's own name. |
+| `--tui` | Pauses before each step and shows what it sent, what came back, and the registry's state. |
+| `--tags` | Selects scenarios by tag, or leaves them out with `~`: `--tags=@register`, `--tags=~@apex`. |
+| `--format` | Picks the report: `dnsid-pretty` (the default), `dnsid-markdown`, or one of godog's formats. `name:file` writes it to a file. |
 
-Suites go at the end of the command, in the order to run them: `... core spec`. With none named, the runner runs every suite the flags reach. `dnsid-conformance -h` lists every flag.
+Suites go at the end of the command, in the order to run them: `... core spec`. With none named, the runner runs every suite the flags reach. `go run ./cmd/dnsid-conformance -h` lists every flag.
 
 The make target brings the stack up and runs every suite against it in one step. `TUI=1` steps through the run:
 
@@ -65,12 +65,12 @@ That runs the spec suite alone. Add `--base-url` if the implementation also offe
 
 Every scenario belongs to one suite. The `spec` suite is what the IETF draft and the C2SP log extension require. A pass there means the target is a conformant registry. The other suites cover the HTTP API this server defines for registering and operating agents. A second implementation adopts them so that the DNSid SDKs work against it, although the protocol does not require them.
 
-| Suite | Kind | Covers | Scenarios today |
+| Suite | Kind | Covers | Has scenarios |
 |---|---|---|---|
 | `spec` | spec | the `_dnsid` TXT record, the operational and entity keys, the status document, the log's checkpoint and tiles | yes |
 | `core` | reference | health, registration, keys, the record and its signature, status, the log's read surface | yes |
 | `tlog-write` | reference | the ISSUANCE entry the registry prepares for the agent to countersign | yes |
-| `auth`, `lifecycle`, `oidc`, `self-managed` | reference | API keys and roles, retirement and rotation, tokens, agents that host their own keys | not yet |
+| `auth`, `lifecycle`, `oidc`, `self-managed` | reference | API keys and roles, retirement and rotation, tokens, agents that host their own keys | no; planned |
 
 [docs/conformance.md](../docs/conformance.md) describes each suite and what it needs, how the runner reaches the target, and the outcomes in full.
 
@@ -84,7 +84,7 @@ The report in the chosen `--format` prints when the screen closes, and the exit 
 
 ## Reports
 
-`dnsid-pretty` prints one line per scenario, as above. `dnsid-markdown` writes a tally, a table of the scenarios that did not pass with the step that stopped each, and a table per suite:
+`dnsid-pretty` prints one line per scenario, as in the first screenshot. `dnsid-markdown` writes a tally, a table of the scenarios that did not pass with the step that stopped each, and a table per suite:
 
 ```
 go run ./cmd/dnsid-conformance --base-url http://localhost:8080 --resolver 127.0.0.1:15353 \
@@ -115,7 +115,7 @@ Feature: record-published
     Then the record validates for the agent and its signature verifies against the key the ek document serves
 ```
 
-The tag, `@record-published`, is the name `--tags` selects and the reports use. Each scenario sets up its own agent, so you can run any one of them alone. `dnsid-conformance --definitions` lists every sentence a feature file may use. [cmd/dnsid-conformance/README.md](../cmd/dnsid-conformance/README.md) explains how to add a scenario.
+The tag, `@record-published`, is the name `--tags` selects and the reports use. Each scenario sets up its own agent, so you can run any one of them alone. `go run ./cmd/dnsid-conformance --definitions` lists every sentence a feature file may use. [cmd/dnsid-conformance/README.md](../cmd/dnsid-conformance/README.md) explains how to add a scenario.
 
 ## Outcomes and exit codes
 
@@ -126,7 +126,7 @@ The tag, `@record-published`, is the name `--tags` selects and the reports use. 
 | SKIPPED | The target said, with a stable error code such as `self_managed_disabled`, that it does not offer what the scenario needs. There is no separate PRECONDITION status; a precondition shows up as a skip that carries its code. |
 | NOT RUN | `--stop-on-failure` stopped the run before this scenario. |
 
-A failure whose error starts `target_unreachable` means the runner could not reach the target at all: the name did not resolve, nothing accepted the connection, or the target did not answer in time. Any other failure is a fault in the target.
+A failure whose error starts `target_unreachable` means the runner could not reach the target at all. That happens when the name did not resolve, nothing accepted the connection, or the target did not answer in time. Any other failure is a fault in the target.
 
 | Exit code | When |
 |---|---|
