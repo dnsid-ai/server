@@ -14,9 +14,9 @@ import (
 // with the agent's ISSUANCE entry as the registry prepared and signed it,
 // for the agent to countersign and submit unchanged: 201, or 200 for the
 // preparation already made. The entry names its stream in its own lr
-// member. The deprecated Idempotency-Key is ignored; what
-// the registry refuses is 404 not_found, 409 wrong_state for an agent not
-// in PROVISIONING, and 503 tlog_unavailable with no log.
+// member, and the deprecated Idempotency-Key is ignored. What the registry
+// refuses is 404 not_found, 409 wrong_state for an agent not in
+// PROVISIONING, and 503 tlog_unavailable with no transparency log.
 func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssuanceRequestObject) (generated.PrepareIssuanceResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry

@@ -33,8 +33,9 @@ func entryLR(t *testing.T, entry []byte) string {
 
 // TestPrepareIssuance: the preparation is an entity-signed ISSUANCE for
 // the agent's stream that dnsid-go parses and that wants the operational
-// countersignature, kept on the agent; a replay returns the same bytes;
-// another state, an unknown name and a registry with no log are refused.
+// countersignature, kept on the agent; a later call returns the same
+// bytes; another state, an unknown name and a registry with no log are
+// refused.
 func TestPrepareIssuance(t *testing.T) {
 	r, _, store, agent := issuanceRegistry(t, openLog(t))
 	ctx := context.Background()

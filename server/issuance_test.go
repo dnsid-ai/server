@@ -106,8 +106,8 @@ func agentStatus(t *testing.T, h http.Handler) generated.AgentDetail {
 }
 
 // TestIssuanceRoutes: the prepare route answers the entity-signed entry
-// for the record's stream, keeps it on the agent without moving
-// it, and answers it again with or without the deprecated key.
+// for the record's stream, keeps it on the agent without moving it, and
+// answers it again with or without the deprecated key.
 func TestIssuanceRoutes(t *testing.T) {
 	l := openTLog(t)
 	h, r, store := issuanceServer(t, l)
