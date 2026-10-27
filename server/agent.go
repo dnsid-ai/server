@@ -217,18 +217,6 @@ func registryStatus(state dnsidlog.AgentState) generated.RegistryStatus {
 	}
 }
 
-// eventType maps a transition to the event type the reference API
-// reports, which keeps the SDK's names: CREATED for the registration,
-// PENDING to PROVISIONING, since that is the event a client reading a
-// timeline looks for first, and the registry status name of the state
-// entered for every other transition (READY, RETIRED, REVOKED).
-func eventType(e *registry.Event) generated.EventType {
-	if e.From == dnsidlog.AgentStatePending && e.To == dnsidlog.AgentStateProvisioning {
-		return generated.EventTypeCREATED
-	}
-	return generated.EventType(registryStatus(e.To))
-}
-
 // publicationConfig is what the record will carry for the agent, in the
 // SDK's shape: the registry's derivation of the hosts, all over HTTPS
 // because the draft requires it and the operator's ingress terminates

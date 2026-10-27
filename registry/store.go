@@ -13,8 +13,8 @@ var ErrAgentExists = errors.New("registry: agent exists")
 var ErrAgentNotFound = errors.New("registry: agent not found")
 
 // Store is the registry's persistence, defined here because the registry
-// is its consumer. It holds agents by FQDN, the events of each, and
-// groups writes into transactions. The sqlite package implements it, and storetest.Run is
+// is its consumer. It holds agents by FQDN and groups writes into
+// transactions. The sqlite package implements it, and storetest.Run is
 // the contract any implementation must pass.
 //
 // An FQDN is compared exactly: the registry normalises a name before it
@@ -40,18 +40,6 @@ type Store interface {
 
 	// ListAgents returns every agent, ordered by FQDN.
 	ListAgents(ctx context.Context) ([]*Agent, error)
-
-	// AppendEvent adds e to the events of the agent at e.FQDN and sets
-	// e.Sequence to the number it assigned, greater than every number
-	// assigned before. It returns ErrAgentNotFound, and changes nothing,
-	// if no agent is there.
-	AppendEvent(ctx context.Context, e *Event) error
-
-	// ListEvents returns the events of the agent at fqdn whose sequence
-	// number is greater than after, oldest first, at most limit of them;
-	// a limit of zero or less means all. It returns ErrAgentNotFound,
-	// rather than an empty list, if no agent is there.
-	ListEvents(ctx context.Context, fqdn string, after int64, limit int) ([]*Event, error)
 
 	// InTransaction runs fn against a Store whose writes land together or
 	// not at all. The transaction commits when fn returns nil and rolls

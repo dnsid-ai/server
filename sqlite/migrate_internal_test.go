@@ -5,13 +5,10 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
-	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/dnsid-ai/server/registry"
 )
 
 // openAt writes a database at path with the first n migration steps
@@ -54,40 +51,6 @@ func TestMigrateFromEarlierVersion(t *testing.T) {
 	assert.Empty(t, a.StreamID, "an agent from before streams has none until its next move")
 	assert.Nil(t, a.Issuance, "and no preparation")
 	assert.WithinDuration(t, a.LastTransitionAt, a.CreatedAt, 0, "an agent from before created_at takes its last transition time")
-	events, err := s.ListEvents(context.Background(), "a.example.test", 0, 0)
-	require.NoError(t, err)
-	assert.Empty(t, events, "an agent from before the events table has none; nothing backfills")
-}
-
-// TestMigrateAddsEvents writes a database at the version before the
-// events table with an agent in it, then opens it: the agent survives,
-// has no events, and takes new ones.
-func TestMigrateAddsEvents(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "registry.db")
-	db := openAt(t, path, len(migrations)-1)
-	ctx := context.Background()
-	_, err := db.ExecContext(ctx,
-		`INSERT INTO agents (fqdn, zone, created_at, state, last_transition_at) VALUES ('a.example.test', 'example.test', '2026-10-14T12:00:00Z', 'PROVISIONING', '2026-10-14T12:00:00Z')`)
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
-
-	s, err := Open(path)
-	require.NoError(t, err)
-	defer s.Close()
-	a, err := s.GetAgent(ctx, "a.example.test")
-	require.NoError(t, err)
-	assert.Equal(t, dnsidlog.AgentStateProvisioning, a.State)
-	assert.Equal(t, "example.test", a.Zone)
-
-	events, err := s.ListEvents(ctx, "a.example.test", 0, 0)
-	require.NoError(t, err)
-	assert.Empty(t, events, "an agent from before this step has no events")
-	e := &registry.Event{FQDN: "a.example.test", From: dnsidlog.AgentStateProvisioning, To: dnsidlog.AgentStateActive, At: time.Date(2026, time.October, 14, 13, 0, 0, 0, time.UTC)}
-	require.NoError(t, s.AppendEvent(ctx, e))
-	events, err = s.ListEvents(ctx, "a.example.test", 0, 0)
-	require.NoError(t, err)
-	require.Len(t, events, 1)
-	assert.Equal(t, e.Sequence, events[0].Sequence)
 }
 
 // TestMigrateDropsChallengeColumns writes a database at the version that

@@ -21,9 +21,10 @@ server/
 ├── registry/                the domain: Agent, states, transitions,
 │                            record build and sign, the record's hosts,
 │                            the agent's stream and its ISSUANCE
-│                            preparation and activation, events,
-│                            executor, Store, DNSProvider, EntitySigner
-│                            and TransparencyLog interfaces, memory
+│                            preparation and activation, executor,
+│                            Store, DNSProvider, EntitySigner,
+│                            TransparencyLog and the optional
+│                            TransitionObserver interfaces, memory
 │                            DNSProvider, file and memory signers
 ├── server/                  HTTP: ServeMux, host routing, auth middleware,
 │   │                        API handlers, agent and zone host handlers,

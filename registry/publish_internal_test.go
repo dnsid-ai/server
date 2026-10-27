@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"slices"
 	"testing"
 	"time"
 
@@ -18,7 +17,6 @@ import (
 // a copy and replaces the map when it commits.
 type fakeStore struct {
 	agents map[string]*Agent
-	events []*Event
 }
 
 func copyAgent(a *Agent) *Agent {
@@ -52,37 +50,12 @@ func (s *fakeStore) UpdateAgent(_ context.Context, a *Agent) error {
 
 func (s *fakeStore) ListAgents(context.Context) ([]*Agent, error) { return nil, nil }
 
-func (s *fakeStore) AppendEvent(_ context.Context, e *Event) error {
-	if _, ok := s.agents[e.FQDN]; !ok {
-		return ErrAgentNotFound
-	}
-	c := *e
-	c.Sequence = int64(len(s.events) + 1)
-	s.events = append(s.events, &c)
-	e.Sequence = c.Sequence
-	return nil
-}
-
-func (s *fakeStore) ListEvents(_ context.Context, fqdn string, after int64, limit int) ([]*Event, error) {
-	if _, ok := s.agents[fqdn]; !ok {
-		return nil, ErrAgentNotFound
-	}
-	var out []*Event
-	for _, e := range s.events {
-		if e.FQDN == fqdn && e.Sequence > after && (limit <= 0 || len(out) < limit) {
-			c := *e
-			out = append(out, &c)
-		}
-	}
-	return out, nil
-}
-
 func (s *fakeStore) InTransaction(_ context.Context, fn func(tx Store) error) error {
-	tx := &fakeStore{agents: maps.Clone(s.agents), events: slices.Clone(s.events)}
+	tx := &fakeStore{agents: maps.Clone(s.agents)}
 	if err := fn(tx); err != nil {
 		return err
 	}
-	s.agents, s.events = tx.agents, tx.events
+	s.agents = tx.agents
 	return nil
 }
 
@@ -138,50 +111,6 @@ func transitionRegistry(t *testing.T) (*Registry, *countingProvider, *fakeStore)
 
 // activate is the move step 5.3 makes.
 func activate(a *Agent) error { return a.Transition(dnsidlog.AgentStateActive, t0) }
-
-// eventsOf is the agent's events as the fake store holds them.
-func eventsOf(t *testing.T, store *fakeStore, fqdn string) []*Event {
-	t.Helper()
-	events, err := store.ListEvents(context.Background(), fqdn, 0, 0)
-	require.NoError(t, err)
-	return events
-}
-
-// TestTransitionAppendsEvent: the registration leaves one event, a move
-// to ACTIVE a second with the ISSUANCE entry type, and a revoke one that
-// carries the reason and the REVOCATION type, each inside the move's
-// transaction.
-func TestTransitionAppendsEvent(t *testing.T) {
-	const fqdn = "alice.agents.example.test"
-	r, _, store := transitionRegistry(t)
-	events := eventsOf(t, store, fqdn)
-	require.Len(t, events, 1, "the registration appended one event")
-	assert.Equal(t, dnsidlog.AgentStatePending, events[0].From)
-	assert.Equal(t, dnsidlog.AgentStateProvisioning, events[0].To)
-	assert.Empty(t, events[0].LogEventType())
-
-	_, err := r.transition(context.Background(), fqdn, activate)
-	require.NoError(t, err)
-	events = eventsOf(t, store, fqdn)
-	require.Len(t, events, 2)
-	assert.Equal(t, dnsidlog.AgentStateProvisioning, events[1].From)
-	assert.Equal(t, dnsidlog.AgentStateActive, events[1].To)
-	assert.WithinDuration(t, t0, events[1].At, 0)
-	assert.Empty(t, events[1].RevocationReason)
-	assert.Equal(t, dnsidlog.LogEventIssuance, events[1].LogEventType())
-	assert.Greater(t, events[1].Sequence, events[0].Sequence)
-
-	later := t0.Add(time.Hour)
-	_, err = r.transition(context.Background(), fqdn, func(a *Agent) error { return a.Revoke("keyCompromise", later) })
-	require.NoError(t, err)
-	events = eventsOf(t, store, fqdn)
-	require.Len(t, events, 3)
-	assert.Equal(t, dnsidlog.AgentStateActive, events[2].From)
-	assert.Equal(t, dnsidlog.AgentStateRevoked, events[2].To)
-	assert.WithinDuration(t, later, events[2].At, 0)
-	assert.Equal(t, "keyCompromise", events[2].RevocationReason)
-	assert.Equal(t, dnsidlog.LogEventRevocation, events[2].LogEventType())
-}
 
 // TestTransitionPublishesByState: a move to ACTIVE republishes, a move
 // to RETIRED withdraws, and a revoke from PROVISIONING withdraws, each
@@ -239,7 +168,6 @@ func TestTransitionRefused(t *testing.T) {
 	assert.Equal(t, 0, provider.updates)
 	assert.Equal(t, 0, provider.removes)
 	assert.Len(t, provider.Lookup("_dnsid."+fqdn), 1)
-	assert.Len(t, eventsOf(t, store, fqdn), 1, "a refused move appends nothing")
 }
 
 // TestTransitionRollsBackWhenProviderRefuses: the transition and the
@@ -254,7 +182,6 @@ func TestTransitionRollsBackWhenProviderRefuses(t *testing.T) {
 	require.ErrorIs(t, err, provider.refuse)
 	assert.ErrorContains(t, err, "republishing the records of "+fqdn)
 	assert.Equal(t, dnsidlog.AgentStateProvisioning, store.agents[fqdn].State, "the store did not move")
-	assert.Len(t, eventsOf(t, store, fqdn), 1, "the event rolled back with the state")
 
 	provider.refuse = nil
 	_, err = r.transition(context.Background(), fqdn, activate)
@@ -265,7 +192,6 @@ func TestTransitionRollsBackWhenProviderRefuses(t *testing.T) {
 	assert.ErrorContains(t, err, "withdrawing the records of "+fqdn)
 	assert.Equal(t, dnsidlog.AgentStateActive, store.agents[fqdn].State, "the store did not move")
 	assert.Len(t, provider.Lookup("_dnsid."+fqdn), 1, "the records are still published")
-	assert.Len(t, eventsOf(t, store, fqdn), 2, "the registration's and the activation's events, not the retirement's")
 }
 
 // TestTransitionBetweenUnpublishedStates: an agent that was never

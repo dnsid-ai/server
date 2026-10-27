@@ -73,11 +73,10 @@ const (
 		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:01:00Z"}`
 	activeDocument = `{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"}`
 	badRequest     = `{"error":"bad_request","message":"the body is not the request shape"}`
-	createdEvents  = `{"events":[{"id":"1","agent_id":"` + stubFQDN + `","event_type":"CREATED","created_at":"2026-10-14T12:00:00Z"}]}`
 )
 
-// stubRegistrar answers the routes agent-register, agent-jwks,
-// status-service and agent-events use
+// stubRegistrar answers the routes agent-register, agent-jwks and
+// status-service use
 // with canned answers, routing a host the way a registry does (the
 // registered agent's name reaches its documents, every other host the
 // API), and records what it was sent. Zero fields take the passing answers: a
@@ -85,48 +84,44 @@ const (
 // and the operational key document is the registered key completed with
 // a kid and an alg, unless one of the fields says otherwise.
 type stubRegistrar struct {
-	create              answer
-	refuse              answer // every refused registration, when set
-	lenient             bool   // accept every registration
-	apexZone            string // --apex-zone for the run; the stub registers it like any name
-	status              answer // the registered agent's status
-	unknown             answer // any other agent's status
-	anyHost             bool   // serve the documents on every host, as a registry that ignores Host would
-	exactHost           bool   // serve them on the name as registered only, sending every other spelling to the API
-	jwks                answer // the operational key document, built from the registered key when zero
-	jwksEdit            func(key map[string]any)
-	jwksContentType     string
-	entityJWKS          answer        // the entity key document, the ed25519-a fixture when zero
-	entityHosts         []string      // the hosts the entity key document is served on; nil means every API host
-	entityIsAgent       bool          // serve the registered operational key as the entity key
-	record              answer        // the record route's answer, built from the stub's record when zero
-	signature           answer        // the signature route's answer, the stub's record signed by its entity key when zero
-	document            answer        // the registered agent's status document
-	documentType        string        // its Content-Type
-	documentFor         string        // the name the last status document request named
-	signatureAgain      answer        // the signature route's answer from the second call on, the first's when zero
-	tlog                *stubTLog     // the log under the API's host; an empty one when nil
-	signatures          int           // how many times the signature route was called
-	active              answer        // the agent's status once activated, ready when zero
-	activeDocument      answer        // its status document once activated
-	prepare             answer        // the prepare route's answer, built from the registered key when zero
-	events              answer        // the events route's answer, built from the submission when zero
-	otherLogRef         bool          // prepare an entry for a stream other than the published one
-	prepareFor          string        // prepare an entry for this name instead of the agent's
-	replayStatus        int           // the status of a prepare replay, 200 when zero
-	acceptTampered      bool          // accept a submission whose bytes differ from the preparation
-	acceptAnything      bool          // accept a submission with no preparation to check it against
-	replayDiffers       bool          // answer a replay with another result
-	issuance            *stubIssuance // the agent's preparation, nil until the prepare route made one
-	activated           bool          // whether the events route accepted the entry
-	agentEvents         answer        // the agent events route's answer, one CREATED event when zero
-	agentEventsLimited  answer        // its answer to limit=1, agentEvents when zero
-	agentEventsBadLimit answer        // its answer to limit=0, 400 bad_request when zero
-	agentEventsQuery    string        // the query string of the last agent events request
-	got                 createRequest
-	bodies              [][]byte // every registration body, as received
-	gotHost             string   // the last host a request for the agent's documents came in on
-	hosts               []string // the Host header of every request, as sent
+	create          answer
+	refuse          answer // every refused registration, when set
+	lenient         bool   // accept every registration
+	apexZone        string // --apex-zone for the run; the stub registers it like any name
+	status          answer // the registered agent's status
+	unknown         answer // any other agent's status
+	anyHost         bool   // serve the documents on every host, as a registry that ignores Host would
+	exactHost       bool   // serve them on the name as registered only, sending every other spelling to the API
+	jwks            answer // the operational key document, built from the registered key when zero
+	jwksEdit        func(key map[string]any)
+	jwksContentType string
+	entityJWKS      answer        // the entity key document, the ed25519-a fixture when zero
+	entityHosts     []string      // the hosts the entity key document is served on; nil means every API host
+	entityIsAgent   bool          // serve the registered operational key as the entity key
+	record          answer        // the record route's answer, built from the stub's record when zero
+	signature       answer        // the signature route's answer, the stub's record signed by its entity key when zero
+	document        answer        // the registered agent's status document
+	documentType    string        // its Content-Type
+	documentFor     string        // the name the last status document request named
+	signatureAgain  answer        // the signature route's answer from the second call on, the first's when zero
+	tlog            *stubTLog     // the log under the API's host; an empty one when nil
+	signatures      int           // how many times the signature route was called
+	active          answer        // the agent's status once activated, ready when zero
+	activeDocument  answer        // its status document once activated
+	prepare         answer        // the prepare route's answer, built from the registered key when zero
+	events          answer        // the events route's answer, built from the submission when zero
+	otherLogRef     bool          // prepare an entry for a stream other than the published one
+	prepareFor      string        // prepare an entry for this name instead of the agent's
+	replayStatus    int           // the status of a prepare replay, 200 when zero
+	acceptTampered  bool          // accept a submission whose bytes differ from the preparation
+	acceptAnything  bool          // accept a submission with no preparation to check it against
+	replayDiffers   bool          // answer a replay with another result
+	issuance        *stubIssuance // the agent's preparation, nil until the prepare route made one
+	activated       bool          // whether the events route accepted the entry
+	got             createRequest
+	bodies          [][]byte // every registration body, as received
+	gotHost         string   // the last host a request for the agent's documents came in on
+	hosts           []string // the Host header of every request, as sent
 }
 
 // registrationStatus judges a registration body the way the registry
@@ -244,15 +239,6 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	if s.documentType == "" {
 		s.documentType = "application/json"
 	}
-	if s.agentEvents.status == 0 {
-		s.agentEvents = answer{http.StatusOK, createdEvents}
-	}
-	if s.agentEventsLimited.status == 0 {
-		s.agentEventsLimited = s.agentEvents
-	}
-	if s.agentEventsBadLimit.status == 0 {
-		s.agentEventsBadLimit = answer{http.StatusBadRequest, badRequest}
-	}
 	write := func(w http.ResponseWriter, a answer) {
 		if w.Header().Get("Content-Type") == "" {
 			w.Header().Set("Content-Type", "application/json")
@@ -316,21 +302,6 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 		write(w, s.status)
 	})
 	s.registerIssuance(t, api, write)
-	api.HandleFunc("GET /api/v1/agent/{fqdn}/events", func(w http.ResponseWriter, r *http.Request) {
-		s.agentEventsQuery = r.URL.RawQuery
-		if r.PathValue("fqdn") != stubFQDN {
-			write(w, s.unknown)
-			return
-		}
-		switch r.URL.Query().Get("limit") {
-		case "":
-			write(w, s.agentEvents)
-		case "1":
-			write(w, s.agentEventsLimited)
-		default:
-			write(w, s.agentEventsBadLimit)
-		}
-	})
 	// The entity key is one for the registry, served on every host that
 	// reaches the API unless the stub is told which hosts carry it. Its
 	// private half signs the stub's record.

@@ -1,8 +1,8 @@
 // Package registry is the domain of the registry role: the agent, the
-// transitions between its spec states, the event each transition
-// leaves, the errors a refused transition reports, the Registry that
-// drives them, the Store interface that keeps agents and their events,
-// which the sqlite package implements, and the DNSProvider
+// transitions between its spec states, the errors a refused transition
+// reports, the Registry that drives them, the optional observer it tells
+// of each transition, the Store interface that keeps agents, which the
+// sqlite package implements, and the DNSProvider
 // interface the registry publishes through, with its memory
 // implementation. The states and the revocation reason codes come from
 // dnsid-go, so this package and every relying party share one
@@ -51,6 +51,9 @@ type Options struct {
 	// positive and negative, to the millisecond; under one, an answer is
 	// gone by the next lookup. Zero means DefaultZoneCacheTTL.
 	ZoneCacheTTL time.Duration
+	// Observer is told of every transition inside its store transaction.
+	// Nil means none: the registry keeps only the agent's current state.
+	Observer TransitionObserver
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 	// Rand is the source of assigned names. Nil means crypto/rand.
@@ -70,6 +73,7 @@ type Registry struct {
 	tlog        TransparencyLog
 	address     address
 	zones       *zoneCache
+	observer    TransitionObserver
 	now         func() time.Time
 	rand        io.Reader
 }
@@ -121,6 +125,7 @@ func New(store Store, opts Options) (*Registry, error) {
 		dns:         opts.DNSProvider,
 		tlog:        opts.TransparencyLog,
 		address:     addr,
+		observer:    opts.Observer,
 		now:         opts.Now,
 		rand:        opts.Rand,
 	}
