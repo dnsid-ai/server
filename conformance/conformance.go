@@ -79,6 +79,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Given(`^the runner was told a zone the registry holds$`, w.toldApexZone)
 	sc.Given(`^it has learned the entity key its status names$`, w.learnedEntityKey)
 	sc.Given(`^it has fetched the canonical record of that agent$`, w.fetchedCanonicalRecord)
+	sc.Given(`^it has asked the registry to prepare its ISSUANCE entry$`, w.hasPrepared)
 
 	sc.When(`^the runner reads (/\S+)$`, w.read)
 	sc.When(`^it registers a managed agent with that key and no domain$`, w.register)
@@ -100,6 +101,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^the runner reads the log's tiles and entry bundles the record's lr names$`, w.readTLogTiles)
 	sc.When(`^it fetches "([^"]+)" under the log its status names$`, w.fetchTLogPath)
 	sc.When(`^it posts to "([^"]+)" under the log its status names$`, w.postTLogPath)
+	sc.When(`^it asks the registry to prepare its ISSUANCE entry( again)?$`, w.prepareIssuance)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)
@@ -117,6 +119,8 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^the checkpoint verifies under the policy$`, w.checkpointVerifies)
 	sc.Then(`^they reproduce the checkpoint's root$`, w.tilesReproduceRoot)
 	sc.Then(`^the answer allows GET alone$`, w.allowsGETAlone)
+	sc.Then(`^the registry answers (\d+) with a prepared entry bound to the record's log reference$`, w.answersPreparedEntry)
+	sc.Then(`^the registry answers (\d+) with the same prepared entry$`, w.answersSamePreparedEntry)
 }
 
 // RegisterAgent registers a managed agent with a fresh operational key

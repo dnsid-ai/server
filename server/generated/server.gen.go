@@ -400,7 +400,7 @@ func (siw *ServerInterfaceWrapper) SubmitPreparedEvent(w http.ResponseWriter, r 
 
 	headers := r.Header
 
-	// ------------- Required header parameter "Idempotency-Key" -------------
+	// ------------- Optional header parameter "Idempotency-Key" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
 		var IdempotencyKey IdempotencyKey
 		n := len(valueList)
@@ -409,18 +409,14 @@ func (siw *ServerInterfaceWrapper) SubmitPreparedEvent(w http.ResponseWriter, r 
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
 		if err != nil {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
 			return
 		}
 
-		params.IdempotencyKey = IdempotencyKey
+		params.IdempotencyKey = &IdempotencyKey
 
-	} else {
-		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
-		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -454,7 +450,7 @@ func (siw *ServerInterfaceWrapper) PrepareIssuance(w http.ResponseWriter, r *htt
 
 	headers := r.Header
 
-	// ------------- Required header parameter "Idempotency-Key" -------------
+	// ------------- Optional header parameter "Idempotency-Key" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
 		var IdempotencyKey IdempotencyKey
 		n := len(valueList)
@@ -463,18 +459,14 @@ func (siw *ServerInterfaceWrapper) PrepareIssuance(w http.ResponseWriter, r *htt
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
 		if err != nil {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
 			return
 		}
 
-		params.IdempotencyKey = IdempotencyKey
+		params.IdempotencyKey = &IdempotencyKey
 
-	} else {
-		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
-		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -508,7 +500,7 @@ func (siw *ServerInterfaceWrapper) PrepareKeyRotation(w http.ResponseWriter, r *
 
 	headers := r.Header
 
-	// ------------- Required header parameter "Idempotency-Key" -------------
+	// ------------- Optional header parameter "Idempotency-Key" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
 		var IdempotencyKey IdempotencyKey
 		n := len(valueList)
@@ -517,18 +509,14 @@ func (siw *ServerInterfaceWrapper) PrepareKeyRotation(w http.ResponseWriter, r *
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
 		if err != nil {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
 			return
 		}
 
-		params.IdempotencyKey = IdempotencyKey
+		params.IdempotencyKey = &IdempotencyKey
 
-	} else {
-		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
-		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1910,11 +1898,11 @@ type PrepareIssuanceResponseObject interface {
 }
 
 type PrepareIssuance200ResponseHeaders struct {
-	DNSIDLogReference string
+	CacheControl string
 }
 
 type PrepareIssuance200JSONResponse struct {
-	Body    interface{}
+	Body    PreparedEntry
 	Headers PrepareIssuance200ResponseHeaders
 }
 
@@ -1925,18 +1913,18 @@ func (response PrepareIssuance200JSONResponse) VisitPrepareIssuanceResponse(w ht
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("DNSID-Log-Reference", fmt.Sprint(response.Headers.DNSIDLogReference))
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
 
 type PrepareIssuance201ResponseHeaders struct {
-	DNSIDLogReference string
+	CacheControl string
 }
 
 type PrepareIssuance201JSONResponse struct {
-	Body    interface{}
+	Body    PreparedEntry
 	Headers PrepareIssuance201ResponseHeaders
 }
 
@@ -1947,7 +1935,7 @@ func (response PrepareIssuance201JSONResponse) VisitPrepareIssuanceResponse(w ht
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("DNSID-Log-Reference", fmt.Sprint(response.Headers.DNSIDLogReference))
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
 	w.WriteHeader(201)
 	_, err := buf.WriteTo(w)
 	return err
@@ -2050,45 +2038,29 @@ type PrepareKeyRotationResponseObject interface {
 	VisitPrepareKeyRotationResponse(w http.ResponseWriter) error
 }
 
-type PrepareKeyRotation200ResponseHeaders struct {
-	DNSIDLogReference string
-}
-
-type PrepareKeyRotation200JSONResponse struct {
-	Body    interface{}
-	Headers PrepareKeyRotation200ResponseHeaders
-}
+type PrepareKeyRotation200JSONResponse PreparedEntry
 
 func (response PrepareKeyRotation200JSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("DNSID-Log-Reference", fmt.Sprint(response.Headers.DNSIDLogReference))
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
 
-type PrepareKeyRotation201ResponseHeaders struct {
-	DNSIDLogReference string
-}
-
-type PrepareKeyRotation201JSONResponse struct {
-	Body    interface{}
-	Headers PrepareKeyRotation201ResponseHeaders
-}
+type PrepareKeyRotation201JSONResponse PreparedEntry
 
 func (response PrepareKeyRotation201JSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("DNSID-Log-Reference", fmt.Sprint(response.Headers.DNSIDLogReference))
 	w.WriteHeader(201)
 	_, err := buf.WriteTo(w)
 	return err

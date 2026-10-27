@@ -53,7 +53,8 @@ func recordServer(t *testing.T) (http.Handler, *registry.Registry, *sqlite.Store
 	})
 	require.NoError(t, err)
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
-	resp := create(t, h, `{"managed":true,"public_key":`+string(publicJWK(t))+`,"capabilities_url":"https://alice.example.test/caps"}`)
+	// The agent's key is the ed25519-b fixture, since the entity key is ed25519-a.
+	resp := create(t, h, `{"managed":true,"public_key":`+string(testkeys.JWK(t, "ed25519-b"))+`,"capabilities_url":"https://alice.example.test/caps"}`)
 	resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	return h, r, store, provider

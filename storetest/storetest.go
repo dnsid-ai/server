@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -51,6 +52,7 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"agent keeps its creation time", testAgentCreatedAt},
 		{"agent keeps its zone", testAgentZone},
 		{"agent keeps its stream", testAgentStream},
+		{"agent keeps its issuance", testAgentIssuance},
 		{"transactions on one agent are serialised", testTransactionsSerialised},
 	}
 	for _, tc := range cases {
@@ -90,7 +92,8 @@ func equal(a, b *registry.Agent) bool {
 		a.CapabilitiesURL == b.CapabilitiesURL &&
 		a.OperationalKey.Equal(b.OperationalKey) &&
 		a.Zone == b.Zone &&
-		a.StreamID == b.StreamID
+		a.StreamID == b.StreamID &&
+		reflect.DeepEqual(a.Issuance, b.Issuance)
 }
 
 func wantEqual(t *testing.T, got, want *registry.Agent) {
@@ -476,6 +479,42 @@ func testTransactionsSerialised(t *testing.T, s registry.Store) {
 	assert.Equal(t, 1, won, "transactions that found the agent PROVISIONING")
 	got := mustGet(t, s, a.FQDN)
 	assert.Equal(t, dnsidlog.AgentStateActive, got.State)
+}
+
+// testAgentIssuance checks that the agent's ISSUANCE preparation
+// round-trips as one value, that an update replaces it, that nil clears
+// it, and that a stored preparation is a copy the caller cannot reach
+// into.
+func testAgentIssuance(t *testing.T, s registry.Store) {
+	want := agent("a.example.test")
+	want.StreamID = "c3RyZWFtLW9uZQ"
+	want.Issuance = &registry.Issuance{Prepared: []byte(`{"kind":"dnsid.lifecycle"}`), State: registry.IssuancePrepared}
+	require.NoError(t, s.CreateAgent(context.Background(), want))
+	got := mustGet(t, s, want.FQDN)
+	wantEqual(t, got, want)
+	assert.Equal(t, "c3RyZWFtLW9uZQ", got.StreamID)
+	require.NotNil(t, got.Issuance)
+	assert.Equal(t, registry.IssuancePrepared, got.Issuance.State)
+
+	got.Issuance.Prepared[0] = 'x'
+	assert.Equal(t, byte('{'), mustGet(t, s, want.FQDN).Issuance.Prepared[0], "the store hands out a copy")
+
+	changed := mustGet(t, s, want.FQDN)
+	changed.Issuance = &registry.Issuance{Prepared: []byte(`{"kind":"dnsid.lifecycle","n":2}`), State: registry.IssuancePrepared}
+	require.NoError(t, s.UpdateAgent(context.Background(), changed))
+	wantEqual(t, mustGet(t, s, want.FQDN), changed)
+
+	changed.Issuance, changed.StreamID = nil, ""
+	require.NoError(t, s.UpdateAgent(context.Background(), changed))
+	got = mustGet(t, s, want.FQDN)
+	assert.Nil(t, got.Issuance, "nil clears the preparation")
+	assert.Empty(t, got.StreamID)
+
+	mustCreate(t, s, "b.example.test")
+	all, err := s.ListAgents(context.Background())
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	assert.Nil(t, all[1].Issuance, "an agent stored without a preparation has none")
 }
 
 // testAgentStream checks that the agent's stream round-trips, that an

@@ -424,8 +424,8 @@ paths:
       description: |
         Returns the canonical bytes of the entry for the agent to sign. The
         agent adds only its operational signature and submits the bytes
-        unchanged to the events route. A replay with the same
-        `Idempotency-Key` returns the same bytes.
+        unchanged to the events route. The registry keeps one preparation
+        per agent, so asking again returns the same bytes.
       tags: [log]
       security:
         - apiKeyAuth: []
@@ -435,19 +435,23 @@ paths:
         - $ref: "#/components/parameters/idempotencyKey"
       responses:
         "200":
-          description: The byte-identical preparation already made for this `Idempotency-Key`.
+          description: The byte-identical preparation already made for this agent.
           headers:
-            DNSID-Log-Reference:
-              $ref: "#/components/headers/DNSID-Log-Reference"
+            Cache-Control:
+              $ref: "#/components/headers/Cache-Control-No-Store"
           content:
-            application/json: {}
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreparedEntry"
         "201":
           description: The canonical bytes of the prepared entry, exactly as the agent must sign them.
           headers:
-            DNSID-Log-Reference:
-              $ref: "#/components/headers/DNSID-Log-Reference"
+            Cache-Control:
+              $ref: "#/components/headers/Cache-Control-No-Store"
           content:
-            application/json: {}
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreparedEntry"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -467,8 +471,7 @@ paths:
       summary: Prepare a KEY_ROTATION log entry
       description: |
         Returns the canonical bytes of the rotation entry for the agent to
-        sign with both keys. The same `Idempotency-Key` must be reused on the
-        companion events call.
+        sign with both keys.
       tags: [log]
       parameters:
         - $ref: "#/components/parameters/fqdn"
@@ -481,19 +484,17 @@ paths:
               $ref: "#/components/schemas/PrepareKeyRotationRequest"
       responses:
         "200":
-          description: The byte-identical preparation already made for this `Idempotency-Key`.
-          headers:
-            DNSID-Log-Reference:
-              $ref: "#/components/headers/DNSID-Log-Reference"
+          description: The byte-identical preparation already made for this rotation.
           content:
-            application/json: {}
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreparedEntry"
         "201":
           description: The canonical bytes of the prepared entry, exactly as the agent must sign them.
-          headers:
-            DNSID-Log-Reference:
-              $ref: "#/components/headers/DNSID-Log-Reference"
           content:
-            application/json: {}
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreparedEntry"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -513,8 +514,8 @@ paths:
       summary: Submit a signed log entry
       description: |
         The body is the exact bytes returned by a prepare route with only the
-        required operational signature added. Retries must reuse the same
-        `Idempotency-Key` and an identical body.
+        required operational signature added. A retry sends an identical
+        body.
       tags: [log]
       security:
         - apiKeyAuth: []
@@ -525,10 +526,12 @@ paths:
       requestBody:
         required: true
         content:
-          application/json: {}
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PreparedEntry"
       responses:
         "200":
-          description: The submission already accepted for this `Idempotency-Key`.
+          description: The submission already accepted for this entry.
           content:
             application/json:
               schema:
@@ -655,15 +658,18 @@ components:
     idempotencyKey:
       name: Idempotency-Key
       in: header
-      required: true
+      required: false
+      deprecated: true
       schema:
         type: string
-        maxLength: 200
-      description: A stable key for one signing transaction; retries must reuse it.
+      description: |
+        Deprecated and ignored. The registry keeps one preparation per
+        agent in its store, so a retry is answered from it without a key.
+        Accepted because the SDK sends one.
 
   headers:
-    DNSID-Log-Reference:
-      description: The log reference (`lr`) the prepared entry is bound to.
+    Cache-Control-No-Store:
+      description: Always `no-store`, since a replay must reach the server.
       required: true
       schema:
         type: string
@@ -1213,6 +1219,21 @@ components:
     SubmissionState:
       type: string
       enum: [pending, prepared, submitting, accepted, rejected, indeterminate]
+
+    PreparedEntry:
+      type: string
+      format: binary
+      description: |
+        The exact bytes of a lifecycle log entry, the ISSUANCE entry for the
+        prepare route: the canonical (JCS) JSON envelope of the c2sp-tlog
+        method, which the log appends as it is. The bytes decode as a JSON
+        object with `v`, `kind`, `type`, `fqdn`, `ts`, the stream's `lr`,
+        `log_origin`, `stream_id` and `seq`, the event's own members (`gi`,
+        `ku` and `ek` for ISSUANCE), and `sigs`, the signatures by role.
+        dnsid-go refuses bytes that are not canonical, so a client hands
+        them on unchanged: it adds its signature to `sigs` and does not
+        re-encode the rest.
+      x-go-type: json.RawMessage
 
     SubmissionResult:
       type: object

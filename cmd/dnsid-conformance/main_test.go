@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -16,9 +17,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"filippo.io/edwards25519"
 	dnsid "github.com/dnsid-ai/dnsid-go"
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/miekg/dns"
@@ -89,6 +93,15 @@ func agentHost(host string) string {
 // half entityPrivate reads from the runner's copy of the test keys.
 const entityKey = `{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","kid":"rfc8037","alg":"EdDSA"}`
 
+// keyProvider loads a private key fixture of the runner's copy as the
+// dnsid.KeyProvider that signs with it.
+func keyProvider(t *testing.T, name string) *dnsid.LocalKeyProvider {
+	t.Helper()
+	kp, err := dnsid.NewLocalKeyProvider(filepath.Join("..", "..", "conformance", "testdata", "keys", name+".json"))
+	require.NoError(t, err)
+	return kp
+}
+
 func entityPrivate(t *testing.T) ed25519.PrivateKey {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "conformance", "testdata", "keys", "rfc8037-private.json"))
@@ -124,12 +137,13 @@ func stubTXT(t *testing.T) string {
 	return value
 }
 
-// stub is a registry that passes the core suite: health, version, one
-// agent at a fixed name in PROVISIONING with its records published,
-// whose registered key it serves as a JWKS with a kid and an alg on
-// every spelling of its name, the entity key and the status document on
-// the zone, the agent's record and its signature by that key with the
-// address record beside it, and refusal of the malformed registrations.
+// stub is a registry that passes the core and tlog-write suites: health,
+// version, one agent at a fixed name in PROVISIONING with its records
+// published, whose registered key it serves as a JWKS with a kid and an
+// alg on every spelling of its name, the entity key and the status
+// document on the zone, the agent's record and its signature by that key
+// with the address record beside it, refusal of the malformed
+// registrations, and the ISSUANCE entry it prepares for the agent.
 // Every other host reaches the API. With healthy false the health route
 // answers 503.
 func stub(t *testing.T, healthy bool) string {
@@ -140,10 +154,58 @@ func stub(t *testing.T, healthy bool) string {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "conformance", "testdata", "keys", "ed25519-b.json"))
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(raw, &key))
+	// served is the registered key as the JWKS serves it, completed with
+	// its thumbprint as kid and EdDSA as alg when it carries none.
+	served := func() map[string]any {
+		out := make(map[string]any, len(key)+2)
+		for k, v := range key {
+			out[k] = v
+		}
+		if kid, _ := out["kid"].(string); kid == "" {
+			x, _ := out["x"].(string)
+			sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + x + `"}`))
+			out["kid"] = base64.RawURLEncoding.EncodeToString(sum[:])
+		}
+		if _, ok := out["alg"]; !ok {
+			out["alg"] = "EdDSA"
+		}
+		return out
+	}
 	refuse := func(w http.ResponseWriter, status int, code string) {
 		w.WriteHeader(status)
 		_, _ = fmt.Fprintf(w, `{"error":%q,"message":"stub"}`, code)
 	}
+	entity := keyProvider(t, "rfc8037-private")
+	// prepare builds the stub's ISSUANCE entry for the served key, signed
+	// by the entity key.
+	prepare := func() ([]byte, error) {
+		rawKey, err := json.Marshal(served())
+		if err != nil {
+			return nil, err
+		}
+		operational, err := jwk.ParseKey(rawKey)
+		if err != nil {
+			return nil, err
+		}
+		client, err := c2sptlog.New(stubRecord().LogRef)
+		if err != nil {
+			return nil, err
+		}
+		prepared, err := client.PrepareEvent(dnsidlog.LogEvent{
+			Type: dnsidlog.LogEventIssuance, Domain: fqdn, Timestamp: time.Now().UTC().Truncate(time.Second), GovernanceID: zone,
+			InitialOperationalPublicKey: operational, InitialEntityPublicKey: entity.JWK(),
+		})
+		if err != nil {
+			return nil, err
+		}
+		if prepared, err = client.SignPreparedEvent(context.Background(), prepared, c2sptlog.SignerEntity, entity); err != nil {
+			return nil, err
+		}
+		return prepared.Bytes()
+	}
+	// The one agent's preparation; a registration is a new agent, so it
+	// starts over.
+	var prepared []byte
 	mux, docs := http.NewServeMux(), http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		if !healthy {
@@ -174,6 +236,7 @@ func stub(t *testing.T, healthy bool) string {
 			return
 		}
 		key = req.PublicKey
+		prepared = nil
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":"` + fqdn + `","domain":"` + fqdn + `","status":"VERIFICATION","status_url":"u"}`))
 	})
@@ -185,6 +248,24 @@ func stub(t *testing.T, healthy bool) string {
 		rec := stubRecord()
 		_, _ = fmt.Fprintf(w, `{"id":%q,"domain":%q,"status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING"},"dns_published":true,"publication_config":{"publish_profile":%q,"ku_url":%q,"ek_url":%q,"governance_id":%q,"status_url":%q,"log_ref":%q}}`,
 			fqdn, fqdn, rec.Version, rec.KeyURI, rec.EntityKeyURI, rec.GovernanceID, rec.StatusURI, rec.LogRef)
+	})
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/issuance/prepare", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("fqdn") != fqdn {
+			refuse(w, http.StatusNotFound, "not_found")
+			return
+		}
+		if prepared != nil {
+			_, _ = w.Write(prepared)
+			return
+		}
+		entry, err := prepare()
+		if !assert.NoError(t, err) {
+			refuse(w, http.StatusInternalServerError, "internal")
+			return
+		}
+		prepared = entry
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write(entry)
 	})
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/record", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != fqdn {
@@ -219,20 +300,8 @@ func stub(t *testing.T, healthy bool) string {
 		_, _ = w.Write([]byte(`{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"}`))
 	})
 	docs.HandleFunc("GET /.well-known/jwks.json", func(w http.ResponseWriter, _ *http.Request) {
-		served := make(map[string]any, len(key)+2)
-		for k, v := range key {
-			served[k] = v
-		}
-		if kid, _ := served["kid"].(string); kid == "" {
-			x, _ := served["x"].(string)
-			sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + x + `"}`))
-			served["kid"] = base64.RawURLEncoding.EncodeToString(sum[:])
-		}
-		if _, ok := served["alg"]; !ok {
-			served["alg"] = "EdDSA"
-		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []any{served}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []any{served()}})
 	})
 	byHost := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if agentHost(r.Host) == fqdn {
@@ -394,13 +463,14 @@ func TestReport(t *testing.T) {
 		assert.Contains(t, stdout, "    jwks-host: the zone apex                                PASS\n  agent-register\n    register                                                PASS\n")
 		assert.Contains(t, stdout, "    register-malformed: a private key                       PASS\n")
 		assert.Contains(t, stdout, "  server-health\n    health                                                  PASS\n    version                                                 PASS\n  status-service\n    status-service                                          PASS\n    status-service-unknown                                  PASS\n")
-		assert.Contains(t, stdout, "\n44 passed, 0 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\ntlog-write\n  tlog-issuance\n    tlog-issuance-prepare                                   PASS\n    tlog-issuance-prepare-replay                            PASS\n")
+		assert.Contains(t, stdout, "\n46 passed, 0 failed, 0 skipped\n")
 	})
 
 	t.Run("the apex scenario is skipped without --apex-zone", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", url)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "43 passed, 0 failed, 1 skipped")
+		assert.Contains(t, stdout, "45 passed, 0 failed, 1 skipped")
 	})
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
@@ -434,7 +504,7 @@ func TestReport(t *testing.T) {
 			} `json:"elements"`
 		}
 		require.NoErrorf(t, json.Unmarshal([]byte(stdout), &features), "stdout:\n%s", stdout)
-		require.Len(t, features, 6)
+		require.Len(t, features, 7)
 		assert.Equal(t, "agent-jwks", features[0].Name)
 		assert.Len(t, features[0].Elements, 7, "two scenarios and the five rows of the host outline")
 		assert.Equal(t, "agent-register", features[1].Name)
@@ -443,18 +513,21 @@ func TestReport(t *testing.T) {
 		assert.Len(t, features[2].Elements, 4, "the entity key, record, signature and republish scenarios")
 		assert.Equal(t, "status-service", features[4].Name)
 		assert.Len(t, features[4].Elements, 2)
-		assert.Equal(t, "tlog-read-surface", features[5].Name)
-		assert.Len(t, features[5].Elements, 8, "the four refused paths and the four read-only routes")
+		assert.Equal(t, "tlog-issuance", features[5].Name)
+		assert.Len(t, features[5].Elements, 2)
+		assert.Equal(t, "tlog-read-surface", features[6].Name)
+		assert.Len(t, features[6].Elements, 8, "the four refused paths and the four read-only routes")
 	})
 
 	t.Run("dnsid-markdown beside dnsid-pretty", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
 		code, stdout, _ := runArgs(t, "--base-url", url, "--apex-zone", fqdn, "--format", "dnsid-pretty,dnsid-markdown:"+path)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "44 passed, 0 failed, 0 skipped")
+		assert.Contains(t, stdout, "46 passed, 0 failed, 0 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Contains(t, string(md), "44 scenarios: 44 passed, 0 failed, 0 skipped\n\n## core: 44/44 passed\n\n")
+		assert.Contains(t, string(md), "46 scenarios: 46 passed, 0 failed, 0 skipped\n\n## core: 44/44 passed\n\n")
+		assert.Contains(t, string(md), "\n## tlog-write: 2/2 passed\n\n")
 		assert.NotContains(t, string(md), "did not pass")
 		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 		assert.Contains(t, string(md), "| agent-register | a malformed registration is refused: a private key | PASS | - | - |")
@@ -496,7 +569,7 @@ func TestReport(t *testing.T) {
 // named one, registering nothing, when one is.
 func TestSpecSuite(t *testing.T) {
 	resolver := stubNameserver(t)
-	specReport := "    tlog-read-only: an entry bundle                         PASS\n\nspec\n  ek-entity-key\n    ek-entity-key                                           PASS\n  ku-operational-key\n    ku-operational-key                                      PASS\n  log-checkpoint\n    log-checkpoint                                          PASS\n  log-tiles\n    log-tiles                                               PASS\n  record-published\n    record-published                                        PASS\n  su-status\n    su-status                                               PASS\n\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n49 passed, 0 failed, 1 skipped\n"
+	specReport := "    tlog-read-only: an entry bundle                         PASS\n\nspec\n  ek-entity-key\n    ek-entity-key                                           PASS\n  ku-operational-key\n    ku-operational-key                                      PASS\n  log-checkpoint\n    log-checkpoint                                          PASS\n  log-tiles\n    log-tiles                                               PASS\n  record-published\n    record-published                                        PASS\n  su-status\n    su-status                                               PASS\n\ntlog-write\n  tlog-issuance\n    tlog-issuance-prepare                                   PASS\n    tlog-issuance-prepare-replay                            PASS\n\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n51 passed, 0 failed, 1 skipped\n"
 
 	t.Run("with a resolver the spec suite joins the run", func(t *testing.T) {
 		code, stdout, stderr := runArgs(t, "--base-url", stub(t, true), "--resolver", resolver)
@@ -508,7 +581,7 @@ func TestSpecSuite(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", stub(t, true))
 		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "spec\n")
-		assert.Contains(t, stdout, "\n43 passed, 0 failed, 1 skipped\n")
+		assert.Contains(t, stdout, "\n45 passed, 0 failed, 1 skipped\n")
 	})
 
 	t.Run("the hand-over registers one agent", func(t *testing.T) {

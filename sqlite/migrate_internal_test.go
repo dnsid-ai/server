@@ -49,6 +49,7 @@ func TestMigrateFromEarlierVersion(t *testing.T) {
 	assert.True(t, a.OperationalKey.IsZero())
 	assert.Empty(t, a.Zone, "an agent from before the zone column has none; the store cannot know it")
 	assert.Empty(t, a.StreamID, "an agent from before streams has none until its next move")
+	assert.Nil(t, a.Issuance, "and no preparation")
 	assert.WithinDuration(t, a.LastTransitionAt, a.CreatedAt, 0, "an agent from before created_at takes its last transition time")
 }
 

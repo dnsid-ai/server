@@ -50,7 +50,7 @@ type world struct {
 	// tlog is the log the record's lr names, policy its policy document as
 	// dnsid-go parsed it and checkpoint the checkpoint as fetched. After
 	// readTLogTiles, tlogRead is set, tlogSize is the checkpoint's size, and
-	// ttlogEntries holds the entries the scan proved or scanErr says why it
+	// tlogEntries holds the entries the scan proved or scanErr says why it
 	// could not.
 	tlog        c2sptlog.Reference
 	policy      *c2sptlog.Policy
@@ -59,6 +59,10 @@ type world struct {
 	tlogSize    uint64
 	tlogEntries [][]byte
 	scanErr     error
+	// issuanceLR is the log reference the agent's ISSUANCE entry names,
+	// and prepared the entry as prepared.
+	issuanceLR string
+	prepared   []byte
 	// what names the last request, for messages: "GET /health".
 	what   string
 	status int

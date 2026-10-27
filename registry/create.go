@@ -64,15 +64,15 @@ const labelBytes = 8
 // stores the agent in PROVISIONING with its key, its zone and a fresh
 // stream, and publishes its records into that zone, in one store
 // transaction, so a registration whose records cannot be published did
-// not happen. It
-// returns the agent as stored. The agent stays PROVISIONING until the
-// ISSUANCE entry it countersigns (step 5.3) makes it ACTIVE; nothing
-// else moves it there. It returns ErrAgentExists when the name is taken,
-// ErrInvalidDomain, ErrDomainReserved, ErrDomainOutsideZone or
-// ErrApexNeedsAddress for the domain,
+// not happen. It returns the agent as stored. The agent stays
+// PROVISIONING until the ISSUANCE entry it countersigns (step 5.3) makes
+// it ACTIVE; nothing else moves it there. It returns ErrAgentExists when
+// the name is taken, ErrInvalidDomain, ErrDomainReserved,
+// ErrDomainOutsideZone or ErrApexNeedsAddress for the domain,
 // ErrInvalidCapabilitiesURL for the URL, ErrInvalidOperationalKey when
-// the request carries no key, and the provider's error, wrapped, when
-// the records cannot be published.
+// the request carries no key or the entity key, which no ISSUANCE entry
+// can carry twice, and the provider's error, wrapped, when the records
+// cannot be published.
 func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error) {
 	fqdn, zone, err := r.domain(ctx, req.Domain)
 	if err != nil {
@@ -83,6 +83,9 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error
 	}
 	if req.OperationalKey.IsZero() {
 		return nil, fmt.Errorf("%w: no key", ErrInvalidOperationalKey)
+	}
+	if req.OperationalKey.Public().Equal(r.signer.PublicJWK().Public()) {
+		return nil, fmt.Errorf("%w: the key is this registry's entity key", ErrInvalidOperationalKey)
 	}
 
 	now := r.now()

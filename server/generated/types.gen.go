@@ -4,6 +4,7 @@
 package generated
 
 import (
+	"encoding/json"
 	"time"
 )
 
@@ -558,6 +559,17 @@ type PrepareKeyRotationRequest struct {
 	PublicKey map[string]interface{} `json:"public_key"`
 }
 
+// PreparedEntry The exact bytes of a lifecycle log entry, the ISSUANCE entry for the
+// prepare route: the canonical (JCS) JSON envelope of the c2sp-tlog
+// method, which the log appends as it is. The bytes decode as a JSON
+// object with `v`, `kind`, `type`, `fqdn`, `ts`, the stream's `lr`,
+// `log_origin`, `stream_id` and `seq`, the event's own members (`gi`,
+// `ku` and `ek` for ISSUANCE), and `sigs`, the signatures by role.
+// dnsid-go refuses bytes that are not canonical, so a client hands
+// them on unchanged: it adds its signature to `sigs` and does not
+// re-encode the rest.
+type PreparedEntry = json.RawMessage
+
 // ProtocolRevocationReason The specification's revocation reason codes.
 type ProtocolRevocationReason string
 
@@ -693,25 +705,31 @@ type GetAgentEventsParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
-// SubmitPreparedEventJSONBody defines parameters for SubmitPreparedEvent.
-type SubmitPreparedEventJSONBody interface{}
-
 // SubmitPreparedEventParams defines parameters for SubmitPreparedEvent.
 type SubmitPreparedEventParams struct {
-	// IdempotencyKey A stable key for one signing transaction; retries must reuse it.
-	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	// IdempotencyKey Deprecated and ignored. The registry keeps one preparation per
+	// agent in its store, so a retry is answered from it without a key.
+	// Accepted because the SDK sends one.
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // PrepareIssuanceParams defines parameters for PrepareIssuance.
 type PrepareIssuanceParams struct {
-	// IdempotencyKey A stable key for one signing transaction; retries must reuse it.
-	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	// IdempotencyKey Deprecated and ignored. The registry keeps one preparation per
+	// agent in its store, so a retry is answered from it without a key.
+	// Accepted because the SDK sends one.
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // PrepareKeyRotationParams defines parameters for PrepareKeyRotation.
 type PrepareKeyRotationParams struct {
-	// IdempotencyKey A stable key for one signing transaction; retries must reuse it.
-	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	// IdempotencyKey Deprecated and ignored. The registry keeps one preparation per
+	// agent in its store, so a retry is answered from it without a key.
+	// Accepted because the SDK sends one.
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // CreateAgentJSONRequestBody defines body for CreateAgent for application/json ContentType.
@@ -730,7 +748,7 @@ type RevokeAgentJSONRequestBody = RevokeRequest
 type SubmitSignatureJSONRequestBody = SignatureRequest
 
 // SubmitPreparedEventJSONRequestBody defines body for SubmitPreparedEvent for application/json ContentType.
-type SubmitPreparedEventJSONRequestBody SubmitPreparedEventJSONBody
+type SubmitPreparedEventJSONRequestBody = PreparedEntry
 
 // PrepareKeyRotationJSONRequestBody defines body for PrepareKeyRotation for application/json ContentType.
 type PrepareKeyRotationJSONRequestBody = PrepareKeyRotationRequest
