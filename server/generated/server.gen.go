@@ -1910,6 +1910,7 @@ type PrepareIssuanceResponseObject interface {
 }
 
 type PrepareIssuance200ResponseHeaders struct {
+	CacheControl      string
 	DNSIDLogReference string
 }
 
@@ -1925,6 +1926,7 @@ func (response PrepareIssuance200JSONResponse) VisitPrepareIssuanceResponse(w ht
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
 	w.Header().Set("DNSID-Log-Reference", fmt.Sprint(response.Headers.DNSIDLogReference))
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
@@ -1932,6 +1934,7 @@ func (response PrepareIssuance200JSONResponse) VisitPrepareIssuanceResponse(w ht
 }
 
 type PrepareIssuance201ResponseHeaders struct {
+	CacheControl      string
 	DNSIDLogReference string
 }
 
@@ -1947,6 +1950,7 @@ func (response PrepareIssuance201JSONResponse) VisitPrepareIssuanceResponse(w ht
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
 	w.Header().Set("DNSID-Log-Reference", fmt.Sprint(response.Headers.DNSIDLogReference))
 	w.WriteHeader(201)
 	_, err := buf.WriteTo(w)

@@ -559,12 +559,15 @@ type PrepareKeyRotationRequest struct {
 	PublicKey map[string]interface{} `json:"public_key"`
 }
 
-// PreparedEntry A lifecycle log entry as the c2sp-tlog method encodes it: the
-// canonical JSON envelope dnsid-go prepares, parses and signs. A
-// prepare route answers it with the entity's signature for the
-// agent to countersign; the events route takes it back with the
-// countersignature added and nothing else changed, so the server
-// keeps the exact bytes rather than a decoded object.
+// PreparedEntry The exact bytes of a lifecycle log entry, the ISSUANCE entry for the
+// prepare route: the canonical (JCS) JSON envelope of the c2sp-tlog
+// method, which the log appends as it is. The bytes decode as a JSON
+// object with `v`, `kind`, `type`, `fqdn`, `ts`, the stream's `lr`,
+// `log_origin`, `stream_id` and `seq`, the event's own members (`gi`,
+// `ku` and `ek` for ISSUANCE), and `sigs`, the signatures by role.
+// dnsid-go refuses bytes that are not canonical, so a client hands
+// them on unchanged: it adds its signature to `sigs` and does not
+// re-encode the rest.
 type PreparedEntry = json.RawMessage
 
 // ProtocolRevocationReason The specification's revocation reason codes.
