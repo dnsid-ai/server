@@ -3,6 +3,8 @@ package registry
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -17,23 +19,77 @@ import (
 // log on a registry configured without one.
 var ErrNoTransparencyLog = errors.New("registry: no transparency log is configured")
 
+// ErrIssuanceNotPrepared reports a submit for an agent that has no
+// preparation to compare the entry with.
+var ErrIssuanceNotPrepared = errors.New("registry: no ISSUANCE entry is prepared")
+
+// ErrIssuanceIndeterminate reports a submit whose outcome is not known:
+// an earlier submit of the same preparation handed the entry to the log
+// and did not finish, or this one could not learn whether the log took
+// it. The caller retries with the same bytes.
+var ErrIssuanceIndeterminate = errors.New("registry: the ISSUANCE submission is in progress and its outcome is not known")
+
+// ErrInvalidEntry reports a submitted entry the registry cannot take:
+// not a c2sp-tlog envelope for the agent's stream, not an ISSUANCE, or
+// not in canonical form. The error wraps the reason.
+var ErrInvalidEntry = errors.New("registry: invalid entry")
+
+// ErrPreparationMismatch reports a submitted entry whose signed bytes
+// differ from the preparation's, or from the entry already accepted.
+var ErrPreparationMismatch = errors.New("registry: the entry differs from its preparation")
+
+// ErrSignatureInvalid reports a submitted entry whose signatures do not
+// verify against the keys it names, or that lacks the countersignature.
+// The error wraps the reason.
+var ErrSignatureInvalid = errors.New("registry: the entry's signatures do not verify")
+
 // IssuanceState is where an agent's ISSUANCE preparation is.
 type IssuanceState string
 
 const (
 	// IssuancePrepared is a preparation the agent has not submitted.
 	IssuancePrepared IssuanceState = "prepared"
+	// IssuanceSubmitting is a preparation whose countersigned entry was
+	// accepted and handed to the log, and not yet recorded as appended.
+	IssuanceSubmitting IssuanceState = "submitting"
+	// IssuanceAccepted is a preparation whose entry is in the log.
+	IssuanceAccepted IssuanceState = "accepted"
 )
 
-// Issuance is an agent's ISSUANCE preparation: the entry the registry
-// prepared and signed with the entity key for the agent to countersign.
-// An agent has at most one; it is nil until PrepareIssuance.
+// Issuance is an agent's ISSUANCE preparation and what became of it: the
+// entry the registry prepared and signed with the entity key for the agent
+// to countersign, then the hash, index and reference of the entry once
+// submitted. An agent has at most one; it is nil until PrepareIssuance.
 type Issuance struct {
 	// Prepared is the entry as prepared: the canonical envelope with the
 	// entity's signature and no countersignature.
 	Prepared []byte `json:"prepared"`
 	// State is where the preparation is.
 	State IssuanceState `json:"state"`
+	// EntryHash is the SHA-256 of the countersigned entry as submitted,
+	// in hex, from IssuanceSubmitting on.
+	EntryHash string `json:"entry_hash,omitempty"`
+	// Index is the entry's index in the log, once accepted.
+	Index uint64 `json:"index"`
+	// LogRef is the entry's final event reference, <lr>@<index>, once
+	// accepted.
+	LogRef string `json:"lr,omitempty"`
+}
+
+// clone returns a copy that shares nothing with i.
+func (i *Issuance) clone() *Issuance {
+	if i == nil {
+		return nil
+	}
+	c := *i
+	c.Prepared = bytes.Clone(i.Prepared)
+	return &c
+}
+
+// hashHex is the SHA-256 of b in hex: how an entry is kept and compared.
+func hashHex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 // PrepareIssuance builds the agent's ISSUANCE entry, signs it with the
@@ -121,6 +177,124 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent) ([]byte, e
 		return nil, fmt.Errorf("registry: encoding the ISSUANCE entry of %s: %w", agent.FQDN, err)
 	}
 	return raw, nil
+}
+
+// Activate takes the agent's countersigned ISSUANCE entry, appends it to
+// the log and moves the agent to ACTIVE, republishing its records (ADR
+// 0001): the countersignature is the proof that the agent holds the key
+// it registered. entry must be the bytes PrepareIssuance answered with
+// the operational countersignature added and nothing else changed. It
+// returns the preparation as accepted, with the entry's hash, index and
+// final reference, and whether the entry had been accepted before, in
+// which case nothing happens again. It returns ErrNoTransparencyLog,
+// ErrInvalidDomain, ErrAgentNotFound, ErrIssuanceNotPrepared,
+// ErrIssuanceIndeterminate while an earlier submit is in flight, a
+// *TransitionError for an agent that left PROVISIONING, ErrInvalidEntry,
+// ErrPreparationMismatch and ErrSignatureInvalid for the entry, and the
+// log's or the provider's error wrapped.
+func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (*Issuance, bool, error) {
+	if r.tlog == nil {
+		return nil, false, ErrNoTransparencyLog
+	}
+	name, err := dnsid.NormalizeFQDN(fqdn)
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
+	}
+	entryHash := hashHex(entry)
+	var accepted *Issuance
+	err = r.store.InTransaction(ctx, func(tx Store) error {
+		agent, err := tx.GetAgent(ctx, name)
+		if err != nil {
+			return err
+		}
+		issuance := agent.Issuance
+		if issuance == nil {
+			return fmt.Errorf("%w for %s", ErrIssuanceNotPrepared, agent.FQDN)
+		}
+		switch issuance.State {
+		case IssuanceAccepted:
+			if issuance.EntryHash != entryHash {
+				return fmt.Errorf("%w: the entry accepted for %s has another hash", ErrPreparationMismatch, agent.FQDN)
+			}
+			accepted = issuance.clone()
+			return nil
+		case IssuanceSubmitting:
+			return fmt.Errorf("%w: %s", ErrIssuanceIndeterminate, agent.FQDN)
+		}
+		if agent.State != dnsidlog.AgentStateProvisioning {
+			return &TransitionError{From: agent.State, To: dnsidlog.AgentStateActive}
+		}
+		if err := r.checkCountersigned(ctx, agent, entry); err != nil {
+			return err
+		}
+		issuance.State, issuance.EntryHash = IssuanceSubmitting, entryHash
+		return tx.UpdateAgent(ctx, agent)
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	if accepted != nil {
+		return accepted, true, nil
+	}
+	// The store says the entry is on its way, so the append and the move
+	// finish even when the caller's request ends first: a retry then
+	// finds the result rather than a submission stuck in flight.
+	ctx = context.WithoutCancel(ctx)
+	index, err := r.tlog.Append(ctx, entry)
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: appending the ISSUANCE entry of %s: %w", ErrIssuanceIndeterminate, name, err)
+	}
+	agent, err := r.transition(ctx, name, func(a *Agent) error {
+		if a.Issuance == nil || a.Issuance.State != IssuanceSubmitting || a.Issuance.EntryHash != entryHash {
+			return fmt.Errorf("registry: the ISSUANCE preparation of %s changed while its entry was appended", a.FQDN)
+		}
+		a.Issuance.State, a.Issuance.Index = IssuanceAccepted, index
+		a.Issuance.LogRef = string(r.streamReference(a).FinalEventRef(index))
+		return a.Transition(dnsidlog.AgentStateActive, r.now())
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return agent.Issuance.clone(), false, nil
+}
+
+// checkCountersigned checks a submitted entry against the agent's
+// preparation the way the log method defines it: it parses as an entry
+// of the agent's stream, it is an ISSUANCE, the bytes the signatures
+// cover are the preparation's, the entity's and the operational
+// signatures both verify against the keys the entry names, and the bytes
+// are the canonical form dnsid-go would append.
+func (r *Registry) checkCountersigned(ctx context.Context, agent *Agent, entry []byte) error {
+	client, err := c2sptlog.New(r.streamReference(agent).String())
+	if err != nil {
+		return fmt.Errorf("registry: log reference of %s: %w", agent.FQDN, err)
+	}
+	submitted, err := client.ParsePreparedEvent(entry)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidEntry, err)
+	}
+	event, err := submitted.Event()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidEntry, err)
+	}
+	if event.Type != dnsidlog.LogEventIssuance {
+		return fmt.Errorf("%w: a %s entry; only an ISSUANCE entry activates an agent", ErrInvalidEntry, event.Type)
+	}
+	prepared, err := client.ParsePreparedEvent(agent.Issuance.Prepared)
+	if err != nil {
+		return fmt.Errorf("registry: the preparation of %s does not parse: %w", agent.FQDN, err)
+	}
+	if !bytes.Equal(prepared.SignedBytes(), submitted.SignedBytes()) {
+		return fmt.Errorf("%w: the signed bytes of %s differ from the preparation's", ErrPreparationMismatch, agent.FQDN)
+	}
+	canonical, err := client.PreparedEntryBytes(ctx, submitted)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrSignatureInvalid, err)
+	}
+	if !bytes.Equal(canonical, entry) {
+		return fmt.Errorf("%w: the entry is not in canonical form", ErrInvalidEntry)
+	}
+	return nil
 }
 
 // errEntityKeyFixed is the answer to a key operation the entity signer

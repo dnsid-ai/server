@@ -2,9 +2,15 @@ package registry_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
+	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/stretchr/testify/assert"
@@ -19,6 +25,37 @@ import (
 func issuanceRegistry(t *testing.T, l registry.TransparencyLog) (*registry.Registry, *recordingProvider, registry.Store, *registry.Agent) {
 	t.Helper()
 	return logRegistry(t, l)
+}
+
+// operationalProvider is the ed25519-a key as the dnsid.KeyProvider the
+// agent countersigns with, loaded from the fixture through dnsid-go.
+func operationalProvider(t *testing.T) *dnsid.LocalKeyProvider {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "operational.json")
+	require.NoError(t, os.WriteFile(path, testkeys.JWK(t, "ed25519-a-private"), 0o600))
+	kp, err := dnsid.NewLocalKeyProvider(path)
+	require.NoError(t, err)
+	return kp
+}
+
+// countersign adds the agent's countersignature to the prepared bytes
+// the way dnsid-go's client does and returns the entry to submit.
+func countersign(t *testing.T, lr string, prepared []byte, kp dnsid.KeyProvider) []byte {
+	t.Helper()
+	client, err := c2sptlog.New(lr)
+	require.NoError(t, err)
+	event, err := client.ParsePreparedEvent(prepared)
+	require.NoError(t, err)
+	event, err = client.SignPreparedEvent(context.Background(), event, c2sptlog.SignerOperationalCountersignature, kp)
+	require.NoError(t, err)
+	entry, err := client.PreparedEntryBytes(context.Background(), event)
+	require.NoError(t, err)
+	return entry
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 // entryLR is the lr member of an entry: the stream it names.
@@ -110,6 +147,193 @@ func putInState(t *testing.T, store registry.Store, state dnsidlog.AgentState) {
 	require.NoError(t, err)
 	agent.State = state
 	require.NoError(t, store.UpdateAgent(context.Background(), agent))
+}
+
+// TestActivate is the done-when check on the registry side: the
+// countersigned entry is appended to a real log, the agent moves to
+// ACTIVE with its records republished, the preparation is accepted with
+// the entry's index, and a replay answers the same without touching the
+// log again.
+func TestActivate(t *testing.T) {
+	l := openLog(t)
+	r, provider, store, _ := issuanceRegistry(t, l)
+	ctx := context.Background()
+	prepared, _, err := r.PrepareIssuance(ctx, recordFQDN)
+	require.NoError(t, err)
+	lr := entryLR(t, prepared)
+	entry := countersign(t, lr, prepared, operationalProvider(t))
+
+	result, replayed, err := r.Activate(ctx, recordFQDN, entry)
+	require.NoError(t, err)
+	assert.False(t, replayed)
+	assert.Equal(t, registry.IssuanceAccepted, result.State)
+	assert.Equal(t, sha256Hex(entry), result.EntryHash)
+	assert.Equal(t, uint64(0), result.Index)
+	assert.Equal(t, lr+"@0", result.LogRef)
+	ref, index, err := c2sptlog.ParseFinalEventRef(dnsidlog.LogRef(result.LogRef))
+	require.NoError(t, err)
+	assert.Equal(t, lr, ref.String())
+	assert.Equal(t, uint64(0), index)
+
+	stored, err := store.GetAgent(ctx, recordFQDN)
+	require.NoError(t, err)
+	assert.Equal(t, dnsidlog.AgentStateActive, stored.State)
+	assert.True(t, stored.LastTransitionAt.Equal(t0))
+	assert.Equal(t, result, stored.Issuance, "the stored preparation is the result")
+	assert.Equal(t, 1, provider.updates, "the records were republished")
+	assert.Equal(t, 1, provider.publishes)
+
+	bundle, err := l.ReadEntryBundle(ctx, 0, 1)
+	require.NoError(t, err)
+	assert.Equal(t, append(binary.BigEndian.AppendUint16(nil, uint16(len(entry))), entry...), bundle, "the entry is in the log as submitted")
+
+	t.Run("replay", func(t *testing.T) {
+		again, replayed, err := r.Activate(ctx, recordFQDN, entry)
+		require.NoError(t, err)
+		assert.True(t, replayed)
+		assert.Equal(t, result, again)
+		assert.Equal(t, 1, provider.updates, "nothing happened again")
+		_, err = l.ReadEntryBundle(ctx, 0, 2)
+		assert.Error(t, err, "the log still holds one entry")
+	})
+	t.Run("another entry after acceptance", func(t *testing.T) {
+		_, _, err := r.Activate(ctx, recordFQDN, []byte(`{}`))
+		assert.ErrorIs(t, err, registry.ErrPreparationMismatch)
+	})
+	t.Run("a second preparation is the first", func(t *testing.T) {
+		again, existing, err := r.PrepareIssuance(ctx, recordFQDN)
+		require.NoError(t, err)
+		assert.True(t, existing)
+		assert.Equal(t, prepared, again)
+	})
+}
+
+// TestActivateRefuses: each way a submission can be wrong is refused with
+// its error, and nothing moves.
+func TestActivateRefuses(t *testing.T) {
+	ctx := context.Background()
+	prepare := func(t *testing.T, l registry.TransparencyLog) (*registry.Registry, registry.Store, []byte, string) {
+		t.Helper()
+		r, _, store, _ := issuanceRegistry(t, l)
+		prepared, _, err := r.PrepareIssuance(ctx, recordFQDN)
+		require.NoError(t, err)
+		lr := entryLR(t, prepared)
+		return r, store, prepared, lr
+	}
+	stillProvisioning := func(t *testing.T, store registry.Store) {
+		t.Helper()
+		stored, err := store.GetAgent(ctx, recordFQDN)
+		require.NoError(t, err)
+		assert.Equal(t, dnsidlog.AgentStateProvisioning, stored.State)
+		assert.Equal(t, registry.IssuancePrepared, stored.Issuance.State)
+	}
+
+	t.Run("tampered", func(t *testing.T) {
+		r, store, prepared, lr := prepare(t, openLog(t))
+		entry := countersign(t, lr, prepared, operationalProvider(t))
+		var envelope map[string]any
+		require.NoError(t, json.Unmarshal(entry, &envelope))
+		envelope["ts"] = int64(envelope["ts"].(float64)) + 1
+		tampered, err := json.Marshal(envelope)
+		require.NoError(t, err)
+		_, _, err = r.Activate(ctx, recordFQDN, tampered)
+		assert.ErrorIs(t, err, registry.ErrPreparationMismatch)
+		stillProvisioning(t, store)
+	})
+	t.Run("not countersigned", func(t *testing.T) {
+		r, store, prepared, _ := prepare(t, openLog(t))
+		_, _, err := r.Activate(ctx, recordFQDN, prepared)
+		assert.ErrorIs(t, err, registry.ErrSignatureInvalid)
+		stillProvisioning(t, store)
+	})
+	t.Run("countersignature does not verify", func(t *testing.T) {
+		r, store, prepared, lr := prepare(t, openLog(t))
+		entry := countersign(t, lr, prepared, operationalProvider(t))
+		var envelope map[string]any
+		require.NoError(t, json.Unmarshal(entry, &envelope))
+		sigs := envelope["sigs"].(map[string]any)
+		op := sigs["op"].(map[string]any)
+		sig := op["sig"].(string)
+		op["sig"] = sig[:len(sig)-2] + "AA"
+		forged, err := json.Marshal(envelope)
+		require.NoError(t, err)
+		_, _, err = r.Activate(ctx, recordFQDN, forged)
+		assert.ErrorIs(t, err, registry.ErrSignatureInvalid)
+		stillProvisioning(t, store)
+	})
+	t.Run("not an entry", func(t *testing.T) {
+		r, store, _, _ := prepare(t, openLog(t))
+		for name, entry := range map[string][]byte{"not JSON": []byte("entry"), "empty object": []byte(`{}`), "another kind": []byte(`{"v":1,"kind":"other"}`)} {
+			_, _, err := r.Activate(ctx, recordFQDN, entry)
+			assert.ErrorIs(t, err, registry.ErrInvalidEntry, name)
+		}
+		stillProvisioning(t, store)
+	})
+	t.Run("not an ISSUANCE", func(t *testing.T) {
+		r, store, prepared, lr := prepare(t, openLog(t))
+		entry := countersign(t, lr, prepared, operationalProvider(t))
+		var envelope map[string]any
+		require.NoError(t, json.Unmarshal(entry, &envelope))
+		envelope["type"] = "RETIREMENT"
+		retirement, err := json.Marshal(envelope)
+		require.NoError(t, err)
+		_, _, err = r.Activate(ctx, recordFQDN, retirement)
+		assert.ErrorIs(t, err, registry.ErrInvalidEntry)
+		stillProvisioning(t, store)
+	})
+	t.Run("no preparation", func(t *testing.T) {
+		r, _, _, _ := issuanceRegistry(t, openLog(t))
+		_, _, err := r.Activate(ctx, recordFQDN, []byte(`{}`))
+		assert.ErrorIs(t, err, registry.ErrIssuanceNotPrepared)
+	})
+	t.Run("submission in flight", func(t *testing.T) {
+		r, store, prepared, lr := prepare(t, openLog(t))
+		entry := countersign(t, lr, prepared, operationalProvider(t))
+		agent, err := store.GetAgent(ctx, recordFQDN)
+		require.NoError(t, err)
+		agent.Issuance.State, agent.Issuance.EntryHash = registry.IssuanceSubmitting, sha256Hex(entry)
+		require.NoError(t, store.UpdateAgent(ctx, agent))
+		_, _, err = r.Activate(ctx, recordFQDN, entry)
+		assert.ErrorIs(t, err, registry.ErrIssuanceIndeterminate)
+	})
+	t.Run("agent left PROVISIONING", func(t *testing.T) {
+		r, store, prepared, lr := prepare(t, openLog(t))
+		entry := countersign(t, lr, prepared, operationalProvider(t))
+		putInState(t, store, dnsidlog.AgentStateRevoked)
+		_, _, err := r.Activate(ctx, recordFQDN, entry)
+		var refused *registry.TransitionError
+		require.ErrorAs(t, err, &refused)
+		assert.Equal(t, dnsidlog.AgentStateRevoked, refused.From)
+	})
+	t.Run("unknown agent", func(t *testing.T) {
+		r, _, _, _ := issuanceRegistry(t, openLog(t))
+		_, _, err := r.Activate(ctx, "nobody.agents.example.test", []byte(`{}`))
+		assert.ErrorIs(t, err, registry.ErrAgentNotFound)
+		_, _, err = r.Activate(ctx, "not a name", []byte(`{}`))
+		assert.ErrorIs(t, err, registry.ErrInvalidDomain)
+	})
+	t.Run("no log", func(t *testing.T) {
+		r, _, _, _ := issuanceRegistry(t, nil)
+		_, _, err := r.Activate(ctx, recordFQDN, []byte(`{}`))
+		assert.ErrorIs(t, err, registry.ErrNoTransparencyLog)
+	})
+	t.Run("provider refuses the republish", func(t *testing.T) {
+		l := openLog(t)
+		r, provider, store, _ := issuanceRegistry(t, l)
+		prepared, _, err := r.PrepareIssuance(ctx, recordFQDN)
+		require.NoError(t, err)
+		lr := entryLR(t, prepared)
+		entry := countersign(t, lr, prepared, operationalProvider(t))
+		provider.refuse = assert.AnError
+		_, _, err = r.Activate(ctx, recordFQDN, entry)
+		require.ErrorIs(t, err, assert.AnError)
+		stored, err := store.GetAgent(ctx, recordFQDN)
+		require.NoError(t, err)
+		assert.Equal(t, dnsidlog.AgentStateProvisioning, stored.State, "the move rolled back")
+		assert.Equal(t, registry.IssuanceSubmitting, stored.Issuance.State, "the entry is in the log, so the preparation stays in flight")
+		_, _, err = r.Activate(ctx, recordFQDN, entry)
+		assert.ErrorIs(t, err, registry.ErrIssuanceIndeterminate, "a retry does not append again")
+	})
 }
 
 // TestPrepareAssignsStream: an agent from before streams gets one when

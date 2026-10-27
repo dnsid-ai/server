@@ -47,11 +47,6 @@ func (unimplemented) RevokeAgent(context.Context, generated.RevokeAgentRequestOb
 	return generated.RevokeAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
 }
 
-// SubmitPreparedEvent answers POST /api/v1/agent/{fqdn}/tlog/events with 501.
-func (unimplemented) SubmitPreparedEvent(context.Context, generated.SubmitPreparedEventRequestObject) (generated.SubmitPreparedEventResponseObject, error) {
-	return generated.SubmitPreparedEventdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
-}
-
 // PrepareKeyRotation answers POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare with 501.
 func (unimplemented) PrepareKeyRotation(context.Context, generated.PrepareKeyRotationRequestObject) (generated.PrepareKeyRotationResponseObject, error) {
 	return generated.PrepareKeyRotationdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil

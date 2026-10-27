@@ -24,3 +24,10 @@ Feature: status-service
     Given it has registered a managed agent with that key
     When it fetches the status document for "no-such-agent.invalid" at the place its status names
     Then the registry refuses with 404 "not_found"
+
+  @status-service-active
+  Scenario: an active agent's status document says so
+    Given it has registered a managed agent with that key
+    And it has activated that agent through its ISSUANCE entry
+    When it fetches the status document its status names
+    Then the registry answers 200 with a status document in state ACTIVE

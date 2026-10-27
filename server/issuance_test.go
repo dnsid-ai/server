@@ -3,14 +3,19 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/stretchr/testify/assert"
@@ -95,6 +100,25 @@ func entryLR(t *testing.T, entry []byte) string {
 	return envelope.LR
 }
 
+// countersign adds the agent's countersignature with the ed25519-a key
+// through dnsid-go.
+func countersign(t *testing.T, lr string, prepared []byte) []byte {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "operational.json")
+	require.NoError(t, os.WriteFile(path, testkeys.JWK(t, "ed25519-a-private"), 0o600))
+	kp, err := dnsid.NewLocalKeyProvider(path)
+	require.NoError(t, err)
+	client, err := c2sptlog.New(lr)
+	require.NoError(t, err)
+	event, err := client.ParsePreparedEvent(prepared)
+	require.NoError(t, err)
+	event, err = client.SignPreparedEvent(context.Background(), event, c2sptlog.SignerOperationalCountersignature, kp)
+	require.NoError(t, err)
+	entry, err := client.PreparedEntryBytes(context.Background(), event)
+	require.NoError(t, err)
+	return entry
+}
+
 func agentStatus(t *testing.T, h http.Handler) generated.AgentDetail {
 	t.Helper()
 	resp := serveOn(t, h, "registry.example.test", "/api/v1/agent/"+issuanceFQDN+"/status")
@@ -105,9 +129,11 @@ func agentStatus(t *testing.T, h http.Handler) generated.AgentDetail {
 	return detail
 }
 
-// TestIssuanceRoutes: the prepare route answers the entity-signed entry
-// for the record's stream, keeps it on the agent without moving it, and
-// answers it again with or without the deprecated key.
+// TestIssuanceRoutes is the done-when check on the server side: the
+// prepare route answers the entity-signed entry for the record's stream,
+// the events route takes it back countersigned, appends it and moves the
+// agent to READY, and each route replays with or without the deprecated
+// key.
 func TestIssuanceRoutes(t *testing.T) {
 	l := openTLog(t)
 	h, r, store := issuanceServer(t, l)
@@ -138,24 +164,62 @@ func TestIssuanceRoutes(t *testing.T) {
 		}
 	})
 
+	entry := countersign(t, lr, prepared)
+	resp, body := postEntry(t, h, issuanceFQDN, "events", "", entry)
+	require.Equalf(t, http.StatusCreated, resp.StatusCode, "body: %s", body)
+	var result dnsid.SubmissionResult
+	require.NoError(t, json.Unmarshal(body, &result), "dnsid-go reads the result")
+	sum := sha256.Sum256(entry)
+	assert.Equal(t, dnsid.SubmissionStateAccepted, result.State)
+	assert.Equal(t, hex.EncodeToString(sum[:]), result.EntryHash)
+	require.NotNil(t, result.Index)
+	assert.Equal(t, uint64(0), *result.Index)
+	assert.Equal(t, lr+"@0", result.LogRef)
+
+	detail := agentStatus(t, h)
+	assert.Equal(t, generated.RegistryStatusREADY, detail.Status)
+	assert.Equal(t, generated.ProtocolStatus(dnsidlog.AgentStateActive), detail.ProtocolStatus.State)
+	assert.True(t, detail.DnsPublished)
+	_, doc, _ := fetchStatus(t, h, "registry.example.test", issuanceFQDN)
+	assert.Equal(t, dnsid.AgentStateActive, doc.State, "the su document follows")
+	bundle, err := l.ReadEntryBundle(context.Background(), 0, 1)
+	require.NoError(t, err)
+	assert.True(t, bytes.HasSuffix(bundle, entry), "the entry is in the log")
+
+	t.Run("events replays", func(t *testing.T) {
+		for _, key := range []string{"", "any key"} {
+			resp, again := postEntry(t, h, issuanceFQDN, "events", key, entry)
+			assert.Equalf(t, http.StatusOK, resp.StatusCode, "Idempotency-Key %q is ignored", key)
+			assert.JSONEq(t, string(body), string(again))
+		}
+	})
+	t.Run("another entry after acceptance", func(t *testing.T) {
+		resp, body := postEntry(t, h, issuanceFQDN, "events", "", []byte(`{}`))
+		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+		assert.Equal(t, codePreparationMismatch, errorBody(t, body).Error)
+	})
+	t.Run("prepare after acceptance replays too", func(t *testing.T) {
+		resp, again := postEntry(t, h, issuanceFQDN, "issuance/prepare", "", nil)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, prepared, again)
+	})
 	t.Run("the stored agent", func(t *testing.T) {
 		agent, err := store.GetAgent(context.Background(), issuanceFQDN)
 		require.NoError(t, err)
-		assert.Equal(t, dnsidlog.AgentStateProvisioning, agent.State, "preparing moves nothing")
+		assert.Equal(t, dnsidlog.AgentStateActive, agent.State)
 		require.NotNil(t, agent.Issuance)
-		assert.Equal(t, registry.IssuancePrepared, agent.Issuance.State)
-		assert.Equal(t, prepared, agent.Issuance.Prepared)
+		assert.Equal(t, registry.IssuanceAccepted, agent.Issuance.State)
 	})
 }
 
-// TestIssuanceRoutesRefuse: every refusal of the prepare route, each
-// with its status and code, each checked against the contract.
+// TestIssuanceRoutesRefuse: every refusal of the two routes, each with
+// its status and code, each checked against the contract.
 func TestIssuanceRoutesRefuse(t *testing.T) {
-	fresh := func(t *testing.T) (http.Handler, *registry.Registry, *sqlite.Store) {
+	fresh := func(t *testing.T) (http.Handler, *registry.Registry, *sqlite.Store, []byte, string) {
 		t.Helper()
 		h, r, store := issuanceServer(t, openTLog(t))
-		prepare(t, h)
-		return h, r, store
+		prepared, lr := prepare(t, h)
+		return h, r, store, prepared, lr
 	}
 	refused := func(t *testing.T, resp *http.Response, body []byte, status int, code string) {
 		t.Helper()
@@ -164,7 +228,7 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 	}
 
 	t.Run("prepare", func(t *testing.T) {
-		h, r, store := fresh(t)
+		h, r, store, _, _ := fresh(t)
 		resp, body := postEntry(t, h, "nobody.agents.example.test", "issuance/prepare", "", nil)
 		refused(t, resp, body, http.StatusNotFound, codeNotFound)
 		resp, body = postEntry(t, h, "not%20a%20name", "issuance/prepare", "", nil)
@@ -179,9 +243,66 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 		refused(t, resp, body, http.StatusConflict, codeWrongState)
 	})
 
+	t.Run("events", func(t *testing.T) {
+		h, r, store, prepared, lr := fresh(t)
+		entry := countersign(t, lr, prepared)
+
+		resp, body := postEntry(t, h, issuanceFQDN, "events", "", []byte("entry"))
+		refused(t, resp, body, http.StatusBadRequest, codeBadRequest)
+		resp, body = postEntry(t, h, issuanceFQDN, "events", "", nil)
+		refused(t, resp, body, http.StatusBadRequest, codeBadRequest)
+		resp, body = postEntry(t, h, issuanceFQDN, "events", "", []byte(`{"pad":"`+strings.Repeat("x", maxEntryBytes)+`"}`))
+		refused(t, resp, body, http.StatusBadRequest, codeBadRequest)
+		resp, body = postEntry(t, h, "nobody.agents.example.test", "events", "", entry)
+		refused(t, resp, body, http.StatusNotFound, codeNotFound)
+		resp, body = postEntry(t, h, issuanceFQDN, "events", "", []byte(`{}`))
+		refused(t, resp, body, http.StatusUnprocessableEntity, codeInvalidEntry)
+		resp, body = postEntry(t, h, issuanceFQDN, "events", "", prepared)
+		refused(t, resp, body, http.StatusUnprocessableEntity, codeSignatureInvalid)
+
+		var envelope map[string]any
+		require.NoError(t, json.Unmarshal(entry, &envelope))
+		envelope["ts"] = int64(envelope["ts"].(float64)) + 1
+		tampered, err := json.Marshal(envelope)
+		require.NoError(t, err)
+		resp, body = postEntry(t, h, issuanceFQDN, "events", "", tampered)
+		refused(t, resp, body, http.StatusUnprocessableEntity, codePreparationMismatch)
+
+		require.NoError(t, json.Unmarshal(entry, &envelope))
+		envelope["type"] = string(dnsidlog.LogEventKeyRotation)
+		rotation, err := json.Marshal(envelope)
+		require.NoError(t, err)
+		resp, body = postEntry(t, h, issuanceFQDN, "events", "", rotation)
+		refused(t, resp, body, http.StatusUnprocessableEntity, codeInvalidEntry)
+
+		agent, err := store.GetAgent(context.Background(), issuanceFQDN)
+		require.NoError(t, err)
+		assert.Equal(t, dnsidlog.AgentStateProvisioning, agent.State, "nothing moved")
+		assert.Equal(t, registry.IssuancePrepared, agent.Issuance.State)
+
+		agent.Issuance.State = registry.IssuanceSubmitting
+		require.NoError(t, store.UpdateAgent(context.Background(), agent))
+		resp, body = postEntry(t, h, issuanceFQDN, "events", "", entry)
+		refused(t, resp, body, http.StatusServiceUnavailable, codeSubmissionIndeterminate)
+		agent.Issuance.State = registry.IssuancePrepared
+		require.NoError(t, store.UpdateAgent(context.Background(), agent))
+
+		putInState(t, r, store, issuanceFQDN, dnsidlog.AgentStateRevoked)
+		resp, body = postEntry(t, h, issuanceFQDN, "events", "", entry)
+		refused(t, resp, body, http.StatusConflict, codeWrongState)
+	})
+
+	t.Run("events without a preparation", func(t *testing.T) {
+		h, _, _ := issuanceServer(t, openTLog(t))
+		resp, body := postEntry(t, h, issuanceFQDN, "events", "", []byte(`{}`))
+		refused(t, resp, body, http.StatusNotFound, codePreparationNotFound)
+	})
+
 	t.Run("no log", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, nil)
 		resp, body := postEntry(t, h, issuanceFQDN, "issuance/prepare", "", nil)
+		refused(t, resp, body, http.StatusServiceUnavailable, codeTLogUnavailable)
+		resp, body = postEntry(t, h, issuanceFQDN, "events", "", []byte(`{}`))
 		refused(t, resp, body, http.StatusServiceUnavailable, codeTLogUnavailable)
 	})
 
@@ -189,11 +310,15 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 		h := New(Deps{Registry: issuanceRegistryOnly(t)})
 		resp, _ := postEntry(t, h, issuanceFQDN, "issuance/prepare", "", nil)
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+		resp, _ = postEntry(t, h, issuanceFQDN, "events", "", []byte(`{}`))
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	})
 
 	t.Run("without a registry", func(t *testing.T) {
 		h := New(Deps{Authenticator: Anonymous{}})
 		resp, _ := postEntry(t, h, issuanceFQDN, "issuance/prepare", "", nil)
+		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+		resp, _ = postEntry(t, h, issuanceFQDN, "events", "", []byte(`{}`))
 		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 	})
 }

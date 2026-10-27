@@ -51,18 +51,25 @@ type world struct {
 	// dnsid-go parsed it and checkpoint the checkpoint as fetched. After
 	// readTLogTiles, tlogRead is set, tlogSize is the checkpoint's size, and
 	// tlogEntries holds the entries the scan proved or scanErr says why it
-	// could not.
-	tlog        c2sptlog.Reference
-	policy      *c2sptlog.Policy
-	checkpoint  []byte
-	tlogRead    bool
-	tlogSize    uint64
-	tlogEntries [][]byte
-	scanErr     error
+	// could not; after readTLogHistory, history holds the agent's entries
+	// with their proofs instead, and entityThumbprint the ek document's
+	// key beside operational.
+	tlog             c2sptlog.Reference
+	policy           *c2sptlog.Policy
+	checkpoint       []byte
+	tlogRead         bool
+	tlogSize         uint64
+	tlogEntries      [][]byte
+	history          []c2sptlog.ProvenEntry
+	entityThumbprint string
+	scanErr          error
 	// issuanceLR is the log reference the agent's ISSUANCE entry names,
-	// and prepared the entry as prepared.
+	// prepared the entry as prepared, entry the countersigned entry as
+	// last submitted, and submission the result once accepted.
 	issuanceLR string
 	prepared   []byte
+	entry      []byte
+	submission *dnsid.SubmissionResult
 	// what names the last request, for messages: "GET /health".
 	what   string
 	status int

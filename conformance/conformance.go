@@ -13,6 +13,7 @@ package conformance
 import (
 	"context"
 	"embed"
+	"fmt"
 
 	"github.com/cucumber/godog"
 )
@@ -80,6 +81,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Given(`^it has learned the entity key its status names$`, w.learnedEntityKey)
 	sc.Given(`^it has fetched the canonical record of that agent$`, w.fetchedCanonicalRecord)
 	sc.Given(`^it has asked the registry to prepare its ISSUANCE entry$`, w.hasPrepared)
+	sc.Given(`^it has activated that agent through its ISSUANCE entry$`, w.activated)
 
 	sc.When(`^the runner reads (/\S+)$`, w.read)
 	sc.When(`^it registers a managed agent with that key and no domain$`, w.register)
@@ -101,7 +103,12 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^the runner reads the log's tiles and entry bundles the record's lr names$`, w.readTLogTiles)
 	sc.When(`^it fetches "([^"]+)" under the log its status names$`, w.fetchTLogPath)
 	sc.When(`^it posts to "([^"]+)" under the log its status names$`, w.postTLogPath)
+	sc.When(`^the runner reads the log the record's lr names$`, w.readTLogHistory)
 	sc.When(`^it asks the registry to prepare its ISSUANCE entry( again)?$`, w.prepareIssuance)
+	sc.When(`^it countersigns the entry and submits it$`, w.countersignAndSubmit)
+	sc.When(`^it countersigns the entry with its timestamp changed and submits it$`, w.countersignTamperedAndSubmit)
+	sc.When(`^it submits the same entry again$`, w.submitAgain)
+	sc.When(`^it submits an entry it prepared itself$`, w.submitSelfPrepared)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)
@@ -119,20 +126,28 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^the checkpoint verifies under the policy$`, w.checkpointVerifies)
 	sc.Then(`^they reproduce the checkpoint's root$`, w.tilesReproduceRoot)
 	sc.Then(`^the answer allows GET alone$`, w.allowsGETAlone)
+	sc.Then(`^it holds an ISSUANCE entry for the agent whose keys are the ones the record's ku and ek documents serve, with an inclusion proof the policy accepts$`, w.holdsIssuanceEntry)
 	sc.Then(`^the registry answers (\d+) with a prepared entry bound to the record's log reference$`, w.answersPreparedEntry)
 	sc.Then(`^the registry answers (\d+) with the same prepared entry$`, w.answersSamePreparedEntry)
+	sc.Then(`^the registry answers (\d+) with the entry accepted$`, w.answersAccepted)
+	sc.Then(`^the registry answers (\d+) with the same result as before$`, w.answersSameResult)
 }
 
 // RegisterAgent registers a managed agent with a fresh operational key
-// through the reference API and returns the name the registry gave it,
-// so the spec suite can run against a registry that has no agent to name
-// yet. It is the runner's setup, not a scenario: the spec features know
-// nothing of the API, and a registry that fails here fails every spec
-// scenario at its Background.
+// through the reference API, activates it through its ISSUANCE entry and
+// returns the name the registry gave it, so the spec suite can run
+// against a registry that has no agent to name yet and sees one whose
+// identity is issued. It is the runner's setup, not a scenario: the spec
+// features know nothing of the API, and a registry that fails here fails
+// every spec scenario at its Background.
 func RegisterAgent(ctx context.Context, t *Target) (string, error) {
+	ctx = WithTarget(ctx, t)
 	w := &world{agent: newAgent()}
-	if err := w.registered(WithTarget(ctx, t)); err != nil {
+	if err := w.registered(ctx); err != nil {
 		return "", err
+	}
+	if err := w.activated(ctx); err != nil {
+		return "", fmt.Errorf("activating %s: %w", w.agent.domain, err)
 	}
 	return w.agent.domain, nil
 }

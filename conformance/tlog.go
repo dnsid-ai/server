@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	formatlog "github.com/transparency-dev/formats/log"
 	formatnote "github.com/transparency-dev/formats/note"
@@ -140,6 +141,33 @@ func acceptedWitness(witnesses []note.Verifier, sig note.Signature) bool {
 	return false
 }
 
+// scanner fetches and verifies the policy document and the checkpoint as
+// log-checkpoint does and returns dnsid-go's scanner over the log, which
+// reads the tiles through the Target, and the checkpoint.
+func (w *world) scanner(ctx context.Context) (*c2sptlog.ScanSource, *formatlog.Checkpoint, error) {
+	if err := w.fetchTLogPolicyAndCheckpoint(ctx); err != nil {
+		return nil, nil, err
+	}
+	cp, err := verifyCheckpoint(w.tlog, *w.policy, w.checkpoint, time.Now())
+	if err != nil {
+		return nil, nil, fmt.Errorf("the checkpoint at %s%s %w", w.tlog.LogPrefix, checkpointPath, err)
+	}
+	target := TargetFrom(ctx)
+	source, err := c2sptlog.NewScanSource(w.verifyingPolicy(), c2sptlog.ScanSourceConfig{HTTPClient: target.client(), Transport: target.RoundTripper()})
+	if err != nil {
+		return nil, nil, fmt.Errorf("building the log reader: %w", err)
+	}
+	return source, cp, nil
+}
+
+// verifyingPolicy is the policy document's policy with dnsid-go's
+// freshness rule, for the scanner and for an inclusion proof.
+func (w *world) verifyingPolicy() c2sptlog.Policy {
+	policy := *w.policy
+	policy.MaxCheckpointAge = checkpointMaxAge
+	return policy
+}
+
 // readTLogTiles is the When of log-tiles: it fetches and verifies the
 // policy document and the checkpoint as log-checkpoint does, then reads
 // every entry bundle and level-zero tile the checkpoint's size implies
@@ -147,29 +175,117 @@ func acceptedWitness(witnesses []note.Verifier, sig note.Signature) bool {
 // root with the checkpoint's. A tile that cannot be fetched ends the step
 // here; a tree that does not reproduce the root is kept for the Then.
 func (w *world) readTLogTiles(ctx context.Context) error {
-	if err := w.fetchTLogPolicyAndCheckpoint(ctx); err != nil {
+	source, cp, err := w.scanner(ctx)
+	if err != nil {
 		return err
-	}
-	cp, err := verifyCheckpoint(w.tlog, *w.policy, w.checkpoint, time.Now())
-	if err != nil {
-		return fmt.Errorf("the checkpoint at %s%s %w", w.tlog.LogPrefix, checkpointPath, err)
-	}
-	policy := *w.policy
-	policy.MaxCheckpointAge = checkpointMaxAge
-	target := TargetFrom(ctx)
-	source, err := c2sptlog.NewScanSource(policy, c2sptlog.ScanSourceConfig{HTTPClient: target.client(), Transport: target.RoundTripper()})
-	if err != nil {
-		return fmt.Errorf("building the log reader: %w", err)
 	}
 	entries, err := source.FetchEntriesThrough(ctx, w.tlog, cp.Size)
 	var fetchErr *c2sptlog.ResourceFetchError
 	switch {
 	case errors.As(err, &fetchErr):
-		return target.fetchFailure(fetchErr)
+		return TargetFrom(ctx).fetchFailure(fetchErr)
 	case err != nil:
 		w.tlogSize, w.tlogRead, w.scanErr = cp.Size, true, err
 	default:
 		w.tlogSize, w.tlogRead, w.tlogEntries = cp.Size, true, entries
+	}
+	return nil
+}
+
+// readTLogHistory is the When of log-issuance-entry: it fetches and
+// verifies the policy document and the checkpoint as log-checkpoint
+// does, reads the agent's entries with their inclusion proofs through
+// dnsid-go's scanner, then fetches the ku and ek documents the record
+// names and keeps their keys' thumbprints for the Then. A document or a
+// tile that cannot be fetched ends the step here; a log that does not
+// verify is kept for the Then.
+func (w *world) readTLogHistory(ctx context.Context) error {
+	source, _, err := w.scanner(ctx)
+	if err != nil {
+		return err
+	}
+	history, err := source.RebuildCompleteHistory(ctx, w.tlog, w.fqdn)
+	var fetchErr *c2sptlog.ResourceFetchError
+	switch {
+	case errors.As(err, &fetchErr):
+		return TargetFrom(ctx).fetchFailure(fetchErr)
+	case err != nil:
+		w.tlogRead, w.scanErr = true, err
+	default:
+		w.tlogRead, w.history = true, history.Entries
+	}
+	if err := w.fetchFromRecord(ctx, "ku"); err != nil {
+		return err
+	}
+	if _, w.operational, err = w.answersSingleKeyJWKS(http.StatusOK); err != nil {
+		return err
+	}
+	if err := w.fetchFromRecord(ctx, "ek"); err != nil {
+		return err
+	}
+	if _, w.entityThumbprint, err = w.answersSingleKeyJWKS(http.StatusOK); err != nil {
+		return err
+	}
+	return nil
+}
+
+// holdsIssuanceEntry is the Then of log-issuance-entry: among the
+// agent's entries exactly one is an ISSUANCE in the record's stream; it
+// is signed by the entity key and the operational key it names, which
+// are the keys the ek and ku documents serve, under the record's gi; and
+// its inclusion proof verifies under the policy at its index.
+func (w *world) holdsIssuanceEntry(ctx context.Context) error {
+	if !w.tlogRead {
+		return errors.New("the runner has not read the log: the scenario reads it first")
+	}
+	if w.scanErr != nil {
+		return fmt.Errorf("the log under %s could not be read for %s: %w", w.tlog.LogPrefix, w.fqdn, w.scanErr)
+	}
+	client, err := c2sptlog.New(w.tlog.String())
+	if err != nil {
+		return fmt.Errorf("the record's lr %q: %w", w.tlog.String(), err)
+	}
+	var found []c2sptlog.ProvenEntry
+	var events []dnsidlog.LogEvent
+	for _, proven := range w.history {
+		prepared, err := client.ParsePreparedEvent(proven.Entry)
+		if err != nil {
+			continue // an entry of another stream, or not a lifecycle event
+		}
+		event, err := prepared.Event()
+		if err != nil || event.Type != dnsidlog.LogEventIssuance || event.Domain != w.fqdn {
+			continue
+		}
+		found, events = append(found, proven), append(events, event)
+	}
+	switch len(found) {
+	case 0:
+		return fmt.Errorf("the log under %s holds no ISSUANCE entry for %s in its stream among the %d entries that name the agent", w.tlog.LogPrefix, w.fqdn, len(w.history))
+	case 1:
+	default:
+		return fmt.Errorf("the log under %s holds %d ISSUANCE entries for %s in its stream, want exactly one", w.tlog.LogPrefix, len(found), w.fqdn)
+	}
+	proven, event := found[0], events[0]
+	where := fmt.Sprintf("the ISSUANCE entry for %s at index %d under %s", w.fqdn, proven.Index, w.tlog.LogPrefix)
+	prepared, _ := client.ParsePreparedEvent(proven.Entry)
+	if _, err := client.PreparedEntryBytes(ctx, prepared); err != nil {
+		return fmt.Errorf("%s is not signed by both the keys it names: %w", where, err)
+	}
+	if event.GovernanceID != w.record.GovernanceID {
+		return fmt.Errorf("%s names governanceId %q, want the record's gi %q", where, event.GovernanceID, w.record.GovernanceID)
+	}
+	if event.InitialOperationalThumbprint != w.operational {
+		return fmt.Errorf("%s carries an operational key with thumbprint %s, want the ku document's %s", where, event.InitialOperationalThumbprint, w.operational)
+	}
+	if event.InitialEntityThumbprint != w.entityThumbprint {
+		return fmt.Errorf("%s carries an entity key with thumbprint %s, want the ek document's %s", where, event.InitialEntityThumbprint, w.entityThumbprint)
+	}
+	verified, err := w.verifyingPolicy().VerifyProof(w.tlog, proven.Entry, proven.Proof)
+	if err != nil {
+		return fmt.Errorf("%s has an inclusion proof the policy refuses: %w", where, err)
+	}
+	if verified.Index != proven.Index {
+		return fmt.Errorf("%s proves index %d, want %d", where, verified.Index, proven.Index)
 	}
 	return nil
 }

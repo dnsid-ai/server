@@ -500,7 +500,7 @@ func testAgentIssuance(t *testing.T, s registry.Store) {
 	assert.Equal(t, byte('{'), mustGet(t, s, want.FQDN).Issuance.Prepared[0], "the store hands out a copy")
 
 	changed := mustGet(t, s, want.FQDN)
-	changed.Issuance = &registry.Issuance{Prepared: []byte(`{"kind":"dnsid.lifecycle","n":2}`), State: registry.IssuancePrepared}
+	changed.Issuance = &registry.Issuance{Prepared: []byte(`{"kind":"dnsid.lifecycle"}`), State: registry.IssuanceAccepted, EntryHash: "cd34", Index: 7, LogRef: "c2sp-tlog:public:https://registry.example.test/log#c3RyZWFtLW9uZQ@7"}
 	require.NoError(t, s.UpdateAgent(context.Background(), changed))
 	wantEqual(t, mustGet(t, s, want.FQDN), changed)
 
