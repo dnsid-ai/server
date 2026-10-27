@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 
 	"github.com/dnsid-ai/server/registry"
@@ -20,9 +21,9 @@ const (
 	codeBadRequest              = "bad_request"
 )
 
-// maxEntryBytes bounds a submitted entry, as the c2sp-tlog method and
-// dnsid-go's client do.
-const maxEntryBytes = 65535
+// maxEntryBytes bounds a submitted entry: a tiled log's entry bundle
+// prefixes each entry with a uint16 length, so no entry can be longer.
+const maxEntryBytes = math.MaxUint16
 
 // PrepareIssuance answers POST /api/v1/agent/{fqdn}/tlog/issuance/prepare
 // with the agent's ISSUANCE entry as the registry prepared and signed it,
