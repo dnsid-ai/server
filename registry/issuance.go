@@ -13,9 +13,9 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 )
 
-// ErrNoLog reports an operation that needs the log on a registry that
-// has none.
-var ErrNoLog = errors.New("registry: the registry has no log")
+// ErrNoTransparencyLog reports an operation that needs the transparency
+// log on a registry configured without one.
+var ErrNoTransparencyLog = errors.New("registry: no transparency log is configured")
 
 // IssuanceState is where an agent's ISSUANCE preparation is.
 type IssuanceState string
@@ -41,12 +41,12 @@ type Issuance struct {
 // agent has one preparation: a later call returns the same bytes with
 // replayed true, whatever has happened to it since. The entry names the
 // agent's stream in its lr member. It returns the entry and whether it
-// was a replay, or ErrNoLog, ErrInvalidDomain, ErrAgentNotFound, or a
-// *TransitionError for an agent not in PROVISIONING, since the entry is
-// what moves it to ACTIVE.
+// was a replay, or ErrNoTransparencyLog, ErrInvalidDomain,
+// ErrAgentNotFound, or a *TransitionError for an agent not in
+// PROVISIONING, since the entry is what moves it to ACTIVE.
 func (r *Registry) PrepareIssuance(ctx context.Context, fqdn string) (entry []byte, replayed bool, err error) {
 	if r.tlog == nil {
-		return nil, false, ErrNoLog
+		return nil, false, ErrNoTransparencyLog
 	}
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {

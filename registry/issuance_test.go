@@ -97,7 +97,7 @@ func TestPrepareIssuance(t *testing.T) {
 	t.Run("no log", func(t *testing.T) {
 		r, _, _, _ := issuanceRegistry(t, nil)
 		_, _, err := r.PrepareIssuance(ctx, recordFQDN)
-		assert.ErrorIs(t, err, registry.ErrNoLog)
+		assert.ErrorIs(t, err, registry.ErrNoTransparencyLog)
 	})
 }
 

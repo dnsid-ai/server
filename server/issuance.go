@@ -58,7 +58,7 @@ func refusePrepare(err error, fqdn string) (generated.PrepareIssuanceResponseObj
 	case errors.As(err, &transition):
 		return generated.PrepareIssuance409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse{Error: codeWrongState,
 			Message: fmt.Sprintf("the agent is %s; an ISSUANCE entry is prepared for an agent in PROVISIONING", transition.From)}}, nil
-	case errors.Is(err, registry.ErrNoLog):
+	case errors.Is(err, registry.ErrNoTransparencyLog):
 		return generated.PrepareIssuancedefaultJSONResponse{StatusCode: http.StatusServiceUnavailable, Body: noLog()}, nil
 	default:
 		return nil, err
