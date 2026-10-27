@@ -38,13 +38,13 @@ type Issuance struct {
 
 // PrepareIssuance builds the agent's ISSUANCE entry, signs it with the
 // entity key and keeps it on the agent for the agent to countersign. An
-// agent has one preparation: a later call returns the same bytes with
-// replayed true, whatever has happened to it since. The entry names the
-// agent's stream in its lr member. It returns the entry and whether it
-// was a replay, or ErrNoTransparencyLog, ErrInvalidDomain,
+// agent has one preparation: a later call returns the existing bytes
+// with existing true, whatever has happened to them since. The entry
+// names the agent's stream in its lr member. It returns the entry and
+// whether it already existed, or ErrNoTransparencyLog, ErrInvalidDomain,
 // ErrAgentNotFound, or a *TransitionError for an agent not in
 // PROVISIONING, since the entry is what moves it to ACTIVE.
-func (r *Registry) PrepareIssuance(ctx context.Context, fqdn string) (entry []byte, replayed bool, err error) {
+func (r *Registry) PrepareIssuance(ctx context.Context, fqdn string) (entry []byte, existing bool, err error) {
 	if r.tlog == nil {
 		return nil, false, ErrNoTransparencyLog
 	}
@@ -58,7 +58,7 @@ func (r *Registry) PrepareIssuance(ctx context.Context, fqdn string) (entry []by
 			return err
 		}
 		if agent.Issuance != nil {
-			entry, replayed = bytes.Clone(agent.Issuance.Prepared), true
+			entry, existing = bytes.Clone(agent.Issuance.Prepared), true
 			return nil
 		}
 		if agent.State != dnsidlog.AgentStateProvisioning {
@@ -81,7 +81,7 @@ func (r *Registry) PrepareIssuance(ctx context.Context, fqdn string) (entry []by
 	if err != nil {
 		return nil, false, err
 	}
-	return entry, replayed, nil
+	return entry, existing, nil
 }
 
 // prepareIssuance builds and entity-signs the agent's ISSUANCE entry: the

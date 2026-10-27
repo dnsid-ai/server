@@ -21,12 +21,12 @@ func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssua
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
 	}
-	entry, replayed, err := s.deps.Registry.PrepareIssuance(ctx, req.Fqdn)
+	entry, existing, err := s.deps.Registry.PrepareIssuance(ctx, req.Fqdn)
 	if err != nil {
 		return refusePrepare(err, req.Fqdn)
 	}
 	status := http.StatusCreated
-	if replayed {
+	if existing {
 		status = http.StatusOK
 	}
 	return preparedEntry{status: status, entry: entry}, nil
@@ -34,7 +34,7 @@ func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssua
 
 // preparedEntry is a prepare route's answer: the entry's exact bytes,
 // which the generated response type would re-encode. It is never
-// cached, since a replay must come back here.
+// cached, since a repeated call must reach the server.
 type preparedEntry struct {
 	status int
 	entry  []byte

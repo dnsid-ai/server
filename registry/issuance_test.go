@@ -39,9 +39,9 @@ func TestPrepareIssuance(t *testing.T) {
 	r, _, store, agent := issuanceRegistry(t, openLog(t))
 	ctx := context.Background()
 
-	prepared, replayed, err := r.PrepareIssuance(ctx, recordFQDN)
+	prepared, existing, err := r.PrepareIssuance(ctx, recordFQDN)
 	require.NoError(t, err)
-	assert.False(t, replayed)
+	assert.False(t, existing)
 	lr := entryLR(t, prepared)
 	assert.Equal(t, r.Publication(agent).LogRef, lr, "the entry names the record's lr")
 	ref, err := c2sptlog.ParseReference(lr)
@@ -73,9 +73,9 @@ func TestPrepareIssuance(t *testing.T) {
 	assert.Equal(t, dnsidlog.AgentStateProvisioning, stored.State, "preparing moves nothing")
 
 	t.Run("replay", func(t *testing.T) {
-		again, replayed, err := r.PrepareIssuance(ctx, "Abababababababab.Agents.Example.Test.")
+		again, existing, err := r.PrepareIssuance(ctx, "Abababababababab.Agents.Example.Test.")
 		require.NoError(t, err)
-		assert.True(t, replayed)
+		assert.True(t, existing)
 		assert.Equal(t, prepared, again)
 	})
 	t.Run("unknown agent", func(t *testing.T) {
