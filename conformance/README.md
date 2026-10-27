@@ -93,7 +93,7 @@ go run ./cmd/dnsid-conformance --base-url http://localhost:8080 --resolver 127.0
 
 ![The dnsid-markdown report of the same run, rendered](../docs/images/conformance/report.png)
 
-In CI, this repository runs every suite once for each server profile and posts the Markdown reports as one comment on the pull request. Each profile gets a folded section, which opens when the profile did not pass. godog's own formats, such as `junit` and `cucumber`, also work for other CI systems.
+In CI, this repository runs the suites once for each server profile and posts the Markdown reports as one comment on the pull request. Each profile gets a folded section, which opens when the profile did not pass. godog's own formats, such as `junit` and `cucumber`, also work for other CI systems.
 
 ## Read a scenario
 
