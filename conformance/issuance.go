@@ -21,27 +21,9 @@ func issuancePreparePath(fqdn string) string {
 	return "/api/v1/agent/" + url.PathEscape(fqdn) + "/tlog/issuance/prepare"
 }
 
-// The headers of the log write routes: the key the agent binds one
-// signing transaction to, and the log reference a prepared entry is
-// bound to.
-const (
-	idempotencyKeyHeader = "Idempotency-Key"
-	logReferenceHeader   = "DNSID-Log-Reference"
-)
-
-// idempotencyKey is the key the runner sends with the agent's
-// preparation: the operational key's kid, one per agent.
-func (w *world) idempotencyKey() (string, error) {
-	key := w.agent.keys.JWK()
-	if key == nil {
-		return "", errors.New("the key provider has no active key")
-	}
-	kid, ok := key.KeyID()
-	if !ok || kid == "" {
-		return "", errors.New("the operational key has no kid to use as the Idempotency-Key")
-	}
-	return kid, nil
-}
+// logReferenceHeader carries the log reference a prepared entry is bound
+// to.
+const logReferenceHeader = "DNSID-Log-Reference"
 
 // prepareIssuance reads the agent's status, for the log reference the
 // registry published, then asks the prepare route for the agent's
@@ -55,13 +37,8 @@ func (w *world) prepareIssuance(ctx context.Context, _ string) error {
 		return err
 	}
 	w.publication, _ = w.body["publication_config"].(map[string]any)
-	key, err := w.idempotencyKey()
-	if err != nil {
-		return err
-	}
-	w.issuanceKey = key
 	path := issuancePreparePath(w.agent.domain)
-	status, header, raw, err := TargetFrom(ctx).PostWith(ctx, path, http.Header{idempotencyKeyHeader: {key}}, nil)
+	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, nil)
 	return w.sent("POST "+path, status, header, raw, err)
 }
 

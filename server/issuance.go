@@ -10,25 +10,18 @@ import (
 	"github.com/dnsid-ai/server/server/generated"
 )
 
-// The stable error codes of the log's write routes.
-const (
-	codeIssuanceExists = "issuance_exists"
-	codeBadRequest     = "bad_request"
-)
-
 // PrepareIssuance answers POST /api/v1/agent/{fqdn}/tlog/issuance/prepare
 // with the agent's ISSUANCE entry as the registry prepared and signed it,
-// for the agent to countersign and submit unchanged: 201, or 200 for a
-// replay under the same Idempotency-Key, with the log reference the entry
-// is bound to in DNSID-Log-Reference. The document requires the key;
-// what the registry refuses is 404 not_found, 409 wrong_state for an
-// agent not in PROVISIONING, 409 issuance_exists for another key, and 503
-// tlog_unavailable with no log.
+// for the agent to countersign and submit unchanged: 201, or 200 for the
+// preparation already made, with the log reference the entry is bound to
+// in DNSID-Log-Reference. The deprecated Idempotency-Key is ignored; what
+// the registry refuses is 404 not_found, 409 wrong_state for an agent not
+// in PROVISIONING, and 503 tlog_unavailable with no log.
 func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssuanceRequestObject) (generated.PrepareIssuanceResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
 	}
-	entry, lr, replayed, err := s.deps.Registry.PrepareIssuance(ctx, req.Fqdn, req.Params.IdempotencyKey)
+	entry, lr, replayed, err := s.deps.Registry.PrepareIssuance(ctx, req.Fqdn)
 	if err != nil {
 		return refusePrepare(err, req.Fqdn)
 	}
@@ -67,12 +60,6 @@ func refusePrepare(err error, fqdn string) (generated.PrepareIssuanceResponseObj
 	case errors.As(err, &transition):
 		return generated.PrepareIssuance409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse{Error: codeWrongState,
 			Message: fmt.Sprintf("the agent is %s; an ISSUANCE entry is prepared for an agent in PROVISIONING", transition.From)}}, nil
-	case errors.Is(err, registry.ErrIssuanceExists):
-		return generated.PrepareIssuance409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse{Error: codeIssuanceExists,
-			Message: "an ISSUANCE entry is already prepared for this agent under another Idempotency-Key"}}, nil
-	case errors.Is(err, registry.ErrNoIdempotencyKey):
-		return generated.PrepareIssuance400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse{Error: codeBadRequest,
-			Message: "Idempotency-Key is required"}}, nil
 	case errors.Is(err, registry.ErrNoLog):
 		return generated.PrepareIssuancedefaultJSONResponse{StatusCode: http.StatusServiceUnavailable, Body: noLog()}, nil
 	default:

@@ -707,20 +707,29 @@ type GetAgentEventsParams struct {
 
 // SubmitPreparedEventParams defines parameters for SubmitPreparedEvent.
 type SubmitPreparedEventParams struct {
-	// IdempotencyKey A stable key for one signing transaction; retries must reuse it.
-	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	// IdempotencyKey Deprecated and ignored. The registry keeps one preparation per
+	// agent in its store, so a retry is answered from it without a key.
+	// Accepted because the SDK sends one.
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // PrepareIssuanceParams defines parameters for PrepareIssuance.
 type PrepareIssuanceParams struct {
-	// IdempotencyKey A stable key for one signing transaction; retries must reuse it.
-	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	// IdempotencyKey Deprecated and ignored. The registry keeps one preparation per
+	// agent in its store, so a retry is answered from it without a key.
+	// Accepted because the SDK sends one.
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // PrepareKeyRotationParams defines parameters for PrepareKeyRotation.
 type PrepareKeyRotationParams struct {
-	// IdempotencyKey A stable key for one signing transaction; retries must reuse it.
-	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	// IdempotencyKey Deprecated and ignored. The registry keeps one preparation per
+	// agent in its store, so a retry is answered from it without a key.
+	// Accepted because the SDK sends one.
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // CreateAgentJSONRequestBody defines body for CreateAgent for application/json ContentType.

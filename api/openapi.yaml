@@ -424,8 +424,8 @@ paths:
       description: |
         Returns the canonical bytes of the entry for the agent to sign. The
         agent adds only its operational signature and submits the bytes
-        unchanged to the events route. A replay with the same
-        `Idempotency-Key` returns the same bytes.
+        unchanged to the events route. The registry keeps one preparation
+        per agent, so asking again returns the same bytes.
       tags: [log]
       security:
         - apiKeyAuth: []
@@ -435,7 +435,7 @@ paths:
         - $ref: "#/components/parameters/idempotencyKey"
       responses:
         "200":
-          description: The byte-identical preparation already made for this `Idempotency-Key`.
+          description: The byte-identical preparation already made for this agent.
           headers:
             DNSID-Log-Reference:
               $ref: "#/components/headers/DNSID-Log-Reference"
@@ -475,8 +475,7 @@ paths:
       summary: Prepare a KEY_ROTATION log entry
       description: |
         Returns the canonical bytes of the rotation entry for the agent to
-        sign with both keys. The same `Idempotency-Key` must be reused on the
-        companion events call.
+        sign with both keys.
       tags: [log]
       parameters:
         - $ref: "#/components/parameters/fqdn"
@@ -489,7 +488,7 @@ paths:
               $ref: "#/components/schemas/PrepareKeyRotationRequest"
       responses:
         "200":
-          description: The byte-identical preparation already made for this `Idempotency-Key`.
+          description: The byte-identical preparation already made for this rotation.
           headers:
             DNSID-Log-Reference:
               $ref: "#/components/headers/DNSID-Log-Reference"
@@ -525,8 +524,8 @@ paths:
       summary: Submit a signed log entry
       description: |
         The body is the exact bytes returned by a prepare route with only the
-        required operational signature added. Retries must reuse the same
-        `Idempotency-Key` and an identical body.
+        required operational signature added. A retry sends an identical
+        body.
       tags: [log]
       security:
         - apiKeyAuth: []
@@ -542,7 +541,7 @@ paths:
               $ref: "#/components/schemas/PreparedEntry"
       responses:
         "200":
-          description: The submission already accepted for this `Idempotency-Key`.
+          description: The submission already accepted for this entry.
           content:
             application/json:
               schema:
@@ -669,11 +668,14 @@ components:
     idempotencyKey:
       name: Idempotency-Key
       in: header
-      required: true
+      required: false
+      deprecated: true
       schema:
         type: string
-        maxLength: 200
-      description: A stable key for one signing transaction; retries must reuse it.
+      description: |
+        Deprecated and ignored. The registry keeps one preparation per
+        agent in its store, so a retry is answered from it without a key.
+        Accepted because the SDK sends one.
 
   headers:
     DNSID-Log-Reference:

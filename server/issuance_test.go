@@ -23,12 +23,8 @@ import (
 	"github.com/dnsid-ai/server/testkeys"
 )
 
-// The agent the issuance tests register, under the ed25519-a key, and
-// the Idempotency-Key they send.
-const (
-	issuanceFQDN = "abababababababab.agents.example.test"
-	issuanceKey  = "issuance:" + issuanceFQDN
-)
+// The agent the issuance tests register, under the ed25519-a key.
+const issuanceFQDN = "abababababababab.agents.example.test"
 
 // issuanceServer is a server over a registry with a fresh entity key and
 // the given log, with one agent registered in PROVISIONING.
@@ -56,8 +52,9 @@ func issuanceServer(t *testing.T, l *tessera.Log) (http.Handler, *registry.Regis
 }
 
 // postEntry posts body to one of the agent's log write routes with the
-// given Idempotency-Key, or none when key is empty, and returns the
-// response with its body read, checked against the contract.
+// given Idempotency-Key, which the server ignores, or none when key is
+// empty, and returns the response with its body read, checked against
+// the contract.
 func postEntry(t *testing.T, h http.Handler, fqdn, route, key string, body []byte) (*http.Response, []byte) {
 	t.Helper()
 	var reader io.Reader
@@ -83,7 +80,7 @@ func postEntry(t *testing.T, h http.Handler, fqdn, route, key string, body []byt
 // bytes and the log reference, expecting 201.
 func prepare(t *testing.T, h http.Handler) ([]byte, string) {
 	t.Helper()
-	resp, body := postEntry(t, h, issuanceFQDN, "issuance/prepare", issuanceKey, nil)
+	resp, body := postEntry(t, h, issuanceFQDN, "issuance/prepare", "", nil)
 	require.Equalf(t, http.StatusCreated, resp.StatusCode, "body: %s", body)
 	return body, resp.Header.Get("DNSID-Log-Reference")
 }
@@ -100,12 +97,12 @@ func agentStatus(t *testing.T, h http.Handler) generated.AgentDetail {
 
 // TestIssuanceRoutes: the prepare route answers the entity-signed entry
 // under the record's log reference, keeps it on the agent without moving
-// it, and replays it under the same key.
+// it, and answers it again with or without the deprecated key.
 func TestIssuanceRoutes(t *testing.T) {
 	l := openTLog(t)
 	h, r, store := issuanceServer(t, l)
 
-	resp, prepared := postEntry(t, h, issuanceFQDN, "issuance/prepare", issuanceKey, nil)
+	resp, prepared := postEntry(t, h, issuanceFQDN, "issuance/prepare", "", nil)
 	require.Equalf(t, http.StatusCreated, resp.StatusCode, "body: %s", prepared)
 	assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
 	assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
@@ -124,10 +121,12 @@ func TestIssuanceRoutes(t *testing.T) {
 	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), parsed.InitialOperationalThumbprint)
 
 	t.Run("prepare replays", func(t *testing.T) {
-		resp, again := postEntry(t, h, issuanceFQDN, "issuance/prepare", issuanceKey, nil)
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-		assert.Equal(t, prepared, again)
-		assert.Equal(t, lr, resp.Header.Get("DNSID-Log-Reference"))
+		for _, key := range []string{"", "any key", strings.Repeat("k", 300)} {
+			resp, again := postEntry(t, h, issuanceFQDN, "issuance/prepare", key, nil)
+			assert.Equalf(t, http.StatusOK, resp.StatusCode, "Idempotency-Key %q is ignored", key)
+			assert.Equal(t, prepared, again)
+			assert.Equal(t, lr, resp.Header.Get("DNSID-Log-Reference"))
+		}
 	})
 
 	t.Run("the stored agent", func(t *testing.T) {
@@ -157,42 +156,35 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 
 	t.Run("prepare", func(t *testing.T) {
 		h, r, store := fresh(t)
-		resp, body := postEntry(t, h, issuanceFQDN, "issuance/prepare", "", nil)
-		refused(t, resp, body, http.StatusBadRequest, codeBadRequest)
-		assert.Contains(t, errorBody(t, body).Message, "Idempotency-Key")
-		resp, body = postEntry(t, h, issuanceFQDN, "issuance/prepare", strings.Repeat("k", 201), nil)
-		refused(t, resp, body, http.StatusBadRequest, codeBadRequest)
-		resp, body = postEntry(t, h, issuanceFQDN, "issuance/prepare", "other", nil)
-		refused(t, resp, body, http.StatusConflict, codeIssuanceExists)
-		resp, body = postEntry(t, h, "nobody.agents.example.test", "issuance/prepare", issuanceKey, nil)
+		resp, body := postEntry(t, h, "nobody.agents.example.test", "issuance/prepare", "", nil)
 		refused(t, resp, body, http.StatusNotFound, codeNotFound)
-		resp, body = postEntry(t, h, "not%20a%20name", "issuance/prepare", issuanceKey, nil)
+		resp, body = postEntry(t, h, "not%20a%20name", "issuance/prepare", "", nil)
 		refused(t, resp, body, http.StatusNotFound, codeNotFound)
 
 		putInState(t, r, store, issuanceFQDN, dnsidlog.AgentStateRevoked)
-		resp, body = postEntry(t, h, issuanceFQDN, "issuance/prepare", issuanceKey, nil)
+		resp, body = postEntry(t, h, issuanceFQDN, "issuance/prepare", "", nil)
 		assert.Equalf(t, http.StatusOK, resp.StatusCode, "a replay answers whatever the state; body: %s", body)
 		h2, r2, store2 := issuanceServer(t, openTLog(t))
 		putInState(t, r2, store2, issuanceFQDN, dnsidlog.AgentStateActive)
-		resp, body = postEntry(t, h2, issuanceFQDN, "issuance/prepare", issuanceKey, nil)
+		resp, body = postEntry(t, h2, issuanceFQDN, "issuance/prepare", "", nil)
 		refused(t, resp, body, http.StatusConflict, codeWrongState)
 	})
 
 	t.Run("no log", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, nil)
-		resp, body := postEntry(t, h, issuanceFQDN, "issuance/prepare", issuanceKey, nil)
+		resp, body := postEntry(t, h, issuanceFQDN, "issuance/prepare", "", nil)
 		refused(t, resp, body, http.StatusServiceUnavailable, codeTLogUnavailable)
 	})
 
 	t.Run("a principal is required", func(t *testing.T) {
 		h := New(Deps{Registry: issuanceRegistryOnly(t)})
-		resp, _ := postEntry(t, h, issuanceFQDN, "issuance/prepare", issuanceKey, nil)
+		resp, _ := postEntry(t, h, issuanceFQDN, "issuance/prepare", "", nil)
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	})
 
 	t.Run("without a registry", func(t *testing.T) {
 		h := New(Deps{Authenticator: Anonymous{}})
-		resp, _ := postEntry(t, h, issuanceFQDN, "issuance/prepare", issuanceKey, nil)
+		resp, _ := postEntry(t, h, issuanceFQDN, "issuance/prepare", "", nil)
 		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 	})
 }

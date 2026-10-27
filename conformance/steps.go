@@ -59,12 +59,10 @@ type world struct {
 	tlogSize    uint64
 	tlogEntries [][]byte
 	scanErr     error
-	// issuanceKey is the Idempotency-Key the agent's ISSUANCE entry was
-	// prepared under, issuanceLR the log reference the prepare route
-	// bound it to, and prepared the entry as prepared.
-	issuanceKey string
-	issuanceLR  string
-	prepared    []byte
+	// issuanceLR is the log reference the prepare route bound the agent's
+	// ISSUANCE entry to, and prepared the entry as prepared.
+	issuanceLR string
+	prepared   []byte
 	// what names the last request, for messages: "GET /health".
 	what   string
 	status int

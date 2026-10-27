@@ -205,10 +205,7 @@ func stub(t *testing.T, healthy bool) string {
 	}
 	// The one agent's preparation; a registration is a new agent, so it
 	// starts over.
-	var (
-		prepKey  string
-		prepared []byte
-	)
+	var prepared []byte
 	mux, docs := http.NewServeMux(), http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		if !healthy {
@@ -239,7 +236,7 @@ func stub(t *testing.T, healthy bool) string {
 			return
 		}
 		key = req.PublicKey
-		prepKey, prepared = "", nil
+		prepared = nil
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":"` + fqdn + `","domain":"` + fqdn + `","status":"VERIFICATION","status_url":"u"}`))
 	})
@@ -257,17 +254,8 @@ func stub(t *testing.T, healthy bool) string {
 			refuse(w, http.StatusNotFound, "not_found")
 			return
 		}
-		idempotencyKey := r.Header.Get("Idempotency-Key")
-		if idempotencyKey == "" {
-			refuse(w, http.StatusBadRequest, "bad_request")
-			return
-		}
 		w.Header().Set("DNSID-Log-Reference", stubRecord().LogRef)
 		if prepared != nil {
-			if prepKey != idempotencyKey {
-				refuse(w, http.StatusConflict, "issuance_exists")
-				return
-			}
 			_, _ = w.Write(prepared)
 			return
 		}
@@ -276,7 +264,7 @@ func stub(t *testing.T, healthy bool) string {
 			refuse(w, http.StatusInternalServerError, "internal")
 			return
 		}
-		prepKey, prepared = idempotencyKey, entry
+		prepared = entry
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write(entry)
 	})

@@ -8,8 +8,7 @@ Feature: tlog-issuance
   does: it asks for the entry and parses it. Preparing moves nothing; the
   agent stays in PROVISIONING until the countersigned entry is accepted.
 
-  The prepare route takes an Idempotency-Key the agent chooses for the
-  one signing transaction, and asking again with the same key answers
+  The registry keeps one preparation per agent, so asking again answers
   the same bytes. The route is this server's reference contract, so the
   statuses are its choices: 201 for a fresh answer and 200 for a replay.
 
@@ -27,7 +26,7 @@ Feature: tlog-issuance
       | protocolStatus.state | PROVISIONING |
 
   @tlog-issuance-prepare-replay
-  Scenario: asking again under the same key answers the same entry
+  Scenario: asking again answers the same entry
     Given it has asked the registry to prepare its ISSUANCE entry
     When it asks the registry to prepare its ISSUANCE entry again
     Then the registry answers 200 with the same prepared entry

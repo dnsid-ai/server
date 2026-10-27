@@ -488,7 +488,7 @@ func testTransactionsSerialised(t *testing.T, s registry.Store) {
 func testAgentIssuance(t *testing.T, s registry.Store) {
 	want := agent("a.example.test")
 	want.StreamID = "c3RyZWFtLW9uZQ"
-	want.Issuance = &registry.Issuance{KeyHash: "ab12", Prepared: []byte(`{"kind":"dnsid.lifecycle"}`), State: registry.IssuancePrepared}
+	want.Issuance = &registry.Issuance{Prepared: []byte(`{"kind":"dnsid.lifecycle"}`), State: registry.IssuancePrepared}
 	require.NoError(t, s.CreateAgent(context.Background(), want))
 	got := mustGet(t, s, want.FQDN)
 	wantEqual(t, got, want)
@@ -500,7 +500,7 @@ func testAgentIssuance(t *testing.T, s registry.Store) {
 	assert.Equal(t, byte('{'), mustGet(t, s, want.FQDN).Issuance.Prepared[0], "the store hands out a copy")
 
 	changed := mustGet(t, s, want.FQDN)
-	changed.Issuance = &registry.Issuance{KeyHash: "cd34", Prepared: []byte(`{"kind":"dnsid.lifecycle","n":2}`), State: registry.IssuancePrepared}
+	changed.Issuance = &registry.Issuance{Prepared: []byte(`{"kind":"dnsid.lifecycle","n":2}`), State: registry.IssuancePrepared}
 	require.NoError(t, s.UpdateAgent(context.Background(), changed))
 	wantEqual(t, mustGet(t, s, want.FQDN), changed)
 

@@ -21,9 +21,7 @@ func runTLogWrite(t *testing.T, target conformance.Target, tags string) (int, st
 const issuanceTags = "@tlog-issuance-prepare,@tlog-issuance-prepare-replay"
 
 // TestIssuancePasses checks the passing shape of the two tlog-write
-// scenarios and that the runner played the agent: it sent the
-// registered key's kid as the Idempotency-Key, and the stub prepared an
-// entry for that key.
+// scenarios and that the stub prepared an entry for the agent.
 func TestIssuancePasses(t *testing.T) {
 	stub := &stubRegistrar{}
 	status, out := runTLogWrite(t, stub.target(t), issuanceTags)
@@ -38,10 +36,6 @@ func TestIssuancePasses(t *testing.T) {
 	event, err := prepared.Event()
 	require.NoError(t, err)
 	assert.Equal(t, stubFQDN, event.Domain)
-	registered, err := stub.servedKey()
-	require.NoError(t, err)
-	kid, _ := registered.KeyID()
-	assert.Equal(t, kid, stub.issuance.key, "the Idempotency-Key is the registered key's kid")
 }
 
 // TestIssuanceFails gives the registry one wrong answer at a time and

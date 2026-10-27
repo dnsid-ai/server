@@ -587,15 +587,10 @@ func TestAgentRegisterPrecondition(t *testing.T) {
 	assert.Contains(t, out, "10 steps (6 passed, 4 skipped)")
 }
 
-// stubIssuance is the stub's one preparation: the key it was made under
-// and the entry as prepared.
+// stubIssuance is the stub's one preparation: the entry as prepared.
 type stubIssuance struct {
-	key      string
 	prepared []byte
 }
-
-// issuanceExists is the prepare route's answer under another key.
-const issuanceExists = `{"error":"issuance_exists","message":"prepared under another key"}`
 
 // keyProvider loads a private key fixture of the runner's copy as the
 // dnsid.KeyProvider that signs with it. Its kid is the file's, or the
@@ -665,8 +660,8 @@ func issuanceEntry(t *testing.T, lr, domain, governance string, operational jwk.
 }
 
 // registerIssuance mounts the prepare route on the API mux: it answers
-// the entry the stub builds under the Idempotency-Key, and the same bytes
-// again under the same key. The fields pick the failing shapes.
+// the entry the stub builds, and the same bytes on every later call. The
+// fields pick the failing shapes.
 func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write func(http.ResponseWriter, answer)) {
 	t.Helper()
 	lr := logRef
@@ -685,16 +680,7 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 			write(w, s.prepare)
 			return
 		}
-		key := r.Header.Get("Idempotency-Key")
-		if key == "" {
-			write(w, answer{http.StatusBadRequest, badRequest})
-			return
-		}
 		if s.issuance != nil {
-			if s.issuance.key != key {
-				write(w, answer{http.StatusConflict, issuanceExists})
-				return
-			}
 			write(w, answer{cmp.Or(s.replayStatus, http.StatusOK), string(s.issuance.prepared)})
 			return
 		}
@@ -703,7 +689,7 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 			write(w, answer{http.StatusInternalServerError, `{"error":"internal","message":"stub"}`})
 			return
 		}
-		s.issuance = &stubIssuance{key: key, prepared: prepared}
+		s.issuance = &stubIssuance{prepared: prepared}
 		write(w, answer{http.StatusCreated, string(prepared)})
 	})
 }

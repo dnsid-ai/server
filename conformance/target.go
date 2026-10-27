@@ -203,7 +203,7 @@ func (t *Target) unresolved(err error) error {
 // Get fetches path under BaseURL and returns the status, the response
 // headers and the whole body.
 func (t *Target) Get(ctx context.Context, path string) (int, http.Header, []byte, error) {
-	return t.request(ctx, http.MethodGet, "", path, nil, nil)
+	return t.request(ctx, http.MethodGet, "", path, nil)
 }
 
 // Fetch gets a document by the URL the registry published it at, such as
@@ -225,9 +225,9 @@ func (t *Target) sendTo(ctx context.Context, method, rawURL string) (int, http.H
 		return 0, nil, nil, fmt.Errorf("%q is not a URL the runner can fetch", rawURL)
 	}
 	if t.BaseURL == "" && t.Resolver != "" {
-		return t.send(ctx, method, u.String(), "", nil, nil)
+		return t.send(ctx, method, u.String(), "", nil)
 	}
-	return t.request(ctx, method, u.Host, u.RequestURI(), nil, nil)
+	return t.request(ctx, method, u.Host, u.RequestURI(), nil)
 }
 
 // Post sends body to path under BaseURL as application/json, exactly as
@@ -238,32 +238,25 @@ func (t *Target) Post(ctx context.Context, path string, body []byte) (int, http.
 	if body == nil {
 		body = []byte{}
 	}
-	return t.request(ctx, http.MethodPost, "", path, nil, body)
-}
-
-// PostWith is Post with request headers of the step's choosing, such as
-// the Idempotency-Key of the log's write routes, and no body at all when
-// body is nil.
-func (t *Target) PostWith(ctx context.Context, path string, header http.Header, body []byte) (int, http.Header, []byte, error) {
-	return t.request(ctx, http.MethodPost, "", path, header, body)
+	return t.request(ctx, http.MethodPost, "", path, body)
 }
 
 // request sends one request under BaseURL, with the Host header set to
 // host when it is not empty.
-func (t *Target) request(ctx context.Context, method, host, path string, header http.Header, body []byte) (int, http.Header, []byte, error) {
+func (t *Target) request(ctx context.Context, method, host, path string, body []byte) (int, http.Header, []byte, error) {
 	if t.BaseURL == "" {
 		return 0, nil, nil, errors.New("the scenario needs --base-url")
 	}
 	u := strings.TrimRight(t.BaseURL, "/") + "/" + strings.TrimLeft(path, "/")
-	return t.send(ctx, method, u, host, header, body)
+	return t.send(ctx, method, u, host, body)
 }
 
 // send sends one request to the URL u, with body as JSON when it is not
-// nil, the Host header set to host when it is not empty and header's
-// fields added, and returns the status, the response headers and the
-// whole response body. The headers come back because a document's
-// Content-Type is part of what a scenario checks.
-func (t *Target) send(ctx context.Context, method, u, host string, header http.Header, body []byte) (int, http.Header, []byte, error) {
+// nil and the Host header set to host when it is not empty, and returns
+// the status, the response headers and the whole response body. The
+// headers come back because a document's Content-Type is part of what a
+// scenario checks.
+func (t *Target) send(ctx context.Context, method, u, host string, body []byte) (int, http.Header, []byte, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -279,9 +272,6 @@ func (t *Target) send(ctx context.Context, method, u, host string, header http.H
 		req.Host = host
 	}
 	req.Header.Set("Accept", "application/json")
-	for name, values := range header {
-		req.Header[name] = values
-	}
 	resp, err := t.Do(req)
 	if err != nil {
 		return 0, nil, nil, err
