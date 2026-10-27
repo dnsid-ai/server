@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -66,7 +68,11 @@ const (
 	provisioning  = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},"dns_published":true,` +
 		`"publication_config":{"publish_profile":"dnsid-draft-01","ku_url":"` + jwksURL + `","ek_url":"` + entityKeyURL + `","governance_id":"` + stubEntity + `","status_url":"` + statusURL + `","log_ref":"` + logRef + `"},` +
 		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
-	badRequest = `{"error":"bad_request","message":"the body is not the request shape"}`
+	ready = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"READY","protocolStatus":{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"},"dns_published":true,` +
+		`"publication_config":{"publish_profile":"dnsid-draft-01","ku_url":"` + jwksURL + `","ek_url":"` + entityKeyURL + `","governance_id":"` + stubEntity + `","status_url":"` + statusURL + `","log_ref":"` + logRef + `"},` +
+		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:01:00Z"}`
+	activeDocument = `{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"}`
+	badRequest     = `{"error":"bad_request","message":"the body is not the request shape"}`
 )
 
 // stubRegistrar answers the routes agent-register, agent-jwks and
@@ -100,11 +106,18 @@ type stubRegistrar struct {
 	signatureAgain  answer        // the signature route's answer from the second call on, the first's when zero
 	tlog            *stubTLog     // the log under the API's host; an empty one when nil
 	signatures      int           // how many times the signature route was called
+	active          answer        // the agent's status once activated, ready when zero
+	activeDocument  answer        // its status document once activated
 	prepare         answer        // the prepare route's answer, built from the registered key when zero
+	events          answer        // the events route's answer, built from the submission when zero
 	otherLogRef     bool          // prepare an entry for a stream other than the published one
 	prepareFor      string        // prepare an entry for this name instead of the agent's
 	replayStatus    int           // the status of a prepare replay, 200 when zero
+	acceptTampered  bool          // accept a submission whose bytes differ from the preparation
+	acceptAnything  bool          // accept a submission with no preparation to check it against
+	replayDiffers   bool          // answer a replay with another result
 	issuance        *stubIssuance // the agent's preparation, nil until the prepare route made one
+	activated       bool          // whether the events route accepted the entry
 	got             createRequest
 	bodies          [][]byte // every registration body, as received
 	gotHost         string   // the last host a request for the agent's documents came in on
@@ -217,6 +230,12 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	if s.document.status == 0 {
 		s.document = answer{http.StatusOK, document}
 	}
+	if s.active.status == 0 {
+		s.active = answer{http.StatusOK, ready}
+	}
+	if s.activeDocument.status == 0 {
+		s.activeDocument = answer{http.StatusOK, activeDocument}
+	}
 	if s.documentType == "" {
 		s.documentType = "application/json"
 	}
@@ -267,13 +286,17 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 			s.got = createRequest{}
 		}
 		// A registration is a new agent, so whatever the last one
-		// prepared is gone.
-		s.issuance = nil
+		// prepared or submitted is gone.
+		s.issuance, s.activated = nil, false
 		write(w, s.create)
 	})
 	api.HandleFunc("GET /api/v1/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != stubFQDN {
 			write(w, s.unknown)
+			return
+		}
+		if s.activated {
+			write(w, s.active)
 			return
 		}
 		write(w, s.status)
@@ -338,6 +361,10 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 			return
 		}
 		w.Header().Set("Content-Type", s.documentType)
+		if s.activated {
+			write(w, s.activeDocument)
+			return
+		}
 		write(w, s.document)
 	})
 	docs.HandleFunc("GET "+jwksPath, func(w http.ResponseWriter, _ *http.Request) {
@@ -586,10 +613,21 @@ func TestAgentRegisterPrecondition(t *testing.T) {
 	assert.Contains(t, out, "10 steps (6 passed, 4 skipped)")
 }
 
-// stubIssuance is the stub's one preparation: the entry as prepared.
+// stubIssuance is the stub's one preparation: the entry as prepared, and
+// the countersigned entry once accepted with its index in the stub's log.
 type stubIssuance struct {
 	prepared []byte
+	entry    []byte
+	index    uint64
 }
+
+// The error answers of the log write routes.
+const (
+	preparationNotFound = `{"error":"preparation_not_found","message":"prepare the entry first"}`
+	preparationMismatch = `{"error":"preparation_mismatch","message":"the bytes differ from the preparation"}`
+	invalidEntry        = `{"error":"invalid_entry","message":"not an entry"}`
+	signatureInvalid    = `{"error":"signature_invalid","message":"a signature does not verify"}`
+)
 
 // keyProvider loads a private key fixture of the runner's copy as the
 // dnsid.KeyProvider that signs with it. Its kid is the file's, or the
@@ -629,13 +667,14 @@ func (s *stubRegistrar) prepareIssuance(t *testing.T, lr string) ([]byte, error)
 	if s.prepareFor != "" {
 		domain = s.prepareFor
 	}
-	return issuanceEntry(t, lr, domain, stubEntity, operational, keyProvider(t, "ed25519-a-private"))
+	return issuanceEntry(t, lr, domain, stubEntity, operational, keyProvider(t, "ed25519-a-private"), nil)
 }
 
 // issuanceEntry builds an ISSUANCE entry for domain in the stream lr
-// under the entity key and signed by it: the bytes a registry prepares.
-// The ku it carries is the operational key given.
-func issuanceEntry(t *testing.T, lr, domain, governance string, operational jwk.Key, entity dnsid.KeyProvider) ([]byte, error) {
+// under the entity key, signed by it, and countersigned by operational
+// when a provider is given: the bytes a registry prepares, or the entry
+// as it sits in the log. The ku it carries is the operational key given.
+func issuanceEntry(t *testing.T, lr, domain, governance string, operational jwk.Key, entity, countersigner dnsid.KeyProvider) ([]byte, error) {
 	t.Helper()
 	client, err := c2sptlog.New(lr)
 	if err != nil {
@@ -652,15 +691,24 @@ func issuanceEntry(t *testing.T, lr, domain, governance string, operational jwk.
 	if err != nil {
 		return nil, err
 	}
-	if prepared, err = client.SignPreparedEvent(context.Background(), prepared, c2sptlog.SignerEntity, entity); err != nil {
+	ctx := context.Background()
+	if prepared, err = client.SignPreparedEvent(ctx, prepared, c2sptlog.SignerEntity, entity); err != nil {
 		return nil, err
 	}
-	return prepared.Bytes()
+	if countersigner == nil {
+		return prepared.Bytes()
+	}
+	if prepared, err = client.SignPreparedEvent(ctx, prepared, c2sptlog.SignerOperationalCountersignature, countersigner); err != nil {
+		return nil, err
+	}
+	return client.PreparedEntryBytes(ctx, prepared)
 }
 
-// registerIssuance mounts the prepare route on the API mux: it answers
-// the entry the stub builds, and the same bytes on every later call. The
-// fields pick the failing shapes.
+// registerIssuance mounts the log write routes on the API mux: prepare
+// answers the entry the stub builds, the same bytes on every later call,
+// and events checks a submission against
+// the preparation as a registry does, appends it to the stub's log and
+// flips the agent to active. The fields pick the failing shapes.
 func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write func(http.ResponseWriter, answer)) {
 	t.Helper()
 	lr := logRef
@@ -687,5 +735,72 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 		}
 		s.issuance = &stubIssuance{prepared: prepared}
 		write(w, answer{http.StatusCreated, string(prepared)})
+	})
+	api.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/events", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("fqdn") != stubFQDN {
+			write(w, s.unknown)
+			return
+		}
+		if s.events.status != 0 {
+			write(w, s.events)
+			return
+		}
+		entry, err := io.ReadAll(r.Body)
+		if !assert.NoError(t, err) {
+			write(w, answer{http.StatusBadRequest, badRequest})
+			return
+		}
+		result := func(status int, index uint64) {
+			sum := sha256.Sum256(entry)
+			write(w, answer{status, `{"state":"accepted","entry_hash":"` + hex.EncodeToString(sum[:]) + `","index":` + strconv.FormatUint(index, 10) + `,"lr":"` + lr + `@` + strconv.FormatUint(index, 10) + `"}`})
+		}
+		if s.issuance == nil {
+			if s.acceptAnything {
+				s.issuance = &stubIssuance{}
+				s.issuance.entry, s.issuance.index, s.activated = entry, uint64(len(s.tlog.entries)), true
+				s.tlog.entries = append(s.tlog.entries, entry)
+				result(http.StatusCreated, s.issuance.index)
+				return
+			}
+			write(w, answer{http.StatusNotFound, preparationNotFound})
+			return
+		}
+		if s.issuance.entry != nil {
+			switch {
+			case !bytes.Equal(entry, s.issuance.entry):
+				write(w, answer{http.StatusUnprocessableEntity, preparationMismatch})
+			case s.replayDiffers:
+				result(http.StatusOK, 9)
+			default:
+				result(http.StatusOK, s.issuance.index)
+			}
+			return
+		}
+		client, err := c2sptlog.New(lr)
+		if !assert.NoError(t, err) {
+			write(w, answer{http.StatusInternalServerError, `{"error":"internal","message":"stub"}`})
+			return
+		}
+		submitted, err := client.ParsePreparedEvent(entry)
+		if err != nil {
+			write(w, answer{http.StatusUnprocessableEntity, invalidEntry})
+			return
+		}
+		prepared, err := client.ParsePreparedEvent(s.issuance.prepared)
+		if !assert.NoError(t, err) {
+			write(w, answer{http.StatusInternalServerError, `{"error":"internal","message":"stub"}`})
+			return
+		}
+		if !bytes.Equal(prepared.SignedBytes(), submitted.SignedBytes()) && !s.acceptTampered {
+			write(w, answer{http.StatusUnprocessableEntity, preparationMismatch})
+			return
+		}
+		if _, err := client.PreparedEntryBytes(r.Context(), submitted); err != nil && !s.acceptTampered {
+			write(w, answer{http.StatusUnprocessableEntity, signatureInvalid})
+			return
+		}
+		s.issuance.entry, s.issuance.index, s.activated = entry, uint64(len(s.tlog.entries)), true
+		s.tlog.entries = append(s.tlog.entries, entry)
+		result(http.StatusCreated, s.issuance.index)
 	})
 }

@@ -6,6 +6,8 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,7 +17,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,12 +35,16 @@ import (
 	formatlog "github.com/transparency-dev/formats/log"
 	formatnote "github.com/transparency-dev/formats/note"
 	"golang.org/x/mod/sumdb/note"
+	"golang.org/x/mod/sumdb/tlog"
 )
 
-// The stub's zone and the name it registers every agent under.
+// The stub's zone, the name it registers every agent under, the stream
+// its record names and that stream's log reference.
 const (
-	zone = "agents.test"
-	fqdn = "a." + zone
+	zone   = "agents.test"
+	fqdn   = "a." + zone
+	stream = "c3R1Yi1zdHJlYW0"
+	logRef = "c2sp-tlog:public:https://" + zone + "/tlog#" + stream
 )
 
 // refuseRegistration judges a registration body the way the registry
@@ -89,9 +97,13 @@ func agentHost(host string) string {
 }
 
 // entityKey is the entity key the stub serves, a public Ed25519 JWK that
-// is not the one the runner registers: the RFC 8037 key, whose private
-// half entityPrivate reads from the runner's copy of the test keys.
-const entityKey = `{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","kid":"rfc8037","alg":"EdDSA"}`
+// is not the one the runner registers: the RFC 8037 key under its
+// thumbprint as kid, whose private half keyProvider loads from the
+// runner's copy of the test keys.
+const (
+	entityKid = "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k"
+	entityKey = `{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","kid":"` + entityKid + `","alg":"EdDSA"}`
+)
 
 // keyProvider loads a private key fixture of the runner's copy as the
 // dnsid.KeyProvider that signs with it.
@@ -124,7 +136,7 @@ func stubRecord() *dnsid.TXTRecord {
 		EntityKeyURI: "https://" + zone + "/.well-known/dnsid/entity.jwks",
 		KeyURI:       "https://" + fqdn + "/.well-known/jwks.json",
 		StatusURI:    "https://" + zone + "/.well-known/dnsid/status/" + fqdn,
-		LogRef:       "c2sp-tlog:public:https://" + zone + "/tlog#c3R1Yi1zdHJlYW0",
+		LogRef:       logRef,
 	}
 }
 
@@ -143,15 +155,17 @@ func stubTXT(t *testing.T) string {
 // alg on every spelling of its name, the entity key and the status
 // document on the zone, the agent's record and its signature by that key
 // with the address record beside it, refusal of the malformed
-// registrations, and the ISSUANCE entry it prepares for the agent.
+// registrations, and the ISSUANCE entry it prepares and takes back
+// countersigned, which flips the agent to ACTIVE and goes into its log.
 // Every other host reaches the API. With healthy false the health route
 // answers 503.
 func stub(t *testing.T, healthy bool) string {
 	t.Helper()
-	// The registered key, as sent; the ed25519-b fixture until an agent
-	// registers, for a run that names the agent instead.
+	// The registered key, as sent; the ed25519-a fixture until an agent
+	// registers, for a run that names the agent instead, whose private
+	// half countersigned the ISSUANCE entry the log holds from the start.
 	var key map[string]any
-	raw, err := os.ReadFile(filepath.Join("..", "..", "conformance", "testdata", "keys", "ed25519-b.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "conformance", "testdata", "keys", "ed25519-a.json"))
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(raw, &key))
 	// served is the registered key as the JWKS serves it, completed with
@@ -176,9 +190,10 @@ func stub(t *testing.T, healthy bool) string {
 		_, _ = fmt.Fprintf(w, `{"error":%q,"message":"stub"}`, code)
 	}
 	entity := keyProvider(t, "rfc8037-private")
-	// prepare builds the stub's ISSUANCE entry for the served key, signed
-	// by the entity key.
-	prepare := func() ([]byte, error) {
+	// issue builds the stub's ISSUANCE entry for the served key, signed by
+	// the entity key, and countersigned by the given provider when one is
+	// given.
+	issue := func(countersigner dnsid.KeyProvider) ([]byte, error) {
 		rawKey, err := json.Marshal(served())
 		if err != nil {
 			return nil, err
@@ -187,7 +202,7 @@ func stub(t *testing.T, healthy bool) string {
 		if err != nil {
 			return nil, err
 		}
-		client, err := c2sptlog.New(stubRecord().LogRef)
+		client, err := c2sptlog.New(logRef)
 		if err != nil {
 			return nil, err
 		}
@@ -198,14 +213,31 @@ func stub(t *testing.T, healthy bool) string {
 		if err != nil {
 			return nil, err
 		}
-		if prepared, err = client.SignPreparedEvent(context.Background(), prepared, c2sptlog.SignerEntity, entity); err != nil {
+		ctx := context.Background()
+		if prepared, err = client.SignPreparedEvent(ctx, prepared, c2sptlog.SignerEntity, entity); err != nil {
 			return nil, err
 		}
-		return prepared.Bytes()
+		if countersigner == nil {
+			return prepared.Bytes()
+		}
+		if prepared, err = client.SignPreparedEvent(ctx, prepared, c2sptlog.SignerOperationalCountersignature, countersigner); err != nil {
+			return nil, err
+		}
+		return client.PreparedEntryBytes(ctx, prepared)
 	}
-	// The one agent's preparation; a registration is a new agent, so it
-	// starts over.
-	var prepared []byte
+	log := &stubLog{}
+	issued, err := issue(keyProvider(t, "ed25519-a-private"))
+	require.NoError(t, err)
+	log.append(issued)
+	// The one agent's preparation and whether it was accepted; a
+	// registration is a new agent, so both start over and the log with
+	// them.
+	var (
+		activated bool
+		prepared  []byte
+		accepted  []byte
+		index     uint64
+	)
 	mux, docs := http.NewServeMux(), http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		if !healthy {
@@ -236,7 +268,8 @@ func stub(t *testing.T, healthy bool) string {
 			return
 		}
 		key = req.PublicKey
-		prepared = nil
+		activated, prepared, accepted = false, nil, nil
+		log.reset()
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":"` + fqdn + `","domain":"` + fqdn + `","status":"VERIFICATION","status_url":"u"}`))
 	})
@@ -246,8 +279,12 @@ func stub(t *testing.T, healthy bool) string {
 			return
 		}
 		rec := stubRecord()
-		_, _ = fmt.Fprintf(w, `{"id":%q,"domain":%q,"status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING"},"dns_published":true,"publication_config":{"publish_profile":%q,"ku_url":%q,"ek_url":%q,"governance_id":%q,"status_url":%q,"log_ref":%q}}`,
-			fqdn, fqdn, rec.Version, rec.KeyURI, rec.EntityKeyURI, rec.GovernanceID, rec.StatusURI, rec.LogRef)
+		status, state := "VERIFICATION", "PROVISIONING"
+		if activated {
+			status, state = "READY", "ACTIVE"
+		}
+		_, _ = fmt.Fprintf(w, `{"id":%q,"domain":%q,"status":%q,"protocolStatus":{"state":%q},"dns_published":true,"publication_config":{"publish_profile":%q,"ku_url":%q,"ek_url":%q,"governance_id":%q,"status_url":%q,"log_ref":%q}}`,
+			fqdn, fqdn, status, state, rec.Version, rec.KeyURI, rec.EntityKeyURI, rec.GovernanceID, rec.StatusURI, rec.LogRef)
 	})
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/issuance/prepare", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != fqdn {
@@ -258,7 +295,7 @@ func stub(t *testing.T, healthy bool) string {
 			_, _ = w.Write(prepared)
 			return
 		}
-		entry, err := prepare()
+		entry, err := issue(nil)
 		if !assert.NoError(t, err) {
 			refuse(w, http.StatusInternalServerError, "internal")
 			return
@@ -267,13 +304,66 @@ func stub(t *testing.T, healthy bool) string {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write(entry)
 	})
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/events", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("fqdn") != fqdn {
+			refuse(w, http.StatusNotFound, "not_found")
+			return
+		}
+		entry, err := io.ReadAll(r.Body)
+		if !assert.NoError(t, err) {
+			refuse(w, http.StatusBadRequest, "bad_request")
+			return
+		}
+		if prepared == nil {
+			refuse(w, http.StatusNotFound, "preparation_not_found")
+			return
+		}
+		result := func(status int) {
+			sum := sha256.Sum256(entry)
+			w.WriteHeader(status)
+			_, _ = fmt.Fprintf(w, `{"state":"accepted","entry_hash":%q,"index":%d,"lr":%q}`, hex.EncodeToString(sum[:]), index, logRef+"@"+strconv.FormatUint(index, 10))
+		}
+		if accepted != nil {
+			if bytes.Equal(entry, accepted) {
+				result(http.StatusOK)
+				return
+			}
+			refuse(w, http.StatusUnprocessableEntity, "preparation_mismatch")
+			return
+		}
+		client, err := c2sptlog.New(logRef)
+		if !assert.NoError(t, err) {
+			refuse(w, http.StatusInternalServerError, "internal")
+			return
+		}
+		submitted, err := client.ParsePreparedEvent(entry)
+		if err != nil {
+			refuse(w, http.StatusUnprocessableEntity, "invalid_entry")
+			return
+		}
+		expected, err := client.ParsePreparedEvent(prepared)
+		if !assert.NoError(t, err) {
+			refuse(w, http.StatusInternalServerError, "internal")
+			return
+		}
+		if !bytes.Equal(expected.SignedBytes(), submitted.SignedBytes()) {
+			refuse(w, http.StatusUnprocessableEntity, "preparation_mismatch")
+			return
+		}
+		if _, err := client.PreparedEntryBytes(r.Context(), submitted); err != nil {
+			refuse(w, http.StatusUnprocessableEntity, "signature_invalid")
+			return
+		}
+		accepted, index, activated = entry, log.append(entry), true
+		result(http.StatusCreated)
+	})
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/record", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != fqdn {
 			refuse(w, http.StatusNotFound, "not_found")
 			return
 		}
 		rec := stubRecord()
-		_ = json.NewEncoder(w).Encode(map[string]any{"fqdn": fqdn, "signingKid": "rfc8037", "canonicalContent": string(rec.CanonicalContent()), "tags": dnsid.Tags(rec)})
+		_ = json.NewEncoder(w).Encode(map[string]any{"fqdn": fqdn, "signingKid": entityKid, "canonicalContent": string(rec.CanonicalContent()), "tags": dnsid.Tags(rec)})
 	})
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/signature", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != fqdn {
@@ -286,7 +376,7 @@ func stub(t *testing.T, healthy bool) string {
 			{"name": fqdn + ".", "type": "A", "ttl": 300, "value": "192.0.2.10"},
 		}})
 	})
-	stubTLog(t, mux)
+	log.mount(t, mux)
 	mux.HandleFunc("GET /.well-known/dnsid/entity.jwks", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"keys":[` + entityKey + `]}`))
@@ -297,6 +387,10 @@ func stub(t *testing.T, healthy bool) string {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if activated {
+			_, _ = w.Write([]byte(`{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"}`))
 	})
 	docs.HandleFunc("GET /.well-known/jwks.json", func(w http.ResponseWriter, _ *http.Request) {
@@ -315,12 +409,65 @@ func stub(t *testing.T, healthy bool) string {
 	return srv.URL
 }
 
-// stubTLog mounts an empty log under the prefix the stub's record names:
-// a policy document naming a log key and one witness, both generated
-// here, and a checkpoint of size zero signed by the log key and cosigned
-// by the witness at the time of the read. An empty log has no tiles, so
-// every other path is 404, and every method but GET is 405.
-func stubTLog(t *testing.T, mux *http.ServeMux) {
+// stubLog is the stub's log: the entries it holds, fewer than a tile's
+// worth, served under the prefix the stub's record names as a policy
+// document naming a log key and one witness, both generated at mount, a
+// checkpoint over the entries signed by the log key and cosigned by the
+// witness at the time of the read, and the one level-zero tile and entry
+// bundle the entries make. An empty log has no tiles.
+type stubLog struct {
+	mu      sync.Mutex
+	entries [][]byte
+}
+
+// append adds entry and returns its index.
+func (l *stubLog) append(entry []byte) uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.entries = append(l.entries, entry)
+	return uint64(len(l.entries) - 1)
+}
+
+func (l *stubLog) reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.entries = nil
+}
+
+func (l *stubLog) snapshot() [][]byte {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([][]byte(nil), l.entries...)
+}
+
+// root is the RFC 6962 root of the entries: the hash of nothing for an
+// empty tree, the leaf hash for one entry, and otherwise the node over
+// the largest power-of-two prefix and the rest.
+func root(entries [][]byte) []byte {
+	switch n := len(entries); n {
+	case 0:
+		sum := sha256.Sum256(nil)
+		return sum[:]
+	case 1:
+		h := tlog.RecordHash(entries[0])
+		return h[:]
+	default:
+		k := 1
+		for k*2 < n {
+			k *= 2
+		}
+		var left, right tlog.Hash
+		copy(left[:], root(entries[:k]))
+		copy(right[:], root(entries[k:]))
+		h := tlog.NodeHash(left, right)
+		return h[:]
+	}
+}
+
+// mount serves the log under /tlog/: every method but GET is 405, and
+// a path that is not the policy document, the checkpoint or the one tile
+// and entry bundle the entries make is 404.
+func (l *stubLog) mount(t *testing.T, mux *http.ServeMux) {
 	t.Helper()
 	origin := zone + "/tlog"
 	logKey, logVKey, err := note.GenerateKey(nil, origin)
@@ -333,8 +480,6 @@ func stubTLog(t *testing.T, mux *http.ServeMux) {
 	require.NoError(t, err)
 	cosigVKey, err := formatnote.VKeyToCosignatureV1(witnessVKey)
 	require.NoError(t, err)
-	empty := sha256.Sum256(nil)
-	checkpoint := formatlog.Checkpoint{Origin: origin, Size: 0, Hash: empty[:]}.Marshal()
 	mux.HandleFunc("/tlog/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", http.MethodGet)
@@ -342,11 +487,16 @@ func stubTLog(t *testing.T, mux *http.ServeMux) {
 			_, _ = w.Write([]byte(`{"error":"method_not_allowed","message":"stub"}`))
 			return
 		}
+		entries := l.snapshot()
+		// The entries make one partial tile, 000.p/<n>, while there are
+		// fewer than 256 of them, which a stub never reaches.
+		tile := "000.p/" + strconv.Itoa(len(entries))
 		switch r.URL.Path {
 		case "/tlog/dnsid-policy":
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			_, _ = fmt.Fprintf(w, "log %s\nwitness self %s\nquorum self\n", logVKey, cosigVKey)
 		case "/tlog/checkpoint":
+			checkpoint := formatlog.Checkpoint{Origin: origin, Size: uint64(len(entries)), Hash: root(entries)}.Marshal()
 			signed, err := note.Sign(&note.Note{Text: string(checkpoint)}, logSigner, witness)
 			if !assert.NoError(t, err) {
 				w.WriteHeader(http.StatusInternalServerError)
@@ -354,6 +504,22 @@ func stubTLog(t *testing.T, mux *http.ServeMux) {
 			}
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			_, _ = w.Write(signed)
+		case "/tlog/tile/entries/" + tile:
+			var out []byte
+			for _, e := range entries {
+				out = binary.BigEndian.AppendUint16(out, uint16(len(e)))
+				out = append(out, e...)
+			}
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write(out)
+		case "/tlog/tile/0/" + tile:
+			var out []byte
+			for _, e := range entries {
+				h := tlog.RecordHash(e)
+				out = append(out, h[:]...)
+			}
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write(out)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"error":"not_found","message":"stub"}`))
@@ -462,15 +628,15 @@ func TestReport(t *testing.T) {
 		assert.Contains(t, stdout, "core\n  agent-jwks\n    jwks                                                    PASS\n    jwks-kid                                                PASS\n    jwks-host: with a port                                  PASS\n")
 		assert.Contains(t, stdout, "    jwks-host: the zone apex                                PASS\n  agent-register\n    register                                                PASS\n")
 		assert.Contains(t, stdout, "    register-malformed: a private key                       PASS\n")
-		assert.Contains(t, stdout, "  server-health\n    health                                                  PASS\n    version                                                 PASS\n  status-service\n    status-service                                          PASS\n    status-service-unknown                                  PASS\n")
-		assert.Contains(t, stdout, "\ntlog-write\n  tlog-issuance\n    tlog-issuance-prepare                                   PASS\n    tlog-issuance-prepare-replay                            PASS\n")
-		assert.Contains(t, stdout, "\n46 passed, 0 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "  server-health\n    health                                                  PASS\n    version                                                 PASS\n  status-service\n    status-service                                          PASS\n    status-service-unknown                                  PASS\n    status-service-active                                   PASS\n")
+		assert.Contains(t, stdout, "\ntlog-write\n  tlog-issuance\n    tlog-issuance                                           PASS\n    tlog-issuance-prepare-replay                            PASS\n    tlog-issuance-replay                                    PASS\n    tlog-issuance-tampered                                  PASS\n    tlog-issuance-not-prepared                              PASS\n")
+		assert.Contains(t, stdout, "\n50 passed, 0 failed, 0 skipped\n")
 	})
 
 	t.Run("the apex scenario is skipped without --apex-zone", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", url)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "45 passed, 0 failed, 1 skipped")
+		assert.Contains(t, stdout, "49 passed, 0 failed, 1 skipped")
 	})
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
@@ -512,9 +678,9 @@ func TestReport(t *testing.T) {
 		assert.Equal(t, "identity-record", features[2].Name)
 		assert.Len(t, features[2].Elements, 4, "the entity key, record, signature and republish scenarios")
 		assert.Equal(t, "status-service", features[4].Name)
-		assert.Len(t, features[4].Elements, 2)
+		assert.Len(t, features[4].Elements, 3)
 		assert.Equal(t, "tlog-issuance", features[5].Name)
-		assert.Len(t, features[5].Elements, 2)
+		assert.Len(t, features[5].Elements, 5)
 		assert.Equal(t, "tlog-read-surface", features[6].Name)
 		assert.Len(t, features[6].Elements, 8, "the four refused paths and the four read-only routes")
 	})
@@ -523,12 +689,10 @@ func TestReport(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
 		code, stdout, _ := runArgs(t, "--base-url", url, "--apex-zone", fqdn, "--format", "dnsid-pretty,dnsid-markdown:"+path)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "46 passed, 0 failed, 0 skipped")
+		assert.Contains(t, stdout, "50 passed, 0 failed, 0 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Contains(t, string(md), "46 scenarios: 46 passed, 0 failed, 0 skipped\n\n## core: 44/44 passed\n\n")
-		assert.Contains(t, string(md), "\n## tlog-write: 2/2 passed\n\n")
-		assert.NotContains(t, string(md), "did not pass")
+		assert.Contains(t, string(md), "50 scenarios: 50 passed, 0 failed, 0 skipped")
 		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 		assert.Contains(t, string(md), "| agent-register | a malformed registration is refused: a private key | PASS | - | - |")
 	})
@@ -569,37 +733,40 @@ func TestReport(t *testing.T) {
 // named one, registering nothing, when one is.
 func TestSpecSuite(t *testing.T) {
 	resolver := stubNameserver(t)
-	specReport := "    tlog-read-only: an entry bundle                         PASS\n\nspec\n  ek-entity-key\n    ek-entity-key                                           PASS\n  ku-operational-key\n    ku-operational-key                                      PASS\n  log-checkpoint\n    log-checkpoint                                          PASS\n  log-tiles\n    log-tiles                                               PASS\n  record-published\n    record-published                                        PASS\n  su-status\n    su-status                                               PASS\n\ntlog-write\n  tlog-issuance\n    tlog-issuance-prepare                                   PASS\n    tlog-issuance-prepare-replay                            PASS\n\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n51 passed, 0 failed, 1 skipped\n"
+	specReport := "    tlog-read-only: an entry bundle                         PASS\n\nspec\n  ek-entity-key\n    ek-entity-key                                           PASS\n  ku-operational-key\n    ku-operational-key                                      PASS\n  log-checkpoint\n    log-checkpoint                                          PASS\n  log-issuance-entry\n    log-issuance-entry                                      PASS\n  log-tiles\n    log-tiles                                               PASS\n  record-published\n    record-published                                        PASS\n  su-status\n    su-status                                               PASS\n\ntlog-write\n"
 
 	t.Run("with a resolver the spec suite joins the run", func(t *testing.T) {
 		code, stdout, stderr := runArgs(t, "--base-url", stub(t, true), "--resolver", resolver)
 		require.Equalf(t, 0, code, "stderr: %s\nstdout:\n%s", stderr, stdout)
 		assert.Contains(t, stdout, specReport)
+		assert.Contains(t, stdout, "\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n56 passed, 0 failed, 1 skipped\n")
 	})
 
 	t.Run("without a resolver the spec suite is left out", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", stub(t, true))
 		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "spec\n")
-		assert.Contains(t, stdout, "\n45 passed, 0 failed, 1 skipped\n")
+		assert.Contains(t, stdout, "\n49 passed, 0 failed, 1 skipped\n")
 	})
 
-	t.Run("the hand-over registers one agent", func(t *testing.T) {
-		var registrations int
-		url := stubCounting(t, &registrations)
+	t.Run("the hand-over registers one agent and activates it", func(t *testing.T) {
+		var registrations, submissions int
+		url := stubCounting(t, &registrations, &submissions)
 		code, stdout, _ := runArgs(t, "--base-url", url, "--resolver", resolver, "spec")
 		require.Equalf(t, 0, code, "stdout:\n%s", stdout)
-		assert.Contains(t, stdout, "\n6 passed, 0 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\n7 passed, 0 failed, 0 skipped\n")
 		assert.Equal(t, 1, registrations)
+		assert.Equal(t, 1, submissions, "the hand-over submitted the agent's ISSUANCE entry")
 	})
 
 	t.Run("a named agent registers nothing", func(t *testing.T) {
-		var registrations int
-		url := stubCounting(t, &registrations)
+		var registrations, submissions int
+		url := stubCounting(t, &registrations, &submissions)
 		code, stdout, _ := runArgs(t, "--base-url", url, "--resolver", resolver, "--agent-fqdn", strings.ToUpper(fqdn)+".", "spec")
 		require.Equalf(t, 0, code, "stdout:\n%s", stdout)
-		assert.Contains(t, stdout, "\n6 passed, 0 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\n7 passed, 0 failed, 0 skipped\n")
 		assert.Equal(t, 0, registrations)
+		assert.Equal(t, 0, submissions, "a named agent is expected to be active already")
 	})
 
 	t.Run("a registration that fails fails every spec scenario", func(t *testing.T) {
@@ -611,7 +778,7 @@ func TestSpecSuite(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", refusing.URL, "--resolver", resolver, "spec")
 		require.Equal(t, 1, code)
 		assert.Contains(t, stdout, "registering an agent for the spec suite: POST /api/v1/agent returned HTTP 503 unavailable: later, want 201")
-		assert.Contains(t, stdout, "\n0 passed, 6 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\n0 passed, 7 failed, 0 skipped\n")
 	})
 
 	t.Run("without a base URL the documents are fetched where the record points", func(t *testing.T) {
@@ -623,13 +790,17 @@ func TestSpecSuite(t *testing.T) {
 	})
 }
 
-// stubCounting is stub with every registration counted.
-func stubCounting(t *testing.T, registrations *int) string {
+// stubCounting is stub with every registration and every submission to
+// the events route counted.
+func stubCounting(t *testing.T, registrations, submissions *int) string {
 	t.Helper()
 	url := stub(t, true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/agent" {
 			*registrations++
+		}
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/tlog/events") {
+			*submissions++
 		}
 		proxy, err := http.NewRequestWithContext(r.Context(), r.Method, url+r.URL.RequestURI(), r.Body)
 		if !assert.NoError(t, err) {

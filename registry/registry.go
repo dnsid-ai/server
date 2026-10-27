@@ -41,8 +41,8 @@ type Options struct {
 	// DNSProvider says which zones exist and publishes the records. Nil
 	// means a memory provider holding only Zone.
 	DNSProvider DNSProvider
-	// TransparencyLog is the transparency log every record's lr names
-	// and the ISSUANCE entry is prepared for. Nil means none: a prepare
+	// TransparencyLog is the transparency log the ISSUANCE entry is
+	// appended to and every record's lr names. Nil means none: activation
 	// is refused with ErrNoTransparencyLog and the records name the log's
 	// URL without a stream.
 	TransparencyLog TransparencyLog

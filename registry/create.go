@@ -65,7 +65,7 @@ const labelBytes = 8
 // stream, and publishes its records into that zone, in one store
 // transaction, so a registration whose records cannot be published did
 // not happen. It returns the agent as stored. The agent stays
-// PROVISIONING until the ISSUANCE entry it countersigns (step 5.3) makes
+// PROVISIONING until the ISSUANCE entry it countersigns (Activate) makes
 // it ACTIVE; nothing else moves it there. It returns ErrAgentExists when
 // the name is taken, ErrInvalidDomain, ErrDomainReserved,
 // ErrDomainOutsideZone or ErrApexNeedsAddress for the domain,

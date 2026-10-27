@@ -1,8 +1,10 @@
 package conformance_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/stretchr/testify/assert"
@@ -18,24 +20,36 @@ func runTLogWrite(t *testing.T, target conformance.Target, tags string) (int, st
 }
 
 // issuanceTags selects every tlog-write scenario.
-const issuanceTags = "@tlog-issuance-prepare,@tlog-issuance-prepare-replay"
+const issuanceTags = "@tlog-issuance,@tlog-issuance-prepare-replay,@tlog-issuance-replay,@tlog-issuance-tampered,@tlog-issuance-not-prepared"
 
-// TestIssuancePasses checks the passing shape of the two tlog-write
-// scenarios and that the stub prepared an entry for the agent.
+// TestIssuancePasses checks the passing shape of the five tlog-write
+// scenarios and that the runner played the agent: it submitted the
+// prepared bytes with its countersignature and nothing else changed, and
+// the stub's log took the entry once per activation.
 func TestIssuancePasses(t *testing.T) {
 	stub := &stubRegistrar{}
 	status, out := runTLogWrite(t, stub.target(t), issuanceTags)
 	require.Equalf(t, 0, status, "report:\n%s", out)
-	assert.Contains(t, out, "2 scenarios (2 passed)")
+	assert.Contains(t, out, "5 scenarios (5 passed)")
 
-	require.NotNil(t, stub.issuance, "the last scenario prepared an entry")
+	require.Len(t, stub.tlog.entries, 2, "the activating scenarios appended one entry each")
 	client, err := c2sptlog.New(logRef)
 	require.NoError(t, err)
-	prepared, err := client.ParsePreparedEvent(stub.issuance.prepared)
+	prepared, err := client.ParsePreparedEvent(stub.tlog.entries[0])
 	require.NoError(t, err)
 	event, err := prepared.Event()
 	require.NoError(t, err)
 	assert.Equal(t, stubFQDN, event.Domain)
+	assert.NotEmpty(t, event.InitialEntitySignature, "the entity's signature stayed")
+	assert.NotEmpty(t, event.InitialOperationalSignature, "the agent countersigned")
+
+	t.Run("the status-service scenario sees the agent active", func(t *testing.T) {
+		stub := &stubRegistrar{}
+		status, out := runCore(t, stub.target(t), "@status-service-active")
+		require.Equalf(t, 0, status, "report:\n%s", out)
+		assert.Contains(t, out, "1 scenarios (1 passed)")
+		assert.True(t, stub.activated)
+	})
 }
 
 // TestIssuanceFails gives the registry one wrong answer at a time and
@@ -47,21 +61,103 @@ func TestIssuanceFails(t *testing.T) {
 		detail string
 		passed int
 	}{
-		"prepare not implemented": {stubRegistrar{prepare: answer{http.StatusNotImplemented, `{"error":"not_implemented","message":"no"}`}}, "returned HTTP 501 not_implemented: no, want 201", 0},
-		"prepare answers 200":     {stubRegistrar{prepare: answer{http.StatusOK, `{}`}}, "returned HTTP 200 with no error code in the body, want 201", 0},
-		"prepare not an entry":    {stubRegistrar{prepare: answer{http.StatusCreated, `{"kind":"other"}`}}, "returned a body dnsid-go does not accept as a prepared entry", 0},
-		"prepare not json":        {stubRegistrar{prepare: answer{http.StatusCreated, `entry`}}, "returned a body dnsid-go does not accept as a prepared entry", 0},
+		"prepare not implemented": {stubRegistrar{prepare: answer{http.StatusNotImplemented, `{"error":"not_implemented","message":"no"}`}}, "returned HTTP 501 not_implemented: no, want 201", 1},
+		"prepare answers 200":     {stubRegistrar{prepare: answer{http.StatusOK, `{}`}}, "returned HTTP 200 with no error code in the body, want 201", 1},
+		"prepare not an entry":    {stubRegistrar{prepare: answer{http.StatusCreated, `{"kind":"other"}`}}, "returned a body dnsid-go does not accept as a prepared entry", 1},
+		"prepare not json":        {stubRegistrar{prepare: answer{http.StatusCreated, `entry`}}, "returned a body dnsid-go does not accept as a prepared entry", 1},
 		"log reference not as published": {stubRegistrar{otherLogRef: true},
-			`returned an entry naming lr "c2sp-tlog:public:https://other.test/log#` + stubStream + `", want the published publication_config.log_ref "` + logRef + `"`, 0},
-		"entry for another agent": {stubRegistrar{prepareFor: "other." + stubZone}, `returned an entry for "other.` + stubZone + `", want the agent "` + stubFQDN + `"`, 0},
-		"replay answers 201":      {stubRegistrar{replayStatus: http.StatusCreated}, "returned HTTP 201 with no error code in the body, want 200", 1},
+			`returned an entry naming lr "c2sp-tlog:public:https://other.test/log#` + stubStream + `", want the published publication_config.log_ref "` + logRef + `"`, 1},
+		"entry for another agent":       {stubRegistrar{prepareFor: "other." + stubZone}, `returned an entry for "other.` + stubZone + `", want the agent "` + stubFQDN + `"`, 1},
+		"replay answers 201":            {stubRegistrar{replayStatus: http.StatusCreated}, "returned HTTP 201 with no error code in the body, want 200", 4},
+		"events not implemented":        {stubRegistrar{events: answer{http.StatusNotImplemented, `{"error":"not_implemented","message":"no"}`}}, "returned HTTP 501 not_implemented: no, want 201", 1},
+		"events wrong state":            {stubRegistrar{events: answer{http.StatusCreated, `{"state":"pending","entry_hash":"x"}`}}, `returned state "pending", want "accepted"`, 1},
+		"events not json":               {stubRegistrar{events: answer{http.StatusCreated, `accepted`}}, "body is not the expected JSON", 1},
+		"replay answers another result": {stubRegistrar{replayDiffers: true}, `index 9 and lr "` + logRef + `@9", want`, 4},
+		"status stays provisioning":     {stubRegistrar{active: answer{http.StatusOK, provisioning}}, `returned status "VERIFICATION", want "READY"`, 4},
+		"tampered entry accepted":       {stubRegistrar{acceptTampered: true}, "returned HTTP 201, want 422", 4},
+		"unprepared entry accepted":     {stubRegistrar{acceptAnything: true}, "returned HTTP 201, want 404", 4},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			status, out := runTLogWrite(t, tc.stub.target(t), issuanceTags)
 			assert.Equalf(t, 1, status, "report:\n%s", out)
 			assert.Contains(t, out, tc.detail)
-			assert.Contains(t, out, tally(2, tc.passed))
+			assert.Contains(t, out, tally(5, tc.passed))
 		})
 	}
 }
+
+// logIssuanceTag selects the spec scenario.
+const logIssuanceTag = "@log-issuance-entry"
+
+// TestLogIssuanceEntryPasses checks the passing shape of
+// log-issuance-entry: the stub's log holds the agent's ISSUANCE entry
+// under the keys its ku and ek documents serve, read through the API's
+// host, and the API was never asked anything.
+func TestLogIssuanceEntryPasses(t *testing.T) {
+	stub := &stubRegistrar{}
+	status, out := runSpec(t, specTarget(t, stub, signedRecord(t)), logIssuanceTag)
+	require.Equalf(t, 0, status, "report:\n%s", out)
+	assert.Contains(t, out, "1 scenarios (1 passed)")
+	assert.Contains(t, stub.hosts, "registry.test", "the log was read where the record points")
+	assert.Contains(t, stub.hosts, stubFQDN, "ku fetched on the agent's name")
+	assert.Contains(t, stub.hosts, stubEntity, "ek fetched on the entity's name")
+	assert.Empty(t, stub.bodies, "the spec scenario registers nothing")
+}
+
+// TestLogIssuanceEntryFails gives the log one wrong entry or the
+// registry one wrong document at a time and checks the run fails with a
+// detail naming the fault.
+func TestLogIssuanceEntryFails(t *testing.T) {
+	operational, entity := keyProvider(t, "rfc8037-private"), keyProvider(t, "ed25519-a-private")
+	entry := func(t *testing.T, lr, domain, governance string) []byte {
+		t.Helper()
+		e, err := issuanceEntry(t, lr, domain, governance, operational.JWK(), entity, operational)
+		require.NoError(t, err)
+		return e
+	}
+	good := entry(t, logRef, stubFQDN, stubEntity)
+	notCountersigned, err := issuanceEntry(t, logRef, stubFQDN, stubEntity, operational.JWK(), entity, nil)
+	require.NoError(t, err)
+	otherKey, err := issuanceEntry(t, logRef, stubFQDN, stubEntity, keyProvider(t, "ed25519-a-private").JWK(), keyProvider(t, "rfc8037-private"), keyProvider(t, "ed25519-a-private"))
+	require.NoError(t, err)
+	var rfc8037 map[string]any
+	require.NoError(t, json.Unmarshal(mustJSON(t, operational.JWK()), &rfc8037))
+	cases := map[string]struct {
+		stub   stubRegistrar
+		detail string
+	}{
+		"no entry":                {stubRegistrar{tlog: &stubTLog{}}, "holds no ISSUANCE entry for " + stubFQDN},
+		"entry for another agent": {stubRegistrar{tlog: &stubTLog{entries: [][]byte{entry(t, logRef, "other."+stubZone, stubEntity)}}}, "holds no ISSUANCE entry for " + stubFQDN},
+		"entry of another stream": {stubRegistrar{tlog: &stubTLog{entries: [][]byte{entry(t, "c2sp-tlog:public:"+stubTLogPrefix+"#b3RoZXI", stubFQDN, stubEntity)}}}, "holds no ISSUANCE entry for " + stubFQDN},
+		"two entries":             {stubRegistrar{tlog: &stubTLog{entries: [][]byte{good, good}}}, "holds 2 ISSUANCE entries for " + stubFQDN + " in its stream, want exactly one"},
+		"not countersigned":       {stubRegistrar{tlog: &stubTLog{entries: [][]byte{notCountersigned}}}, "is not signed by both the keys it names"},
+		"another governance id":   {stubRegistrar{tlog: &stubTLog{entries: [][]byte{entry(t, logRef, stubFQDN, "other.test")}}}, `names governanceId "other.test", want the record's gi "` + stubEntity + `"`},
+		"keys swapped":            {stubRegistrar{tlog: &stubTLog{entries: [][]byte{otherKey}}}, "carries an operational key with thumbprint"},
+		"ku serves another key":   {stubRegistrar{jwks: answer{http.StatusOK, `{"keys":[` + fixture(t, "ed25519-b") + `]}`}}, "carries an operational key with thumbprint"},
+		"ek serves another key":   {stubRegistrar{entityJWKS: answer{http.StatusOK, `{"keys":[` + fixture(t, "ed25519-b") + `]}`}}, "carries an entity key with thumbprint"},
+		"ku document missing":     {stubRegistrar{jwks: answer{http.StatusNotFound, noDocument}}, "GET " + jwksURL + " returned HTTP 404 not_found: no such document on this host, want 200"},
+		"root does not match":     {stubRegistrar{tlog: &stubTLog{entries: [][]byte{good}, root: merkleRoot([][]byte{[]byte("other")})}}, "could not be read for " + stubFQDN},
+		"checkpoint stale":        {stubRegistrar{tlog: &stubTLog{entries: [][]byte{good}, cosignAt: staleTime()}}, "carries a witness timestamp older than ten minutes"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			status, out := runSpec(t, specTarget(t, &tc.stub, signedRecord(t)), logIssuanceTag)
+			assert.Equalf(t, 1, status, "report:\n%s", out)
+			assert.Contains(t, out, tc.detail)
+			assert.Contains(t, out, "1 scenarios (1 failed)")
+		})
+	}
+}
+
+// mustJSON encodes v for a fixture.
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	require.NoError(t, err)
+	return raw
+}
+
+// staleTime is a witness timestamp older than the ten minutes dnsid-go
+// allows.
+func staleTime() time.Time { return time.Now().Add(-11 * time.Minute) }

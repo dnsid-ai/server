@@ -4,11 +4,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
 )
+
+// The stable error codes of the log's write routes.
+const (
+	codePreparationNotFound     = "preparation_not_found"
+	codeInvalidEntry            = "invalid_entry"
+	codePreparationMismatch     = "preparation_mismatch"
+	codeSignatureInvalid        = "signature_invalid"
+	codeSubmissionIndeterminate = "submission_indeterminate"
+	codeBadRequest              = "bad_request"
+)
+
+// maxEntryBytes bounds a submitted entry: a tiled log's entry bundle
+// prefixes each entry with a uint16 length, so no entry can be longer.
+const maxEntryBytes = math.MaxUint16
 
 // PrepareIssuance answers POST /api/v1/agent/{fqdn}/tlog/issuance/prepare
 // with the agent's ISSUANCE entry as the registry prepared and signed it,
@@ -68,5 +83,75 @@ func refusePrepare(err error, fqdn string) (generated.PrepareIssuanceResponseObj
 // noLog is the 503 body of a write that needs the log on a server with
 // none.
 func noLog() generated.ErrorResponse {
-	return generated.ErrorResponse{Error: codeTLogUnavailable, Message: "this server has no transparency log"}
+	return generated.ErrorResponse{Error: codeTLogUnavailable, Message: "this server has no transparency log to append to"}
+}
+
+// SubmitPreparedEvent answers POST /api/v1/agent/{fqdn}/tlog/events: the
+// body is the prepared entry with the agent's countersignature added,
+// which the registry appends to the log, moving the agent to ACTIVE. It
+// answers 201 with the submission result, or 200 for a replay of the
+// accepted entry; the deprecated Idempotency-Key is ignored. A body over
+// the entry size is 400; what the registry refuses is 404 not_found or
+// preparation_not_found, 409 wrong_state, 422 invalid_entry,
+// preparation_mismatch or signature_invalid, and 503
+// submission_indeterminate or tlog_unavailable. A KEY_ROTATION entry is
+// invalid_entry until rotation lands.
+func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPreparedEventRequestObject) (generated.SubmitPreparedEventResponseObject, error) {
+	if s.deps.Registry == nil {
+		return nil, errNoRegistry
+	}
+	var entry []byte
+	if req.Body != nil {
+		entry = *req.Body
+	}
+	if len(entry) > maxEntryBytes {
+		return generated.SubmitPreparedEvent400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse{Error: codeBadRequest,
+			Message: fmt.Sprintf("the entry is %d bytes; an entry is at most %d", len(entry), maxEntryBytes)}}, nil
+	}
+	result, replayed, err := s.deps.Registry.Activate(ctx, req.Fqdn, entry)
+	if err != nil {
+		return refuseSubmit(err, req.Fqdn)
+	}
+	body := generated.SubmissionResult{
+		State:     generated.SubmissionStateAccepted,
+		EntryHash: result.EntryHash,
+		Index:     &result.Index,
+		Lr:        &result.LogRef,
+	}
+	if replayed {
+		return generated.SubmitPreparedEvent200JSONResponse(body), nil
+	}
+	return generated.SubmitPreparedEvent201JSONResponse(body), nil
+}
+
+// refuseSubmit maps a refused submission to the route's answers, or
+// returns the error for an unknown fault.
+func refuseSubmit(err error, fqdn string) (generated.SubmitPreparedEventResponseObject, error) {
+	var transition *registry.TransitionError
+	unprocessable := func(code string) (generated.SubmitPreparedEventResponseObject, error) {
+		return generated.SubmitPreparedEvent422JSONResponse(generated.ErrorResponse{Error: code, Message: err.Error()}), nil
+	}
+	switch {
+	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
+		return generated.SubmitPreparedEvent404JSONResponse{NotFoundJSONResponse: noAgent(fqdn)}, nil
+	case errors.Is(err, registry.ErrIssuanceNotPrepared):
+		return generated.SubmitPreparedEvent404JSONResponse{NotFoundJSONResponse: generated.NotFoundJSONResponse{Error: codePreparationNotFound,
+			Message: "no ISSUANCE entry is prepared for this agent; prepare one first"}}, nil
+	case errors.As(err, &transition):
+		return generated.SubmitPreparedEvent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse{Error: codeWrongState,
+			Message: fmt.Sprintf("the agent is %s; an ISSUANCE entry activates an agent in PROVISIONING", transition.From)}}, nil
+	case errors.Is(err, registry.ErrInvalidEntry):
+		return unprocessable(codeInvalidEntry)
+	case errors.Is(err, registry.ErrPreparationMismatch):
+		return unprocessable(codePreparationMismatch)
+	case errors.Is(err, registry.ErrSignatureInvalid):
+		return unprocessable(codeSignatureInvalid)
+	case errors.Is(err, registry.ErrIssuanceIndeterminate):
+		return generated.SubmitPreparedEvent503JSONResponse(generated.ErrorResponse{Error: codeSubmissionIndeterminate,
+			Message: "the entry's submission is in progress and its outcome is not known; retry with the same bytes"}), nil
+	case errors.Is(err, registry.ErrNoTransparencyLog):
+		return generated.SubmitPreparedEvent503JSONResponse(noLog()), nil
+	default:
+		return nil, err
+	}
 }

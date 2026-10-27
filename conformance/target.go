@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	dnsid "github.com/dnsid-ai/dnsid-go"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 )
 
@@ -121,8 +122,9 @@ func (t *Target) NetResolver() *net.Resolver {
 }
 
 // AgentRecord is an agent's _dnsid record as the runner resolved it
-// before the run: every TXT value at _dnsid.<agent>, each its
-// character-strings joined, or the error that stopped the lookup. The
+// before the run: the agent's name normalised, every TXT value at
+// _dnsid.<agent>, each its character-strings joined, or the error that
+// stopped the lookup. The
 // error is kept rather than returned so that the spec suite's Background
 // reports it as each scenario's failure, which tells a registry that
 // published nothing from a run that could not start.
@@ -143,6 +145,9 @@ const recordRetry = 250 * time.Millisecond
 // answer is target_unreachable.
 func (t *Target) ResolveRecord(ctx context.Context, agent string) *AgentRecord {
 	rec := &AgentRecord{Agent: strings.TrimSuffix(agent, ".")}
+	if name, err := dnsid.NormalizeFQDN(agent); err == nil {
+		rec.Agent = name
+	}
 	if t.Resolver == "" {
 		rec.Err = errors.New("the spec suite needs --resolver")
 		return rec

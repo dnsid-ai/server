@@ -89,8 +89,8 @@ type Agent struct {
 	// never does.
 	StreamID string
 
-	// Issuance is the agent's ISSUANCE preparation, nil until
-	// PrepareIssuance makes one.
+	// Issuance is the agent's ISSUANCE preparation and what became of it,
+	// nil until PrepareIssuance makes one.
 	Issuance *Issuance
 }
 
