@@ -20,21 +20,18 @@ const codeWrongAgent = "wrong_agent"
 const revocationPendingNote = "the REVOCATION entry is pending in the transparency log"
 
 // specReasons maps the reference contract's revocation reasons to the
-// specification's codes, as the hosted registry does.
+// specification's codes.
 var specReasons = map[generated.RevocationReason]string{
 	generated.RevocationReasonOwnerRequest:  registry.ReasonCessationOfOperation,
 	generated.RevocationReasonKeyCompromise: "keyCompromise",
 }
 
-// RevokeAgent answers POST /api/v1/agent/{fqdn}/revoke: the agent is
-// REVOKED with the reason mapped to the specification's code, its records
-// withdrawn, and an issued agent's REVOCATION entry appended to the log
-// after the state. It answers 200 with the agent's status, CANCELLED for
-// an agent whose ISSUANCE is not in the log, and a status_note while the
-// entry is pending; the same reason again answers the same. The validator
-// has checked the body. An agent_id that is not the agent is 409
-// wrong_agent; another reason on a REVOKED agent, or a RETIRED agent, is
-// 409 wrong_state; the other refusals are as on the events route.
+// RevokeAgent answers POST /api/v1/agent/{fqdn}/revoke with 200 and the
+// agent's status, CANCELLED when its ISSUANCE is not in the log, with a
+// status_note while the REVOCATION entry is pending; the same reason again
+// answers the same. An agent_id that is not the agent is 409 wrong_agent,
+// another reason or a RETIRED agent is 409 wrong_state, and the other
+// refusals are as on the events route.
 func (s *server) RevokeAgent(ctx context.Context, req generated.RevokeAgentRequestObject) (generated.RevokeAgentResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -59,11 +56,10 @@ func (s *server) RevokeAgent(ctx context.Context, req generated.RevokeAgentReque
 	return generated.RevokeAgent200JSONResponse(lifecycleResponse(agent, pending)), nil
 }
 
-// CancelAgent answers POST /api/v1/agent/{fqdn}/cancel: a revoke with
-// owner_request of an agent whose ISSUANCE is not in the log, answered
-// CANCELLED. An agent whose identity was issued is 409 wrong_state, to be
-// revoked or retired instead; the other answers are as on the revoke
-// route. Issue #137 removes the route.
+// CancelAgent answers POST /api/v1/agent/{fqdn}/cancel, a revoke with
+// owner_request of an agent whose ISSUANCE is not in the log, with
+// CANCELLED. An issued agent is 409 wrong_state; the other answers are as
+// on the revoke route, and issue #137 removes the route.
 func (s *server) CancelAgent(ctx context.Context, req generated.CancelAgentRequestObject) (generated.CancelAgentResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry

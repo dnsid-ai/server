@@ -36,7 +36,7 @@ Where the registry keeps each log entry it has decided to append and has not fin
 
 ## Chain head
 
-The last entry of an agent's stream the registry finished, kept on the agent: its sequence, its logical event ID, the hash of the state after it and its index in the log. The registry builds the next entry it signs, a REVOCATION today, from it; it is never served as evidence that an entry is in the log, which comes from the log itself. An agent REVOKED with no chain head never had its ISSUANCE in the log, and its status reads CANCELLED. _Avoid_: stream state, last entry.
+The last entry of an agent's stream the registry finished, kept on the agent: its sequence, its logical event ID, the hash of the state after it and its index in the log. The registry builds the next entry it signs, such as a REVOCATION, from it; it is never served as evidence that an entry is in the log, which comes from the log itself. An agent REVOKED with no chain head never had its ISSUANCE in the log, and its status reads CANCELLED. _Avoid_: stream state, last entry.
 
 ## Managed agent
 

@@ -39,11 +39,9 @@ func (r *Registry) Revoke(ctx context.Context, fqdn, reason string) (agent *Agen
 }
 
 // Cancel is Revoke with ReasonCessationOfOperation for an agent whose
-// ISSUANCE is not in the log: it ends a registration, never an issued
-// identity. An agent with a chain head, including one whose pending
-// ISSUANCE the settling finds in the log, is a *TransitionError, and the
-// caller revokes or retires it instead. Cancelling a cancelled agent
-// changes nothing.
+// ISSUANCE is not in the log, and changes nothing for a cancelled agent.
+// An agent with a chain head, including one whose pending ISSUANCE turns
+// out to be in the log, is a *TransitionError.
 func (r *Registry) Cancel(ctx context.Context, fqdn string) (agent *Agent, pending bool, err error) {
 	return r.revoke(ctx, fqdn, ReasonCessationOfOperation, true)
 }
@@ -86,14 +84,12 @@ func (r *Registry) revoke(ctx context.Context, fqdn, reason string, cancel bool)
 	return r.appendAfter(ctx, agent, event, func(a *Agent) error { return a.Revoke(reason, now) })
 }
 
-// settlePending resumes the agent's pending entry, if it has one, before
-// a call that appends an entry of type typ. A row of typ is that call
-// replayed: it is resumed with appendIfAbsent and pending reports whether
-// it is still there. A pending ISSUANCE is resumed with dropIfAbsent, so
-// an entry the log holds is finished and one it proves absent is dropped;
-// ErrEntryIndeterminate means the log could not say. Any other row ends a
-// stream whose state has committed, so it is appended, and if that fails
-// it stays for the pass. The caller holds name in the running set.
+// settlePending resumes the agent's pending entry before a call that
+// appends an entry of type typ; the caller holds name in the running set.
+// A pending ISSUANCE the log proves absent is dropped, and
+// ErrEntryIndeterminate means the log could not say. Any other row is
+// appended or left for the pass, and pending reports a row of typ still
+// there.
 func (r *Registry) settlePending(ctx context.Context, name string, typ dnsidlog.LogEventType) (pending bool, err error) {
 	row, err := r.journal.Get(ctx, name)
 	if errors.Is(err, ErrNoPendingEntry) {
@@ -118,18 +114,13 @@ func (r *Registry) settlePending(ctx context.Context, name string, typ dnsidlog.
 	return false, nil
 }
 
-// appendAfter moves the agent with move and then appends event, signed by
-// the entity key and chained to the agent's head, through the journal:
-// the entry is journaled, the move commits with the records published or
-// withdrawn as the state says, and the entry is resumed. An agent with no
-// head, or a registry with no log, moves with no entry. A failed move
-// deletes the row and returns the error. A failed append does not fail
-// the call: the move stands, pending is true and the row stays for the
-// periodic pass. event's Timestamp is the time move records, so a retried
-// append sends the same signed bytes. The caller holds the agent in the
-// running set. It returns the agent as the move left it, or
-// ErrLogUnavailable when the log did not answer before anything was
-// journaled.
+// appendAfter moves the agent with move, then appends event, signed by the
+// entity key and chained to the agent's head, through the journal; an
+// agent with no head, or a registry with no log, moves with no entry. The
+// caller holds the agent in the running set and sets event's Timestamp to
+// the time move records. A failed append leaves the move standing with
+// pending true; a failed move, or ErrLogUnavailable before anything was
+// journaled, is returned with nothing changed.
 func (r *Registry) appendAfter(ctx context.Context, agent *Agent, event dnsidlog.LogEvent, move func(*Agent) error) (moved *Agent, pending bool, err error) {
 	name := agent.FQDN
 	if agent.Head == nil || r.tlog == nil {

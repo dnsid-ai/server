@@ -151,11 +151,10 @@ func (w *world) cacheableFor(seconds int) error {
 	return nil
 }
 
-// readStream reads the agent's status for the stream it names and
-// verifies the agent's history in it through dnsid-go's client, which
-// checks every entry's inclusion proof, signatures and chain. A tile
-// that cannot be fetched ends the step here; a history that does not
-// verify is kept for the Then.
+// readStream verifies the agent's history in the stream its status names
+// through dnsid-go's client, which checks each entry's inclusion proof,
+// signatures and chain. A tile that cannot be fetched ends the step; a
+// history that does not verify is kept for the Then.
 func (w *world) readStream(ctx context.Context) error {
 	lr, err := w.publishedURL(ctx, "publication_config.log_ref")
 	if err != nil {

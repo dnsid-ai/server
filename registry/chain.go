@@ -77,11 +77,9 @@ func entryChain(entry []byte) (id string, seq uint64, prev string, err error) {
 }
 
 // signSuccessor builds event as the next entry of the agent's stream,
-// chained to its head, and signs it with the entity key alone: the
-// entries the registry ends a stream with, REVOCATION and RETIREMENT.
-// dnsid-go's SignPreparedEvent would read the stream's history for the
-// entity key, so the signature over the signed bytes is placed through
-// the event's own fields instead.
+// chained to its head, and signs it with the entity key alone. It sets the
+// signature through the event's fields because dnsid-go's
+// SignPreparedEvent needs the stream's history to find the entity key.
 func (r *Registry) signSuccessor(agent *Agent, event dnsidlog.LogEvent) ([]byte, error) {
 	client, err := c2sptlog.New(r.streamReference(agent).String())
 	if err != nil {
