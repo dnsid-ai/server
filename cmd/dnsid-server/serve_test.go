@@ -17,12 +17,16 @@ import (
 	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dnsid-ai/server/config"
 	"github.com/dnsid-ai/server/registry"
+	"github.com/dnsid-ai/server/registry/journal"
 	"github.com/dnsid-ai/server/server/generated"
+	"github.com/dnsid-ai/server/sqlite"
+	"github.com/dnsid-ai/server/testkeys"
 )
 
 // freeAddr returns a loopback address nothing is listening on.
@@ -241,7 +245,7 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Contains(t, logs.String(), "zone=test entity=registry.test external_url=https://test")
 	assert.Contains(t, logs.String(), "signer=memory")
 	assert.Contains(t, logs.String(), "dns=memory")
-	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=test/tlog tlog_scope=public events=log)")
+	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=test/tlog tlog_scope=public resume_interval=1m0s events=log)")
 	assert.Contains(t, logs.String(), "event CREATED agent="+created.Domain+" from=PENDING to=PROVISIONING at=", "the log plugin writes the registration's event")
 	dir := logDirFromLogs(t, logs)
 	assert.NoDirExists(t, dir, "the local profile's log is removed at exit")
@@ -816,6 +820,7 @@ func TestLogKeysSurviveRestart(t *testing.T) {
 
 func TestServeRejectsUnknownLog(t *testing.T) {
 	file := localProfile()
+	file.DataDir = t.TempDir()
 	file.TLog = config.Plugin{Name: "s3"}
 	err := serve(context.Background(), file, false)
 	require.Error(t, err)
@@ -824,6 +829,7 @@ func TestServeRejectsUnknownLog(t *testing.T) {
 
 func TestServeRejectsUnknownLogField(t *testing.T) {
 	file := localProfile()
+	file.DataDir = t.TempDir()
 	file.TLog = config.Plugin{Name: "tessera", Config: map[string]any{"path": "x"}}
 	err := serve(context.Background(), file, false)
 	require.Error(t, err)
@@ -832,6 +838,7 @@ func TestServeRejectsUnknownLogField(t *testing.T) {
 
 func TestServeRejectsUnknownLogScope(t *testing.T) {
 	file := localProfile()
+	file.DataDir = t.TempDir()
 	file.TLog = config.Plugin{Name: "tessera", Config: map[string]any{"scope": "staging"}}
 	err := serve(context.Background(), file, true)
 	require.Error(t, err)
@@ -870,4 +877,73 @@ func TestServeEvents(t *testing.T) {
 			assert.Contains(t, err.Error(), "field level not found")
 		})
 	}
+}
+
+// TestServeOpensJournal: a file profile keeps the pending-entry journal
+// beside the store, and the resume interval decodes and defaults.
+func TestServeOpensJournal(t *testing.T) {
+	t.Run("a second server on the same data directory fails", func(t *testing.T) {
+		data := t.TempDir()
+		held, err := journal.Open(filepath.Join(data, journal.File))
+		require.NoError(t, err)
+		defer held.Close()
+		file := localProfile()
+		file.DataDir = data
+		err = serve(context.Background(), file, false)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "is in use by another server process")
+		assert.NoDirExists(t, filepath.Join(data, logDir), "the log was not touched")
+	})
+
+	logs := captureLog(t)
+	data := t.TempDir()
+	path := writeConfig(t, "data: "+data+"\nzone: agents.example.test\nresume_interval: 50ms\n")
+	serveOnce(t, freeAddr(t), path, func() {})
+	assert.FileExists(t, filepath.Join(data, journal.File))
+	assert.Contains(t, logs.String(), " resume_interval=50ms ")
+
+	path = writeConfig(t, "data: "+t.TempDir()+"\nzone: agents.example.test\n")
+	serveOnce(t, freeAddr(t), path, func() {})
+	assert.Contains(t, logs.String(), " resume_interval=1m0s ", "a minute by default")
+}
+
+// TestResumePassWarns: an entry the pass cannot finish is one warning line
+// in key=value form.
+func TestResumePassWarns(t *testing.T) {
+	logs := captureLog(t)
+	ctx := context.Background()
+	st, err := sqlite.Open(sqlite.Memory)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	pending := registry.NewMemoryJournal()
+	reg, err := registry.New(st, registry.Options{Zone: "agents.example.test", Journal: pending})
+	require.NoError(t, err)
+	key, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-a"))
+	require.NoError(t, err)
+	agent, err := reg.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	require.NoError(t, err)
+	require.NoError(t, pending.Put(ctx, &registry.PendingEntry{FQDN: agent.FQDN, Type: dnsidlog.LogEventRetirement, Entry: []byte("entry"), MarkedAt: time.Now().Add(-time.Hour)}))
+
+	resumePass(ctx, reg)
+	assert.Contains(t, logs.String(), "WARNING: pending log entry fqdn="+agent.FQDN+" type=RETIREMENT age=1h0m0s attempts=1 last_error=\"registry: no finish for a RETIREMENT entry\"")
+}
+
+// TestServeRefusesLogOlderThanJournal: a journal that finished an entry
+// over a log that does not reach it stops the start before the listener
+// opens, naming both numbers.
+func TestServeRefusesLogOlderThanJournal(t *testing.T) {
+	data := t.TempDir()
+	j, err := journal.Open(filepath.Join(data, journal.File))
+	require.NoError(t, err)
+	require.NoError(t, j.Complete(context.Background(), "agent.agents.example.test", 2))
+	require.NoError(t, j.Close())
+
+	addr := freeAddr(t)
+	file := localProfile()
+	file.DataDir, file.Listen = data, addr
+	err = serve(context.Background(), file, false)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "highest_index=2 log_size=0")
+	_, dialErr := net.Dial("tcp", addr)
+	assert.Error(t, dialErr, "the listener never opened")
 }

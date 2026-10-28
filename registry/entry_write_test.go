@@ -1,0 +1,419 @@
+package registry_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dnsid-ai/server/components/tlog/tessera"
+	"github.com/dnsid-ai/server/registry"
+	"github.com/dnsid-ai/server/registry/journal"
+)
+
+// faultyLog wraps a real log: Append fails with appendErr instead of
+// appending, or with afterErr once the real append landed, and Find
+// fails with lookupErr. With started and release set, Append signals and
+// waits before anything else. With wedged set, Size and Find wait for
+// their context to end, as a log whose checkpoint never catches up. With
+// broken set, Size, Find and Append all fail with it.
+type faultyLog struct {
+	*tessera.Log
+	appendErr, afterErr, lookupErr error
+	broken                         error
+	started, release               chan struct{}
+	wedged                         bool
+	appends                        atomic.Int32
+}
+
+func (l *faultyLog) Size(ctx context.Context) (uint64, error) {
+	if l.broken != nil {
+		return 0, l.broken
+	}
+	if l.wedged {
+		<-ctx.Done()
+		return 0, ctx.Err()
+	}
+	return l.Log.Size(ctx)
+}
+
+func (l *faultyLog) Append(ctx context.Context, entry []byte) (uint64, error) {
+	if l.started != nil {
+		l.started <- struct{}{}
+		<-l.release
+	}
+	if l.broken != nil {
+		return 0, l.broken
+	}
+	if err := l.appendErr; err != nil {
+		l.appendErr = nil
+		return 0, err
+	}
+	l.appends.Add(1)
+	index, err := l.Log.Append(ctx, entry)
+	if err == nil && l.afterErr != nil {
+		err, l.afterErr = l.afterErr, nil
+	}
+	return index, err
+}
+
+func (l *faultyLog) Find(ctx context.Context, fqdn string, from uint64) ([]registry.LoggedEntry, error) {
+	if l.lookupErr != nil {
+		return nil, l.lookupErr
+	}
+	if l.broken != nil {
+		return nil, l.broken
+	}
+	if l.wedged {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return l.Log.Find(ctx, fqdn, from)
+}
+
+// assertLogSize checks how many entries the log holds: each test has one
+// agent, so one is one ISSUANCE in its stream.
+func assertLogSize(t *testing.T, l registry.TransparencyLog, want uint64) {
+	t.Helper()
+	size, err := l.Size(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, want, size, "entries in the log")
+}
+
+// recovering is a registry over l and j with one agent registered, its
+// ISSUANCE entry prepared, and the countersigned entry to submit.
+func recovering(t *testing.T, l registry.TransparencyLog, j registry.Journal) (*registry.Registry, *recordingProvider, registry.Store, []byte) {
+	t.Helper()
+	provider := &recordingProvider{MemoryDNSProvider: registry.NewMemoryDNSProvider("agents.example.test")}
+	store := memoryStore(t)
+	r := newRegistry(t, store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: provider, TransparencyLog: l, Journal: j})
+	key, _ := publicJWK(t)
+	_, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	require.NoError(t, err)
+	prepared, _, err := r.PrepareIssuance(context.Background(), recordFQDN)
+	require.NoError(t, err)
+	return r, provider, store, countersign(t, entryLR(t, prepared), prepared, operationalProvider(t))
+}
+
+func agentState(t *testing.T, store registry.Store) (dnsidlog.AgentState, registry.IssuanceState) {
+	t.Helper()
+	agent, err := store.GetAgent(context.Background(), recordFQDN)
+	require.NoError(t, err)
+	return agent.State, agent.Issuance.State
+}
+
+// TestActivateRecovers: a submit left in flight by the log or the store is
+// finished by a retry with one entry in the stream, and a second submit
+// during the append is busy.
+func TestActivateRecovers(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("append errors", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t), appendErr: assert.AnError}
+		j := registry.NewMemoryJournal()
+		r, _, store, entry := recovering(t, l, j)
+		_, _, err := r.Activate(ctx, recordFQDN, entry)
+		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+		state, issuance := agentState(t, store)
+		assert.Equal(t, dnsidlog.AgentStateProvisioning, state)
+		assert.Equal(t, registry.IssuanceSubmitting, issuance)
+		row, err := j.Get(ctx, recordFQDN)
+		require.NoError(t, err, "the entry stays in the journal")
+		assert.Equal(t, entry, row.Entry)
+		assert.Equal(t, 1, row.Attempts)
+
+		result, appended, err := r.Activate(ctx, recordFQDN, entry)
+		require.NoError(t, err)
+		assert.True(t, appended, "the retry appends: 201")
+		assert.Equal(t, uint64(0), result.Index)
+		_, err = j.Get(ctx, recordFQDN)
+		assert.ErrorIs(t, err, registry.ErrNoPendingEntry)
+		assertLogSize(t, l, 1)
+	})
+	t.Run("append lands and reports an error", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t), afterErr: assert.AnError}
+		r, _, store, entry := recovering(t, l, nil)
+		_, _, err := r.Activate(ctx, recordFQDN, entry)
+		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+
+		result, appended, err := r.Activate(ctx, recordFQDN, entry)
+		require.NoError(t, err)
+		assert.False(t, appended, "the retry finds the entry: 200")
+		assert.Equal(t, uint64(0), result.Index)
+		assert.Equal(t, int32(1), l.appends.Load(), "nothing is appended again")
+		assertLogSize(t, l, 1)
+		state, _ := agentState(t, store)
+		assert.Equal(t, dnsidlog.AgentStateActive, state)
+	})
+	t.Run("slow append", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t), started: make(chan struct{}, 1), release: make(chan struct{})}
+		r, _, _, entry := recovering(t, l, nil)
+		done := make(chan error)
+		go func() {
+			_, _, err := r.Activate(ctx, recordFQDN, entry)
+			done <- err
+		}()
+		<-l.started
+		_, _, err := r.Activate(ctx, recordFQDN, entry)
+		assert.ErrorIs(t, err, registry.ErrEntryBusy, "a second submit during the append")
+		left, err := r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Len(t, left, 1, "the pass skips the agent a request holds")
+		close(l.release)
+		require.NoError(t, <-done)
+		assertLogSize(t, l, 1)
+	})
+	t.Run("row left after the finish", func(t *testing.T) {
+		l := openLog(t)
+		j := registry.NewMemoryJournal()
+		r, _, store, entry := recovering(t, l, j)
+		_, _, err := r.Activate(ctx, recordFQDN, entry)
+		require.NoError(t, err)
+		require.NoError(t, j.Put(ctx, &registry.PendingEntry{FQDN: recordFQDN, Type: dnsidlog.LogEventIssuance, Entry: entry, MarkedAt: t0}))
+
+		left, err := r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, left, "the row is deleted")
+		assertLogSize(t, l, 1)
+		state, _ := agentState(t, store)
+		assert.Equal(t, dnsidlog.AgentStateActive, state)
+	})
+	t.Run("orphan", func(t *testing.T) {
+		l := openLog(t)
+		j := registry.NewMemoryJournal()
+		r, _, store, entry := recovering(t, l, j)
+		require.NoError(t, j.Put(ctx, &registry.PendingEntry{FQDN: recordFQDN, Type: dnsidlog.LogEventIssuance, Entry: entry, MarkedAt: t0}))
+
+		left, err := r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, left, "a row the store never marked is deleted")
+		assertLogSize(t, l, 0)
+		state, issuance := agentState(t, store)
+		assert.Equal(t, dnsidlog.AgentStateProvisioning, state)
+		assert.Equal(t, registry.IssuancePrepared, issuance)
+
+		require.NoError(t, j.Put(ctx, &registry.PendingEntry{FQDN: recordFQDN, Type: dnsidlog.LogEventIssuance, Entry: entry, MarkedAt: t0}))
+		_, appended, err := r.Activate(ctx, recordFQDN, entry)
+		require.NoError(t, err, "a submit drops an orphan in its way")
+		assert.True(t, appended)
+		assertLogSize(t, l, 1)
+	})
+	t.Run("another entry while in flight", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t), appendErr: assert.AnError}
+		r, _, _, entry := recovering(t, l, nil)
+		_, _, err := r.Activate(ctx, recordFQDN, entry)
+		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+		_, _, err = r.Activate(ctx, recordFQDN, []byte(`{}`))
+		assert.ErrorIs(t, err, registry.ErrPreparationMismatch)
+	})
+	t.Run("agent revoked while in flight", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t), appendErr: assert.AnError}
+		j := registry.NewMemoryJournal()
+		r, _, store, entry := recovering(t, l, j)
+		_, _, err := r.Activate(ctx, recordFQDN, entry)
+		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+		putInState(t, store, dnsidlog.AgentStateRevoked)
+
+		_, _, err = r.Activate(ctx, recordFQDN, entry)
+		var refused *registry.TransitionError
+		require.ErrorAs(t, err, &refused, "a retry for a revoked agent is refused")
+		left, err := r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, left, "the pass drops the row")
+		assertLogSize(t, l, 0)
+	})
+	t.Run("lookup fails", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t), appendErr: assert.AnError}
+		j := registry.NewMemoryJournal()
+		r, _, store, entry := recovering(t, l, j)
+		_, _, err := r.Activate(ctx, recordFQDN, entry)
+		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+
+		l.lookupErr = assert.AnError
+		_, _, err = r.Activate(ctx, recordFQDN, entry)
+		assert.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+		row, err := j.Get(ctx, recordFQDN)
+		require.NoError(t, err)
+		assert.Equal(t, 2, row.Attempts)
+		assert.Equal(t, assert.AnError.Error(), row.LastError)
+		assertLogSize(t, l, 0)
+		state, _ := agentState(t, store)
+		assert.Equal(t, dnsidlog.AgentStateProvisioning, state)
+	})
+}
+
+// TestResumeOnStart: a registry over the store, the journal file and the
+// log as a crash left them finishes the entry from the journal's bytes,
+// appending it only when the log does not hold it.
+func TestResumeOnStart(t *testing.T) {
+	ctx := context.Background()
+	for _, landed := range []bool{false, true} {
+		name := map[bool]string{false: "entry absent", true: "entry appended"}[landed]
+		t.Run(name, func(t *testing.T) {
+			data := t.TempDir()
+			dir, keyFile, witnessFile, journalFile := filepath.Join(data, "log"), filepath.Join(data, "log.key"), filepath.Join(data, "log-witness.key"), filepath.Join(data, journal.File)
+			openFiles := func() (*tessera.Log, *journal.Journal) {
+				l, err := tessera.Open(ctx, tessera.Options{Dir: dir, Prefix: issuancePrefix, Scope: "public", LogKeyFile: keyFile, WitnessKeyFile: witnessFile})
+				require.NoError(t, err)
+				j, err := journal.Open(journalFile)
+				require.NoError(t, err)
+				return l, j
+			}
+
+			first, firstJournal := openFiles()
+			faulty := &faultyLog{Log: first, appendErr: assert.AnError}
+			if landed {
+				faulty.appendErr, faulty.afterErr = nil, assert.AnError
+			}
+			before, provider, store, entry := recovering(t, faulty, firstJournal)
+			_, _, err := before.Activate(ctx, recordFQDN, entry)
+			require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+			require.NoError(t, first.Close(ctx))
+			require.NoError(t, firstJournal.Close())
+
+			l, j := openFiles()
+			t.Cleanup(func() { _ = l.Close(ctx); _ = j.Close() })
+			r := newRegistry(t, store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: provider, TransparencyLog: l, Journal: j})
+			left, err := r.ResumePending(ctx)
+			require.NoError(t, err)
+			assert.Empty(t, left)
+			state, issuance := agentState(t, store)
+			assert.Equal(t, dnsidlog.AgentStateActive, state)
+			assert.Equal(t, registry.IssuanceAccepted, issuance)
+			assertLogSize(t, l, 1)
+			found, err := l.Find(ctx, recordFQDN, 0)
+			require.NoError(t, err)
+			assert.Equal(t, []registry.LoggedEntry{{Index: 0, Entry: entry}}, found, "the log holds the journal's bytes once")
+		})
+	}
+}
+
+// TestResumeOnTicker: an append that fails once is finished by the
+// periodic pass with no client retry.
+func TestResumeOnTicker(t *testing.T) {
+	ctx := context.Background()
+	l := &faultyLog{Log: openLog(t), appendErr: assert.AnError}
+	j := registry.NewMemoryJournal()
+	r, _, store, entry := recovering(t, l, j)
+	_, _, err := r.Activate(ctx, recordFQDN, entry)
+	require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+
+	left, err := r.ResumePending(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, left)
+	list, err := j.List(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, list, "the journal is empty")
+	state, _ := agentState(t, store)
+	assert.Equal(t, dnsidlog.AgentStateActive, state)
+	assertLogSize(t, l, 1)
+}
+
+// TestResumeIsBounded: passes never overlap, and a wedged log ends one
+// resume at the timeout, in a pass or a request, with the attempt counted;
+// the first submit's wait for the log's size ends with its request.
+func TestResumeIsBounded(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("one pass at a time", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t), appendErr: assert.AnError}
+		r, _, store, entry := recovering(t, l, nil)
+		_, _, err := r.Activate(ctx, recordFQDN, entry)
+		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+
+		l.started, l.release = make(chan struct{}, 1), make(chan struct{})
+		done := make(chan error)
+		go func() {
+			_, err := r.ResumePending(ctx)
+			done <- err
+		}()
+		<-l.started
+		left, err := r.ResumePending(ctx)
+		assert.ErrorIs(t, err, registry.ErrResumeRunning)
+		assert.Nil(t, left, "the second pass started nothing")
+		close(l.release)
+		require.NoError(t, <-done)
+		state, _ := agentState(t, store)
+		assert.Equal(t, dnsidlog.AgentStateActive, state)
+		_, err = r.ResumePending(ctx)
+		assert.NoError(t, err, "a pass after the first one runs")
+	})
+	t.Run("a wedged lookup ends at the timeout", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t), appendErr: assert.AnError}
+		j := registry.NewMemoryJournal()
+		r, _, _, entry := recovering(t, l, j)
+		registry.SetResumeTimeout(r, 50*time.Millisecond)
+		_, _, err := r.Activate(ctx, recordFQDN, entry)
+		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+
+		l.wedged = true
+		start := time.Now()
+		left, err := r.ResumePending(ctx)
+		require.NoError(t, err)
+		require.Len(t, left, 1, "the entry is left for the next pass")
+		assert.Equal(t, 2, left[0].Attempts, "the timeout counts as an attempt")
+		assert.Contains(t, left[0].LastError, context.DeadlineExceeded.Error())
+
+		_, _, err = r.Activate(ctx, recordFQDN, entry)
+		assert.ErrorIs(t, err, registry.ErrEntryIndeterminate, "a retry is bounded too")
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Less(t, time.Since(start), 2*time.Second)
+	})
+	t.Run("the first submit's wait ends with its request", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t), wedged: true}
+		j := registry.NewMemoryJournal()
+		r, _, store, entry := recovering(t, l, j)
+		reqCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+		_, _, err := r.Activate(reqCtx, recordFQDN, entry)
+		assert.ErrorIs(t, err, registry.ErrLogUnavailable, "nothing was journaled, so nothing will be resumed")
+		assert.NotErrorIs(t, err, registry.ErrEntryIndeterminate)
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		list, err := j.List(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, list, "nothing was journaled")
+		_, issuance := agentState(t, store)
+		assert.Equal(t, registry.IssuancePrepared, issuance)
+	})
+}
+
+// TestCheckLog: a log replaced by an empty one after an entry was finished
+// is older than the journal, and the check names both numbers; a fresh
+// journal and a log that covers the finished entry pass.
+func TestCheckLog(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	dir, keyFile, witnessFile, journalFile := filepath.Join(data, "log"), filepath.Join(data, "log.key"), filepath.Join(data, "log-witness.key"), filepath.Join(data, journal.File)
+	openFiles := func() (*tessera.Log, *journal.Journal) {
+		l, err := tessera.Open(ctx, tessera.Options{Dir: dir, Prefix: issuancePrefix, Scope: "public", LogKeyFile: keyFile, WitnessKeyFile: witnessFile})
+		require.NoError(t, err)
+		j, err := journal.Open(journalFile)
+		require.NoError(t, err)
+		return l, j
+	}
+
+	l, j := openFiles()
+	r, provider, store, entry := recovering(t, l, j)
+	require.NoError(t, r.CheckLog(ctx), "a fresh journal passes")
+	_, _, err := r.Activate(ctx, recordFQDN, entry)
+	require.NoError(t, err)
+	require.NoError(t, r.CheckLog(ctx), "the log covers the finished entry")
+	require.NoError(t, l.Close(ctx))
+	require.NoError(t, j.Close())
+
+	require.NoError(t, os.RemoveAll(dir))
+	l, j = openFiles()
+	t.Cleanup(func() { _ = l.Close(ctx); _ = j.Close() })
+	r = newRegistry(t, store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: provider, TransparencyLog: l, Journal: j})
+	err = r.CheckLog(ctx)
+	var behind *registry.LogBehindError
+	require.ErrorAs(t, err, &behind)
+	assert.Equal(t, registry.LogBehindError{Highest: 0, Size: 0}, *behind)
+	assert.ErrorContains(t, err, "highest_index=0 log_size=0")
+}

@@ -28,12 +28,44 @@ import (
 	"github.com/dnsid-ai/server/testkeys"
 )
 
+// issuanceLog is the log an issuance test hands both the registry and
+// the server: tessera's, or a wrapper around it.
+type issuanceLog interface {
+	registry.TransparencyLog
+	TransparencyLogReader
+}
+
+// heldLog is a tessera log whose Append sends on started, waits for
+// release and then fails with err when it is set, and whose Size fails
+// with sizeErr when it is set.
+type heldLog struct {
+	*tessera.Log
+	started, release chan struct{}
+	err, sizeErr     error
+}
+
+func (l *heldLog) Size(ctx context.Context) (uint64, error) {
+	if l.sizeErr != nil {
+		return 0, l.sizeErr
+	}
+	return l.Log.Size(ctx)
+}
+
+func (l *heldLog) Append(ctx context.Context, entry []byte) (uint64, error) {
+	l.started <- struct{}{}
+	<-l.release
+	if l.err != nil {
+		return 0, l.err
+	}
+	return l.Log.Append(ctx, entry)
+}
+
 // The agent the issuance tests register, under the ed25519-a key.
 const issuanceFQDN = "abababababababab.agents.example.test"
 
 // issuanceServer is a server over a registry with a fresh entity key and
 // the given log, with one agent registered in PROVISIONING.
-func issuanceServer(t *testing.T, l *tessera.Log) (http.Handler, *registry.Registry, *sqlite.Store) {
+func issuanceServer(t *testing.T, l issuanceLog) (http.Handler, *registry.Registry, *sqlite.Store) {
 	t.Helper()
 	store, err := sqlite.Open(sqlite.Memory)
 	require.NoError(t, err)
@@ -280,16 +312,46 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 		assert.Equal(t, dnsidlog.AgentStateProvisioning, agent.State, "nothing moved")
 		assert.Equal(t, registry.IssuancePrepared, agent.Issuance.State)
 
-		agent.Issuance.State = registry.IssuanceSubmitting
-		require.NoError(t, store.UpdateAgent(context.Background(), agent))
-		resp, body = postEntry(t, h, issuanceFQDN, "events", "", entry)
-		refused(t, resp, body, http.StatusServiceUnavailable, codeSubmissionIndeterminate)
-		agent.Issuance.State = registry.IssuancePrepared
-		require.NoError(t, store.UpdateAgent(context.Background(), agent))
-
 		putInState(t, r, store, issuanceFQDN, dnsidlog.AgentStateRevoked)
 		resp, body = postEntry(t, h, issuanceFQDN, "events", "", entry)
 		refused(t, resp, body, http.StatusConflict, codeWrongState)
+	})
+
+	t.Run("events while the append runs, and after it fails", func(t *testing.T) {
+		l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 2), release: make(chan struct{}), err: assert.AnError}
+		h, _, _ := issuanceServer(t, l)
+		resp, prepared := postEntry(t, h, issuanceFQDN, "issuance/prepare", "", nil)
+		require.Equal(t, http.StatusCreated, resp.StatusCode)
+		entry := countersign(t, entryLR(t, prepared), prepared)
+
+		first := make(chan []byte)
+		go func() {
+			resp, body := postEntry(t, h, issuanceFQDN, "events", "", entry)
+			assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+			first <- body
+		}()
+		<-l.started
+		resp, body := postEntry(t, h, issuanceFQDN, "events", "", entry)
+		refused(t, resp, body, http.StatusConflict, codeSubmissionBusy)
+		close(l.release)
+		assert.Equal(t, codeSubmissionIndeterminate, errorBody(t, <-first).Error, "a failed append is indeterminate")
+
+		l.err = nil
+		resp, body = postEntry(t, h, issuanceFQDN, "events", "", entry)
+		assert.Equalf(t, http.StatusCreated, resp.StatusCode, "the retry appends; body: %s", body)
+	})
+
+	t.Run("events while the log does not answer", func(t *testing.T) {
+		l := &heldLog{Log: openTLog(t), sizeErr: assert.AnError}
+		h, _, store := issuanceServer(t, l)
+		resp, prepared := postEntry(t, h, issuanceFQDN, "issuance/prepare", "", nil)
+		require.Equal(t, http.StatusCreated, resp.StatusCode)
+		entry := countersign(t, entryLR(t, prepared), prepared)
+		resp, body := postEntry(t, h, issuanceFQDN, "events", "", entry)
+		refused(t, resp, body, http.StatusServiceUnavailable, codeTLogUnavailable)
+		agent, err := store.GetAgent(context.Background(), issuanceFQDN)
+		require.NoError(t, err)
+		assert.Equal(t, registry.IssuancePrepared, agent.Issuance.State, "nothing was submitted")
 	})
 
 	t.Run("events without a preparation", func(t *testing.T) {

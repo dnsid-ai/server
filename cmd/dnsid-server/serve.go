@@ -3,10 +3,12 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/urfave/cli/v3"
@@ -15,6 +17,7 @@ import (
 	"github.com/dnsid-ai/server/components/tlog/tessera"
 	"github.com/dnsid-ai/server/config"
 	"github.com/dnsid-ai/server/registry"
+	"github.com/dnsid-ai/server/registry/journal"
 	"github.com/dnsid-ai/server/server"
 	"github.com/dnsid-ai/server/sqlite"
 )
@@ -77,9 +80,9 @@ const localZone = "test"
 const localEntity = "registry." + localZone
 
 // localProfile is what runs with no configuration file: the memory store,
-// the memory signer and a log whose keys stay in memory and whose
-// directory serve removes at exit, so nothing is written that survives
-// exit, the anonymous authenticator, so a client needs no credential,
+// the memory signer, the memory journal and a log whose keys stay in
+// memory and whose directory serve removes at exit, so nothing is written
+// that survives exit, the anonymous authenticator, so a client needs no credential,
 // and the test zone, so an agent can be registered without choosing one.
 func localProfile() *config.File {
 	return &config.File{
@@ -116,6 +119,7 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 	file.DNS.Name = cmp.Or(file.DNS.Name, defaultDNSProvider)
 	file.TLog.Name = cmp.Or(file.TLog.Name, defaultLog)
 	file.Events.Name = cmp.Or(file.Events.Name, defaultEvents)
+	file.ResumeInterval = cmp.Or(file.ResumeInterval, config.DefaultResumeInterval)
 	st, err := openStore(file)
 	if err != nil {
 		return err
@@ -143,6 +147,19 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 	if err != nil {
 		return err
 	}
+	// The journal opens before the log: its exclusive lock is what stops
+	// a second server on the same volume before it writes the log.
+	// The local profile keeps its journal in memory, as its log is lost
+	// at exit too.
+	var pending registry.Journal
+	if !local {
+		j, err := journal.Open(filepath.Join(file.DataDir, journal.File))
+		if err != nil {
+			return err
+		}
+		defer j.Close()
+		pending = j
+	}
 	// The log's prefix is the external URL as the records carry it, so
 	// it is derived the way the registry derives it.
 	externalURL, err := registry.ExternalOrigin(file.Zone, file.ExternalURL)
@@ -160,7 +177,7 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 			log.Printf("closing the log: %v", err)
 		}
 	}()
-	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity, ExternalURL: file.ExternalURL, Signer: signer, DNSProvider: dns, ZoneCacheTTL: file.ZoneCacheTTL, TransparencyLog: tl, Events: events})
+	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity, ExternalURL: file.ExternalURL, Signer: signer, DNSProvider: dns, ZoneCacheTTL: file.ZoneCacheTTL, TransparencyLog: tl, Journal: pending, Events: events})
 	if err != nil {
 		return err
 	}
@@ -176,7 +193,17 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 		return fmt.Errorf("dns: zone %s is not held by the %q provider", reg.Zone(), file.DNS.Name)
 	}
 
-	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s external_url=%s store=%s auth=%s signer=%s dns=%s tlog=%s tlog_origin=%s tlog_scope=%s events=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), reg.ExternalURL(), file.Store.Name, cmp.Or(file.Auth.Name, "none"), file.Signer.Name, file.DNS.Name, file.TLog.Name, tl.Origin(), tl.Scope(), file.Events.Name)
+	// A log restored from before the store would let a finished entry
+	// vanish from it, so the start stops here; nothing else runs before
+	// the listener.
+	checkCtx, cancel = context.WithTimeout(context.Background(), startupTimeout)
+	err = reg.CheckLog(checkCtx)
+	cancel()
+	if err != nil {
+		return err
+	}
+
+	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s external_url=%s store=%s auth=%s signer=%s dns=%s tlog=%s tlog_origin=%s tlog_scope=%s resume_interval=%s events=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), reg.ExternalURL(), file.Store.Name, cmp.Or(file.Auth.Name, "none"), file.Signer.Name, file.DNS.Name, file.TLog.Name, tl.Origin(), tl.Scope(), file.ResumeInterval, file.Events.Name)
 	httpSrv := &http.Server{
 		Addr:              file.Listen,
 		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg, TransparencyLog: tl}),
@@ -187,6 +214,18 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 	}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpSrv.ListenAndServe() }()
+	// The pass runs beside the listener, so a stuck log never holds the
+	// read routes, and it ends before the log and the journal close.
+	resumeCtx, stopResume := context.WithCancel(ctx)
+	resumed := make(chan struct{})
+	go func() {
+		defer close(resumed)
+		resumeLoop(resumeCtx, reg, file.ResumeInterval)
+	}()
+	defer func() {
+		stopResume()
+		<-resumed
+	}()
 	select {
 	case err := <-serveErr:
 		return err
@@ -194,6 +233,37 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
 		return httpSrv.Shutdown(shutdownCtx)
+	}
+}
+
+// resumeLoop resumes the pending log entries at once and then every
+// interval until ctx ends.
+func resumeLoop(ctx context.Context, reg *registry.Registry, interval time.Duration) {
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		resumePass(ctx, reg)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// resumePass runs one pass and writes a warning line per entry it could
+// not finish: the stuck-entry signal.
+func resumePass(ctx context.Context, reg *registry.Registry) {
+	left, err := reg.ResumePending(ctx)
+	if errors.Is(err, registry.ErrResumeRunning) {
+		return
+	}
+	if err != nil && ctx.Err() == nil {
+		log.Printf("WARNING: resuming pending log entries: %v", err)
+	}
+	now := time.Now()
+	for _, e := range left {
+		log.Printf("WARNING: pending log entry fqdn=%s type=%s age=%s attempts=%d last_error=%q", e.FQDN, e.Type, now.Sub(e.MarkedAt).Truncate(time.Second), e.Attempts, e.LastError)
 	}
 }
 

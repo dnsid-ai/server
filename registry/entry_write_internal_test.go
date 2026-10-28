@@ -1,0 +1,82 @@
+package registry
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"testing"
+
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// memoryLog is a TransparencyLog over a slice, for resume's options.
+type memoryLog struct{ entries [][]byte }
+
+func (l *memoryLog) Prefix() string { return "https://agents.example.test/tlog" }
+func (l *memoryLog) Scope() string  { return "public" }
+func (l *memoryLog) Append(_ context.Context, entry []byte) (uint64, error) {
+	l.entries = append(l.entries, bytes.Clone(entry))
+	return uint64(len(l.entries) - 1), nil
+}
+func (l *memoryLog) Size(context.Context) (uint64, error) { return uint64(len(l.entries)), nil }
+func (l *memoryLog) Find(_ context.Context, fqdn string, from uint64) ([]LoggedEntry, error) {
+	var found []LoggedEntry
+	for i := from; i < uint64(len(l.entries)); i++ {
+		var named struct {
+			FQDN string `json:"fqdn"`
+		}
+		if json.Unmarshal(l.entries[i], &named) == nil && named.FQDN == fqdn {
+			found = append(found, LoggedEntry{Index: i, Entry: l.entries[i]})
+		}
+	}
+	return found, nil
+}
+
+func (l *memoryLog) Checkpoint(context.Context) ([]byte, error) { return nil, nil }
+func (l *memoryLog) PolicyDocument() []byte                     { return nil }
+func (l *memoryLog) Close(context.Context) error                { return nil }
+
+// TestResumeDropIfAbsent: with dropIfAbsent, as a revoke resumes, an entry
+// the log does not hold loses its row and nothing is appended, and one it
+// holds is finished.
+func TestResumeDropIfAbsent(t *testing.T) {
+	const fqdn = "alice.agents.example.test"
+	ctx := context.Background()
+	entry := []byte(`{"fqdn":"alice.agents.example.test","n":1}`)
+	marked := func(t *testing.T) (*Registry, *memoryLog, *fakeStore) {
+		t.Helper()
+		r, _, store := transitionRegistry(t)
+		l := &memoryLog{}
+		r.tlog = l
+		store.agents[fqdn].Issuance = &Issuance{State: IssuanceSubmitting, EntryHash: hashHex(entry)}
+		require.NoError(t, r.journalEntry(ctx, fqdn, dnsidlog.LogEventIssuance, entry, 0))
+		return r, l, store
+	}
+
+	t.Run("absent", func(t *testing.T) {
+		r, l, store := marked(t)
+		_, _, err := r.resume(ctx, fqdn, dropIfAbsent)
+		assert.ErrorIs(t, err, errEntryDropped)
+		assert.Empty(t, l.entries, "nothing is appended")
+		_, err = r.journal.Get(ctx, fqdn)
+		assert.ErrorIs(t, err, ErrNoPendingEntry)
+		assert.Equal(t, dnsidlog.AgentStateProvisioning, store.agents[fqdn].State)
+	})
+	t.Run("in the log", func(t *testing.T) {
+		r, l, store := marked(t)
+		l.entries = [][]byte{[]byte(`{"fqdn":"alice.agents.example.test","n":0}`), entry}
+		index, appended, err := r.resume(ctx, fqdn, dropIfAbsent)
+		require.NoError(t, err)
+		assert.False(t, appended)
+		assert.Equal(t, uint64(1), index)
+		assert.Equal(t, dnsidlog.AgentStateActive, store.agents[fqdn].State)
+		assert.Equal(t, IssuanceAccepted, store.agents[fqdn].Issuance.State)
+	})
+	t.Run("a second row is refused", func(t *testing.T) {
+		r, _, _ := marked(t)
+		err := r.journalEntry(ctx, fqdn, dnsidlog.LogEventIssuance, entry, 0)
+		assert.ErrorIs(t, err, ErrPendingEntryExists)
+	})
+}

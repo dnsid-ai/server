@@ -14,6 +14,7 @@
 //	entity: example.com
 //	external_url: https://registry.example.com
 //	zone_cache_ttl: 1m
+//	resume_interval: 1m
 //	store:
 //	  name: sqlite
 //	  config:
@@ -80,6 +81,9 @@ type File struct {
 	// answer about whether a zone exists. Zero means the registry's
 	// default, a minute.
 	ZoneCacheTTL time.Duration `yaml:"zone_cache_ttl"`
+	// ResumeInterval is the time between two passes over the log entries
+	// the pending-entry journal holds. Zero means DefaultResumeInterval.
+	ResumeInterval time.Duration `yaml:"resume_interval"`
 	// Store selects and configures the registry's Store.
 	Store Plugin `yaml:"store"`
 	// Auth selects and configures the server's Authenticator. No block
@@ -106,6 +110,10 @@ type Plugin struct {
 	Name   string         `yaml:"name"`
 	Config map[string]any `yaml:"config"`
 }
+
+// DefaultResumeInterval is the time between two passes over the pending
+// log entries when the file names none.
+const DefaultResumeInterval = time.Minute
 
 // Decode fills v, a pointer to the plugin's exported Config struct, from
 // its settings. A key the struct does not declare is an error, for the
@@ -153,6 +161,9 @@ func Parse(r io.Reader) (*File, error) {
 	file.Listen = cmp.Or(file.Listen, DefaultListen)
 	file.DataDir = cmp.Or(file.DataDir, DefaultDataDir)
 	file.Entity = cmp.Or(file.Entity, file.Zone)
+	if file.ResumeInterval < 0 {
+		return nil, fmt.Errorf("resume_interval %s is negative", file.ResumeInterval)
+	}
 	return &file, nil
 }
 

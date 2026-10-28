@@ -30,6 +30,10 @@ One implementation of a replaceable part, selected by `name` in that part's bloc
 
 The `sqlite` store opened at `:memory:`: the local profile's store, the same code as the durable store under `/data` with nothing kept past exit. Not a test double.
 
+## Pending-entry journal
+
+Where the registry keeps each log entry it has decided to append and has not finished: the exact bytes, the agent, the entry type and the log's size before the append, one row per agent at most. A retry, a restart and the periodic pass resume a row by looking for the bytes in the log and finishing, or appending them when they are absent. The file `journal.db` beside the store, or memory in the no-file profile; it is not a replaceable part, and the `Store` knows nothing of it. _Avoid_: outbox, queue.
+
 ## Managed agent
 
 An agent whose operational key and status documents the registry hosts on the agent's behalf under a zone the registry controls. The main path here.

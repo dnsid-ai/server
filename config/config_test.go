@@ -135,6 +135,26 @@ tlog:
 			},
 		},
 		{
+			name: "the resume interval is a top-level duration",
+			doc:  "zone: agents.example.test\nresume_interval: 30s\n",
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ResumeInterval: 30 * time.Second},
+		},
+		{
+			name:    "a resume interval that is not a duration is refused",
+			doc:     "zone: agents.example.test\nresume_interval: soon\n",
+			wantErr: "cannot unmarshal !!str `soon` into time.Duration",
+		},
+		{
+			name:    "a negative resume interval is refused",
+			doc:     "zone: agents.example.test\nresume_interval: -1s\n",
+			wantErr: "resume_interval -1s is negative",
+		},
+		{
+			name:    "the resume interval is not a key of the tlog block",
+			doc:     "zone: agents.example.test\ntlog:\n  name: tessera\n  resume_interval: 30s\n",
+			wantErr: "field resume_interval not found",
+		},
+		{
 			name:    "an unknown key under the tlog block is refused",
 			doc:     "zone: agents.example.test\ntlog:\n  dir: /srv/log\n",
 			wantErr: "field dir not found",

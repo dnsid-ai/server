@@ -1,6 +1,7 @@
 package tessera_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -302,4 +303,65 @@ func TestReadsTilesAndBundles(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist)
 	_, err = l.ReadEntryBundle(context.Background(), 1, 0)
 	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// TestSizeAndFind: Size counts every entry appended, and Find answers an
+// agent's entries at or after from with their indexes and exact bytes,
+// before and after a reopen.
+func TestSizeAndFind(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	dir, keyFile, witnessFile := filepath.Join(data, "log"), filepath.Join(data, "log.key"), filepath.Join(data, "log-witness.key")
+	l := open(t, dir, keyFile, witnessFile)
+
+	size, err := l.Size(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(0), size, "an empty log")
+	found, err := l.Find(ctx, "alice.example.test", 0)
+	require.NoError(t, err)
+	assert.Empty(t, found, "nothing is in an empty log")
+
+	alice0 := []byte(`{"fqdn":"alice.example.test","n":0}`)
+	bob := []byte(`{"fqdn":"bob.example.test","n":1}`)
+	alice2 := []byte(`{"fqdn":"alice.example.test","n":2}`)
+	for _, entry := range [][]byte{alice0, bob, []byte("not JSON"), alice2} {
+		_, err := l.Append(ctx, entry)
+		require.NoError(t, err)
+	}
+	check := func(t *testing.T, l *tessera.Log) {
+		t.Helper()
+		size, err := l.Size(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, uint64(4), size)
+
+		found, err := l.Find(ctx, "alice.example.test", 0)
+		require.NoError(t, err)
+		assert.Equal(t, []tessera.Entry{{Index: 0, Entry: alice0}, {Index: 3, Entry: alice2}}, found, "the agent's entries in log order, another agent's excluded")
+		found, err = l.Find(ctx, "Alice.Example.Test", 0)
+		require.NoError(t, err)
+		assert.Len(t, found, 2, "the name is compared without case")
+
+		found, err = l.Find(ctx, "alice.example.test", 1)
+		require.NoError(t, err)
+		assert.Equal(t, []tessera.Entry{{Index: 3, Entry: alice2}}, found, "from past the first entry")
+		found, err = l.Find(ctx, "alice.example.test", 3)
+		require.NoError(t, err)
+		assert.Len(t, found, 1, "from the entry's own index")
+		found, err = l.Find(ctx, "alice.example.test", 4)
+		require.NoError(t, err)
+		assert.Empty(t, found, "from past the log's size")
+		found, err = l.Find(ctx, "carol.example.test", 0)
+		require.NoError(t, err)
+		assert.Empty(t, found, "an agent with no entries")
+
+		found, err = l.Find(ctx, "alice.example.test", 0)
+		require.NoError(t, err)
+		inexact := []byte(`{"fqdn":"alice.example.test","n":0} `)
+		for _, f := range found {
+			assert.False(t, bytes.Equal(f.Entry, inexact), "the bytes are the ones appended, so inexact bytes match nothing")
+		}
+	}
+	t.Run("after appends", func(t *testing.T) { check(t, l) })
+	require.NoError(t, l.Close(ctx))
+	t.Run("after a reopen", func(t *testing.T) { check(t, open(t, dir, keyFile, witnessFile)) })
 }

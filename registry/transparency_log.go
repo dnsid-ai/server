@@ -21,6 +21,16 @@ type TransparencyLog interface {
 	// checkpoint commits to it, so the caller answers knowing the entry
 	// is in the log. It returns ctx's error when ctx ends first.
 	Append(ctx context.Context, entry []byte) (uint64, error)
+	// Size returns the number of entries the log holds, including any no
+	// checkpoint covers yet, so an entry Append accepted before the call
+	// is below it whether or not Append returned. It never waits on the log.
+	Size(ctx context.Context) (uint64, error)
+	// Find returns the entries at or after index from, below Size, whose
+	// fqdn member names the agent fqdn, in log order, each with its index,
+	// once a published checkpoint commits to them. It is the registry's
+	// lookup of its own writes, not a search API; a caller with no
+	// position passes zero.
+	Find(ctx context.Context, fqdn string, from uint64) ([]LoggedEntry, error)
 	// Checkpoint returns the current signed checkpoint with the witness
 	// cosignatures the policy document's quorum needs.
 	Checkpoint(ctx context.Context) ([]byte, error)
@@ -29,6 +39,14 @@ type TransparencyLog interface {
 	PolicyDocument() []byte
 	// Close stops the log, waiting for queued entries within ctx.
 	Close(ctx context.Context) error
+}
+
+// LoggedEntry is one entry of the log at its index. It is an alias of an
+// unnamed struct, so a plugin declares the same type without importing
+// this package.
+type LoggedEntry = struct {
+	Index uint64
+	Entry []byte
 }
 
 // ExternalOrigin returns the origin the records carry for the external

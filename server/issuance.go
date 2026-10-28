@@ -18,6 +18,7 @@ const (
 	codePreparationMismatch     = "preparation_mismatch"
 	codeSignatureInvalid        = "signature_invalid"
 	codeSubmissionIndeterminate = "submission_indeterminate"
+	codeSubmissionBusy          = "submission_busy"
 	codeBadRequest              = "bad_request"
 )
 
@@ -89,13 +90,16 @@ func noLog() generated.ErrorResponse {
 // SubmitPreparedEvent answers POST /api/v1/agent/{fqdn}/tlog/events: the
 // body is the prepared entry with the agent's countersignature added,
 // which the registry appends to the log, moving the agent to ACTIVE. It
-// answers 201 with the submission result, or 200 for a replay of the
-// accepted entry; the deprecated Idempotency-Key is ignored. A body over
-// the entry size is 400; what the registry refuses is 404 not_found or
-// preparation_not_found, 409 wrong_state, 422 invalid_entry,
-// preparation_mismatch or signature_invalid, and 503
-// submission_indeterminate or tlog_unavailable. A KEY_ROTATION entry is
-// invalid_entry until rotation lands.
+// answers 201 when this request appended the entry and 200 when the
+// entry was in the log already, with the same body; the deprecated
+// Idempotency-Key is ignored. A body over the entry size is 400; what the
+// registry refuses is 404 not_found or preparation_not_found, 409
+// wrong_state, or submission_busy while another submit for the agent
+// runs, 422 invalid_entry, preparation_mismatch or signature_invalid, and
+// 503 submission_indeterminate, which the registry resumes on a retry or
+// on its own, or tlog_unavailable when the log did not answer or there is
+// none, with nothing submitted. A KEY_ROTATION entry is invalid_entry
+// until rotation lands.
 func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPreparedEventRequestObject) (generated.SubmitPreparedEventResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -108,7 +112,7 @@ func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPr
 		return generated.SubmitPreparedEvent400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse{Error: codeBadRequest,
 			Message: fmt.Sprintf("the entry is %d bytes; an entry is at most %d", len(entry), maxEntryBytes)}}, nil
 	}
-	result, replayed, err := s.deps.Registry.Activate(ctx, req.Fqdn, entry)
+	result, appended, err := s.deps.Registry.Activate(ctx, req.Fqdn, entry)
 	if err != nil {
 		return refuseSubmit(err, req.Fqdn)
 	}
@@ -118,10 +122,10 @@ func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPr
 		Index:     &result.Index,
 		Lr:        &result.LogRef,
 	}
-	if replayed {
-		return generated.SubmitPreparedEvent200JSONResponse(body), nil
+	if appended {
+		return generated.SubmitPreparedEvent201JSONResponse(body), nil
 	}
-	return generated.SubmitPreparedEvent201JSONResponse(body), nil
+	return generated.SubmitPreparedEvent200JSONResponse(body), nil
 }
 
 // refuseSubmit maps a refused submission to the route's answers, or
@@ -146,9 +150,15 @@ func refuseSubmit(err error, fqdn string) (generated.SubmitPreparedEventResponse
 		return unprocessable(codePreparationMismatch)
 	case errors.Is(err, registry.ErrSignatureInvalid):
 		return unprocessable(codeSignatureInvalid)
-	case errors.Is(err, registry.ErrIssuanceIndeterminate):
+	case errors.Is(err, registry.ErrEntryBusy):
+		return generated.SubmitPreparedEvent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse{Error: codeSubmissionBusy,
+			Message: "a submission for this agent is in progress; retry with the same bytes"}}, nil
+	case errors.Is(err, registry.ErrEntryIndeterminate):
 		return generated.SubmitPreparedEvent503JSONResponse(generated.ErrorResponse{Error: codeSubmissionIndeterminate,
-			Message: "the entry's submission is in progress and its outcome is not known; retry with the same bytes"}), nil
+			Message: "the entry's submission did not finish and the registry keeps it to resume; retry with the same bytes"}), nil
+	case errors.Is(err, registry.ErrLogUnavailable):
+		return generated.SubmitPreparedEvent503JSONResponse(generated.ErrorResponse{Error: codeTLogUnavailable,
+			Message: "the transparency log did not answer and nothing was submitted; retry with the same bytes"}), nil
 	case errors.Is(err, registry.ErrNoTransparencyLog):
 		return generated.SubmitPreparedEvent503JSONResponse(noLog()), nil
 	default:
