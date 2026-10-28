@@ -36,7 +36,7 @@ The flags that matter:
 |---|---|
 | `--base-url` | Names the registry's HTTP API. The reference suites need it. |
 | `--resolver` | Names a nameserver, as `host:port`, that serves the registry's zones. The spec suite needs it. |
-| `--agent-fqdn` | Names an agent the registry has already published. Without it, the runner registers one through `--base-url`. |
+| `--agent-fqdn` | Names the agent the spec suite checks. Without it, the runner registers one through `--base-url`. |
 | `--apex-zone` | Names a zone the registry holds, which turns on the scenario that registers an agent at the zone's own name. |
 | `--tui` | Pauses before each step and shows what it sent, what came back, and the registry's state. |
 | `--tags` | Selects scenarios by tag, or leaves them out with `~`: `--tags=@register`, `--tags=~@apex`. |
@@ -53,7 +53,7 @@ make up CONFORMANCE=1 TUI=1
 
 ### Against another implementation
 
-A registry that has only what the protocol requires, and none of this server's HTTP API, needs two flags. One names a nameserver that serves its zones, and the other names an agent it has published:
+A registry that has only what the protocol requires, and none of this server's HTTP API, needs two flags. One names a nameserver that serves its zones, and the other names an agent to check:
 
 ```
 go run ./cmd/dnsid-conformance --resolver 192.0.2.53:53 --agent-fqdn agent.example.com
@@ -65,14 +65,7 @@ That runs the spec suite alone. Add `--base-url` if the implementation also offe
 
 Every scenario belongs to one suite. The `spec` suite is what the IETF draft and the C2SP log extension require. A pass there means the target is a conformant registry. The other suites cover the HTTP API this server defines for registering and operating agents. A second implementation adopts them so that the DNSid SDKs work against it, although the protocol does not require them.
 
-| Suite | Kind | Covers | Has scenarios |
-|---|---|---|---|
-| `spec` | spec | the `_dnsid` TXT record, the operational and entity keys, the status document, the log's checkpoint and tiles | yes |
-| `core` | reference | health, registration, keys, the record and its signature, status, the log's read surface | yes |
-| `tlog-write` | reference | the ISSUANCE entry the registry prepares for the agent to countersign | yes |
-| `auth`, `lifecycle`, `oidc`, `self-managed` | reference | API keys and roles, retirement and rotation, tokens, agents that host their own keys | no; planned |
-
-[docs/conformance.md](../docs/conformance.md) describes each suite and what it needs, how the runner reaches the target, and the outcomes in full.
+[docs/conformance.md](../docs/conformance.md) lists the suites, what each covers and what it needs. It also describes how the runner reaches the target and the outcomes in full.
 
 ## Step through a run
 
