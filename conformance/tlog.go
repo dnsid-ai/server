@@ -48,7 +48,13 @@ func (w *world) fetchTLogPolicyAndCheckpoint(ctx context.Context) error {
 	if w.record == nil {
 		return errors.New("the runner holds no _dnsid record: the feature needs the spec suite's Background")
 	}
-	ref, err := tlogReference(w.record.LogRef)
+	return w.fetchPolicyAndCheckpointFor(ctx, w.record.LogRef)
+}
+
+// fetchPolicyAndCheckpointFor is fetchTLogPolicyAndCheckpoint for the
+// stream lr names, wherever the runner read it.
+func (w *world) fetchPolicyAndCheckpointFor(ctx context.Context, lr string) error {
+	ref, err := tlogReference(lr)
 	if err != nil {
 		return err
 	}
@@ -148,6 +154,12 @@ func (w *world) scanner(ctx context.Context) (*c2sptlog.ScanSource, *formatlog.C
 	if err := w.fetchTLogPolicyAndCheckpoint(ctx); err != nil {
 		return nil, nil, err
 	}
+	return w.scannerOver(ctx)
+}
+
+// scannerOver is scanner for the policy document and checkpoint already
+// fetched.
+func (w *world) scannerOver(ctx context.Context) (*c2sptlog.ScanSource, *formatlog.Checkpoint, error) {
 	cp, err := verifyCheckpoint(w.tlog, *w.policy, w.checkpoint, time.Now())
 	if err != nil {
 		return nil, nil, fmt.Errorf("the checkpoint at %s%s %w", w.tlog.LogPrefix, checkpointPath, err)
@@ -245,27 +257,10 @@ func (w *world) holdsIssuanceEntry(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("the record's lr %q: %w", w.tlog.String(), err)
 	}
-	var found []c2sptlog.ProvenEntry
-	var events []dnsidlog.LogEvent
-	for _, proven := range w.history {
-		prepared, err := client.ParsePreparedEvent(proven.Entry)
-		if err != nil {
-			continue // an entry of another stream, or not a lifecycle event
-		}
-		event, err := prepared.Event()
-		if err != nil || event.Type != dnsidlog.LogEventIssuance || event.Domain != w.fqdn {
-			continue
-		}
-		found, events = append(found, proven), append(events, event)
+	proven, event, err := w.oneIssuanceEntry(client)
+	if err != nil {
+		return err
 	}
-	switch len(found) {
-	case 0:
-		return fmt.Errorf("the log under %s holds no ISSUANCE entry for %s in its stream among the %d entries that name the agent", w.tlog.LogPrefix, w.fqdn, len(w.history))
-	case 1:
-	default:
-		return fmt.Errorf("the log under %s holds %d ISSUANCE entries for %s in its stream, want exactly one", w.tlog.LogPrefix, len(found), w.fqdn)
-	}
-	proven, event := found[0], events[0]
 	where := fmt.Sprintf("the ISSUANCE entry for %s at index %d under %s", w.fqdn, proven.Index, w.tlog.LogPrefix)
 	prepared, _ := client.ParsePreparedEvent(proven.Entry)
 	if _, err := client.PreparedEntryBytes(ctx, prepared); err != nil {
@@ -288,6 +283,67 @@ func (w *world) holdsIssuanceEntry(ctx context.Context) error {
 		return fmt.Errorf("%s proves index %d, want %d", where, verified.Index, proven.Index)
 	}
 	return nil
+}
+
+// oneIssuanceEntry is the agent's one ISSUANCE entry in the stream
+// among the history read, or an error when there is none or more than
+// one.
+func (w *world) oneIssuanceEntry(client *c2sptlog.Client) (c2sptlog.ProvenEntry, dnsidlog.LogEvent, error) {
+	var found []c2sptlog.ProvenEntry
+	var events []dnsidlog.LogEvent
+	for _, proven := range w.history {
+		prepared, err := client.ParsePreparedEvent(proven.Entry)
+		if err != nil {
+			continue // an entry of another stream, or not a lifecycle event
+		}
+		event, err := prepared.Event()
+		if err != nil || event.Type != dnsidlog.LogEventIssuance || event.Domain != w.fqdn {
+			continue
+		}
+		found, events = append(found, proven), append(events, event)
+	}
+	switch len(found) {
+	case 0:
+		return c2sptlog.ProvenEntry{}, dnsidlog.LogEvent{}, fmt.Errorf("the log under %s holds no ISSUANCE entry for %s in its stream among the %d entries that name the agent", w.tlog.LogPrefix, w.fqdn, len(w.history))
+	case 1:
+		return found[0], events[0], nil
+	default:
+		return c2sptlog.ProvenEntry{}, dnsidlog.LogEvent{}, fmt.Errorf("the log under %s holds %d ISSUANCE entries for %s in its stream, want exactly one", w.tlog.LogPrefix, len(found), w.fqdn)
+	}
+}
+
+// streamHoldsOneIssuance is the Then of tlog-issuance-replay: the stream
+// the agent's status names holds exactly one ISSUANCE entry for it, read
+// as log-issuance-entry reads it, so a second submit that appended again
+// fails.
+func (w *world) streamHoldsOneIssuance(ctx context.Context) error {
+	lr, _ := w.publication["log_ref"].(string)
+	if lr == "" {
+		return errors.New("the status published no publication_config.log_ref to read the stream from")
+	}
+	if err := w.fetchPolicyAndCheckpointFor(ctx, lr); err != nil {
+		return err
+	}
+	source, _, err := w.scannerOver(ctx)
+	if err != nil {
+		return err
+	}
+	w.fqdn = w.agent.domain
+	history, err := source.RebuildCompleteHistory(ctx, w.tlog, w.fqdn)
+	var fetchErr *c2sptlog.ResourceFetchError
+	switch {
+	case errors.As(err, &fetchErr):
+		return TargetFrom(ctx).fetchFailure(fetchErr)
+	case err != nil:
+		return fmt.Errorf("the log under %s could not be read for %s: %w", w.tlog.LogPrefix, w.fqdn, err)
+	}
+	w.history = history.Entries
+	client, err := c2sptlog.New(w.tlog.String())
+	if err != nil {
+		return fmt.Errorf("the status's log_ref %q: %w", lr, err)
+	}
+	_, _, err = w.oneIssuanceEntry(client)
+	return err
 }
 
 // tilesReproduceRoot is the Then of log-tiles: the scan rebuilt the tree

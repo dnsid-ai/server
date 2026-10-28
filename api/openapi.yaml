@@ -507,13 +507,13 @@ paths:
               $ref: "#/components/schemas/PreparedEntry"
       responses:
         "200":
-          description: The submission already accepted for this entry.
+          description: The entry was in the log already; the result is the same as the submit that appended it.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/SubmissionResult"
         "201":
-          description: The entry is appended to the log.
+          description: This request appended the entry to the log.
           content:
             application/json:
               schema:
@@ -535,7 +535,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
-          description: The outcome is indeterminate; retry with the same key and the exact bytes.
+          description: The log did not take the entry. With submission_indeterminate the registry keeps the entry and resumes it; with tlog_unavailable nothing was submitted. Retry with the exact bytes.
           content:
             application/json:
               schema:

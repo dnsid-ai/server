@@ -12,8 +12,9 @@ Feature: tlog-issuance
   The registry keeps one preparation per agent, so asking again answers
   the same bytes; submitting the same entry again answers the same
   result, and the log takes the entry once. The routes are this server's
-  reference contract, so the statuses and codes are its choices: 201 for
-  a fresh answer and 200 for a replay; 404 preparation_not_found for an
+  reference contract, so the statuses and codes are its choices: 201 when
+  the submit appended the entry and 200 when the entry was in the log
+  already; 404 preparation_not_found for an
   entry with no preparation to check it against; 422
   preparation_mismatch for bytes that differ from what was prepared,
   which a client that re-serialised the entry or signed something else
@@ -46,6 +47,7 @@ Feature: tlog-issuance
     Given it has activated that agent through its ISSUANCE entry
     When it submits the same entry again
     Then the registry answers 200 with the same result as before
+    And the stream its status names holds exactly one ISSUANCE entry for that agent
 
   @tlog-issuance-tampered
   Scenario: an entry that differs from its preparation is refused

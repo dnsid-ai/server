@@ -16,6 +16,8 @@ import (
 	"io"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
@@ -46,6 +48,9 @@ type Options struct {
 	// is refused with ErrNoTransparencyLog and the records name the log's
 	// URL without a stream.
 	TransparencyLog TransparencyLog
+	// Journal keeps each log entry from before the store marks it until it
+	// is finished. Nil means a MemoryJournal, lost at exit.
+	Journal Journal
 	// ZoneCacheTTL is how long the provider's HasZone answers are kept,
 	// positive and negative, to the millisecond; under one, an answer is
 	// gone by the next lookup. Zero means DefaultZoneCacheTTL.
@@ -75,6 +80,14 @@ type Registry struct {
 	events      EventSink
 	now         func() time.Time
 	rand        io.Reader
+	journal     Journal
+	// running holds each agent whose log entry a call is journaling or
+	// resuming, so two never run for one agent.
+	runningMu sync.Mutex
+	running   map[string]struct{}
+	// resumePassRunning is set while ResumePending runs, so passes never overlap.
+	resumePassRunning atomic.Bool
+	resumeTimeout     time.Duration
 }
 
 // New returns a Registry over store for the zone and entity in opts. It
@@ -127,6 +140,12 @@ func New(store Store, opts Options) (*Registry, error) {
 		events:      opts.Events,
 		now:         opts.Now,
 		rand:        opts.Rand,
+		journal:     opts.Journal,
+		running:     map[string]struct{}{},
+	}
+	r.resumeTimeout = resumeTimeout
+	if r.journal == nil {
+		r.journal = NewMemoryJournal()
 	}
 	if r.now == nil {
 		r.now = time.Now

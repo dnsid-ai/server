@@ -6,12 +6,17 @@
 package tessera
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/transparency-dev/tessera"
+	"github.com/transparency-dev/tessera/api"
+	"github.com/transparency-dev/tessera/api/layout"
 	"github.com/transparency-dev/tessera/storage/posix"
 
 	"github.com/dnsid-ai/server/components/tlog"
@@ -193,4 +198,66 @@ func (l *Log) Append(ctx context.Context, entry []byte) (uint64, error) {
 		return 0, fmt.Errorf("tlog: appending: %w", err)
 	}
 	return index.Index, nil
+}
+
+// Size returns the number of entries tessera has written to the log,
+// including any no checkpoint covers yet: one read of its tree state.
+func (l *Log) Size(ctx context.Context) (uint64, error) {
+	size, err := l.reader.NextIndex(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("tlog: reading the log's size: %w", err)
+	}
+	return size, nil
+}
+
+// Entry is one entry of the log at its index: the same unnamed struct as
+// registry.LoggedEntry, declared here so this package imports nothing of
+// registry.
+type Entry = struct {
+	Index uint64
+	Entry []byte
+}
+
+// Find returns the entries at or after index from, below Size, whose
+// JSON fqdn member names fqdn, compared without case as dnsid-go's
+// scanner does, in log order. An entry that is not a JSON object with an
+// fqdn is skipped. Tessera writes a bundle before it counts its entries,
+// so every entry below Size is readable; Find then waits, as Append
+// does, for a checkpoint that commits to the last one it returns.
+func (l *Log) Find(ctx context.Context, fqdn string, from uint64) ([]Entry, error) {
+	size, err := l.Size(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var found []Entry
+	for bundle := range layout.Range(from, size, size) {
+		raw, err := l.reader.ReadEntryBundle(ctx, bundle.Index, bundle.Partial)
+		if err != nil {
+			return nil, fmt.Errorf("tlog: reading entry bundle %d: %w", bundle.Index, err)
+		}
+		var entries api.EntryBundle
+		if err := entries.UnmarshalText(raw); err != nil {
+			return nil, fmt.Errorf("tlog: entry bundle %d: %w", bundle.Index, err)
+		}
+		for i, raw := range entries.Entries {
+			index := bundle.Index*layout.EntryBundleWidth + uint64(i)
+			if index < from || index >= size {
+				continue
+			}
+			var named struct {
+				FQDN string `json:"fqdn"`
+			}
+			if json.Unmarshal(raw, &named) != nil || !strings.EqualFold(named.FQDN, fqdn) {
+				continue
+			}
+			found = append(found, Entry{Index: index, Entry: bytes.Clone(raw)})
+		}
+	}
+	if len(found) > 0 {
+		last := found[len(found)-1].Index
+		if _, _, err := l.awaiter.Await(ctx, func() (tessera.Index, error) { return tessera.Index{Index: last}, nil }); err != nil {
+			return nil, fmt.Errorf("tlog: waiting for a checkpoint covering index %d: %w", last, err)
+		}
+	}
+	return found, nil
 }
