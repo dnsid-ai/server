@@ -73,26 +73,36 @@ const (
 		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:01:00Z"}`
 	activeDocument = `{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"}`
 	badRequest     = `{"error":"bad_request","message":"the body is not the request shape"}`
+	invalidCursor  = `{"error":"invalid_cursor","message":"not a cursor this registry issued"}`
+	listEntry      = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","domain_display":"` + stubFQDN + `","environment":"","status":"VERIFICATION","created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
+	otherEntry     = `{"id":"other.agents.test","domain":"other.agents.test","domain_display":"other.agents.test","environment":"","status":"VERIFICATION","created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
 )
 
-// stubRegistrar answers the routes agent-register, agent-jwks and
-// status-service use
+// stubRegistrar answers the routes agent-register, agent-jwks,
+// status-service and agent-list use
 // with canned answers, routing a host the way a registry does (the
 // registered agent's name reaches its documents, every other host the
 // API), and records what it was sent. Zero fields take the passing answers: a
 // registration gets the status registrationStatus gives it or create,
 // and the operational key document is the registered key completed with
-// a kid and an alg, unless one of the fields says otherwise.
+// a kid and an alg, unless one of the fields says otherwise. The list is
+// what was registered, in name order, paged as the server pages it,
+// unless list says otherwise; with distinctNames the n-th registration
+// is named a1b2-n, so the list has distinct agents to page.
 type stubRegistrar struct {
 	create          answer
-	refuse          answer // every refused registration, when set
-	lenient         bool   // accept every registration
-	apexZone        string // --apex-zone for the run; the stub registers it like any name
-	status          answer // the registered agent's status
-	unknown         answer // any other agent's status
-	anyHost         bool   // serve the documents on every host, as a registry that ignores Host would
-	exactHost       bool   // serve them on the name as registered only, sending every other spelling to the API
-	jwks            answer // the operational key document, built from the registered key when zero
+	distinctNames   bool     // name the n-th registration a1b2-n rather than all of them stubFQDN
+	registered      []string // every name a registration answered with, in order
+	list            answer   // every page of the list that passes the limit and cursor checks, when set
+	lists           []string // the request URI of every list request
+	refuse          answer   // every refused registration, when set
+	lenient         bool     // accept every registration
+	apexZone        string   // --apex-zone for the run; the stub registers it like any name
+	status          answer   // the registered agent's status
+	unknown         answer   // any other agent's status
+	anyHost         bool     // serve the documents on every host, as a registry that ignores Host would
+	exactHost       bool     // serve them on the name as registered only, sending every other spelling to the API
+	jwks            answer   // the operational key document, built from the registered key when zero
 	jwksEdit        func(key map[string]any)
 	jwksContentType string
 	entityJWKS      answer        // the entity key document, the ed25519-a fixture when zero
@@ -288,7 +298,60 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 		// A registration is a new agent, so whatever the last one
 		// prepared or submitted is gone.
 		s.issuance, s.activated = nil, false
-		write(w, s.create)
+		name := stubFQDN
+		if n := len(s.registered) + 1; s.distinctNames && n > 1 {
+			name = "a1b2-" + strconv.Itoa(n) + "." + stubZone
+		}
+		s.registered = append(s.registered, name)
+		write(w, answer{s.create.status, strings.ReplaceAll(s.create.body, stubFQDN, name)})
+	})
+	// The list pages the registered names in order, limit at a time, the
+	// cursor being the last name of the previous page encoded; a limit
+	// outside 1 to 200 or a cursor naming no registered agent is refused.
+	api.HandleFunc("GET /api/v1/agent", func(w http.ResponseWriter, r *http.Request) {
+		s.lists = append(s.lists, r.URL.RequestURI())
+		query := r.URL.Query()
+		limit := 50
+		if v := query.Get("limit"); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 || n > 200 {
+				write(w, answer{http.StatusBadRequest, badRequest})
+				return
+			}
+			limit = n
+		}
+		after := ""
+		if c, present := query["cursor"]; present {
+			raw, err := base64.RawURLEncoding.DecodeString(c[0])
+			if err != nil || !slices.Contains(s.registered, string(raw)) {
+				write(w, answer{http.StatusBadRequest, invalidCursor})
+				return
+			}
+			after = string(raw)
+		}
+		if s.list.status != 0 {
+			write(w, s.list)
+			return
+		}
+		names := slices.Compact(slices.Sorted(slices.Values(s.registered)))
+		entries := []json.RawMessage{}
+		page := map[string]any{"agents": &entries}
+		for _, name := range names {
+			if name <= after {
+				continue
+			}
+			if len(entries) == limit {
+				page["next_cursor"] = base64.RawURLEncoding.EncodeToString([]byte(names[slices.Index(names, name)-1]))
+				break
+			}
+			entries = append(entries, json.RawMessage(strings.ReplaceAll(listEntry, stubFQDN, name)))
+		}
+		body, err := json.Marshal(page)
+		if !assert.NoError(t, err) {
+			write(w, answer{http.StatusInternalServerError, `{"error":"internal","message":"stub"}`})
+			return
+		}
+		write(w, answer{http.StatusOK, string(body)})
 	})
 	api.HandleFunc("GET /api/v1/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != stubFQDN {
@@ -599,6 +662,148 @@ func replace(s, old, new string) string {
 		panic("fixture does not contain " + old)
 	}
 	return strings.Replace(s, old, new, 1)
+}
+
+const listTags = "@list-agents,@list-agents-page,@list-agents-bad-cursor,@list-agents-bad-limit"
+
+// TestAgentListPasses checks the passing shape of the four list
+// scenarios and how the runner read the list: the walk starts at the
+// first page with no query, the page scenario registers a second agent
+// and reads one agent at a time, following the cursor with the same
+// limit, and the refusals send the limit and the cursor as spelled.
+func TestAgentListPasses(t *testing.T) {
+	stub := &stubRegistrar{distinctNames: true}
+	status, out := runCore(t, stub.target(t), listTags)
+	require.Equalf(t, 0, status, "report:\n%s", out)
+	assert.Contains(t, out, "4 scenarios (4 passed)")
+	assert.Len(t, stub.bodies, 3, "one registration for the walk and two for the page scenario")
+	assert.Equal(t, []string{
+		"/api/v1/agent",
+		"/api/v1/agent?limit=1",
+		"/api/v1/agent?cursor=" + base64.RawURLEncoding.EncodeToString([]byte("a1b2-2."+stubZone)) + "&limit=1",
+		"/api/v1/agent?cursor=not-a-cursor",
+		"/api/v1/agent?limit=0",
+	}, stub.lists, "a1b2-2 sorts before a1b2, since '-' sorts before '.'")
+	assert.Equal(t, []string{stubFQDN, "a1b2-2." + stubZone, "a1b2-3." + stubZone}, stub.registered)
+
+	t.Run("the walk follows the pages to the agent", func(t *testing.T) {
+		stub := &stubRegistrar{}
+		for i := range 120 {
+			stub.registered = append(stub.registered, fmt.Sprintf("0%03d.%s", i, stubZone)) // sorts before a1b2
+		}
+		status, out := runCore(t, stub.target(t), "@list-agents")
+		require.Equalf(t, 0, status, "report:\n%s", out)
+		assert.Contains(t, out, "1 scenarios (1 passed)")
+		assert.Len(t, stub.lists, 3, "fifty a page: the agent is on the third")
+	})
+}
+
+// TestAgentListFails gives the registry one wrong page at a time and
+// checks the run fails with a detail naming the fault, while the two
+// refusal scenarios, which the page never reaches, still pass.
+func TestAgentListFails(t *testing.T) {
+	cursor := base64.RawURLEncoding.EncodeToString([]byte(stubFQDN))
+	cases := map[string]struct {
+		list   answer
+		detail string
+	}{
+		"wrong status":        {answer{http.StatusInternalServerError, `{"error":"internal","message":"stub"}`}, "GET /api/v1/agent returned HTTP 500 internal: stub, want 200"},
+		"not json":            {answer{http.StatusOK, `agents`}, "body is not the expected JSON"},
+		"no agents":           {answer{http.StatusOK, `{"items":[]}`}, "returned no agents list"},
+		"agents not a list":   {answer{http.StatusOK, `{"agents":{}}`}, "returned agents that is not a list"},
+		"entry not an object": {answer{http.StatusOK, `{"agents":["` + stubFQDN + `"]}`}, "returned agents[0] that is not an object"},
+		"entry without id":    {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"id":"`+stubFQDN+`",`, ``) + `]}`}, "returned agents[0] with no id"},
+		"entry without environment": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"environment":"",`, ``) + `]}`},
+			"returned agents[0] with no environment"},
+		"created_at not a time": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"created_at":"2026-10-14T12:00:00Z"`, `"created_at":"yesterday"`) + `]}`},
+			"returned a page dnsid-go cannot read"},
+		"cursor not a string":  {answer{http.StatusOK, `{"agents":[` + otherEntry + `],"next_cursor":5}`}, "returned a next_cursor that is not a non-empty string"},
+		"agent on no page":     {answer{http.StatusOK, `{"agents":[]}`}, "the agent " + stubFQDN + " is on none of the 1 pages of /api/v1/agent"},
+		"walk that never ends": {answer{http.StatusOK, `{"agents":[` + otherEntry + `],"next_cursor":"` + cursor + `"}`}, "still had a next_cursor after 200 pages"},
+		"limit ignored":        {answer{http.StatusOK, `{"agents":[` + otherEntry + `,` + otherEntry + `],"next_cursor":"` + cursor + `"}`}, "GET /api/v1/agent?limit=1 returned 2 agents, want 1"},
+		"no cursor on a first page that is not the last": {answer{http.StatusOK, `{"agents":[` + otherEntry + `]}`},
+			"GET /api/v1/agent?limit=1 returned no next_cursor, want one since more agents exist"},
+		"entry with another status": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"status":"VERIFICATION"`, `"status":"READY"`) + `]}`},
+			`the list entry for ` + stubFQDN + ` has status "READY", want "VERIFICATION"`},
+		"entry with another domain": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"domain":"`+stubFQDN+`"`, `"domain":"other.agents.test"`) + `]}`},
+			`the list entry for ` + stubFQDN + ` has domain "other.agents.test", want "` + stubFQDN + `" as registered`},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			stub := &stubRegistrar{list: tc.list, distinctNames: true}
+			status, out := runCore(t, stub.target(t), listTags)
+			assert.Equalf(t, 1, status, "report:\n%s", out)
+			assert.Contains(t, out, tc.detail)
+			assert.Contains(t, out, tally(4, 2))
+		})
+	}
+
+	t.Run("the next page repeats the first", func(t *testing.T) {
+		// The stub pages its registrations; told to ignore the cursor, it
+		// answers the first page again.
+		stub := &stubRegistrar{distinctNames: true}
+		target := stub.target(t)
+		target.BaseURL = repeatFirstPage(t, target.BaseURL)
+		status, out := runCore(t, target, "@list-agents-page")
+		assert.Equalf(t, 1, status, "report:\n%s", out)
+		assert.Contains(t, out, `returned agent "a1b2-2.`+stubZone+`" again, which the previous page listed`)
+	})
+	t.Run("a refusal that is not 400", func(t *testing.T) {
+		stub := &stubRegistrar{}
+		target := stub.target(t)
+		target.BaseURL = acceptEveryQuery(t, target.BaseURL)
+		status, out := runCore(t, target, "@list-agents-bad-cursor,@list-agents-bad-limit")
+		assert.Equalf(t, 1, status, "report:\n%s", out)
+		assert.Contains(t, out, "GET /api/v1/agent?cursor=not-a-cursor returned HTTP 200, want 400")
+		assert.Contains(t, out, "GET /api/v1/agent?limit=0 returned HTTP 200, want 400")
+	})
+}
+
+// repeatFirstPage proxies to the stub with the cursor dropped from every
+// list request, so each page is the first.
+func repeatFirstPage(t *testing.T, upstream string) string {
+	t.Helper()
+	return proxyQuery(t, upstream, func(q url.Values) { q.Del("cursor") })
+}
+
+// acceptEveryQuery proxies to the stub with the query dropped from every
+// list request, so a bad limit or cursor is answered like none.
+func acceptEveryQuery(t *testing.T, upstream string) string {
+	t.Helper()
+	return proxyQuery(t, upstream, func(q url.Values) { q.Del("cursor"); q.Del("limit") })
+}
+
+// proxyQuery is a server in front of upstream that lets edit change the
+// query of a GET on the list route and passes everything else through.
+func proxyQuery(t *testing.T, upstream string, edit func(url.Values)) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u := *r.URL
+		if r.Method == http.MethodGet && u.Path == "/api/v1/agent" {
+			q := u.Query()
+			edit(q)
+			u.RawQuery = q.Encode()
+		}
+		proxy, err := http.NewRequestWithContext(r.Context(), r.Method, upstream+u.RequestURI(), r.Body)
+		if !assert.NoError(t, err) {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		proxy.Host, proxy.Header = r.Host, r.Header
+		resp, err := http.DefaultTransport.RoundTrip(proxy)
+		if !assert.NoError(t, err) {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for k, v := range resp.Header {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
 }
 
 // TestAgentRegisterPrecondition checks that a registry refusing with

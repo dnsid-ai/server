@@ -201,7 +201,7 @@ func TestCreateAgentRefusals(t *testing.T) {
 		})
 	}
 
-	all, err := store.ListAgents(t.Context())
+	all, err := store.ListAgents(t.Context(), "", 0)
 	require.NoError(t, err)
 	assert.Len(t, all, 1, "a refused registration stored nothing")
 

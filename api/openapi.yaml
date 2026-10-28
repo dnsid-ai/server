@@ -76,6 +76,12 @@ paths:
     get:
       operationId: listAgents
       summary: List agents with cursor-based pagination
+      description: |
+        Lists the registry's agents in order of their names, a page at a
+        time. A page that is not the last carries a `next_cursor`, opaque
+        to the client, which the next request sends as `cursor`. The
+        registry refuses a `limit` outside 1 to 200 with 400 `bad_request`
+        and a `cursor` it did not issue with 400 `invalid_cursor`.
       tags: [agents]
       parameters:
         - name: limit
@@ -83,6 +89,9 @@ paths:
           required: false
           schema:
             type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
           description: Page size (1–200, default 50).
         - name: cursor
           in: query
@@ -97,6 +106,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AgentListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":

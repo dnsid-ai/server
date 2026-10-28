@@ -17,11 +17,6 @@ type unimplemented struct{}
 
 var notImplemented = generated.ErrorResponse{Error: "not_implemented", Message: "this route is not implemented yet"}
 
-// ListAgents answers GET /api/v1/agent with 501.
-func (unimplemented) ListAgents(context.Context, generated.ListAgentsRequestObject) (generated.ListAgentsResponseObject, error) {
-	return generated.ListAgentsdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
-}
-
 // CancelAgent answers POST /api/v1/agent/{fqdn}/cancel with 501.
 func (unimplemented) CancelAgent(context.Context, generated.CancelAgentRequestObject) (generated.CancelAgentResponseObject, error) {
 	return generated.CancelAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil

@@ -165,8 +165,8 @@ func (s *Store) UpdateAgent(ctx context.Context, a *registry.Agent) error {
 }
 
 // ListAgents implements registry.Store.
-func (s *Store) ListAgents(ctx context.Context) ([]*registry.Agent, error) {
-	return agents{s.db}.list(ctx)
+func (s *Store) ListAgents(ctx context.Context, after string, limit int) ([]*registry.Agent, error) {
+	return agents{s.db}.list(ctx, after, limit)
 }
 
 // InTransaction implements registry.Store. The transaction rolls back when
@@ -214,8 +214,8 @@ func (t *tx) UpdateAgent(ctx context.Context, a *registry.Agent) error {
 	return t.update(ctx, a)
 }
 
-func (t *tx) ListAgents(ctx context.Context) ([]*registry.Agent, error) {
-	return t.list(ctx)
+func (t *tx) ListAgents(ctx context.Context, after string, limit int) ([]*registry.Agent, error) {
+	return t.list(ctx, after, limit)
 }
 
 // InTransaction joins the enclosing transaction.
@@ -281,8 +281,13 @@ func (t agents) update(ctx context.Context, a *registry.Agent) error {
 	return oneRow(res, registry.ErrAgentNotFound)
 }
 
-func (t agents) list(ctx context.Context) (_ []*registry.Agent, err error) {
-	rows, err := t.q.QueryContext(ctx, `SELECT `+agentColumns+` FROM agents ORDER BY fqdn`)
+// list pages through the table in fqdn order; a negative LIMIT is
+// SQLite's spelling of no limit.
+func (t agents) list(ctx context.Context, after string, limit int) (_ []*registry.Agent, err error) {
+	if limit <= 0 {
+		limit = -1
+	}
+	rows, err := t.q.QueryContext(ctx, `SELECT `+agentColumns+` FROM agents WHERE fqdn > ? ORDER BY fqdn LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list agents: %w", err)
 	}

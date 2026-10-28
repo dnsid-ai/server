@@ -99,7 +99,7 @@ func TestConcurrent(t *testing.T) {
 	for err := range errs {
 		assert.NoError(t, err)
 	}
-	all, err := s.ListAgents(context.Background())
+	all, err := s.ListAgents(context.Background(), "", 0)
 	require.NoError(t, err)
 	assert.Len(t, all, n+1)
 }

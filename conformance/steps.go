@@ -70,6 +70,13 @@ type world struct {
 	prepared   []byte
 	entry      []byte
 	submission *dnsid.SubmissionResult
+	// listed is the list entry found for the agent, pageIDs the ids of
+	// the last page checked, cursor its next_cursor and limit the page
+	// size the list is being read with.
+	listed  map[string]any
+	pageIDs []string
+	cursor  string
+	limit   int
 	// what names the last request, for messages: "GET /health".
 	what   string
 	status int

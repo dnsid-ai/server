@@ -153,7 +153,7 @@ func TestCreateApex(t *testing.T) {
 		assert.ErrorContains(t, err, "ingress.example.test.")
 		assert.Empty(t, provider.Lookup("_dnsid.other.example.test"))
 		assert.Equal(t, 0, provider.publishes, "the provider was not asked")
-		all, err := store.ListAgents(context.Background())
+		all, err := store.ListAgents(context.Background(), "", 0)
 		require.NoError(t, err)
 		assert.Empty(t, all, "nothing was stored")
 
