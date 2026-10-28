@@ -3,6 +3,7 @@ package registry_test
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -253,8 +254,10 @@ func TestActivateRefuses(t *testing.T) {
 		require.NoError(t, json.Unmarshal(entry, &envelope))
 		sigs := envelope["sigs"].(map[string]any)
 		op := sigs["op"].(map[string]any)
-		sig := op["sig"].(string)
-		op["sig"] = sig[:len(sig)-2] + "AA"
+		sig, err := base64.RawURLEncoding.DecodeString(op["sig"].(string))
+		require.NoError(t, err)
+		sig[0] ^= 0xff // every byte of an Ed25519 signature is significant
+		op["sig"] = base64.RawURLEncoding.EncodeToString(sig)
 		forged, err := json.Marshal(envelope)
 		require.NoError(t, err)
 		_, _, err = r.Activate(ctx, recordFQDN, forged)
