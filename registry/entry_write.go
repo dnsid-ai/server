@@ -16,8 +16,8 @@ import (
 // retries with the same bytes.
 var ErrEntryIndeterminate = errors.New("registry: the log entry's submission is in progress and its outcome is not known")
 
-// ErrLogUnavailable reports a write the log could not take before
-// anything was journaled: nothing will be resumed, so the caller submits
+// ErrLogUnavailable reports a write the log did not take before
+// anything was journaled: nothing is resumed, so the caller submits
 // again.
 var ErrLogUnavailable = errors.New("registry: the transparency log did not answer")
 
@@ -68,10 +68,10 @@ func (r *Registry) release(fqdn string) {
 	delete(r.running, fqdn)
 }
 
-// journalEntry records entry as the agent's pending entry before the store marks it.
-// from is the log's Size read before any store transaction, so the wait
-// holds no connection. The caller holds fqdn in the running set. It
-// returns ErrPendingEntryExists when the agent already has a row.
+// journalEntry records entry as the agent's pending entry before the
+// store marks it. from is the log's Size, read before any store
+// transaction. The caller holds fqdn in the running set. It returns
+// ErrPendingEntryExists when the agent already has a row.
 func (r *Registry) journalEntry(ctx context.Context, fqdn string, typ dnsidlog.LogEventType, entry []byte, from uint64) error {
 	err := r.journal.Put(ctx, &PendingEntry{FQDN: fqdn, Type: typ, Entry: bytes.Clone(entry), FromSize: from, MarkedAt: r.now()})
 	if err != nil && !errors.Is(err, ErrPendingEntryExists) {
@@ -135,15 +135,16 @@ func (r *Registry) finishMove(e *PendingEntry, index uint64) func(*Agent) error 
 	}
 }
 
-// resume finishes one pending entry: from the store, from the log, or by appending it.
-// In order: an entry the store shows finished, or never marked, loses its
-// row; one whose exact bytes the log holds at or after FromSize is
-// finished with that index; any other is appended and finished, or with
-// dropIfAbsent loses its row. appended says this call appended it. The caller holds fqdn in
-// the running set, and resume is the only caller of Append. The lookup
-// takes the agent's entries from Find and matches the exact bytes. It returns
-// ErrNoPendingEntry, errEntryDropped, ErrEntryIndeterminate wrapped when
-// the lookup, the append or the finish failed, or the store's error.
+// resume finishes one pending entry: from the store, from the log, or by
+// appending it. In order: an entry the store shows finished, or never
+// marked, loses its row; one whose exact bytes the log holds at or after
+// FromSize is finished with that index; any other is appended and
+// finished, or with dropIfAbsent loses its row. appended says this call
+// appended it. The caller holds fqdn in the running set, and resume is
+// the only caller of Append. The lookup takes the agent's entries from
+// Find and matches the exact bytes. It returns ErrNoPendingEntry,
+// errEntryDropped, ErrEntryIndeterminate wrapped when the lookup, the
+// append or the finish failed, or the store's error.
 func (r *Registry) resume(ctx context.Context, fqdn string, absent ifAbsent) (index uint64, appended bool, err error) {
 	e, err := r.journal.Get(ctx, fqdn)
 	if err != nil {

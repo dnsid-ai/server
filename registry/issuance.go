@@ -182,15 +182,14 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent) ([]byte, e
 // submitting, then resumed. It returns the preparation as accepted, with
 // the entry's hash, index and final reference, and appended true when
 // this call appended the entry, false when it was in the log already. A
-// retry of a submission left in flight resumes its journaled entry. It returns
-// ErrNoTransparencyLog, ErrInvalidDomain, ErrAgentNotFound,
+// retry of a submission left in flight resumes its journaled entry. It
+// returns ErrNoTransparencyLog, ErrInvalidDomain, ErrAgentNotFound,
 // ErrIssuanceNotPrepared, ErrEntryBusy while another call submits for
-// the agent, ErrLogUnavailable when the log could not be read before
+// the agent, ErrLogUnavailable when the log did not answer before
 // anything was journaled, ErrEntryIndeterminate when the log or the
-// finish failed after, a
-// *TransitionError for an agent that left PROVISIONING, and
-// ErrInvalidEntry, ErrPreparationMismatch and ErrSignatureInvalid for
-// the entry.
+// finish failed after, a *TransitionError for an agent that left
+// PROVISIONING, and ErrInvalidEntry, ErrPreparationMismatch and
+// ErrSignatureInvalid for the entry.
 func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (result *Issuance, appended bool, err error) {
 	if r.tlog == nil {
 		return nil, false, ErrNoTransparencyLog
