@@ -60,6 +60,7 @@ func (e Event) Type() EventType {
 	case e.To == dnsidlog.AgentStateRetired:
 		return EventRetired
 	default:
+		// The transition table allows no other move; the state names it.
 		return EventType(e.To)
 	}
 }
@@ -88,8 +89,10 @@ func (e Event) LogEventType() dnsidlog.LogEventType {
 type EventSink interface {
 	// Emit is called once per committed transition, on the request that
 	// made it, so it returns quickly and reports its own failures: the
-	// transition has happened whatever Emit does. An event is lost if the
-	// process stops between the commit and the call.
+	// transition has happened whatever Emit does. It can be called from
+	// several goroutines at once, and two transitions of one agent can
+	// reach it in either order; an event is lost if the process stops
+	// between the commit and the call.
 	Emit(ctx context.Context, e Event)
 }
 

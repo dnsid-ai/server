@@ -63,35 +63,35 @@ func TestEventsEmittedAfterCommit(t *testing.T) {
 	key, err := ParseOperationalKey([]byte(`{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}`))
 	require.NoError(t, err)
 
-	_, err = r.Create(context.Background(), CreateRequest{Domain: fqdn, OperationalKey: key})
+	_, err = r.Create(t.Context(), CreateRequest{Domain: fqdn, OperationalKey: key})
 	require.NoError(t, err)
 	require.Len(t, sink.events, 1)
 	assert.Equal(t, Event{FQDN: fqdn, From: dnsidlog.AgentStatePending, To: dnsidlog.AgentStateProvisioning, At: t0}, sink.events[0])
 	assert.Equal(t, EventCreated, sink.events[0].Type())
 
 	provider.refuse = errors.New("the DNS API is away")
-	_, err = r.transition(context.Background(), fqdn, activate)
+	_, err = r.transition(t.Context(), fqdn, activate)
 	require.ErrorIs(t, err, provider.refuse)
-	_, err = r.Create(context.Background(), CreateRequest{Domain: "bob.agents.example.test", OperationalKey: key})
+	_, err = r.Create(t.Context(), CreateRequest{Domain: "bob.agents.example.test", OperationalKey: key})
 	require.ErrorIs(t, err, provider.refuse)
 	assert.Len(t, sink.events, 1, "a rolled-back transition or registration emits nothing")
 	provider.refuse = nil
 
-	_, err = r.transition(context.Background(), fqdn, activate)
+	_, err = r.transition(t.Context(), fqdn, activate)
 	require.NoError(t, err)
 	require.Len(t, sink.events, 2)
 	assert.Equal(t, Event{FQDN: fqdn, From: dnsidlog.AgentStateProvisioning, To: dnsidlog.AgentStateActive, At: t0}, sink.events[1])
 
 	later := t0.Add(time.Hour)
-	_, err = r.transition(context.Background(), fqdn, func(a *Agent) error { return a.Revoke("keyCompromise", later) })
+	_, err = r.transition(t.Context(), fqdn, func(a *Agent) error { return a.Revoke("keyCompromise", later) })
 	require.NoError(t, err)
 	require.Len(t, sink.events, 3)
 	assert.Equal(t, Event{FQDN: fqdn, From: dnsidlog.AgentStateActive, To: dnsidlog.AgentStateRevoked, At: later, RevocationReason: "keyCompromise"}, sink.events[2])
 
-	_, err = r.transition(context.Background(), fqdn, activate)
+	_, err = r.transition(t.Context(), fqdn, activate)
 	var refused *TransitionError
 	require.ErrorAs(t, err, &refused)
-	_, err = r.transition(context.Background(), "nobody.agents.example.test", activate)
+	_, err = r.transition(t.Context(), "nobody.agents.example.test", activate)
 	require.ErrorIs(t, err, ErrAgentNotFound)
 	assert.Len(t, sink.events, 3, "a refused move and an unknown agent emit nothing")
 }
@@ -104,9 +104,9 @@ func TestLogEventSink(t *testing.T) {
 	sink := NewLogEventSink(log.New(&buf, "", 0))
 	at := time.Date(2026, time.October, 27, 12, 0, 0, 0, time.FixedZone("plus-two", 2*60*60))
 
-	sink.Emit(context.Background(), Event{FQDN: "alice.agents.example.test", From: dnsidlog.AgentStatePending, To: dnsidlog.AgentStateProvisioning, At: at})
-	sink.Emit(context.Background(), Event{FQDN: "alice.agents.example.test", From: dnsidlog.AgentStateProvisioning, To: dnsidlog.AgentStateActive, At: at})
-	sink.Emit(context.Background(), Event{FQDN: "alice.agents.example.test", From: dnsidlog.AgentStateActive, To: dnsidlog.AgentStateRevoked, At: at, RevocationReason: "keyCompromise"})
+	sink.Emit(t.Context(), Event{FQDN: "alice.agents.example.test", From: dnsidlog.AgentStatePending, To: dnsidlog.AgentStateProvisioning, At: at})
+	sink.Emit(t.Context(), Event{FQDN: "alice.agents.example.test", From: dnsidlog.AgentStateProvisioning, To: dnsidlog.AgentStateActive, At: at})
+	sink.Emit(t.Context(), Event{FQDN: "alice.agents.example.test", From: dnsidlog.AgentStateActive, To: dnsidlog.AgentStateRevoked, At: at, RevocationReason: "keyCompromise"})
 	assert.Equal(t, ""+
 		"event CREATED agent=alice.agents.example.test from=PENDING to=PROVISIONING at=2026-10-27T10:00:00Z\n"+
 		"event READY agent=alice.agents.example.test from=PROVISIONING to=ACTIVE at=2026-10-27T10:00:00Z log_entry=ISSUANCE\n"+
