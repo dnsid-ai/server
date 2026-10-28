@@ -19,11 +19,10 @@ const codeInvalidCursor = "invalid_cursor"
 const defaultListLimit = 50
 
 // ListAgents answers GET /api/v1/agent with one page of agents in FQDN
-// order. The document bounds limit, so the handler only applies its
-// default; the cursor is the FQDN of the last agent on the previous
-// page, encoded, and one that does not decode to a name is 400
-// invalid_cursor. The store is asked for one agent more than the page
-// holds, so next_cursor is set only when a next page exists.
+// order, applying the default limit the document names. The cursor is the
+// last agent's FQDN, encoded, and the handler asks the store for one agent
+// more than the page holds, so next_cursor appears only when a next page
+// exists.
 func (s *server) ListAgents(ctx context.Context, req generated.ListAgentsRequestObject) (generated.ListAgentsResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry

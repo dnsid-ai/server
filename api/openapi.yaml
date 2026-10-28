@@ -79,9 +79,9 @@ paths:
       description: |
         Lists the registry's agents in order of their names, a page at a
         time. A page that is not the last carries a `next_cursor`, opaque
-        to the client, which the next request sends as `cursor`. A
-        `limit` outside 1 to 200 is refused with 400 `bad_request` and a
-        `cursor` the registry did not issue with 400 `invalid_cursor`.
+        to the client, which the next request sends as `cursor`. The
+        registry refuses a `limit` outside 1 to 200 with 400 `bad_request`
+        and a `cursor` it did not issue with 400 `invalid_cursor`.
       tags: [agents]
       parameters:
         - name: limit
