@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -30,22 +29,25 @@ var ErrInvalidOperationalKey = errors.New("registry: invalid operational key")
 // re-encoded from the parsed form, so what is stored and served is what
 // was checked. The zero value is no key.
 type PublicJWK struct {
-	raw []byte
-	pub ed25519.PublicKey
-	kid string
+	raw   []byte
+	pub   ed25519.PublicKey
+	kid   string
+	thumb string
 }
 
 // newPublicJWK completes key, which the caller has already checked
 // holds pub, giving it its RFC 7638 thumbprint as kid and EdDSA as alg
 // where key lacks them, since the draft requires both of a served key.
+// The thumbprint is kept for the log's state hash.
 func newPublicJWK(key jwk.Key, pub ed25519.PublicKey) (PublicJWK, error) {
+	sum, err := key.Thumbprint(crypto.SHA256)
+	if err != nil {
+		return PublicJWK{}, err
+	}
+	thumb := base64.RawURLEncoding.EncodeToString(sum)
 	kid, ok := key.KeyID()
 	if !ok || kid == "" {
-		sum, err := key.Thumbprint(crypto.SHA256)
-		if err != nil {
-			return PublicJWK{}, err
-		}
-		kid = base64.RawURLEncoding.EncodeToString(sum)
+		kid = thumb
 		if err := key.Set(jwk.KeyIDKey, kid); err != nil {
 			return PublicJWK{}, err
 		}
@@ -59,15 +61,12 @@ func newPublicJWK(key jwk.Key, pub ed25519.PublicKey) (PublicJWK, error) {
 	if err != nil {
 		return PublicJWK{}, err
 	}
-	return PublicJWK{raw: out, pub: pub, kid: kid}, nil
+	return PublicJWK{raw: out, pub: pub, kid: kid, thumb: thumb}, nil
 }
 
-// thumbprint is the key's RFC 7638 thumbprint, base64url without padding:
-// the SHA-256 of its required members in lexical order.
-func (k PublicJWK) thumbprint() string {
-	sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + base64.RawURLEncoding.EncodeToString(k.pub) + `"}`))
-	return base64.RawURLEncoding.EncodeToString(sum[:])
-}
+// thumbprint is the key's RFC 7638 thumbprint, base64url without
+// padding, or "" for the zero value.
+func (k PublicJWK) thumbprint() string { return k.thumb }
 
 // IsZero reports whether k is the zero value: no key.
 func (k PublicJWK) IsZero() bool { return k.raw == nil }

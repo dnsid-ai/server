@@ -2,7 +2,6 @@ package registry
 
 import (
 	"context"
-	"encoding/base64"
 	"testing"
 	"time"
 
@@ -23,9 +22,9 @@ const (
 
 func vectorThumbprint(t *testing.T, x string) string {
 	t.Helper()
-	pub, err := base64.RawURLEncoding.DecodeString(x)
+	key, err := ParseOperationalKey([]byte(`{"kty":"OKP","crv":"Ed25519","x":"` + x + `"}`))
 	require.NoError(t, err)
-	return PublicJWK{pub: pub}.thumbprint()
+	return key.thumbprint()
 }
 
 // TestChainVectors: the thumbprints, the state hashes and the event IDs
