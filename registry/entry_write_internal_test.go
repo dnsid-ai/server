@@ -44,19 +44,20 @@ func (l *memoryLog) Close(context.Context) error                { return nil }
 func TestResumeDropIfAbsent(t *testing.T) {
 	const fqdn = "alice.agents.example.test"
 	ctx := context.Background()
-	entry := []byte(`{"fqdn":"alice.agents.example.test","n":1}`)
-	marked := func(t *testing.T) (*Registry, *memoryLog, *fakeStore) {
+	marked := func(t *testing.T) (*Registry, *memoryLog, *fakeStore, []byte) {
 		t.Helper()
 		r, _, store := transitionRegistry(t)
 		l := &memoryLog{}
 		r.tlog = l
+		entry, err := r.prepareIssuance(ctx, store.agents[fqdn])
+		require.NoError(t, err)
 		store.agents[fqdn].Issuance = &Issuance{State: IssuanceSubmitting, EntryHash: hashHex(entry)}
 		require.NoError(t, r.journalEntry(ctx, fqdn, dnsidlog.LogEventIssuance, entry, 0))
-		return r, l, store
+		return r, l, store, entry
 	}
 
 	t.Run("absent", func(t *testing.T) {
-		r, l, store := marked(t)
+		r, l, store, _ := marked(t)
 		_, _, err := r.resume(ctx, fqdn, dropIfAbsent)
 		assert.ErrorIs(t, err, errEntryDropped)
 		assert.Empty(t, l.entries, "nothing is appended")
@@ -65,7 +66,7 @@ func TestResumeDropIfAbsent(t *testing.T) {
 		assert.Equal(t, dnsidlog.AgentStateProvisioning, store.agents[fqdn].State)
 	})
 	t.Run("in the log", func(t *testing.T) {
-		r, l, store := marked(t)
+		r, l, store, entry := marked(t)
 		l.entries = [][]byte{[]byte(`{"fqdn":"alice.agents.example.test","n":0}`), entry}
 		index, appended, err := r.resume(ctx, fqdn, dropIfAbsent)
 		require.NoError(t, err)
@@ -75,7 +76,7 @@ func TestResumeDropIfAbsent(t *testing.T) {
 		assert.Equal(t, IssuanceAccepted, store.agents[fqdn].Issuance.State)
 	})
 	t.Run("a second row is refused", func(t *testing.T) {
-		r, _, _ := marked(t)
+		r, _, _, entry := marked(t)
 		err := r.journalEntry(ctx, fqdn, dnsidlog.LogEventIssuance, entry, 0)
 		assert.ErrorIs(t, err, ErrPendingEntryExists)
 	})

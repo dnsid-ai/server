@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -59,6 +60,13 @@ func newPublicJWK(key jwk.Key, pub ed25519.PublicKey) (PublicJWK, error) {
 		return PublicJWK{}, err
 	}
 	return PublicJWK{raw: out, pub: pub, kid: kid}, nil
+}
+
+// thumbprint is the key's RFC 7638 thumbprint, base64url without padding:
+// the SHA-256 of its required members in lexical order.
+func (k PublicJWK) thumbprint() string {
+	sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + base64.RawURLEncoding.EncodeToString(k.pub) + `"}`))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 // IsZero reports whether k is the zero value: no key.

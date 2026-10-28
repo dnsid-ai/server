@@ -83,6 +83,8 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Given(`^it has asked the registry to prepare its ISSUANCE entry$`, w.hasPrepared)
 	sc.Given(`^it has activated that agent through its ISSUANCE entry$`, w.activated)
 	sc.Given(`^it has registered a second managed agent with a fresh key$`, w.registeredSecond)
+	sc.Given(`^it has revoked that agent with the reason "([^"]+)"$`, w.hasRevoked)
+	sc.Given(`^it has cancelled that agent$`, w.hasCancelled)
 
 	sc.When(`^the runner reads (/\S+)$`, w.read)
 	sc.When(`^it registers a managed agent with that key and no domain$`, w.register)
@@ -114,6 +116,10 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it reads the agent list with limit (\d+)$`, w.readListWithLimit)
 	sc.When(`^it reads the agent list with the cursor "([^"]+)"$`, w.readListWithCursor)
 	sc.When(`^it reads the next page of the agent list$`, w.readNextListPage)
+	sc.When(`^it revokes that agent with the reason "([^"]+)"$`, w.revoke)
+	sc.When(`^it revokes that agent with the reason "([^"]+)" and the agent_id "([^"]+)"$`, w.revokeAs)
+	sc.When(`^it cancels that agent$`, w.cancel)
+	sc.When(`^the runner reads the stream its status names$`, w.readStream)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)
@@ -140,6 +146,13 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^that agent is listed with status (\S+)$`, w.listedWith)
 	sc.Then(`^the registry answers (\d+) with (\d+) agents? and a next_cursor$`, w.answersPage)
 	sc.Then(`^the registry answers (\d+) with agents other than the previous page's$`, w.answersOtherAgents)
+	sc.Then(`^the registry answers (\d+) with the same lifecycle answer as before$`, w.answersSameLifecycle)
+	sc.Then(`^the registry answers (\d+) with a tombstone naming the reason (\S+)$`, w.answersTombstone)
+	sc.Then(`^the registry answers (\d+) with a status document in state REVOKED for the reason (\S+)$`, w.answersRevokedStatusDocument)
+	sc.Then(`^the answer may be cached for (\d+) seconds$`, w.cacheableFor)
+	sc.Then(`^it holds a REVOCATION entry for the agent after its ISSUANCE, with an inclusion proof the policy accepts and the reason (\S+)$`, w.holdsRevocationEntry)
+	sc.Then(`^the stream its status names holds no entry for that agent$`, w.streamHoldsNoEntry)
+	sc.Then(`^the stream its status names holds exactly one REVOCATION entry for that agent$`, w.streamHoldsOneRevocation)
 }
 
 // RegisterAgent registers a managed agent with a fresh operational key

@@ -94,7 +94,7 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 		Id:                agent.FQDN,
 		Domain:            agent.FQDN,
 		DomainDisplay:     displayName(agent.FQDN),
-		Status:            registryStatus(agent.State),
+		Status:            agentRegistryStatus(agent),
 		StatusUrl:         requestOrigin(ctx) + statusPath(agent.FQDN),
 		PublicationConfig: s.publicationConfig(agent),
 	}
@@ -143,7 +143,7 @@ func (s *server) agentDetail(ctx context.Context, agent *registry.Agent) generat
 		Id:            agent.FQDN,
 		Domain:        agent.FQDN,
 		DomainDisplay: displayName(agent.FQDN),
-		Status:        registryStatus(agent.State),
+		Status:        agentRegistryStatus(agent),
 		ProtocolStatus: &generated.AgentProtocolStatus{
 			State:            generated.ProtocolStatus(agent.State),
 			LastTransitionAt: agent.LastTransitionAt,
@@ -197,6 +197,16 @@ func displayName(fqdn string) string {
 		return fqdn
 	}
 	return display
+}
+
+// agentRegistryStatus is the agent's status in the reference API's names:
+// registryStatus of its state, except that a REVOKED agent with no chain
+// head, whose ISSUANCE never reached the log, is CANCELLED.
+func agentRegistryStatus(agent *registry.Agent) generated.RegistryStatus {
+	if agent.State == dnsidlog.AgentStateRevoked && agent.Head == nil {
+		return generated.RegistryStatusCANCELLED
+	}
+	return registryStatus(agent.State)
 }
 
 // registryStatus maps a spec state to the status name the reference API

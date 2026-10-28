@@ -3,6 +3,8 @@ package server
 import (
 	"net/http"
 
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
 )
@@ -18,15 +20,27 @@ type jwks struct {
 	Keys []registry.PublicJWK `json:"keys"`
 }
 
+// tombstone is the operational key document of a REVOKED agent: the key
+// is withdrawn, with the specification's reason.
+type tombstone struct {
+	Status string `json:"status"`
+	Reason string `json:"reason"`
+}
+
 // operationalKeyDocument answers GET /.well-known/jwks.json on an agent's
 // host with the agent's operational key as a JWKS holding exactly one
-// key, completed with kid and alg at acceptance. It is served in every
-// state today; what a REVOKED or RETIRED agent's host answers is for
-// slice 5.
+// key, completed with kid and alg at acceptance. A REVOKED agent's host
+// answers 410 with a tombstone naming the reason instead, cacheable as
+// the key was; every other state keeps serving the key.
 func operationalKeyDocument(w http.ResponseWriter, r *http.Request) {
 	agent, ok := agentFrom(r.Context())
 	if !ok {
 		noDocument(w, r)
+		return
+	}
+	if agent.State == dnsidlog.AgentStateRevoked && r.Method == http.MethodGet {
+		w.Header().Set("Cache-Control", keyDocumentCacheControl)
+		writeJSON(w, http.StatusGone, tombstone{Status: "revoked", Reason: agent.RevocationReason})
 		return
 	}
 	keyDocument(w, r, "operational", agent.OperationalKey.PublicJWK)

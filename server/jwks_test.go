@@ -129,10 +129,11 @@ func TestOperationalKeyDocumentCompletesKey(t *testing.T) {
 	assert.NotContains(t, members, "use", "a use the agent did not send is not added")
 }
 
-// TestOperationalKeyDocumentInEveryState checks the document is served
-// whatever state the agent is in today: nothing over HTTP can revoke or
-// retire an agent yet, and what those hosts answer is slice 5's.
-func TestOperationalKeyDocumentInEveryState(t *testing.T) {
+// TestOperationalKeyDocumentByState checks the key is served in
+// PROVISIONING and ACTIVE, and that a REVOKED agent's document is a 410
+// tombstone in JSON naming the specification's reason, cacheable for
+// five minutes as the key was.
+func TestOperationalKeyDocumentByState(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
 	resp := create(t, h, `{"managed":true,"domain":"alice.agents.example.test","public_key":`+string(publicJWK(t))+`}`)
@@ -150,7 +151,12 @@ func TestOperationalKeyDocumentInEveryState(t *testing.T) {
 
 	require.NoError(t, agent.Revoke("keyCompromise", t0))
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
-	fetchJWKS(t, h, fqdn) // REVOKED, until slice 5 says otherwise
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+fqdn+"/.well-known/jwks.json", nil))
+	assert.Equal(t, http.StatusGone, rec.Code)
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	assert.Equal(t, "public, max-age=300", rec.Header().Get("Cache-Control"))
+	assert.JSONEq(t, `{"status":"revoked","reason":"keyCompromise"}`, rec.Body.String())
 }
 
 // TestOperationalKeyDocumentRefusals checks the paths around the

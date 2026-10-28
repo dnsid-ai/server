@@ -63,7 +63,7 @@ func listItem(agent *registry.Agent) generated.Agent {
 		Domain:        agent.FQDN,
 		DomainDisplay: displayName(agent.FQDN),
 		Environment:   "",
-		Status:        registryStatus(agent.State),
+		Status:        agentRegistryStatus(agent),
 		CreatedAt:     agent.CreatedAt,
 		UpdatedAt:     agent.LastTransitionAt,
 	}

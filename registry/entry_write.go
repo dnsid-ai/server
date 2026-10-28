@@ -110,17 +110,45 @@ func progress(agent *Agent, e *PendingEntry) (entryProgress, uint64, error) {
 			return entryMarked, 0, nil
 		}
 		return entryOrphan, 0, nil
+	case dnsidlog.LogEventRevocation:
+		return successorProgress(agent, e, dnsidlog.AgentStateRevoked)
 	default:
 		return 0, 0, fmt.Errorf("registry: no finish for a %s entry", e.Type)
 	}
 }
 
-// finishMove is the move that records the entry at index on the agent:
-// for ISSUANCE, the preparation accepted with its reference and the agent
-// ACTIVE.
+// successorProgress is progress for an entry the registry chained to the
+// agent's head after moving it to state: finished when the head is the
+// entry, marked when the head is the entry's predecessor, and an orphan
+// otherwise, or when the agent is not in state.
+func successorProgress(agent *Agent, e *PendingEntry, state dnsidlog.AgentState) (entryProgress, uint64, error) {
+	if agent.State != state || agent.Head == nil {
+		return entryOrphan, 0, nil
+	}
+	id, seq, prev, err := entryChain(e.Entry)
+	if err != nil {
+		return entryOrphan, 0, nil
+	}
+	switch {
+	case agent.Head.EventID == id:
+		return entryFinished, agent.Head.Index, nil
+	case agent.Head.EventID == prev && agent.Head.Sequence+1 == seq:
+		return entryMarked, 0, nil
+	}
+	return entryOrphan, 0, nil
+}
+
+// finishMove is the move that records the entry at index on the agent
+// and advances its head to the entry: for ISSUANCE, the preparation
+// accepted with its reference and the agent ACTIVE; for REVOCATION, the
+// head alone, since the agent is REVOKED already.
 func (r *Registry) finishMove(e *PendingEntry, index uint64) func(*Agent) error {
 	hash := hashHex(e.Entry)
 	return func(a *Agent) error {
+		id, seq, prev, err := entryChain(e.Entry)
+		if err != nil {
+			return err
+		}
 		switch e.Type {
 		case dnsidlog.LogEventIssuance:
 			if a.Issuance == nil || a.Issuance.State != IssuanceSubmitting || a.Issuance.EntryHash != hash {
@@ -128,7 +156,17 @@ func (r *Registry) finishMove(e *PendingEntry, index uint64) func(*Agent) error 
 			}
 			a.Issuance.State, a.Issuance.Index = IssuanceAccepted, index
 			a.Issuance.LogRef = string(r.streamReference(a).FinalEventRef(index))
-			return a.Transition(dnsidlog.AgentStateActive, r.now())
+			if err := a.Transition(dnsidlog.AgentStateActive, r.now()); err != nil {
+				return err
+			}
+			a.Head = &ChainHead{Sequence: 0, EventID: id, StateHash: r.agentStateHash(a), Index: index}
+			return nil
+		case dnsidlog.LogEventRevocation:
+			if a.State != dnsidlog.AgentStateRevoked || a.Head == nil || a.Head.EventID != prev || a.Head.Sequence+1 != seq {
+				return fmt.Errorf("registry: the stream of %s moved while its %s entry was appended", a.FQDN, e.Type)
+			}
+			a.Head = &ChainHead{Sequence: seq, EventID: id, StateHash: r.agentStateHash(a), Index: index}
+			return nil
 		default:
 			return fmt.Errorf("registry: no finish for a %s entry", e.Type)
 		}

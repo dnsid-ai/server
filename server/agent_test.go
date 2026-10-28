@@ -385,6 +385,7 @@ func TestGetAgentStatusAfterTransition(t *testing.T) {
 	agent, err := store.GetAgent(t.Context(), fqdn)
 	require.NoError(t, err)
 	require.NoError(t, agent.Transition(dnsidlog.AgentStateActive, t1))
+	agent.Head = &registry.ChainHead{EventID: "issued"}
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 
 	t.Run("active", func(t *testing.T) {
