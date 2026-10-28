@@ -277,7 +277,13 @@ paths:
     post:
       operationId: revokeAgent
       summary: Revoke an agent
-      description: Allowed from any non-terminal state. The status document carries the reason code.
+      description: |
+        Allowed from any non-terminal state. The status document carries the
+        specification's reason code: owner_request is cessationOfOperation and
+        key_compromise is keyCompromise. An agent whose ISSUANCE entry is in the
+        transparency log gets a REVOCATION entry after the state changes; while
+        it is pending, status_note says so. The same reason again answers the
+        same; another is 409 wrong_state.
       tags: [agents]
       parameters:
         - $ref: "#/components/parameters/fqdn"
@@ -289,7 +295,7 @@ paths:
               $ref: "#/components/schemas/RevokeRequest"
       responses:
         "200":
-          description: The agent is REVOKED.
+          description: The agent is REVOKED, or CANCELLED when its ISSUANCE was never in the log.
           content:
             application/json:
               schema:
@@ -311,13 +317,17 @@ paths:
     post:
       operationId: cancelAgent
       summary: Cancel a registration in progress
-      description: Allowed from PENDING and PROVISIONING.
+      description: |
+        A revoke with owner_request of an agent whose ISSUANCE entry is not in
+        the transparency log, answered CANCELLED; cancelling again answers the
+        same. An agent whose identity was issued is 409 wrong_state and is
+        revoked or retired instead. Issue #137 removes this route.
       tags: [agents]
       parameters:
         - $ref: "#/components/parameters/fqdn"
       responses:
         "200":
-          description: The registration is CANCELLED.
+          description: The agent is REVOKED, and its status CANCELLED.
           content:
             application/json:
               schema:
