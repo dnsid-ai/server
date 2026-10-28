@@ -4,7 +4,7 @@ How to add an implementation of one of the server's replaceable parts. When you 
 
 ## What a plugin is
 
-A replaceable part is an interface defined in the package that consumes it, with a working default, so the server runs with nothing configured. [Surface](surface.md) lists the parts. The `Store`, the `Authenticator`, the `EntitySigner`, the `DNSProvider` and the `TransparencyLog` are wired through the file.
+A replaceable part is an interface defined in the package that consumes it, with a working default, so the server runs with nothing configured. [Surface](surface.md) lists the parts. The `Store`, the `Authenticator`, the `EntitySigner`, the `DNSProvider`, the `TransparencyLog` and the `EventSink` are wired through the file.
 
 A plugin is one implementation of a part. It consists of:
 
@@ -75,6 +75,8 @@ An authenticator constructor takes only the block and returns `server.Authentica
 A DNS provider constructor takes the block, the configured zone and the data directory, and returns `registry.DNSProvider`. Every provider must hold the configured zone, since assigned names go under it; `serve` checks that once at start and fails naming the zone and the plugin. The data directory is for a default location, as the `zonefile` plugin's `zones` directory. A file with no `dns` block selects the memory plugin holding the zone alone.
 
 A transparency log constructor takes a context, the `tlog` block, the data directory and the log's prefix. It returns `registry.TransparencyLog` plus `Origin`, which the start line names. The prefix is the external URL plus `registry.LogPath`, as every record's `lr` names it, so the shipped plugin never chooses the origin. The scope is a key in the plugin's own block, because a log run elsewhere reports its own. The data directory gives the `tessera` plugin its default directory and key files. `components/tlog/tessera` is the only package that imports tessera, so another tessera storage driver is a key under the `tessera` block. A log written by another library, such as `sumdb/tlog`, is a sibling package, for example `components/tlog/sumdb`, with its own `Config` and its own entry in the table. It shares the key files, the witness and the policy document in `components/tlog`. A plugin for a log run elsewhere is its own package that implements `registry.TransparencyLog` over that log's submission API and reports the shared log's prefix.
+
+An event sink constructor takes only the `events` block and returns `registry.EventSink`, or nil for none, as the `none` plugin does. The registry calls `Emit` once for each transition, after the store transaction commits, on the request that made the transition. A sink therefore returns quickly and reports its own failures, since the transition has already happened. A sink that sends events elsewhere hands them to a queue of its own. The `log` plugin is `registry.LogEventSink`, beside the interface, with `registry.LogEventsConfig` as its block.
 
 The name is the operator's contract with the plugin. Keep it lowercase, short and stable: `sqlite`, `postgres`, `route53`, `namecom`. Renaming one is a breaking change, which before 1.0 is a minor bump with no shim.
 

@@ -27,9 +27,6 @@ type ServerInterface interface {
 	// CancelAgent Cancel a registration in progress
 	// (POST /api/v1/agent/{fqdn}/cancel)
 	CancelAgent(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
-	// GetAgentEvents List an agent's lifecycle events with cursor-based pagination
-	// (GET /api/v1/agent/{fqdn}/events)
-	GetAgentEvents(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params GetAgentEventsParams)
 	// GetIdentityRecord Canonical record content to sign
 	// (POST /api/v1/agent/{fqdn}/record)
 	GetIdentityRecord(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
@@ -160,61 +157,6 @@ func (siw *ServerInterfaceWrapper) CancelAgent(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CancelAgent(w, r, fqdn)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// GetAgentEvents operation middleware
-func (siw *ServerInterfaceWrapper) GetAgentEvents(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "fqdn" -------------
-	var fqdn Fqdn
-
-	err = runtime.BindStyledParameterWithOptions("simple", "fqdn", r.PathValue("fqdn"), &fqdn, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "fqdn", Err: err})
-		return
-	}
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params GetAgentEventsParams
-
-	// ------------- Optional query parameter "limit" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "cursor" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetAgentEvents(w, r, fqdn, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -739,7 +681,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/agent/{fqdn}/status", wrapper.GetAgentStatus)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/record", wrapper.GetIdentityRecord)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/signature", wrapper.SubmitSignature)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/agent/{fqdn}/events", wrapper.GetAgentEvents)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/revoke", wrapper.RevokeAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/cancel", wrapper.CancelAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/retire", wrapper.RetireAgent)
@@ -1012,88 +953,6 @@ type CancelAgentdefaultJSONResponse struct {
 }
 
 func (response CancelAgentdefaultJSONResponse) VisitCancelAgentResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetAgentEventsRequestObject struct {
-	Fqdn   Fqdn `json:"fqdn"`
-	Params GetAgentEventsParams
-}
-
-type GetAgentEventsResponseObject interface {
-	VisitGetAgentEventsResponse(w http.ResponseWriter) error
-}
-
-type GetAgentEvents200JSONResponse EventListResponse
-
-func (response GetAgentEvents200JSONResponse) VisitGetAgentEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetAgentEvents401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response GetAgentEvents401JSONResponse) VisitGetAgentEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetAgentEvents403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response GetAgentEvents403JSONResponse) VisitGetAgentEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetAgentEvents404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response GetAgentEvents404JSONResponse) VisitGetAgentEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetAgentEventsdefaultJSONResponse struct {
-	Body       ErrorResponse
-	StatusCode int
-}
-
-func (response GetAgentEventsdefaultJSONResponse) VisitGetAgentEventsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -2442,9 +2301,6 @@ type StrictServerInterface interface {
 	// CancelAgent Cancel a registration in progress
 	// (POST /api/v1/agent/{fqdn}/cancel)
 	CancelAgent(ctx context.Context, request CancelAgentRequestObject) (CancelAgentResponseObject, error)
-	// GetAgentEvents List an agent's lifecycle events with cursor-based pagination
-	// (GET /api/v1/agent/{fqdn}/events)
-	GetAgentEvents(ctx context.Context, request GetAgentEventsRequestObject) (GetAgentEventsResponseObject, error)
 	// GetIdentityRecord Canonical record content to sign
 	// (POST /api/v1/agent/{fqdn}/record)
 	GetIdentityRecord(ctx context.Context, request GetIdentityRecordRequestObject) (GetIdentityRecordResponseObject, error)
@@ -2604,33 +2460,6 @@ func (sh *strictHandler) CancelAgent(w http.ResponseWriter, r *http.Request, fqd
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CancelAgentResponseObject); ok {
 		if err := validResponse.VisitCancelAgentResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// GetAgentEvents operation middleware
-func (sh *strictHandler) GetAgentEvents(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params GetAgentEventsParams) {
-	var request GetAgentEventsRequestObject
-
-	request.Fqdn = fqdn
-	request.Params = params
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.GetAgentEvents(ctx, request.(GetAgentEventsRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetAgentEvents")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(GetAgentEventsResponseObject); ok {
-		if err := validResponse.VisitGetAgentEventsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

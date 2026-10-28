@@ -20,7 +20,7 @@ The HTTP API this server defines beyond the spec surface, such as agent registra
 
 ## Replaceable part
 
-An interface the server consumes with a working default, so the server runs with nothing configured: `Store`, `DNSProvider`, `Authenticator`, the signer, the log storage. Defined in the package that consumes it. Each is one block in the configuration file. _Avoid_: seam, extension point.
+An interface the server consumes with a working default, so the server runs with nothing configured: `Store`, `DNSProvider`, `Authenticator`, the signer, the log storage, the event sink. Defined in the package that consumes it. Each is one block in the configuration file. _Avoid_: seam, extension point.
 
 ## Plugin
 

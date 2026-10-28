@@ -220,7 +220,7 @@ func TestServeWithoutFile(t *testing.T) {
 		done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--listen", addr})
 	}()
 	waitHealthy(t, addr)
-	status, body := getAPI(t, addr, "/api/v1/agent/agent.example.com/events")
+	status, body := getAPI(t, addr, "/api/v1/api-keys")
 	createStatus, created := createAgent(t, addr)
 	detailStatus, detail := getStatus(t, addr, created.Domain)
 	cancel()
@@ -241,7 +241,8 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Contains(t, logs.String(), "zone=test entity=registry.test external_url=https://test")
 	assert.Contains(t, logs.String(), "signer=memory")
 	assert.Contains(t, logs.String(), "dns=memory")
-	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=test/tlog tlog_scope=public")
+	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=test/tlog tlog_scope=public events=log)")
+	assert.Contains(t, logs.String(), "event CREATED agent="+created.Domain+" from=PENDING to=PROVISIONING at=", "the log plugin writes the registration's event")
 	dir := logDirFromLogs(t, logs)
 	assert.NoDirExists(t, dir, "the local profile's log is removed at exit")
 }
@@ -366,7 +367,7 @@ func TestServeWithFileRefusesAPIWithoutAuth(t *testing.T) {
 		done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--config", path})
 	}()
 	waitHealthy(t, addr)
-	status, body := getAPI(t, addr, "/api/v1/agent/agent.example.com/events")
+	status, body := getAPI(t, addr, "/api/v1/api-keys")
 	cancel()
 	require.NoError(t, <-done)
 	assert.Equal(t, http.StatusUnauthorized, status)
@@ -388,7 +389,7 @@ func TestServeWithAnonymousFile(t *testing.T) {
 		done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--config", path})
 	}()
 	waitHealthy(t, addr)
-	status, body := getAPI(t, addr, "/api/v1/agent/agent.example.com/events")
+	status, body := getAPI(t, addr, "/api/v1/api-keys")
 	createStatus, created := createAgent(t, addr)
 	cancel()
 	require.NoError(t, <-done)
@@ -835,4 +836,38 @@ func TestServeRejectsUnknownLogScope(t *testing.T) {
 	err := serve(context.Background(), file, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "staging")
+}
+
+// TestServeEvents: an events block naming none starts and writes no
+// event line, an unknown name lists the known ones, and a key the
+// plugin does not declare is refused.
+func TestServeEvents(t *testing.T) {
+	t.Run("none", func(t *testing.T) {
+		logs := captureLog(t)
+		addr := freeAddr(t)
+		path := writeConfig(t, "data: "+t.TempDir()+"\nzone: agents.example.test\nauth:\n  name: anonymous\nevents:\n  name: none\n")
+		serveOnce(t, addr, path, func() {
+			status, _ := createAgent(t, addr)
+			require.Equal(t, http.StatusCreated, status)
+		})
+		assert.Contains(t, logs.String(), " events=none)")
+		assert.NotContains(t, logs.String(), "event CREATED")
+	})
+	t.Run("unknown name", func(t *testing.T) {
+		file := localProfile()
+		file.Events = config.Plugin{Name: "kafka"}
+		err := serve(context.Background(), file, true)
+		require.Error(t, err)
+		assert.Equal(t, `unknown events.name "kafka" (known: log, none)`, err.Error())
+	})
+	for _, name := range []string{eventsLog, eventsNone} {
+		t.Run("unknown key under "+name, func(t *testing.T) {
+			file := localProfile()
+			file.Events = config.Plugin{Name: name, Config: map[string]any{"level": "debug"}}
+			err := serve(context.Background(), file, true)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "events: ")
+			assert.Contains(t, err.Error(), "field level not found")
+		})
+	}
 }

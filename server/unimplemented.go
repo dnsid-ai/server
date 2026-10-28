@@ -27,11 +27,6 @@ func (unimplemented) CancelAgent(context.Context, generated.CancelAgentRequestOb
 	return generated.CancelAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
 }
 
-// GetAgentEvents answers GET /api/v1/agent/{fqdn}/events with 501.
-func (unimplemented) GetAgentEvents(context.Context, generated.GetAgentEventsRequestObject) (generated.GetAgentEventsResponseObject, error) {
-	return generated.GetAgentEventsdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
-}
-
 // RejectAgent answers POST /api/v1/agent/{fqdn}/reject with 501.
 func (unimplemented) RejectAgent(context.Context, generated.RejectAgentRequestObject) (generated.RejectAgentResponseObject, error) {
 	return generated.RejectAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil

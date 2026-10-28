@@ -37,6 +37,7 @@ The top level is closed. A field that is not in the following table fails the st
 | `signer` | the file plugin | The entity key, which signs every record. See [Blocks](#blocks). |
 | `dns` | the memory plugin holding `zone` | The registry's DNS provider, which says which zones exist and publishes the records. See [Blocks](#blocks). |
 | `tlog` | the tessera plugin | The transparency log. See [Blocks](#blocks). |
+| `events` | the log plugin | Where the event of every transition goes. See [The `events` block](#the-events-block). |
 
 ## Without a file
 
@@ -156,6 +157,29 @@ tlog:
   config:
     dir: /data/log
     scope: public
+```
+
+### The `events` block
+
+| Plugin | `config` keys | Default |
+|---|---|---|
+| `log` | none | |
+| `none` | none | |
+
+Every transition of an agent has an event, registration included: `CREATED` for the registration, `READY` for activation, `REVOKED` and `RETIRED`. The registry hands each one to the plugin this block selects after the transition commits, so an event always describes a change that happened. The server stores no events, and no route serves them (ADR 0006). The transparency log keeps the signed history a relying party reads.
+
+The `log` plugin writes one line per event to the server's log, beside the start line. A file with no `events` block, and the no-file profile, run it. The line carries the type, the agent, the two spec states, the time, and the revocation reason and the log entry type when the transition has them:
+
+```
+event CREATED agent=alice.agents.example.com from=PENDING to=PROVISIONING at=2026-10-27T10:00:00Z
+event READY agent=alice.agents.example.com from=PROVISIONING to=ACTIVE at=2026-10-27T10:05:00Z log_entry=ISSUANCE
+```
+
+The `none` plugin drops every event. An event is lost if the server stops between the commit and the call to the plugin. A plugin that must see every transition reads the transparency log as well. Two transitions of one agent close together can reach the plugin in either order; each line's `from`, `to` and `at` give the order.
+
+```yaml
+events:
+  name: log
 ```
 
 ### Serve the zones locally

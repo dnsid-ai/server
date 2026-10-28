@@ -262,41 +262,6 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /api/v1/agent/{fqdn}/events:
-    get:
-      operationId: getAgentEvents
-      summary: List an agent's lifecycle events with cursor-based pagination
-      tags: [agents]
-      parameters:
-        - $ref: "#/components/parameters/fqdn"
-        - name: limit
-          in: query
-          required: false
-          schema:
-            type: integer
-          description: Page size (1–500, default 100).
-        - name: cursor
-          in: query
-          required: false
-          schema:
-            type: string
-          description: Pagination cursor from a previous page.
-      responses:
-        "200":
-          description: One page of events, oldest first.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/EventListResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        default:
-          $ref: "#/components/responses/Error"
-
   /api/v1/agent/{fqdn}/revoke:
     post:
       operationId: revokeAgent
@@ -1122,56 +1087,6 @@ components:
         zoneFile:
           type: string
       required: [fqdn, status, records]
-
-    EventType:
-      type: string
-      description: Agent lifecycle event type.
-      enum:
-        - CREATED
-        - PROVISIONING
-        - VERIFICATION
-        - VERIFIED
-        - READY
-        - REVOKED
-        - RETIRED
-        - REJECTED
-        - CANCELLED
-        - ERROR
-        - KEY_REPLACED
-        - IDENTITY_RECORD_EXPIRY_APPROACHING
-
-    AgentEvent:
-      type: object
-      properties:
-        id:
-          type: string
-        agent_id:
-          type: string
-        event_type:
-          $ref: "#/components/schemas/EventType"
-        created_at:
-          type: string
-          format: date-time
-        actor_id:
-          type: string
-          nullable: true
-        details:
-          type: object
-          additionalProperties: true
-          nullable: true
-      required: [id, agent_id, event_type, created_at]
-
-    EventListResponse:
-      type: object
-      properties:
-        events:
-          type: array
-          items:
-            $ref: "#/components/schemas/AgentEvent"
-        next_cursor:
-          type: string
-          nullable: true
-      required: [events]
 
     LifecycleResponse:
       type: object

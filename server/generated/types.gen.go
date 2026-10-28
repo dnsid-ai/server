@@ -8,54 +8,6 @@ import (
 	"time"
 )
 
-// Defines values for EventType.
-const (
-	EventTypeCANCELLED                       EventType = "CANCELLED"
-	EventTypeCREATED                         EventType = "CREATED"
-	EventTypeERROR                           EventType = "ERROR"
-	EventTypeIDENTITYRECORDEXPIRYAPPROACHING EventType = "IDENTITY_RECORD_EXPIRY_APPROACHING"
-	EventTypeKEYREPLACED                     EventType = "KEY_REPLACED"
-	EventTypePROVISIONING                    EventType = "PROVISIONING"
-	EventTypeREADY                           EventType = "READY"
-	EventTypeREJECTED                        EventType = "REJECTED"
-	EventTypeRETIRED                         EventType = "RETIRED"
-	EventTypeREVOKED                         EventType = "REVOKED"
-	EventTypeVERIFICATION                    EventType = "VERIFICATION"
-	EventTypeVERIFIED                        EventType = "VERIFIED"
-)
-
-// Valid indicates whether the value is a known member of the EventType enum.
-func (e EventType) Valid() bool {
-	switch e {
-	case EventTypeCANCELLED:
-		return true
-	case EventTypeCREATED:
-		return true
-	case EventTypeERROR:
-		return true
-	case EventTypeIDENTITYRECORDEXPIRYAPPROACHING:
-		return true
-	case EventTypeKEYREPLACED:
-		return true
-	case EventTypePROVISIONING:
-		return true
-	case EventTypeREADY:
-		return true
-	case EventTypeREJECTED:
-		return true
-	case EventTypeRETIRED:
-		return true
-	case EventTypeREVOKED:
-		return true
-	case EventTypeVERIFICATION:
-		return true
-	case EventTypeVERIFIED:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for HealthResponseStatus.
 const (
 	HealthResponseStatusDraining  HealthResponseStatus = "draining"
@@ -369,18 +321,6 @@ type AgentError struct {
 	Title       string `json:"title"`
 }
 
-// AgentEvent defines model for AgentEvent.
-type AgentEvent struct {
-	ActorId   *string                 `json:"actor_id,omitempty"`
-	AgentId   string                  `json:"agent_id"`
-	CreatedAt time.Time               `json:"created_at"`
-	Details   *map[string]interface{} `json:"details,omitempty"`
-
-	// EventType Agent lifecycle event type.
-	EventType EventType `json:"event_type"`
-	Id        string    `json:"id"`
-}
-
 // AgentListResponse defines model for AgentListResponse.
 type AgentListResponse struct {
 	Agents []Agent `json:"agents"`
@@ -491,15 +431,6 @@ type ErrorResponse struct {
 	// Message Human-readable detail.
 	Message string `json:"message"`
 }
-
-// EventListResponse defines model for EventListResponse.
-type EventListResponse struct {
-	Events     []AgentEvent `json:"events"`
-	NextCursor *string      `json:"next_cursor,omitempty"`
-}
-
-// EventType Agent lifecycle event type.
-type EventType string
 
 // HealthResponse defines model for HealthResponse.
 type HealthResponse struct {
@@ -690,15 +621,6 @@ type WrongState = ErrorResponse
 // ListAgentsParams defines parameters for ListAgents.
 type ListAgentsParams struct {
 	// Limit Page size (1–200, default 50).
-	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
-
-	// Cursor Pagination cursor from a previous page.
-	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
-}
-
-// GetAgentEventsParams defines parameters for GetAgentEvents.
-type GetAgentEventsParams struct {
-	// Limit Page size (1–500, default 100).
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 
 	// Cursor Pagination cursor from a previous page.
