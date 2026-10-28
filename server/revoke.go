@@ -108,7 +108,7 @@ func refuseLifecycle(err error, fqdn, what string) (generated.RevokeAgentRespons
 		return generated.RevokeAgent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse{Error: codeSubmissionBusy,
 			Message: "a log entry for this agent is being submitted; retry"}}, nil
 	case errors.Is(err, registry.ErrEntryIndeterminate):
-		return unavailable(codeSubmissionIndeterminate, "the agent's pending ISSUANCE entry could not be settled and nothing changed; retry")
+		return unavailable(codeSubmissionIndeterminate, "the agent's pending ISSUANCE entry could not be cleared and nothing changed; retry")
 	case errors.Is(err, registry.ErrLogUnavailable):
 		return unavailable(codeTLogUnavailable, "the transparency log did not answer and nothing changed; retry")
 	default:

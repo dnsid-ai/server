@@ -210,7 +210,7 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		close(l.release)
 		assert.Equal(t, http.StatusCreated, <-done)
 	})
-	t.Run("pending ISSUANCE the log cannot settle", func(t *testing.T) {
+	t.Run("pending ISSUANCE the log cannot clear", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
 		h, _, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)

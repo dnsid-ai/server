@@ -418,7 +418,7 @@ func TestCheckLog(t *testing.T) {
 	assert.ErrorContains(t, err, "highest_index=0 log_size=0")
 }
 
-// TestRevokeRecovers: a revoke settles a pending ISSUANCE before its own
+// TestRevokeRecovers: a revoke clears a pending ISSUANCE before its own
 // entry, a REVOCATION whose append failed stays for the pass with the
 // revoke answered, and the pass or a replay appends it once.
 func TestRevokeRecovers(t *testing.T) {
@@ -587,7 +587,7 @@ func TestClosingEntryKeptAcrossEnds(t *testing.T) {
 	require.True(t, pending)
 
 	l.lookupErr = assert.AnError
-	pending, err = registry.SettlePending(ctx, s.r, recordFQDN, dnsidlog.LogEventRetirement)
+	pending, err = registry.ClearPending(ctx, s.r, recordFQDN, dnsidlog.LogEventRetirement)
 	require.NoError(t, err, "the caller meets its own state check")
 	assert.False(t, pending)
 	row, err := j.Get(ctx, recordFQDN)
@@ -595,7 +595,7 @@ func TestClosingEntryKeptAcrossEnds(t *testing.T) {
 	assert.Equal(t, dnsidlog.LogEventRevocation, row.Type)
 
 	l.lookupErr = nil
-	_, err = registry.SettlePending(ctx, s.r, recordFQDN, dnsidlog.LogEventRetirement)
+	_, err = registry.ClearPending(ctx, s.r, recordFQDN, dnsidlog.LogEventRetirement)
 	require.NoError(t, err)
 	_, err = j.Get(ctx, recordFQDN)
 	assert.ErrorIs(t, err, registry.ErrNoPendingEntry)

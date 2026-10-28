@@ -23,7 +23,7 @@ var ErrRevokedForAnotherReason = errors.New("registry: the agent is revoked for 
 // Revoke moves the agent to REVOKED with the specification's reason code,
 // withdrawing its records, and, when its ISSUANCE is in the log, appends
 // a REVOCATION entry after the move through the journal. A pending entry
-// of the agent is settled first: an ISSUANCE the log holds is finished,
+// of the agent is cleared first: an ISSUANCE the log holds is finished,
 // one it proves absent is dropped and the revoke appends nothing. It
 // returns the agent as it is after the revoke, and pending true when the
 // REVOCATION entry is still in the journal; the periodic pass appends it.
@@ -32,7 +32,7 @@ var ErrRevokedForAnotherReason = errors.New("registry: the agent is revoked for 
 // ErrInvalidDomain, ErrAgentNotFound, ErrRevokedForAnotherReason, a
 // *TransitionError for a RETIRED agent, ErrEntryBusy while another call
 // writes for the agent, ErrEntryIndeterminate when a pending ISSUANCE
-// cannot be settled, ErrLogUnavailable when the log did not answer before
+// cannot be cleared, ErrLogUnavailable when the log did not answer before
 // anything was journaled, or the store's or provider's error.
 func (r *Registry) Revoke(ctx context.Context, fqdn, reason string) (agent *Agent, pending bool, err error) {
 	return r.revoke(ctx, fqdn, reason, false)
@@ -59,7 +59,7 @@ func (r *Registry) revoke(ctx context.Context, fqdn, reason string, cancel bool)
 	}
 	defer r.release(name)
 
-	pending, err := r.settlePending(ctx, name, dnsidlog.LogEventRevocation)
+	pending, err := r.clearPending(ctx, name, dnsidlog.LogEventRevocation)
 	if err != nil {
 		return nil, false, err
 	}
@@ -84,13 +84,13 @@ func (r *Registry) revoke(ctx context.Context, fqdn, reason string, cancel bool)
 	return r.appendAfter(ctx, agent, event, func(a *Agent) error { return a.Revoke(reason, now) })
 }
 
-// settlePending resumes the agent's pending entry before a call that
-// appends an entry of type typ; the caller holds name in the running set.
-// A pending ISSUANCE the log proves absent is dropped, and
+// clearPending finishes the agent's pending entry, if it has one, before
+// the caller appends an entry of type typ; the caller holds name in the
+// running set. A pending ISSUANCE the log proves absent is dropped, and
 // ErrEntryIndeterminate means the log could not say. Any other row is
 // appended or left for the pass, and pending reports a row of typ still
 // there.
-func (r *Registry) settlePending(ctx context.Context, name string, typ dnsidlog.LogEventType) (pending bool, err error) {
+func (r *Registry) clearPending(ctx context.Context, name string, typ dnsidlog.LogEventType) (pending bool, err error) {
 	row, err := r.journal.Get(ctx, name)
 	if errors.Is(err, ErrNoPendingEntry) {
 		return false, nil

@@ -45,7 +45,7 @@ type ifAbsent int
 const (
 	// appendIfAbsent appends it: every write but a revoke's.
 	appendIfAbsent ifAbsent = iota
-	// dropIfAbsent deletes it, appending nothing: a revoke settling the
+	// dropIfAbsent deletes it, appending nothing: a revoke clearing the
 	// entry before its own.
 	dropIfAbsent
 )
