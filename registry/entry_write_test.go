@@ -571,3 +571,34 @@ func TestResumeRevocationOnStart(t *testing.T) {
 	assert.Len(t, revocations(t, l), 1)
 	assert.Equal(t, uint64(1), s.agent(t).Head.Index)
 }
+
+// TestClosingEntryKeptAcrossEnds: a pending REVOCATION that a later call
+// of another type meets is appended, never dropped; while the log fails
+// the row stays for the pass.
+func TestClosingEntryKeptAcrossEnds(t *testing.T) {
+	ctx := context.Background()
+	l := &faultyLog{Log: openLog(t)}
+	j := registry.NewMemoryJournal()
+	s := newRevoking(t, l, j)
+	s.activate(t)
+	l.appendErr = assert.AnError
+	_, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+	require.NoError(t, err)
+	require.True(t, pending)
+
+	l.lookupErr = assert.AnError
+	pending, err = registry.SettlePending(ctx, s.r, recordFQDN, dnsidlog.LogEventRetirement)
+	require.NoError(t, err, "the caller meets its own state check")
+	assert.False(t, pending)
+	row, err := j.Get(ctx, recordFQDN)
+	require.NoError(t, err, "the row stays")
+	assert.Equal(t, dnsidlog.LogEventRevocation, row.Type)
+
+	l.lookupErr = nil
+	_, err = registry.SettlePending(ctx, s.r, recordFQDN, dnsidlog.LogEventRetirement)
+	require.NoError(t, err)
+	_, err = j.Get(ctx, recordFQDN)
+	assert.ErrorIs(t, err, registry.ErrNoPendingEntry)
+	assert.Len(t, revocations(t, l), 1, "appended, not dropped")
+	assert.Equal(t, uint64(1), s.agent(t).Head.Sequence)
+}

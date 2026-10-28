@@ -89,10 +89,11 @@ func (r *Registry) revoke(ctx context.Context, fqdn, reason string, cancel bool)
 // settlePending resumes the agent's pending entry, if it has one, before
 // a call that appends an entry of type typ. A row of typ is that call
 // replayed: it is resumed with appendIfAbsent and pending reports whether
-// it is still there. Any other row is resumed with dropIfAbsent, so an
-// entry the log holds is finished and one it proves absent is dropped;
-// ErrEntryIndeterminate means the log could not say. The caller holds
-// name in the running set.
+// it is still there. A pending ISSUANCE is resumed with dropIfAbsent, so
+// an entry the log holds is finished and one it proves absent is dropped;
+// ErrEntryIndeterminate means the log could not say. Any other row ends a
+// stream whose state has committed, so it is appended, and if that fails
+// it stays for the pass. The caller holds name in the running set.
 func (r *Registry) settlePending(ctx context.Context, name string, typ dnsidlog.LogEventType) (pending bool, err error) {
 	row, err := r.journal.Get(ctx, name)
 	if errors.Is(err, ErrNoPendingEntry) {
@@ -105,6 +106,10 @@ func (r *Registry) settlePending(ctx context.Context, name string, typ dnsidlog.
 	if row.Type == typ {
 		_, _, err := r.resumeBounded(ctx, name, appendIfAbsent)
 		return err != nil && !errors.Is(err, errEntryDropped), nil
+	}
+	if row.Type != dnsidlog.LogEventIssuance {
+		_, _, _ = r.resumeBounded(ctx, name, appendIfAbsent)
+		return false, nil
 	}
 	_, _, err = r.resumeBounded(ctx, name, dropIfAbsent)
 	if err != nil && !errors.Is(err, errEntryDropped) && !errors.Is(err, ErrNoPendingEntry) {
