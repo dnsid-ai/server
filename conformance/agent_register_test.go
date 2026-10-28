@@ -126,6 +126,7 @@ type stubRegistrar struct {
 	acceptTampered  bool          // accept a submission whose bytes differ from the preparation
 	acceptAnything  bool          // accept a submission with no preparation to check it against
 	replayDiffers   bool          // answer a replay with another result
+	replayAppends   bool          // append the entry again on a replay
 	issuance        *stubIssuance // the agent's preparation, nil until the prepare route made one
 	activated       bool          // whether the events route accepted the entry
 	got             createRequest
@@ -296,8 +297,8 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 			s.got = createRequest{}
 		}
 		// A registration is a new agent, so whatever the last one
-		// prepared or submitted is gone.
-		s.issuance, s.activated = nil, false
+		// prepared or submitted is gone, its stream with it.
+		s.issuance, s.activated, s.tlog.entries = nil, false, nil
 		name := stubFQDN
 		if n := len(s.registered) + 1; s.distinctNames && n > 1 {
 			name = "a1b2-" + strconv.Itoa(n) + "." + stubZone
@@ -976,6 +977,9 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 				write(w, answer{http.StatusUnprocessableEntity, preparationMismatch})
 			case s.replayDiffers:
 				result(http.StatusOK, 9)
+			case s.replayAppends:
+				s.tlog.entries = append(s.tlog.entries, entry)
+				result(http.StatusOK, s.issuance.index)
 			default:
 				result(http.StatusOK, s.issuance.index)
 			}

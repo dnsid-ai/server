@@ -25,14 +25,19 @@ const issuanceTags = "@tlog-issuance,@tlog-issuance-prepare-replay,@tlog-issuanc
 // TestIssuancePasses checks the passing shape of the five tlog-write
 // scenarios and that the runner played the agent: it submitted the
 // prepared bytes with its countersignature and nothing else changed, and
-// the stub's log took the entry once per activation.
+// the stub's log, a fresh stream per registration, took the entry once.
 func TestIssuancePasses(t *testing.T) {
 	stub := &stubRegistrar{}
 	status, out := runTLogWrite(t, stub.target(t), issuanceTags)
 	require.Equalf(t, 0, status, "report:\n%s", out)
 	assert.Contains(t, out, "5 scenarios (5 passed)")
 
-	require.Len(t, stub.tlog.entries, 2, "the activating scenarios appended one entry each")
+	assert.Empty(t, stub.tlog.entries, "the last scenario's agent appended nothing")
+
+	stub = &stubRegistrar{}
+	status, out = runTLogWrite(t, stub.target(t), "@tlog-issuance")
+	require.Equalf(t, 0, status, "report:\n%s", out)
+	require.Len(t, stub.tlog.entries, 1)
 	client, err := c2sptlog.New(logRef)
 	require.NoError(t, err)
 	prepared, err := client.ParsePreparedEvent(stub.tlog.entries[0])
@@ -73,6 +78,7 @@ func TestIssuanceFails(t *testing.T) {
 		"events wrong state":            {stubRegistrar{events: answer{http.StatusCreated, `{"state":"pending","entry_hash":"x"}`}}, `returned state "pending", want "accepted"`, 1},
 		"events not json":               {stubRegistrar{events: answer{http.StatusCreated, `accepted`}}, "body is not the expected JSON", 1},
 		"replay answers another result": {stubRegistrar{replayDiffers: true}, `index 9 and lr "` + logRef + `@9", want`, 4},
+		"replay appends again":          {stubRegistrar{replayAppends: true}, "holds 2 ISSUANCE entries for " + stubFQDN + " in its stream, want exactly one", 4},
 		"status stays provisioning":     {stubRegistrar{active: answer{http.StatusOK, provisioning}}, `returned status "VERIFICATION", want "READY"`, 4},
 		"tampered entry accepted":       {stubRegistrar{acceptTampered: true}, "returned HTTP 201, want 422", 4},
 		"unprepared entry accepted":     {stubRegistrar{acceptAnything: true}, "returned HTTP 201, want 404", 4},

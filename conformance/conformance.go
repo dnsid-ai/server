@@ -136,6 +136,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^the registry answers (\d+) with the same prepared entry$`, w.answersSamePreparedEntry)
 	sc.Then(`^the registry answers (\d+) with the entry accepted$`, w.answersAccepted)
 	sc.Then(`^the registry answers (\d+) with the same result as before$`, w.answersSameResult)
+	sc.Then(`^the stream its status names holds exactly one ISSUANCE entry for that agent$`, w.streamHoldsOneIssuance)
 	sc.Then(`^that agent is listed with status (\S+)$`, w.listedWith)
 	sc.Then(`^the registry answers (\d+) with (\d+) agents? and a next_cursor$`, w.answersPage)
 	sc.Then(`^the registry answers (\d+) with agents other than the previous page's$`, w.answersOtherAgents)

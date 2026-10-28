@@ -127,7 +127,7 @@ func (l *stubTLog) register(t *testing.T, api *http.ServeMux, write func(http.Re
 			_, _ = w.Write(body)
 		}
 	}
-	api.HandleFunc("/tlog/tile/entries/{index...}", get(tile(l.entryBundle())))
+	api.HandleFunc("/tlog/tile/entries/{index...}", get(func(w http.ResponseWriter, r *http.Request) { tile(l.entryBundle())(w, r) }))
 	api.HandleFunc("/tlog/tile/{level}/{index...}", get(func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("level") != "0" {
 			write(w, answer{http.StatusNotFound, noDocument})
