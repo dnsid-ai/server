@@ -78,7 +78,7 @@ type world struct {
 	pageIDs []string
 	cursor  string
 	limit   int
-	// lifecycle is the body of the revoke or cancel a Given made, and
+	// lifecycle is the body of the revoke, cancel or retire a Given made, and
 	// events the agent's history as dnsid-go verified it in its stream.
 	lifecycle map[string]any
 	events    []dnsidlog.LogEvent

@@ -85,6 +85,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Given(`^it has registered a second managed agent with a fresh key$`, w.registeredSecond)
 	sc.Given(`^it has revoked that agent with the reason "([^"]+)"$`, w.hasRevoked)
 	sc.Given(`^it has cancelled that agent$`, w.hasCancelled)
+	sc.Given(`^it has retired that agent$`, w.hasRetired)
 
 	sc.When(`^the runner reads (/\S+)$`, w.read)
 	sc.When(`^it registers a managed agent with that key and no domain$`, w.register)
@@ -119,6 +120,8 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it revokes that agent with the reason "([^"]+)"$`, w.revoke)
 	sc.When(`^it revokes that agent with the reason "([^"]+)" and the agent_id "([^"]+)"$`, w.revokeAs)
 	sc.When(`^it cancels that agent$`, w.cancel)
+	sc.When(`^it retires that agent$`, w.retire)
+	sc.When(`^it retires that agent with the agent_id "([^"]+)"$`, w.retireAs)
 	sc.When(`^the runner reads the stream its status names$`, w.readStream)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
@@ -153,6 +156,8 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^it holds a REVOCATION entry for the agent after its ISSUANCE, with an inclusion proof the policy accepts and the reason (\S+)$`, w.holdsRevocationEntry)
 	sc.Then(`^the stream its status names holds no entry for that agent$`, w.streamHoldsNoEntry)
 	sc.Then(`^the stream its status names holds exactly one REVOCATION entry for that agent$`, w.streamHoldsOneRevocation)
+	sc.Then(`^it holds a RETIREMENT entry for the agent after its ISSUANCE, with an inclusion proof the policy accepts$`, w.holdsRetirementEntry)
+	sc.Then(`^the stream its status names holds exactly one RETIREMENT entry for that agent$`, w.streamHoldsOneRetirement)
 }
 
 // RegisterAgent registers a managed agent with a fresh operational key

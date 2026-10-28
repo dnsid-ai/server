@@ -120,7 +120,7 @@ func TestLogEventSink(t *testing.T) {
 // head of an agent already REVOKED and emits no event, nor does a move
 // that changes nothing; TestRevoke sees the ISSUANCE finish emit READY.
 func TestFinishWithoutMoveEmitsNothing(t *testing.T) {
-	r, _, e := revokedWithEntry(t)
+	r, _, e := closedWithEntry(t, dnsidlog.LogEventRevocation)
 	sink := &recordingSink{}
 	r.events = sink
 	_, err := r.transition(context.Background(), e.FQDN, r.finishMove(e, 5))

@@ -114,8 +114,8 @@ func progress(agent *Agent, e *PendingEntry) (entryProgress, uint64, error) {
 			return entryMarked, 0, nil
 		}
 		return entryOrphan, 0, nil
-	case dnsidlog.LogEventRevocation:
-		return successorProgress(agent, e, dnsidlog.AgentStateRevoked)
+	case dnsidlog.LogEventRevocation, dnsidlog.LogEventRetirement:
+		return successorProgress(agent, e, closingStates[e.Type])
 	default:
 		return 0, 0, fmt.Errorf("registry: no finish for a %s entry", e.Type)
 	}
@@ -142,10 +142,17 @@ func successorProgress(agent *Agent, e *PendingEntry, state dnsidlog.AgentState)
 	return entryOrphan, 0, nil
 }
 
+// closingStates is the state each entry that ends a stream follows.
+var closingStates = map[dnsidlog.LogEventType]dnsidlog.AgentState{
+	dnsidlog.LogEventRevocation: dnsidlog.AgentStateRevoked,
+	dnsidlog.LogEventRetirement: dnsidlog.AgentStateRetired,
+}
+
 // finishMove is the move that records the entry at index on the agent
 // and advances its head to the entry: for ISSUANCE, the preparation
-// accepted with its reference and the agent ACTIVE; for REVOCATION, the
-// head alone, since the agent is REVOKED already.
+// accepted with its reference and the agent ACTIVE; for REVOCATION and
+// RETIREMENT, the head alone, since the agent is REVOKED or RETIRED
+// already.
 func (r *Registry) finishMove(e *PendingEntry, index uint64) func(*Agent) error {
 	hash := hashHex(e.Entry)
 	return func(a *Agent) error {
@@ -165,8 +172,8 @@ func (r *Registry) finishMove(e *PendingEntry, index uint64) func(*Agent) error 
 			}
 			a.Head = &ChainHead{Sequence: 0, EventID: id, StateHash: r.agentStateHash(a), Index: index}
 			return nil
-		case dnsidlog.LogEventRevocation:
-			if a.State != dnsidlog.AgentStateRevoked || a.Head == nil || a.Head.EventID != prev || a.Head.Sequence+1 != seq {
+		case dnsidlog.LogEventRevocation, dnsidlog.LogEventRetirement:
+			if a.State != closingStates[e.Type] || a.Head == nil || a.Head.EventID != prev || a.Head.Sequence+1 != seq {
 				return fmt.Errorf("registry: the stream of %s moved while its %s entry was appended", a.FQDN, e.Type)
 			}
 			a.Head = &ChainHead{Sequence: seq, EventID: id, StateHash: r.agentStateHash(a), Index: index}

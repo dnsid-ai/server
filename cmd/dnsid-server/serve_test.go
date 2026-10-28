@@ -922,10 +922,10 @@ func TestResumePassWarns(t *testing.T) {
 	require.NoError(t, err)
 	agent, err := reg.Create(ctx, registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
-	require.NoError(t, pending.Put(ctx, &registry.PendingEntry{FQDN: agent.FQDN, Type: dnsidlog.LogEventRetirement, Entry: []byte("entry"), MarkedAt: time.Now().Add(-time.Hour)}))
+	require.NoError(t, pending.Put(ctx, &registry.PendingEntry{FQDN: agent.FQDN, Type: dnsidlog.LogEventKeyRotation, Entry: []byte("entry"), MarkedAt: time.Now().Add(-time.Hour)}))
 
 	resumePass(ctx, reg)
-	assert.Contains(t, logs.String(), "WARNING: pending log entry fqdn="+agent.FQDN+" type=RETIREMENT age=1h0m0s attempts=1 last_error=\"registry: no finish for a RETIREMENT entry\"")
+	assert.Contains(t, logs.String(), "WARNING: pending log entry fqdn="+agent.FQDN+" type=KEY_ROTATION age=1h0m0s attempts=1 last_error=\"registry: no finish for a KEY_ROTATION entry\"")
 }
 
 // TestServeRefusesLogOlderThanJournal: a journal that finished an entry

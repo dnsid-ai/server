@@ -1,0 +1,94 @@
+Feature: agent-retirement
+  A registry retires an agent its owner has stopped using: the identity
+  ends in good standing, which is not a revocation. Its records leave
+  DNS, so nothing new is verified against it, but its operational key
+  document keeps serving the key it registered, so a signature it made
+  while it was active can still be checked. Its status document says
+  RETIRED with no reason.
+
+  Retirement ends the agent's stream in the transparency log with a
+  RETIREMENT entry after its ISSUANCE, signed by the entity key and
+  chained to the ISSUANCE. The entry follows the state: the agent is
+  RETIRED before the entry is appended. Only an ACTIVE agent retires,
+  so an agent whose identity was never issued is refused, and a retired
+  agent is never revoked or cancelled afterwards.
+
+  A stream holds one RETIREMENT, so retiring again answers the same and
+  changes nothing. The route is this server's reference contract, so
+  the statuses and codes are its choices: 409 wrong_state for an agent
+  that cannot retire, and 409 wrong_agent for an agent_id that is not
+  the agent's.
+
+  Background:
+    Given the runner holds a fresh operational key
+    And it has registered a managed agent with that key
+
+  @retire
+  Scenario: an active agent is retired
+    Given it has activated that agent through its ISSUANCE entry
+    When it retires that agent
+    Then the registry answers 200 with:
+      | id          | <as registered> |
+      | status      | RETIRED         |
+      | status_note | <absent>        |
+    When it reads the status of that agent
+    Then the registry answers 200 with:
+      | status                          | RETIRED  |
+      | protocolStatus.state            | RETIRED  |
+      | protocolStatus.revocationReason | <absent> |
+      | dns_published                   | false    |
+
+  @retire-idempotent
+  Scenario: retiring again answers the same
+    Given it has activated that agent through its ISSUANCE entry
+    And it has retired that agent
+    When it retires that agent
+    Then the registry answers 200 with the same lifecycle answer as before
+    And the stream its status names holds exactly one RETIREMENT entry for that agent
+
+  @jwks-serves-retired
+  Scenario: a retired agent's operational key is still served
+    Given it has activated that agent through its ISSUANCE entry
+    And it has retired that agent
+    When it fetches the operational key document its status names
+    Then the registry answers 200 with a JWKS holding exactly the key it registered
+
+  @status-service-retired
+  Scenario: a retired agent's status document says so
+    Given it has activated that agent through its ISSUANCE entry
+    And it has retired that agent
+    When it fetches the status document its status names
+    Then the registry answers 200 with a status document in state RETIRED
+    And the answer may be cached for 300 seconds
+
+  @retirement-entry
+  Scenario: the RETIREMENT entry follows the ISSUANCE in the agent's stream
+    Given it has activated that agent through its ISSUANCE entry
+    And it has retired that agent
+    When the runner reads the stream its status names
+    Then it holds a RETIREMENT entry for the agent after its ISSUANCE, with an inclusion proof the policy accepts
+
+  @revoke-after-retire
+  Scenario: a retired agent cannot be revoked
+    Given it has activated that agent through its ISSUANCE entry
+    And it has retired that agent
+    When it revokes that agent with the reason "key_compromise"
+    Then the registry refuses with 409 "wrong_state"
+
+  @cancel-after-retire
+  Scenario: a retired agent cannot be cancelled
+    Given it has activated that agent through its ISSUANCE entry
+    And it has retired that agent
+    When it cancels that agent
+    Then the registry refuses with 409 "wrong_state"
+
+  @retire-provisioning
+  Scenario: an agent whose identity was never issued cannot retire
+    When it retires that agent
+    Then the registry refuses with 409 "wrong_state"
+
+  @retire-wrong-id
+  Scenario: a retire naming another agent is refused
+    Given it has activated that agent through its ISSUANCE entry
+    When it retires that agent with the agent_id "other.invalid"
+    Then the registry refuses with 409 "wrong_agent"

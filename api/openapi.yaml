@@ -347,7 +347,12 @@ paths:
     post:
       operationId: retireAgent
       summary: Retire an ACTIVE agent
-      description: Retirement keeps the operational key published as history; it is not a revocation.
+      description: |
+        Retirement ends an ACTIVE agent in good standing; it is not a
+        revocation. The records are withdrawn and the operational key stays
+        published as history. A RETIREMENT entry is appended to the
+        transparency log after the state changes; while it is pending,
+        status_note says so. Retiring again answers the same.
       tags: [agents]
       parameters:
         - $ref: "#/components/parameters/fqdn"
