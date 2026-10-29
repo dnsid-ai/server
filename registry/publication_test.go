@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	signermemory "github.com/dnsid-ai/server/components/signer/memory"
 	"github.com/dnsid-ai/server/registry"
 )
 
@@ -96,13 +97,13 @@ func TestNewRefusesExternalURL(t *testing.T) {
 		"https://registry.example.test#frag",
 		"://bad",
 	} {
-		_, err := registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test", ExternalURL: raw})
+		_, err := newWithDefaults(memoryStore(t), registry.Options{Zone: "agents.example.test", ExternalURL: raw})
 		assert.ErrorContainsf(t, err, "external URL", "%q", raw)
 	}
-	r, err := registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test", ExternalURL: "https://registry.example.test/"})
+	r, err := newWithDefaults(memoryStore(t), registry.Options{Zone: "agents.example.test", ExternalURL: "https://registry.example.test/"})
 	require.NoError(t, err)
 	assert.Equal(t, "https://registry.example.test", r.ExternalURL(), "a trailing slash alone is dropped")
-	r, err = registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test"})
+	r, err = newWithDefaults(memoryStore(t), registry.Options{Zone: "agents.example.test"})
 	require.NoError(t, err)
 	assert.Equal(t, "https://agents.example.test", r.ExternalURL(), "the default is the zone")
 }
@@ -110,13 +111,13 @@ func TestNewRefusesExternalURL(t *testing.T) {
 // TestNewSignerDefault checks that a registry built without a signer has
 // a key of its own and one built with a signer serves that key.
 func TestNewSignerDefault(t *testing.T) {
-	r, err := registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test"})
+	r, err := newWithDefaults(memoryStore(t), registry.Options{Zone: "agents.example.test"})
 	require.NoError(t, err)
 	assert.False(t, r.EntityKey().IsZero())
 
-	signer, err := registry.NewMemorySigner()
+	signer, err := signermemory.New()
 	require.NoError(t, err)
-	r, err = registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test", Signer: signer})
+	r, err = newWithDefaults(memoryStore(t), registry.Options{Zone: "agents.example.test", Signer: signer})
 	require.NoError(t, err)
 	assert.True(t, signer.PublicJWK().Equal(r.EntityKey()))
 }

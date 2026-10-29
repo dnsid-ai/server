@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
 	"github.com/dnsid-ai/server/registry"
 )
 
@@ -52,7 +53,7 @@ type revoking struct {
 
 func newRevoking(t *testing.T, l registry.TransparencyLog, j registry.Journal) *revoking {
 	t.Helper()
-	s := &revoking{provider: &recordingProvider{MemoryDNSProvider: registry.NewMemoryDNSProvider("agents.example.test")}, store: memoryStore(t), sink: &eventLog{}}
+	s := &revoking{provider: &recordingProvider{Provider: dnsmemory.New("agents.example.test")}, store: memoryStore(t), sink: &eventLog{}}
 	s.r = newRegistry(t, s.store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL,
 		DNSProvider: s.provider, TransparencyLog: l, Journal: j, Events: s.sink})
 	key, _ := publicJWK(t)

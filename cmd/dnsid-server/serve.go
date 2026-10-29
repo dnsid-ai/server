@@ -14,12 +14,13 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/dnsid-ai/server/buildinfo"
+	signermemory "github.com/dnsid-ai/server/components/signer/memory"
+	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
 	"github.com/dnsid-ai/server/config"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/registry/journal"
 	"github.com/dnsid-ai/server/server"
-	"github.com/dnsid-ai/server/sqlite"
 )
 
 func serveCommand() *cli.Command {
@@ -120,30 +121,24 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 	file.TLog.Name = cmp.Or(file.TLog.Name, defaultLog)
 	file.Events.Name = cmp.Or(file.Events.Name, defaultEvents)
 	file.ResumeInterval = cmp.Or(file.ResumeInterval, config.DefaultResumeInterval)
-	st, err := openStore(file)
+	st, err := openStore(file.Store, file.DataDir)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	auth, err := openAuthenticator(file)
+	auth, err := openAuthenticator(file.Auth)
 	if err != nil {
 		return err
 	}
-	if file.Auth.Name == authenticatorAnonymous {
-		log.Printf("WARNING: auth is anonymous: every request under /api/v1 is accepted without a credential")
-	}
-	signer, err := openSigner(file)
+	signer, err := openProfileSigner(file, local)
 	if err != nil {
 		return err
 	}
-	dns, err := openDNS(file)
+	dns, err := openDNS(file.DNS, file.Zone, file.DataDir)
 	if err != nil {
 		return err
 	}
-	if file.DNS.Name == dnsProviderMemory {
-		log.Printf("WARNING: dns is memory: records are published nowhere a resolver can see")
-	}
-	events, err := openEvents(file)
+	events, err := openEvents(file.Events)
 	if err != nil {
 		return err
 	}
@@ -267,12 +262,31 @@ func resumePass(ctx context.Context, reg *registry.Registry) {
 	}
 }
 
+// signerMemory names the local profile's signer in the start line. It is
+// not in the signers table, so no file can select it.
+const signerMemory = "memory"
+
+// openProfileSigner opens the signer the file selects, or for the local
+// profile a key generated in memory, with a warning that it is lost at
+// exit.
+func openProfileSigner(file *config.File, local bool) (registry.EntitySigner, error) {
+	if !local || file.Signer.Name != signerMemory {
+		return openSigner(file.Signer, file.DataDir)
+	}
+	s, err := signermemory.New()
+	if err != nil {
+		return nil, fmt.Errorf("signer: %w", err)
+	}
+	log.Printf("WARNING: signer is memory: the entity key is lost at exit, and no record it signed verifies after a restart")
+	return s, nil
+}
+
 // openProfileLog opens the log the file selects, or for the local
 // profile the tessera plugin on a temporary directory with both keys
 // generated in memory, which the returned log removes when closed.
 func openProfileLog(ctx context.Context, file *config.File, prefix string, local bool) (*profileLog, error) {
 	if !local {
-		l, err := openTLog(ctx, file, prefix)
+		l, err := openTLog(ctx, file.TLog, file.DataDir, prefix)
 		if err != nil {
 			return nil, err
 		}

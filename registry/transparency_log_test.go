@@ -25,12 +25,12 @@ func (l fakeLog) PolicyDocument() []byte                     { return nil }
 func (l fakeLog) Close(context.Context) error                { return nil }
 
 func TestNewTakesATransparencyLog(t *testing.T) {
-	r, err := registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test"})
+	r, err := newWithDefaults(memoryStore(t), registry.Options{Zone: "agents.example.test"})
 	require.NoError(t, err)
 	assert.Nil(t, r.TransparencyLog(), "no log is the default")
 
 	l := fakeLog{prefix: "https://agents.example.test/tlog"}
-	r, err = registry.New(memoryStore(t), registry.Options{Zone: "agents.example.test", TransparencyLog: l})
+	r, err = newWithDefaults(memoryStore(t), registry.Options{Zone: "agents.example.test", TransparencyLog: l})
 	require.NoError(t, err)
 	assert.Equal(t, l, r.TransparencyLog())
 }

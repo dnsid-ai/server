@@ -64,6 +64,23 @@ func newPublicJWK(key jwk.Key, pub ed25519.PublicKey) (PublicJWK, error) {
 	return PublicJWK{raw: out, pub: pub, kid: kid, thumb: thumb}, nil
 }
 
+// NewPublicJWK checks pub with crypto.CheckEd25519Point and returns it as
+// the JWK a key document serves, with its RFC 7638 thumbprint as kid and
+// EdDSA as alg. It is how a signer outside this package builds its key.
+func NewPublicJWK(pub ed25519.PublicKey) (PublicJWK, error) {
+	if len(pub) != ed25519.PublicKeySize {
+		return PublicJWK{}, fmt.Errorf("%d-byte public key", len(pub))
+	}
+	if err := dnsidcrypto.CheckEd25519Point(pub); err != nil {
+		return PublicJWK{}, err
+	}
+	key, err := jwk.Import(pub)
+	if err != nil {
+		return PublicJWK{}, err
+	}
+	return newPublicJWK(key, pub)
+}
+
 // thumbprint is the key's RFC 7638 thumbprint, base64url without
 // padding, or "" for the zero value.
 func (k PublicJWK) thumbprint() string { return k.thumb }

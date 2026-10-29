@@ -16,9 +16,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
+	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
-	"github.com/dnsid-ai/server/sqlite"
 	"github.com/dnsid-ai/server/testkeys"
 )
 
@@ -27,13 +28,13 @@ const recordFQDN = "abababababababab.agents.example.test"
 // updateCounter is the memory provider counting its updates, so a test
 // can see the signature route republish.
 type updateCounter struct {
-	*registry.MemoryDNSProvider
+	*dnsmemory.Provider
 	updates int
 }
 
 func (p *updateCounter) Update(ctx context.Context, zone, fqdn string, records []registry.Record) error {
 	p.updates++
-	return p.MemoryDNSProvider.Update(ctx, zone, fqdn, records)
+	return p.Provider.Update(ctx, zone, fqdn, records)
 }
 
 // recordServer is a server over a registry with the fixture entity key,
@@ -45,8 +46,8 @@ func recordServer(t *testing.T) (http.Handler, *registry.Registry, *sqlite.Store
 	store, err := sqlite.Open(sqlite.Memory)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	provider := &updateCounter{MemoryDNSProvider: registry.NewMemoryDNSProvider("agents.example.test")}
-	r, err := registry.New(store, registry.Options{
+	provider := &updateCounter{Provider: dnsmemory.New("agents.example.test")}
+	r, err := newWithDefaults(store, registry.Options{
 		Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test",
 		Signer: fixtureSigner(t), Rand: strings.NewReader(strings.Repeat("\xab", 1024)),
 		DNSProvider: provider,

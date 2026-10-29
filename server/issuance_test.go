@@ -21,10 +21,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
-	"github.com/dnsid-ai/server/sqlite"
 	"github.com/dnsid-ai/server/testkeys"
 )
 
@@ -77,7 +77,7 @@ func issuanceServer(t *testing.T, l issuanceLog) (http.Handler, *registry.Regist
 	if l != nil {
 		opts.TransparencyLog = l
 	}
-	r, err := registry.New(store, opts)
+	r, err := newWithDefaults(store, opts)
 	require.NoError(t, err)
 	deps := Deps{Authenticator: Anonymous{}, Registry: r}
 	if l != nil {

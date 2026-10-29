@@ -12,12 +12,14 @@ import (
 	"slices"
 	"strings"
 
+	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
+	"github.com/dnsid-ai/server/components/dns/zonefile"
+	signerfile "github.com/dnsid-ai/server/components/signer/file"
+	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
 	"github.com/dnsid-ai/server/config"
-	"github.com/dnsid-ai/server/dnsprovider/zonefile"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server"
-	"github.com/dnsid-ai/server/sqlite"
 )
 
 // One table per replaceable part, from the plugin name in the
@@ -60,14 +62,14 @@ func openSQLite(plugin config.Plugin, dataDir string) (store, error) {
 	return sqlite.Open(cmp.Or(c.Path, filepath.Join(dataDir, sqliteFile)))
 }
 
-// openStore opens the store the file selects; serve has filled in the
+// openStore opens the store the block selects; serve has filled in the
 // default name.
-func openStore(file *config.File) (store, error) {
-	open, err := pick("store", file.Store.Name, stores)
+func openStore(plugin config.Plugin, dataDir string) (store, error) {
+	open, err := pick("store", plugin.Name, stores)
 	if err != nil {
 		return nil, err
 	}
-	s, err := open(file.Store, file.DataDir)
+	s, err := open(plugin, dataDir)
 	if err != nil {
 		return nil, fmt.Errorf("store: %w", err)
 	}
@@ -79,8 +81,8 @@ func openStore(file *config.File) (store, error) {
 // returns the interface alone.
 type authenticatorConstructor func(plugin config.Plugin) (server.Authenticator, error)
 
-// authenticatorAnonymous is the name of the one authenticator plugin.
-// serve warns at start when it is selected.
+// authenticatorAnonymous is the name of the one authenticator plugin,
+// which warns at start.
 const authenticatorAnonymous = "anonymous"
 
 var authenticators = map[string]authenticatorConstructor{
@@ -92,16 +94,16 @@ func newAnonymous(plugin config.Plugin) (server.Authenticator, error) {
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
 	}
+	log.Printf("WARNING: auth is anonymous: every request under /api/v1 is accepted without a credential")
 	return server.Anonymous{}, nil
 }
 
-// openAuthenticator builds the authenticator the file selects. A file
+// openAuthenticator builds the authenticator the block selects. A file
 // with no auth block selects none, and the server then refuses every
 // /api/v1 request: a file means a deployment, and a deployment does not
 // accept anonymous callers by omission. A block with settings but no
 // name is refused rather than silently running with no authenticator.
-func openAuthenticator(file *config.File) (server.Authenticator, error) {
-	plugin := file.Auth
+func openAuthenticator(plugin config.Plugin) (server.Authenticator, error) {
 	if plugin.Name == "" {
 		if len(plugin.Config) != 0 {
 			return nil, errors.New("auth.name is required when auth.config is set")
@@ -123,13 +125,11 @@ func openAuthenticator(file *config.File) (server.Authenticator, error) {
 // is the data directory, for the file plugin's default location.
 type signerConstructor func(plugin config.Plugin, dataDir string) (registry.EntitySigner, error)
 
-// The signer plugins: file keeps the key under the data directory and is
-// selected when a file has no signer block; memory is the local
-// profile's, a fresh key per start.
-const (
-	defaultSigner = "file"
-	signerMemory  = "memory"
-)
+// defaultSigner is selected when a file has no signer block, and is the
+// only signer plugin. The local profile's memory signer is not in the
+// table, since a file selecting it would lose every record's key at
+// restart; see openProfileSigner.
+const defaultSigner = "file"
 
 // entityKeyFile is the key file under the data directory when the file
 // block names no path.
@@ -137,33 +137,24 @@ const entityKeyFile = "entity.jwk"
 
 var signers = map[string]signerConstructor{
 	defaultSigner: openFileSigner,
-	signerMemory:  newMemorySigner,
 }
 
 func openFileSigner(plugin config.Plugin, dataDir string) (registry.EntitySigner, error) {
-	var c registry.FileSignerConfig
+	var c signerfile.Config
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
 	}
-	return registry.OpenFileSigner(cmp.Or(c.Path, filepath.Join(dataDir, entityKeyFile)))
+	return signerfile.Open(cmp.Or(c.Path, filepath.Join(dataDir, entityKeyFile)))
 }
 
-func newMemorySigner(plugin config.Plugin, _ string) (registry.EntitySigner, error) {
-	var c registry.MemorySignerConfig
-	if err := plugin.Decode(&c); err != nil {
-		return nil, err
-	}
-	return registry.NewMemorySigner()
-}
-
-// openSigner opens the entity key the file selects; serve has filled in
+// openSigner opens the entity key the block selects; serve has filled in
 // the default name.
-func openSigner(file *config.File) (registry.EntitySigner, error) {
-	open, err := pick("signer", file.Signer.Name, signers)
+func openSigner(plugin config.Plugin, dataDir string) (registry.EntitySigner, error) {
+	open, err := pick("signer", plugin.Name, signers)
 	if err != nil {
 		return nil, err
 	}
-	s, err := open(file.Signer, file.DataDir)
+	s, err := open(plugin, dataDir)
 	if err != nil {
 		return nil, fmt.Errorf("signer: %w", err)
 	}
@@ -175,9 +166,9 @@ func openSigner(file *config.File) (registry.EntitySigner, error) {
 // directory, for the zonefile plugin's default location.
 type dnsConstructor func(plugin config.Plugin, zone, dataDir string) (registry.DNSProvider, error)
 
-// The DNS provider plugins: memory holds the zones in the process and is
-// the default, zonefile writes a zone file per zone for a nameserver
-// to load.
+// The DNS provider plugins: memory holds the zones in the process, warns
+// at start and is the default; zonefile writes a zone file per zone for
+// a nameserver to load.
 const (
 	dnsProviderMemory   = "memory"
 	dnsProviderZonefile = "zonefile"
@@ -194,11 +185,12 @@ var dnsProviders = map[string]dnsConstructor{
 }
 
 func openMemoryDNS(plugin config.Plugin, zone, _ string) (registry.DNSProvider, error) {
-	var c registry.MemoryDNSConfig
+	var c dnsmemory.Config
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
 	}
-	return registry.NewMemoryDNSProvider(append([]string{zone}, c.Zones...)...), nil
+	log.Printf("WARNING: dns is memory: records are published nowhere a resolver can see")
+	return dnsmemory.New(append([]string{zone}, c.Zones...)...), nil
 }
 
 func openZonefileDNS(plugin config.Plugin, zone, dataDir string) (registry.DNSProvider, error) {
@@ -209,14 +201,14 @@ func openZonefileDNS(plugin config.Plugin, zone, dataDir string) (registry.DNSPr
 	return zonefile.Open(cmp.Or(c.Dir, filepath.Join(dataDir, zonesDir)), append([]string{zone}, c.Zones...), c.Nameserver)
 }
 
-// openDNS builds the DNS provider the file selects; serve has filled in
-// the default name.
-func openDNS(file *config.File) (registry.DNSProvider, error) {
-	open, err := pick("dns", file.DNS.Name, dnsProviders)
+// openDNS builds the DNS provider the block selects for zone; serve has
+// filled in the default name.
+func openDNS(plugin config.Plugin, zone, dataDir string) (registry.DNSProvider, error) {
+	open, err := pick("dns", plugin.Name, dnsProviders)
 	if err != nil {
 		return nil, err
 	}
-	d, err := open(file.DNS, file.Zone, file.DataDir)
+	d, err := open(plugin, zone, dataDir)
 	if err != nil {
 		return nil, fmt.Errorf("dns: %w", err)
 	}
@@ -267,14 +259,14 @@ func openTesseraLog(ctx context.Context, plugin config.Plugin, dataDir, prefix s
 	})
 }
 
-// openTLog opens the log the file selects at prefix; serve has filled in
-// the default name.
-func openTLog(ctx context.Context, file *config.File, prefix string) (openedLog, error) {
-	open, err := pick("tlog", file.TLog.Name, logs)
+// openTLog opens the log the block selects at prefix; serve has filled
+// in the default name.
+func openTLog(ctx context.Context, plugin config.Plugin, dataDir, prefix string) (openedLog, error) {
+	open, err := pick("tlog", plugin.Name, logs)
 	if err != nil {
 		return nil, err
 	}
-	l, err := open(ctx, file.TLog, file.DataDir, prefix)
+	l, err := open(ctx, plugin, dataDir, prefix)
 	if err != nil {
 		return nil, fmt.Errorf("tlog: %w", err)
 	}
@@ -325,14 +317,14 @@ func openNoEvents(plugin config.Plugin) (registry.EventSink, error) {
 	return nil, nil
 }
 
-// openEvents builds the event sink the file selects; serve has filled in
-// the default name.
-func openEvents(file *config.File) (registry.EventSink, error) {
-	open, err := pick("events", file.Events.Name, eventSinks)
+// openEvents builds the event sink the block selects; serve has filled
+// in the default name.
+func openEvents(plugin config.Plugin) (registry.EventSink, error) {
+	open, err := pick("events", plugin.Name, eventSinks)
 	if err != nil {
 		return nil, err
 	}
-	sink, err := open(file.Events)
+	sink, err := open(plugin)
 	if err != nil {
 		return nil, fmt.Errorf("events: %w", err)
 	}

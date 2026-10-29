@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/registry/journal"
@@ -91,7 +92,7 @@ func assertLogSize(t *testing.T, l registry.TransparencyLog, want uint64) {
 // ISSUANCE entry prepared, and the countersigned entry to submit.
 func recovering(t *testing.T, l registry.TransparencyLog, j registry.Journal) (*registry.Registry, *recordingProvider, registry.Store, []byte) {
 	t.Helper()
-	provider := &recordingProvider{MemoryDNSProvider: registry.NewMemoryDNSProvider("agents.example.test")}
+	provider := &recordingProvider{Provider: dnsmemory.New("agents.example.test")}
 	store := memoryStore(t)
 	r := newRegistry(t, store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: provider, TransparencyLog: l, Journal: j})
 	key, _ := publicJWK(t)

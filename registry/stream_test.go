@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
 	"github.com/dnsid-ai/server/registry"
 )
@@ -35,7 +36,7 @@ func openLog(t *testing.T) *tessera.Log {
 // under the ed25519-a key.
 func logRegistry(t *testing.T, l registry.TransparencyLog) (*registry.Registry, *recordingProvider, registry.Store, *registry.Agent) {
 	t.Helper()
-	provider := &recordingProvider{MemoryDNSProvider: registry.NewMemoryDNSProvider("agents.example.test")}
+	provider := &recordingProvider{Provider: dnsmemory.New("agents.example.test")}
 	store := memoryStore(t)
 	opts := registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: provider}
 	if l != nil {

@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dnsid-ai/server/components/store/sqlite"
+	"github.com/dnsid-ai/server/components/store/storetest"
 	"github.com/dnsid-ai/server/registry"
-	"github.com/dnsid-ai/server/sqlite"
-	"github.com/dnsid-ai/server/storetest"
 )
 
 var t0 = time.Date(2026, time.October, 14, 12, 0, 0, 123456789, time.UTC)

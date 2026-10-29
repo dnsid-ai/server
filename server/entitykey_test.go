@@ -16,18 +16,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	signerfile "github.com/dnsid-ai/server/components/signer/file"
+	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/registry"
-	"github.com/dnsid-ai/server/sqlite"
 	"github.com/dnsid-ai/server/testkeys"
 )
 
 // fixtureSigner is a file signer over the ed25519-a-private fixture, so
 // the served key is known.
-func fixtureSigner(t *testing.T) *registry.FileSigner {
+func fixtureSigner(t *testing.T) *signerfile.Signer {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "entity.jwk")
 	require.NoError(t, os.WriteFile(path, testkeys.JWK(t, "ed25519-a-private"), 0o600))
-	s, err := registry.OpenFileSigner(path)
+	s, err := signerfile.Open(path)
 	require.NoError(t, err)
 	return s
 }
@@ -39,7 +40,7 @@ func newRegistryWithSigner(t *testing.T, zone, entity, externalURL string, signe
 	store, err := sqlite.Open(sqlite.Memory)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	r, err := registry.New(store, registry.Options{
+	r, err := newWithDefaults(store, registry.Options{
 		Zone:        zone,
 		Entity:      entity,
 		ExternalURL: externalURL,
