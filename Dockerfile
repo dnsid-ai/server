@@ -19,8 +19,8 @@ VOLUME /data
 EXPOSE 8080
 CMD ["dnsid-server", "serve"]
 
-# The runtime over a static binary built outside the image, with the
-# context the directory holding it; the conformance workflow builds it so.
+# The runtime stage with a static binary built outside the image. Build it
+# with the binary's directory as the context, as make image-prebuilt does.
 FROM runtime AS prebuilt
 COPY dnsid-server /usr/local/bin/dnsid-server
 

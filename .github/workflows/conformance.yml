@@ -33,8 +33,9 @@ jobs:
           key: go-conformance-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-conformance-${{ runner.os }}-
 
-      # The Dockerfile's runtime stage over a binary built here, which
-      # skips the cold build in the builder stage, and the runner.
+      # Builds the server here with the Go cache and copies it into the
+      # Dockerfile's prebuilt target, skipping the builder stage's cold
+      # compile. Builds the runner too, so the saved cache covers it.
       - name: Build image and runner
         run: |
           make image-prebuilt

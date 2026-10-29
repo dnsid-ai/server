@@ -10,9 +10,9 @@ on:
 permissions:
   contents: read
 
-# Each job keeps its own module and build cache, one per go.mod and go.sum,
-# saved only from main; a pull request restores it and saves nothing. Cold,
-# compiling the dependencies takes lint and go-test about two minutes each.
+# Each job keeps one module and build cache per go.mod and go.sum, saved
+# only from main; a pull request restores it and saves nothing. Without it,
+# go-test spends about two minutes compiling its dependencies with -race.
 
 jobs:
   lint:
