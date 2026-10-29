@@ -34,9 +34,13 @@ var ErrResumeRunning = errors.New("registry: a pass over the pending log entries
 // included, so a wedged log holds neither a request nor the pass.
 const resumeTimeout = 5 * time.Second
 
-// errEntryDropped is resume's answer when the pending entry is gone with
-// nothing appended: an orphan, or an entry dropIfAbsent proved absent.
+// errEntryDropped is resume's answer when the pending entry was an orphan
+// and its row is gone.
 var errEntryDropped = errors.New("registry: the pending log entry was dropped")
+
+// errEntryAbsent is resume's answer under keepIfAbsent when the log
+// proves the entry absent; the row stays.
+var errEntryAbsent = errors.New("registry: the pending log entry is not in the log")
 
 // ifAbsent is what resume does with a pending entry the lookup proves is
 // not in the log.
@@ -45,9 +49,9 @@ type ifAbsent int
 const (
 	// appendIfAbsent appends it: every write but a revoke's.
 	appendIfAbsent ifAbsent = iota
-	// dropIfAbsent deletes it, appending nothing: a revoke settling the
-	// entry before its own.
-	dropIfAbsent
+	// keepIfAbsent appends nothing and keeps the row, which the revoke's
+	// move makes an orphan: a revoke clearing a pending ISSUANCE.
+	keepIfAbsent
 )
 
 // claim adds fqdn to the running set and reports whether it was absent.
@@ -110,17 +114,45 @@ func progress(agent *Agent, e *PendingEntry) (entryProgress, uint64, error) {
 			return entryMarked, 0, nil
 		}
 		return entryOrphan, 0, nil
+	case dnsidlog.LogEventRevocation:
+		return successorProgress(agent, e, dnsidlog.AgentStateRevoked)
 	default:
 		return 0, 0, fmt.Errorf("registry: no finish for a %s entry", e.Type)
 	}
 }
 
-// finishMove is the move that records the entry at index on the agent:
-// for ISSUANCE, the preparation accepted with its reference and the agent
-// ACTIVE.
+// successorProgress is progress for an entry the registry chained to the
+// agent's head after moving it to state: finished when the head is the
+// entry, marked when the head is the entry's predecessor, and an orphan
+// otherwise, or when the agent is not in state.
+func successorProgress(agent *Agent, e *PendingEntry, state dnsidlog.AgentState) (entryProgress, uint64, error) {
+	if agent.State != state || agent.Head == nil {
+		return entryOrphan, 0, nil
+	}
+	id, seq, prev, err := entryChain(e.Entry)
+	if err != nil {
+		return entryOrphan, 0, nil
+	}
+	switch {
+	case agent.Head.EventID == id:
+		return entryFinished, agent.Head.Index, nil
+	case agent.Head.EventID == prev && agent.Head.Sequence+1 == seq:
+		return entryMarked, 0, nil
+	}
+	return entryOrphan, 0, nil
+}
+
+// finishMove is the move that records the entry at index on the agent
+// and advances its head to the entry: for ISSUANCE, the preparation
+// accepted with its reference and the agent ACTIVE; for REVOCATION, the
+// head alone, since the agent is REVOKED already.
 func (r *Registry) finishMove(e *PendingEntry, index uint64) func(*Agent) error {
 	hash := hashHex(e.Entry)
 	return func(a *Agent) error {
+		id, seq, prev, err := entryChain(e.Entry)
+		if err != nil {
+			return err
+		}
 		switch e.Type {
 		case dnsidlog.LogEventIssuance:
 			if a.Issuance == nil || a.Issuance.State != IssuanceSubmitting || a.Issuance.EntryHash != hash {
@@ -128,7 +160,17 @@ func (r *Registry) finishMove(e *PendingEntry, index uint64) func(*Agent) error 
 			}
 			a.Issuance.State, a.Issuance.Index = IssuanceAccepted, index
 			a.Issuance.LogRef = string(r.streamReference(a).FinalEventRef(index))
-			return a.Transition(dnsidlog.AgentStateActive, r.now())
+			if err := a.Transition(dnsidlog.AgentStateActive, r.now()); err != nil {
+				return err
+			}
+			a.Head = &ChainHead{Sequence: 0, EventID: id, StateHash: r.agentStateHash(a), Index: index}
+			return nil
+		case dnsidlog.LogEventRevocation:
+			if a.State != dnsidlog.AgentStateRevoked || a.Head == nil || a.Head.EventID != prev || a.Head.Sequence+1 != seq {
+				return fmt.Errorf("registry: the stream of %s moved while its %s entry was appended", a.FQDN, e.Type)
+			}
+			a.Head = &ChainHead{Sequence: seq, EventID: id, StateHash: r.agentStateHash(a), Index: index}
+			return nil
 		default:
 			return fmt.Errorf("registry: no finish for a %s entry", e.Type)
 		}
@@ -139,12 +181,13 @@ func (r *Registry) finishMove(e *PendingEntry, index uint64) func(*Agent) error 
 // appending it. In order: an entry the store shows finished, or never
 // marked, loses its row; one whose exact bytes the log holds at or after
 // FromSize is finished with that index; any other is appended and
-// finished, or with dropIfAbsent loses its row. appended says this call
+// finished, or with keepIfAbsent left as it is. appended says this call
 // appended it. The caller holds fqdn in the running set, and resume is
 // the only caller of Append. The lookup takes the agent's entries from
 // Find and matches the exact bytes. It returns ErrNoPendingEntry,
-// errEntryDropped, ErrEntryIndeterminate wrapped when the lookup, the
-// append or the finish failed, or the store's error.
+// errEntryDropped, errEntryAbsent, ErrLogUnavailable when the registry
+// has no log, ErrEntryIndeterminate wrapped when the lookup, the append
+// or the finish failed, or the store's error.
 func (r *Registry) resume(ctx context.Context, fqdn string, absent ifAbsent) (index uint64, appended bool, err error) {
 	e, err := r.journal.Get(ctx, fqdn)
 	if err != nil {
@@ -171,16 +214,16 @@ func (r *Registry) resume(ctx context.Context, fqdn string, absent ifAbsent) (in
 		return 0, false, errEntryDropped
 	}
 
+	if r.tlog == nil {
+		return 0, false, fmt.Errorf("%w: %s has a pending %s entry and the registry has no log", ErrLogUnavailable, fqdn, e.Type)
+	}
 	index, found, err := r.lookUp(ctx, e)
 	if err != nil {
 		return 0, false, err
 	}
 	if !found {
-		if absent == dropIfAbsent {
-			if err := r.journal.Delete(ctx, fqdn); err != nil {
-				return 0, false, err
-			}
-			return 0, false, errEntryDropped
+		if absent == keepIfAbsent {
+			return 0, false, errEntryAbsent
 		}
 		if index, err = r.tlog.Append(ctx, e.Entry); err != nil {
 			return 0, false, r.attemptFailed(ctx, e, "appending", err)

@@ -15,6 +15,7 @@ import (
 
 	"github.com/cucumber/godog"
 	dnsid "github.com/dnsid-ai/dnsid-go"
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 )
 
@@ -77,6 +78,10 @@ type world struct {
 	pageIDs []string
 	cursor  string
 	limit   int
+	// lifecycle is the body of the revoke or cancel a Given made, and
+	// events the agent's history as dnsid-go verified it in its stream.
+	lifecycle map[string]any
+	events    []dnsidlog.LogEvent
 	// what names the last request, for messages: "GET /health".
 	what   string
 	status int
@@ -535,8 +540,8 @@ func (w *world) answers(want int) error {
 
 // answersWith checks the status, then each row of the table against the
 // body: a field path such as protocolStatus.state and a literal value, or
-// one of the markers <non-empty>, <normalised>, <as registered> and
-// <that zone>.
+// one of the markers <non-empty>, <absent>, <normalised>, <as registered>
+// and <that zone>.
 func (w *world) answersWith(want int, table *godog.Table) error {
 	if err := w.answers(want); err != nil {
 		return err
@@ -598,6 +603,11 @@ func (w *world) expect(path, want string) error {
 	case "<non-empty>":
 		if !ok || s == "" {
 			return fmt.Errorf("%s returned no %s", w.what, path)
+		}
+		return nil
+	case "<absent>":
+		if ok {
+			return fmt.Errorf("%s returned %s %v, want none", w.what, path, v)
 		}
 		return nil
 	case "<normalised>":

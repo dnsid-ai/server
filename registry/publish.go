@@ -151,7 +151,9 @@ func (r *Registry) transition(ctx context.Context, fqdn string, move func(*Agent
 	if err != nil {
 		return nil, err
 	}
-	r.emit(ctx, eventFor(agent, from))
+	if from != agent.State {
+		r.emit(ctx, eventFor(agent, from))
+	}
 	return agent, nil
 }
 

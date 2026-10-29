@@ -115,3 +115,19 @@ func TestLogEventSink(t *testing.T) {
 
 	assert.NotNil(t, NewLogEventSink(nil).logger, "nil means the default logger")
 }
+
+// TestFinishWithoutMoveEmitsNothing: a REVOCATION finish advances the
+// head of an agent already REVOKED and emits no event, nor does a move
+// that changes nothing; TestRevoke sees the ISSUANCE finish emit READY.
+func TestFinishWithoutMoveEmitsNothing(t *testing.T) {
+	r, _, e := revokedWithEntry(t)
+	sink := &recordingSink{}
+	r.events = sink
+	_, err := r.transition(context.Background(), e.FQDN, r.finishMove(e, 5))
+	require.NoError(t, err)
+	assert.Empty(t, sink.events)
+
+	_, err = r.transition(context.Background(), e.FQDN, func(a *Agent) error { return nil })
+	require.NoError(t, err)
+	assert.Empty(t, sink.events, "no move, no event")
+}

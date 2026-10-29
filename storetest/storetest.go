@@ -95,7 +95,8 @@ func equal(a, b *registry.Agent) bool {
 		a.OperationalKey.Equal(b.OperationalKey) &&
 		a.Zone == b.Zone &&
 		a.StreamID == b.StreamID &&
-		reflect.DeepEqual(a.Issuance, b.Issuance)
+		reflect.DeepEqual(a.Issuance, b.Issuance) &&
+		reflect.DeepEqual(a.Head, b.Head)
 }
 
 func wantEqual(t *testing.T, got, want *registry.Agent) {
@@ -545,9 +546,9 @@ func testTransactionsSerialised(t *testing.T, s registry.Store) {
 	assert.Equal(t, dnsidlog.AgentStateActive, got.State)
 }
 
-// testAgentIssuance checks that the agent's ISSUANCE preparation
-// round-trips as one value, that an update replaces it, that nil clears
-// it, and that a stored preparation is a copy the caller cannot reach
+// testAgentIssuance checks that the agent's ISSUANCE preparation and
+// chain head round-trip as values, that an update replaces them, that nil
+// clears them, and that what is stored is a copy the caller cannot reach
 // into.
 func testAgentIssuance(t *testing.T, s registry.Store) {
 	want := agent("a.example.test")
@@ -568,10 +569,17 @@ func testAgentIssuance(t *testing.T, s registry.Store) {
 	require.NoError(t, s.UpdateAgent(context.Background(), changed))
 	wantEqual(t, mustGet(t, s, want.FQDN), changed)
 
-	changed.Issuance, changed.StreamID = nil, ""
+	changed.Head = &registry.ChainHead{Sequence: 1, EventID: "J-odfRVwktq5YRgXEesz663r5AYJbYgT6qhwmfnyjxQ", StateHash: "ookppISqCyyMne2rBNZ5doa2ULLu1zBG74iGCx7UAC8", Index: 9}
+	require.NoError(t, s.UpdateAgent(context.Background(), changed))
+	wantEqual(t, mustGet(t, s, want.FQDN), changed)
+	mustGet(t, s, want.FQDN).Head.Index = 0
+	assert.Equal(t, uint64(9), mustGet(t, s, want.FQDN).Head.Index, "the store hands out a copy of the head")
+
+	changed.Issuance, changed.StreamID, changed.Head = nil, "", nil
 	require.NoError(t, s.UpdateAgent(context.Background(), changed))
 	got = mustGet(t, s, want.FQDN)
 	assert.Nil(t, got.Issuance, "nil clears the preparation")
+	assert.Nil(t, got.Head, "nil clears the head")
 	assert.Empty(t, got.StreamID)
 
 	mustCreate(t, s, "b.example.test")

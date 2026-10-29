@@ -17,11 +17,6 @@ type unimplemented struct{}
 
 var notImplemented = generated.ErrorResponse{Error: "not_implemented", Message: "this route is not implemented yet"}
 
-// CancelAgent answers POST /api/v1/agent/{fqdn}/cancel with 501.
-func (unimplemented) CancelAgent(context.Context, generated.CancelAgentRequestObject) (generated.CancelAgentResponseObject, error) {
-	return generated.CancelAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
-}
-
 // RejectAgent answers POST /api/v1/agent/{fqdn}/reject with 501.
 func (unimplemented) RejectAgent(context.Context, generated.RejectAgentRequestObject) (generated.RejectAgentResponseObject, error) {
 	return generated.RejectAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
@@ -30,11 +25,6 @@ func (unimplemented) RejectAgent(context.Context, generated.RejectAgentRequestOb
 // RetireAgent answers POST /api/v1/agent/{fqdn}/retire with 501.
 func (unimplemented) RetireAgent(context.Context, generated.RetireAgentRequestObject) (generated.RetireAgentResponseObject, error) {
 	return generated.RetireAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
-}
-
-// RevokeAgent answers POST /api/v1/agent/{fqdn}/revoke with 501.
-func (unimplemented) RevokeAgent(context.Context, generated.RevokeAgentRequestObject) (generated.RevokeAgentResponseObject, error) {
-	return generated.RevokeAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
 }
 
 // PrepareKeyRotation answers POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare with 501.

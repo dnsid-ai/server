@@ -140,7 +140,7 @@ func TestListAgentsItem(t *testing.T) {
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 	page, _ = decodePage(t, list(t, h, nil))
 	require.Len(t, page.Agents, 1)
-	assert.Equal(t, generated.RegistryStatusREVOKED, page.Agents[0].Status)
+	assert.Equal(t, generated.RegistryStatusCANCELLED, page.Agents[0].Status, "revoked with no ISSUANCE in the log")
 	assert.WithinDuration(t, t0, page.Agents[0].CreatedAt, 0)
 	assert.WithinDuration(t, t1, page.Agents[0].UpdatedAt, 0)
 }

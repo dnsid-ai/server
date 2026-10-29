@@ -157,8 +157,10 @@ func stubTXT(t *testing.T) string {
 // document on the zone, the agent's record and its signature by that key
 // with the address record beside it, refusal of the malformed
 // registrations, a list of that agent and one other paged by a cursor
-// that names the last agent of a page, and the ISSUANCE entry it prepares and takes back
-// countersigned, which flips the agent to ACTIVE and goes into its log.
+// that names the last agent of a page, the ISSUANCE entry it prepares and takes back
+// countersigned, which flips the agent to ACTIVE and goes into its log,
+// and the revoke and cancel of that agent, with a REVOCATION entry after
+// an ISSUANCE.
 // Every other host reaches the API. With healthy false the health route
 // answers 503.
 func stub(t *testing.T, healthy bool) string {
@@ -239,7 +241,65 @@ func stub(t *testing.T, healthy bool) string {
 		prepared  []byte
 		accepted  []byte
 		index     uint64
+		// revoked is the specification's reason once the agent is
+		// revoked, and lifecycle the revoke's or cancel's answer.
+		revoked   string
+		lifecycle []byte
 	)
+	// revocation is the stub's REVOCATION entry for the accepted
+	// ISSUANCE: chained to it and signed by the entity key alone.
+	revocation := func(reason string) ([]byte, error) {
+		client, err := c2sptlog.New(logRef)
+		if err != nil {
+			return nil, err
+		}
+		issued, err := client.ParsePreparedEvent(accepted)
+		if err != nil {
+			return nil, err
+		}
+		event, err := issued.Event()
+		if err != nil {
+			return nil, err
+		}
+		state, err := json.Marshal(map[string]string{"fqdn": fqdn, "status": "ACTIVE", "entity_thumb": event.InitialEntityThumbprint, "operational_thumb": event.InitialOperationalThumbprint})
+		if err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(append([]byte("dnsid-c2sp-state-v1"), state...))
+		chain := c2sptlog.Chain{Sequence: 1, PreviousEventID: c2sptlog.EventID(issued.SignedBytes()), PreviousStateHash: base64.RawURLEncoding.EncodeToString(sum[:])}
+		revoke := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: fqdn, Timestamp: time.Now().UTC().Truncate(time.Second), Reason: reason}
+		unsigned, err := client.PrepareEventWithChain(revoke, chain)
+		if err != nil {
+			return nil, err
+		}
+		sig, err := entity.Sign(unsigned.SignedBytes())
+		if err != nil {
+			return nil, err
+		}
+		revoke.InitialEntityKid, revoke.InitialEntitySignature = sig.Kid, base64.RawURLEncoding.EncodeToString(sig.Signature)
+		signed, err := client.PrepareEventWithChain(revoke, chain)
+		if err != nil {
+			return nil, err
+		}
+		return signed.Bytes()
+	}
+	// revoke records the revocation and answers 200 with the agent's
+	// status: REVOKED with a REVOCATION in the log once it was issued,
+	// CANCELLED with none before.
+	revoke := func(w http.ResponseWriter, reason string) {
+		status := "CANCELLED"
+		if activated {
+			entry, err := revocation(reason)
+			if !assert.NoError(t, err) {
+				refuse(w, http.StatusInternalServerError, "internal")
+				return
+			}
+			log.append(entry)
+			status = "REVOKED"
+		}
+		revoked, lifecycle = reason, []byte(`{"id":"`+fqdn+`","status":"`+status+`"}`)
+		_, _ = w.Write(lifecycle)
+	}
 	mux, docs := http.NewServeMux(), http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		if !healthy {
@@ -270,7 +330,7 @@ func stub(t *testing.T, healthy bool) string {
 			return
 		}
 		key = req.PublicKey
-		activated, prepared, accepted = false, nil, nil
+		activated, prepared, accepted, revoked, lifecycle = false, nil, nil, "", nil
 		log.reset()
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":"` + fqdn + `","domain":"` + fqdn + `","status":"VERIFICATION","status_url":"u"}`))
@@ -314,12 +374,21 @@ func stub(t *testing.T, healthy bool) string {
 			return
 		}
 		rec := stubRecord()
-		status, state := "VERIFICATION", "PROVISIONING"
+		status, protocol := "VERIFICATION", map[string]any{"state": "PROVISIONING"}
 		if activated {
-			status, state = "READY", "ACTIVE"
+			status, protocol["state"] = "READY", "ACTIVE"
 		}
-		_, _ = fmt.Fprintf(w, `{"id":%q,"domain":%q,"status":%q,"protocolStatus":{"state":%q},"dns_published":true,"publication_config":{"publish_profile":%q,"ku_url":%q,"ek_url":%q,"governance_id":%q,"status_url":%q,"log_ref":%q}}`,
-			fqdn, fqdn, status, state, rec.Version, rec.KeyURI, rec.EntityKeyURI, rec.GovernanceID, rec.StatusURI, rec.LogRef)
+		body := map[string]any{"id": fqdn, "domain": fqdn, "dns_published": true, "publication_config": map[string]any{"publish_profile": rec.Version,
+			"ku_url": rec.KeyURI, "ek_url": rec.EntityKeyURI, "governance_id": rec.GovernanceID, "status_url": rec.StatusURI, "log_ref": rec.LogRef}}
+		if revoked != "" {
+			status, protocol["state"], protocol["revocationReason"] = "CANCELLED", "REVOKED", revoked
+			if activated {
+				status = "REVOKED"
+			}
+			body["dns_published"], body["revoked_at"] = false, "2026-10-14T12:02:00Z"
+		}
+		body["status"], body["protocolStatus"] = status, protocol
+		_ = json.NewEncoder(w).Encode(body)
 	})
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/issuance/prepare", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != fqdn {
@@ -392,6 +461,40 @@ func stub(t *testing.T, healthy bool) string {
 		accepted, index, activated = entry, log.append(entry), true
 		result(http.StatusCreated)
 	})
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/revoke", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			AgentID string `json:"agent_id"`
+			Reason  string `json:"reason"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		reason, ok := map[string]string{"owner_request": "cessationOfOperation", "key_compromise": "keyCompromise"}[req.Reason]
+		switch {
+		case r.PathValue("fqdn") != fqdn:
+			refuse(w, http.StatusNotFound, "not_found")
+		case !ok:
+			refuse(w, http.StatusBadRequest, "bad_request")
+		case req.AgentID != fqdn:
+			refuse(w, http.StatusConflict, "wrong_agent")
+		case revoked == reason:
+			_, _ = w.Write(lifecycle)
+		case revoked != "":
+			refuse(w, http.StatusConflict, "wrong_state")
+		default:
+			revoke(w, reason)
+		}
+	})
+	mux.HandleFunc("POST /api/v1/agent/{fqdn}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.PathValue("fqdn") != fqdn:
+			refuse(w, http.StatusNotFound, "not_found")
+		case activated:
+			refuse(w, http.StatusConflict, "wrong_state")
+		case revoked != "":
+			_, _ = w.Write(lifecycle)
+		default:
+			revoke(w, "cessationOfOperation")
+		}
+	})
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/record", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != fqdn {
 			refuse(w, http.StatusNotFound, "not_found")
@@ -422,6 +525,11 @@ func stub(t *testing.T, healthy bool) string {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		if revoked != "" {
+			_, _ = fmt.Fprintf(w, `{"state":"REVOKED","lastTransitionAt":"2026-10-14T12:02:00Z","revocationReason":%q}`, revoked)
+			return
+		}
 		if activated {
 			_, _ = w.Write([]byte(`{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"}`))
 			return
@@ -430,6 +538,11 @@ func stub(t *testing.T, healthy bool) string {
 	})
 	docs.HandleFunc("GET /.well-known/jwks.json", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if revoked != "" {
+			w.WriteHeader(http.StatusGone)
+			_, _ = fmt.Fprintf(w, `{"status":"revoked","reason":%q}`, revoked)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []any{served()}})
 	})
 	byHost := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -665,13 +778,13 @@ func TestReport(t *testing.T) {
 		assert.Contains(t, stdout, "    register-malformed: a private key                       PASS\n")
 		assert.Contains(t, stdout, "  server-health\n    health                                                  PASS\n    version                                                 PASS\n  status-service\n    status-service                                          PASS\n    status-service-unknown                                  PASS\n    status-service-active                                   PASS\n")
 		assert.Contains(t, stdout, "\ntlog-write\n  tlog-issuance\n    tlog-issuance                                           PASS\n    tlog-issuance-prepare-replay                            PASS\n    tlog-issuance-replay                                    PASS\n    tlog-issuance-tampered                                  PASS\n    tlog-issuance-not-prepared                              PASS\n")
-		assert.Contains(t, stdout, "\n54 passed, 0 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\n67 passed, 0 failed, 0 skipped\n")
 	})
 
 	t.Run("the apex scenario is skipped without --apex-zone", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", url)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "53 passed, 0 failed, 1 skipped")
+		assert.Contains(t, stdout, "66 passed, 0 failed, 1 skipped")
 	})
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
@@ -705,31 +818,33 @@ func TestReport(t *testing.T) {
 			} `json:"elements"`
 		}
 		require.NoErrorf(t, json.Unmarshal([]byte(stdout), &features), "stdout:\n%s", stdout)
-		require.Len(t, features, 8)
+		require.Len(t, features, 9)
 		assert.Equal(t, "agent-jwks", features[0].Name)
 		assert.Len(t, features[0].Elements, 7, "two scenarios and the five rows of the host outline")
 		assert.Equal(t, "agent-list", features[1].Name)
 		assert.Len(t, features[1].Elements, 4, "the walk, the page and the two refusals")
 		assert.Equal(t, "agent-register", features[2].Name)
 		assert.Len(t, features[2].Elements, 21, "five scenarios and the sixteen rows of the malformed outline")
-		assert.Equal(t, "identity-record", features[3].Name)
-		assert.Len(t, features[3].Elements, 4, "the entity key, record, signature and republish scenarios")
-		assert.Equal(t, "status-service", features[5].Name)
-		assert.Len(t, features[5].Elements, 3)
-		assert.Equal(t, "tlog-issuance", features[6].Name)
-		assert.Len(t, features[6].Elements, 5)
-		assert.Equal(t, "tlog-read-surface", features[7].Name)
-		assert.Len(t, features[7].Elements, 8, "the four refused paths and the four read-only routes")
+		assert.Equal(t, "agent-revoke", features[3].Name)
+		assert.Len(t, features[3].Elements, 12, "nine revoke and three cancel scenarios")
+		assert.Equal(t, "identity-record", features[4].Name)
+		assert.Len(t, features[4].Elements, 4, "the entity key, record, signature and republish scenarios")
+		assert.Equal(t, "status-service", features[6].Name)
+		assert.Len(t, features[6].Elements, 4)
+		assert.Equal(t, "tlog-issuance", features[7].Name)
+		assert.Len(t, features[7].Elements, 5)
+		assert.Equal(t, "tlog-read-surface", features[8].Name)
+		assert.Len(t, features[8].Elements, 8, "the four refused paths and the four read-only routes")
 	})
 
 	t.Run("dnsid-markdown beside dnsid-pretty", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
 		code, stdout, _ := runArgs(t, "--base-url", url, "--apex-zone", fqdn, "--format", "dnsid-pretty,dnsid-markdown:"+path)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "54 passed, 0 failed, 0 skipped")
+		assert.Contains(t, stdout, "67 passed, 0 failed, 0 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Contains(t, string(md), "54 scenarios: 54 passed, 0 failed, 0 skipped")
+		assert.Contains(t, string(md), "67 scenarios: 67 passed, 0 failed, 0 skipped")
 		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 		assert.Contains(t, string(md), "| agent-register | a malformed registration is refused: a private key | PASS | - | - |")
 	})
@@ -776,14 +891,14 @@ func TestSpecSuite(t *testing.T) {
 		code, stdout, stderr := runArgs(t, "--base-url", stub(t, true), "--resolver", resolver)
 		require.Equalf(t, 0, code, "stderr: %s\nstdout:\n%s", stderr, stdout)
 		assert.Contains(t, stdout, specReport)
-		assert.Contains(t, stdout, "\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n60 passed, 0 failed, 1 skipped\n")
+		assert.Contains(t, stdout, "\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n73 passed, 0 failed, 1 skipped\n")
 	})
 
 	t.Run("without a resolver the spec suite is left out", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", stub(t, true))
 		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "spec\n")
-		assert.Contains(t, stdout, "\n53 passed, 0 failed, 1 skipped\n")
+		assert.Contains(t, stdout, "\n66 passed, 0 failed, 1 skipped\n")
 	})
 
 	t.Run("the hand-over registers one agent and activates it", func(t *testing.T) {

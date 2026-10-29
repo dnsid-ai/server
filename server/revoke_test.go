@@ -1,0 +1,258 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	dnsid "github.com/dnsid-ai/dnsid-go"
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dnsid-ai/server/components/tlog/tessera"
+	"github.com/dnsid-ai/server/registry"
+	"github.com/dnsid-ai/server/server/generated"
+)
+
+// flakyLog is a tessera log whose Size, Append and Find fail with the
+// error set for each.
+type flakyLog struct {
+	*tessera.Log
+	sizeErr, appendErr, findErr error
+}
+
+func (l *flakyLog) Size(ctx context.Context) (uint64, error) {
+	if l.sizeErr != nil {
+		return 0, l.sizeErr
+	}
+	return l.Log.Size(ctx)
+}
+
+func (l *flakyLog) Append(ctx context.Context, entry []byte) (uint64, error) {
+	if l.appendErr != nil {
+		return 0, l.appendErr
+	}
+	return l.Log.Append(ctx, entry)
+}
+
+func (l *flakyLog) Find(ctx context.Context, fqdn string, from uint64) ([]registry.LoggedEntry, error) {
+	if l.findErr != nil {
+		return nil, l.findErr
+	}
+	return l.Log.Find(ctx, fqdn, from)
+}
+
+// lifecycle posts body to the agent's revoke or cancel route and returns
+// the status and the body, checked against the contract.
+func lifecycle(t *testing.T, h http.Handler, route, body string) (int, []byte) {
+	t.Helper()
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/"+issuanceFQDN+"/"+route, reader)
+	req.Host = "registry.example.test"
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp := serve(t, h, req)
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return resp.StatusCode, raw
+}
+
+func revokeBody(reason string) string {
+	return `{"agent_id":"` + issuanceFQDN + `","reason":"` + reason + `"}`
+}
+
+// activateAgent takes the agent through its ISSUANCE entry.
+func activateAgent(t *testing.T, h http.Handler) {
+	t.Helper()
+	prepared, lr := prepare(t, h)
+	resp, body := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+	require.Equalf(t, http.StatusCreated, resp.StatusCode, "body: %s", body)
+}
+
+func errorCode(t *testing.T, raw []byte) string {
+	t.Helper()
+	return errorBody(t, raw).Error
+}
+
+// TestRevokeRoutes is the done-when check on the server side, through
+// dnsid-go's client: an ACTIVE agent is revoked with its reason mapped to
+// the specification's code and its REVOCATION in the log, the same
+// revoke answers the same, and a PROVISIONING agent is cancelled.
+func TestRevokeRoutes(t *testing.T) {
+	ctx := context.Background()
+	client := func(t *testing.T, h http.Handler) *dnsid.HTTPRegistryClient {
+		t.Helper()
+		srv := httptest.NewServer(h)
+		t.Cleanup(srv.Close)
+		c, err := dnsid.NewRegistryClientWithOptions(srv.URL, dnsid.WithRegistryHTTPClient(srv.Client()))
+		require.NoError(t, err)
+		return c
+	}
+	t.Run("revoke an active agent", func(t *testing.T) {
+		l := openTLog(t)
+		h, _, _ := issuanceServer(t, l)
+		activateAgent(t, h)
+		c := client(t, h)
+		req := &dnsid.RevokeAgentRequest{AgentID: issuanceFQDN, Reason: dnsid.RegistryRevocationReasonOwnerRequest}
+		got, err := c.RevokeAgent(ctx, issuanceFQDN, req)
+		require.NoError(t, err)
+		assert.Equal(t, dnsid.LifecycleResponse{ID: issuanceFQDN, Status: "REVOKED"}, *got)
+		detail := agentStatus(t, h)
+		assert.Equal(t, generated.RegistryStatusREVOKED, detail.Status)
+		require.NotNil(t, detail.ProtocolStatus.RevocationReason)
+		assert.Equal(t, generated.ProtocolRevocationReasonCessationOfOperation, *detail.ProtocolStatus.RevocationReason)
+		assert.False(t, detail.DnsPublished)
+		size, err := l.Size(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, uint64(2), size, "the ISSUANCE and the REVOCATION")
+
+		again, err := c.RevokeAgent(ctx, issuanceFQDN, req)
+		require.NoError(t, err)
+		assert.Equal(t, got, again)
+		size, err = l.Size(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, uint64(2), size, "nothing appended again")
+	})
+	t.Run("cancel a registration", func(t *testing.T) {
+		h, _, _ := issuanceServer(t, openTLog(t))
+		c := client(t, h)
+		got, err := c.CancelAgent(ctx, issuanceFQDN)
+		require.NoError(t, err)
+		assert.Equal(t, dnsid.LifecycleResponse{ID: issuanceFQDN, Status: "CANCELLED"}, *got)
+		detail := agentStatus(t, h)
+		assert.Equal(t, generated.RegistryStatusCANCELLED, detail.Status)
+		assert.Equal(t, generated.ProtocolStatusREVOKED, detail.ProtocolStatus.State)
+		again, err := c.CancelAgent(ctx, issuanceFQDN)
+		require.NoError(t, err)
+		assert.Equal(t, got, again)
+	})
+	t.Run("revoke before the ISSUANCE is a cancel", func(t *testing.T) {
+		h, _, _ := issuanceServer(t, openTLog(t))
+		status, body := lifecycle(t, h, "revoke", revokeBody("key_compromise"))
+		require.Equalf(t, http.StatusOK, status, "body: %s", body)
+		assert.JSONEq(t, `{"id":"`+issuanceFQDN+`","status":"CANCELLED"}`, string(body))
+	})
+}
+
+// TestRevokeRoutesRefuse: every refusal of the two routes, with its code.
+func TestRevokeRoutesRefuse(t *testing.T) {
+	t.Run("another reason", func(t *testing.T) {
+		h, _, _ := issuanceServer(t, openTLog(t))
+		activateAgent(t, h)
+		status, _ := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		require.Equal(t, http.StatusOK, status)
+		status, body := lifecycle(t, h, "revoke", revokeBody("key_compromise"))
+		assert.Equal(t, http.StatusConflict, status)
+		assert.Equal(t, codeWrongState, errorCode(t, body))
+	})
+	t.Run("another agent", func(t *testing.T) {
+		h, _, _ := issuanceServer(t, openTLog(t))
+		status, body := lifecycle(t, h, "revoke", `{"agent_id":"other.agents.example.test","reason":"owner_request"}`)
+		assert.Equal(t, http.StatusConflict, status)
+		assert.Equal(t, codeWrongAgent, errorCode(t, body))
+	})
+	t.Run("a reason outside the contract", func(t *testing.T) {
+		h, _, _ := issuanceServer(t, openTLog(t))
+		status, _ := lifecycle(t, h, "revoke", revokeBody("bored"))
+		assert.Equal(t, http.StatusBadRequest, status)
+	})
+	t.Run("unknown agent", func(t *testing.T) {
+		h, _, _ := issuanceServer(t, openTLog(t))
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/other.agents.example.test/cancel", nil)
+		req.Host = "registry.example.test"
+		resp := serve(t, h, req)
+		defer resp.Body.Close()
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	})
+	t.Run("retired", func(t *testing.T) {
+		h, _, store := issuanceServer(t, openTLog(t))
+		activateAgent(t, h)
+		agent, err := store.GetAgent(t.Context(), issuanceFQDN)
+		require.NoError(t, err)
+		agent.State = dnsidlog.AgentStateRetired
+		require.NoError(t, store.UpdateAgent(t.Context(), agent))
+		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		assert.Equal(t, http.StatusConflict, status)
+		assert.Equal(t, codeWrongState, errorCode(t, body))
+	})
+	t.Run("cancel an issued agent", func(t *testing.T) {
+		h, _, _ := issuanceServer(t, openTLog(t))
+		activateAgent(t, h)
+		status, body := lifecycle(t, h, "cancel", "")
+		assert.Equal(t, http.StatusConflict, status)
+		assert.Equal(t, codeWrongState, errorCode(t, body))
+		assert.Contains(t, errorBody(t, body).Message, "revoke or retire")
+		assert.Equal(t, generated.RegistryStatusREADY, agentStatus(t, h).Status)
+	})
+	t.Run("busy", func(t *testing.T) {
+		l := &heldLog{Log: openTLog(t), started: make(chan struct{}), release: make(chan struct{})}
+		h, _, _ := issuanceServer(t, l)
+		prepared, lr := prepare(t, h)
+		done := make(chan int)
+		go func() {
+			resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+			done <- resp.StatusCode
+		}()
+		<-l.started
+		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		assert.Equal(t, http.StatusConflict, status)
+		assert.Equal(t, codeSubmissionBusy, errorCode(t, body))
+		close(l.release)
+		assert.Equal(t, http.StatusCreated, <-done)
+	})
+	t.Run("pending ISSUANCE the log cannot clear", func(t *testing.T) {
+		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
+		h, _, _ := issuanceServer(t, l)
+		prepared, lr := prepare(t, h)
+		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+		require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+		l.findErr = assert.AnError
+		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		assert.Equal(t, http.StatusServiceUnavailable, status)
+		assert.Equal(t, codeSubmissionIndeterminate, errorCode(t, body))
+		assert.Equal(t, generated.RegistryStatusVERIFICATION, agentStatus(t, h).Status, "nothing changed")
+	})
+	t.Run("log does not answer", func(t *testing.T) {
+		l := &flakyLog{Log: openTLog(t)}
+		h, _, _ := issuanceServer(t, l)
+		activateAgent(t, h)
+		l.sizeErr = assert.AnError
+		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		assert.Equal(t, http.StatusServiceUnavailable, status)
+		assert.Equal(t, codeTLogUnavailable, errorCode(t, body))
+		assert.Equal(t, generated.RegistryStatusREADY, agentStatus(t, h).Status, "nothing changed")
+	})
+}
+
+// TestRevokePending: when the REVOCATION append fails the revoke still
+// answers 200 with the pending note, the agent is REVOKED, and a replay
+// once the log answers clears the note.
+func TestRevokePending(t *testing.T) {
+	l := &flakyLog{Log: openTLog(t)}
+	h, _, _ := issuanceServer(t, l)
+	activateAgent(t, h)
+	l.appendErr = assert.AnError
+	status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+	require.Equalf(t, http.StatusOK, status, "body: %s", body)
+	var got generated.LifecycleResponse
+	require.NoError(t, json.Unmarshal(body, &got))
+	assert.Equal(t, generated.RegistryStatusREVOKED, got.Status)
+	require.NotNil(t, got.StatusNote)
+	assert.Equal(t, revocationPendingNote, *got.StatusNote)
+	assert.Equal(t, generated.RegistryStatusREVOKED, agentStatus(t, h).Status)
+
+	l.appendErr = nil
+	status, body = lifecycle(t, h, "revoke", revokeBody("owner_request"))
+	require.Equal(t, http.StatusOK, status)
+	assert.JSONEq(t, `{"id":"`+issuanceFQDN+`","status":"REVOKED"}`, string(body))
+}

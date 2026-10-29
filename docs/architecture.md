@@ -21,7 +21,9 @@ server/
 ├── registry/                the domain: Agent, states, transitions,
 │                            record build and sign, the record's hosts,
 │                            the agent's stream and its ISSUANCE
-│                            preparation and activation, executor,
+│                            preparation and activation, revoke and
+│                            cancel with the REVOCATION entry chained
+│                            to the agent's chain head, executor,
 │                            Store, DNSProvider, EntitySigner,
 │                            TransparencyLog, EventSink and Journal
 │                            interfaces, the event of each

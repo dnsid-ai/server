@@ -76,6 +76,9 @@ var migrations = []string{
 	// The agent's ISSUANCE preparation as one JSON value, NULL when it
 	// has none.
 	`ALTER TABLE agents ADD COLUMN issuance TEXT`,
+	// Step 5.5: the last entry of the agent's stream the registry
+	// finished, as one JSON value, NULL until its ISSUANCE is in the log.
+	`ALTER TABLE agents ADD COLUMN chain_head TEXT`,
 }
 
 // Store is a registry.Store on one SQLite database.
@@ -239,16 +242,20 @@ type agents struct {
 	q querier
 }
 
-const agentColumns = `fqdn, zone, created_at, state, last_transition_at, revocation_reason, name, capabilities_url, operational_key, stream_id, issuance`
+const agentColumns = `fqdn, zone, created_at, state, last_transition_at, revocation_reason, name, capabilities_url, operational_key, stream_id, issuance, chain_head`
 
 func (t agents) create(ctx context.Context, a *registry.Agent) error {
-	issuance, err := issuanceText(a.Issuance)
+	issuance, err := jsonText(a.Issuance, "issuance")
+	if err != nil {
+		return err
+	}
+	head, err := jsonText(a.Head, "chain head")
 	if err != nil {
 		return err
 	}
 	res, err := t.q.ExecContext(ctx,
-		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.FQDN, a.Zone, formatTime(a.CreatedAt), string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, issuance)
+		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.FQDN, a.Zone, formatTime(a.CreatedAt), string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, issuance, head)
 	if err != nil {
 		return fmt.Errorf("sqlite: create agent: %w", err)
 	}
@@ -268,13 +275,17 @@ func (t agents) get(ctx context.Context, fqdn string) (*registry.Agent, error) {
 }
 
 func (t agents) update(ctx context.Context, a *registry.Agent) error {
-	issuance, err := issuanceText(a.Issuance)
+	issuance, err := jsonText(a.Issuance, "issuance")
+	if err != nil {
+		return err
+	}
+	head, err := jsonText(a.Head, "chain head")
 	if err != nil {
 		return err
 	}
 	res, err := t.q.ExecContext(ctx,
-		`UPDATE agents SET zone = ?, state = ?, last_transition_at = ?, revocation_reason = ?, name = ?, capabilities_url = ?, operational_key = ?, stream_id = ?, issuance = ? WHERE fqdn = ?`,
-		a.Zone, string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, issuance, a.FQDN)
+		`UPDATE agents SET zone = ?, state = ?, last_transition_at = ?, revocation_reason = ?, name = ?, capabilities_url = ?, operational_key = ?, stream_id = ?, issuance = ?, chain_head = ? WHERE fqdn = ?`,
+		a.Zone, string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, issuance, head, a.FQDN)
 	if err != nil {
 		return fmt.Errorf("sqlite: update agent: %w", err)
 	}
@@ -335,8 +346,9 @@ func scanAgent(s scanner) (*registry.Agent, error) {
 		at       string
 		key      string
 		issuance sql.NullString
+		head     sql.NullString
 	)
-	if err := s.Scan(&a.FQDN, &a.Zone, &created, &state, &at, &a.RevocationReason, &a.Name, &a.CapabilitiesURL, &key, &a.StreamID, &issuance); err != nil {
+	if err := s.Scan(&a.FQDN, &a.Zone, &created, &state, &at, &a.RevocationReason, &a.Name, &a.CapabilitiesURL, &key, &a.StreamID, &issuance, &head); err != nil {
 		return nil, err
 	}
 	a.State = dnsidlog.AgentState(state)
@@ -358,18 +370,23 @@ func scanAgent(s scanner) (*registry.Agent, error) {
 			return nil, fmt.Errorf("agent %s: issuance: %w", a.FQDN, err)
 		}
 	}
+	if head.Valid {
+		a.Head = new(registry.ChainHead)
+		if err := json.Unmarshal([]byte(head.String), a.Head); err != nil {
+			return nil, fmt.Errorf("agent %s: chain_head: %w", a.FQDN, err)
+		}
+	}
 	return &a, nil
 }
 
-// issuanceText is the issuance column: the preparation as JSON, or NULL
-// for none.
-func issuanceText(i *registry.Issuance) (any, error) {
-	if i == nil {
+// jsonText is a JSON column: the value as JSON, or NULL for nil.
+func jsonText[T any](v *T, what string) (any, error) {
+	if v == nil {
 		return nil, nil
 	}
-	b, err := json.Marshal(i)
+	b, err := json.Marshal(v)
 	if err != nil {
-		return nil, fmt.Errorf("sqlite: encoding the issuance: %w", err)
+		return nil, fmt.Errorf("sqlite: encoding the %s: %w", what, err)
 	}
 	return string(b), nil
 }

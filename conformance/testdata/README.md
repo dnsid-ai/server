@@ -40,3 +40,4 @@ The files of `testkeys/keys/`, copied as they are. That directory's README says 
 | `ed25519-noncanonical.json` | The point y = 0 encoded as y = p, an encoding Ed25519 rejects as non-canonical. |
 | `x25519.json` | The X25519 key of RFC 8037 appendix A: an OKP key on the wrong curve. |
 | `p256.json` | The EC P-256 key of RFC 7515 appendix A: a key of the wrong type. |
+| `logmethod-entity.json`, `logmethod-operational-1.json`, `logmethod-operational-2.json` | The entity key and the two operational keys of the c2sp-tlog log method's Section 20 vectors. |
