@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/urfave/cli/v3"
@@ -96,9 +97,10 @@ func localProfile() *config.File {
 			Name:   "sqlite",
 			Config: map[string]any{"path": sqlite.Memory},
 		},
-		Auth:   config.Plugin{Name: authenticatorAnonymous},
-		Signer: config.Plugin{Name: signerMemory},
-		TLog:   config.Plugin{Name: defaultLog},
+		Auth:       config.Plugin{Name: authenticatorAnonymous},
+		Signer:     config.Plugin{Name: signerMemory},
+		TLog:       config.Plugin{Name: defaultLog},
+		ErrorCodes: config.DefaultErrorCodes,
 	}
 }
 
@@ -121,6 +123,14 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 	file.TLog.Name = cmp.Or(file.TLog.Name, defaultLog)
 	file.Events.Name = cmp.Or(file.Events.Name, defaultEvents)
 	file.ResumeInterval = cmp.Or(file.ResumeInterval, config.DefaultResumeInterval)
+	file.ErrorCodes = errorCodesPath(cmp.Or(file.ErrorCodes, config.DefaultErrorCodes), file.DataDir)
+	codes, missing, err := server.LoadErrorCodes(file.ErrorCodes)
+	if err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		log.Printf("WARNING: error_codes %s leaves out %s, which answer the default profile's error codes", file.ErrorCodes, strings.Join(missing, ", "))
+	}
 	st, err := openStore(file.Store, file.DataDir)
 	if err != nil {
 		return err
@@ -198,10 +208,10 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 		return err
 	}
 
-	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s external_url=%s store=%s auth=%s signer=%s dns=%s tlog=%s tlog_origin=%s tlog_scope=%s resume_interval=%s events=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), reg.ExternalURL(), file.Store.Name, cmp.Or(file.Auth.Name, "none"), file.Signer.Name, file.DNS.Name, file.TLog.Name, tl.Origin(), tl.Scope(), file.ResumeInterval, file.Events.Name)
+	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s external_url=%s store=%s auth=%s signer=%s dns=%s tlog=%s tlog_origin=%s tlog_scope=%s resume_interval=%s events=%s error_codes=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), reg.ExternalURL(), file.Store.Name, cmp.Or(file.Auth.Name, "none"), file.Signer.Name, file.DNS.Name, file.TLog.Name, tl.Origin(), tl.Scope(), file.ResumeInterval, file.Events.Name, file.ErrorCodes)
 	httpSrv := &http.Server{
 		Addr:              file.Listen,
-		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg, TransparencyLog: tl}),
+		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg, TransparencyLog: tl, ErrorCodes: codes}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -229,6 +239,15 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 		defer cancel()
 		return httpSrv.Shutdown(shutdownCtx)
 	}
+}
+
+// errorCodesPath is the error_codes setting with a relative path resolved
+// under the data directory; a built-in profile name is left as it is.
+func errorCodesPath(setting, dataDir string) string {
+	if setting == server.ErrorCodesDefault || setting == server.ErrorCodesLegacy || filepath.IsAbs(setting) {
+		return setting
+	}
+	return filepath.Join(dataDir, setting)
 }
 
 // resumeLoop resumes the pending log entries at once and then every

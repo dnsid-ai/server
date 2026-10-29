@@ -814,14 +814,14 @@ func TestReport(t *testing.T) {
 		assert.Contains(t, stdout, "    jwks-host: the zone apex                                PASS\n  agent-list\n    list-agents-bad-cursor                                  PASS\n    list-agents-bad-limit                                   PASS\n    list-agents                                             PASS\n    list-agents-page                                        PASS\n  agent-register\n    register                                                PASS\n")
 		assert.Contains(t, stdout, "    register-malformed: a private key                       PASS\n")
 		assert.Contains(t, stdout, "  server-health\n    health                                                  PASS\n    version                                                 PASS\n  status-service\n    status-service                                          PASS\n    status-service-unknown                                  PASS\n    status-service-active                                   PASS\n")
-		assert.Contains(t, stdout, "\ntlog-write\n  tlog-issuance\n    tlog-issuance                                           PASS\n    tlog-issuance-prepare-replay                            PASS\n    tlog-issuance-replay                                    PASS\n    tlog-issuance-tampered                                  PASS\n    tlog-issuance-not-prepared                              PASS\n")
-		assert.Contains(t, stdout, "\n76 passed, 0 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\ntlog-write\n  tlog-issuance\n    tlog-issuance                                           PASS\n    tlog-issuance-prepare-replay                            PASS\n    tlog-issuance-replay                                    PASS\n    tlog-issuance-tampered                                  PASS\n    tlog-issuance-not-an-entry                              PASS\n    tlog-issuance-not-prepared                              PASS\n")
+		assert.Contains(t, stdout, "\n77 passed, 0 failed, 0 skipped\n")
 	})
 
 	t.Run("the apex scenario is skipped without --apex-zone", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", url)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "75 passed, 0 failed, 1 skipped")
+		assert.Contains(t, stdout, "76 passed, 0 failed, 1 skipped")
 	})
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
@@ -871,7 +871,7 @@ func TestReport(t *testing.T) {
 		assert.Equal(t, "status-service", features[7].Name)
 		assert.Len(t, features[7].Elements, 4)
 		assert.Equal(t, "tlog-issuance", features[8].Name)
-		assert.Len(t, features[8].Elements, 5)
+		assert.Len(t, features[8].Elements, 6)
 		assert.Equal(t, "tlog-read-surface", features[9].Name)
 		assert.Len(t, features[9].Elements, 8, "the four refused paths and the four read-only routes")
 	})
@@ -880,10 +880,10 @@ func TestReport(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
 		code, stdout, _ := runArgs(t, "--base-url", url, "--apex-zone", fqdn, "--format", "dnsid-pretty,dnsid-markdown:"+path)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "76 passed, 0 failed, 0 skipped")
+		assert.Contains(t, stdout, "77 passed, 0 failed, 0 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Contains(t, string(md), "76 scenarios: 76 passed, 0 failed, 0 skipped")
+		assert.Contains(t, string(md), "77 scenarios: 77 passed, 0 failed, 0 skipped")
 		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 		assert.Contains(t, string(md), "| agent-register | a malformed registration is refused: a private key | PASS | - | - |")
 	})
@@ -930,14 +930,14 @@ func TestSpecSuite(t *testing.T) {
 		code, stdout, stderr := runArgs(t, "--base-url", stub(t, true), "--resolver", resolver)
 		require.Equalf(t, 0, code, "stderr: %s\nstdout:\n%s", stderr, stdout)
 		assert.Contains(t, stdout, specReport)
-		assert.Contains(t, stdout, "\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n82 passed, 0 failed, 1 skipped\n")
+		assert.Contains(t, stdout, "\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n83 passed, 0 failed, 1 skipped\n")
 	})
 
 	t.Run("without a resolver the spec suite is left out", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", stub(t, true))
 		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "spec\n")
-		assert.Contains(t, stdout, "\n75 passed, 0 failed, 1 skipped\n")
+		assert.Contains(t, stdout, "\n76 passed, 0 failed, 1 skipped\n")
 	})
 
 	t.Run("the hand-over registers one agent and activates it", func(t *testing.T) {

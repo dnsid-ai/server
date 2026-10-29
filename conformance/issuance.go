@@ -218,6 +218,12 @@ func (w *world) countersignTamperedAndSubmit(ctx context.Context) error {
 	return w.submit(ctx, tampered)
 }
 
+// submitNotAnEntry submits an empty JSON object, which parses as no log
+// entry.
+func (w *world) submitNotAnEntry(ctx context.Context) error {
+	return w.submit(ctx, []byte(`{}`))
+}
+
 // submitAgain submits the entry submitted before.
 func (w *world) submitAgain(ctx context.Context) error {
 	if w.entry == nil {

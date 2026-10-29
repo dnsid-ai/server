@@ -248,7 +248,7 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Contains(t, logs.String(), "signer=memory")
 	assert.Contains(t, logs.String(), "WARNING: signer is memory")
 	assert.Contains(t, logs.String(), "dns=memory")
-	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=test/tlog tlog_scope=public resume_interval=1m0s events=log)")
+	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=test/tlog tlog_scope=public resume_interval=1m0s events=log error_codes=default)")
 	assert.Contains(t, logs.String(), "event CREATED agent="+created.Domain+" from=PENDING to=PROVISIONING at=", "the log plugin writes the registration's event")
 	dir := logDirFromLogs(t, logs)
 	assert.NoDirExists(t, dir, "the local profile's log is removed at exit")
@@ -861,7 +861,7 @@ func TestServeEvents(t *testing.T) {
 			status, _ := createAgent(t, addr)
 			require.Equal(t, http.StatusCreated, status)
 		})
-		assert.Contains(t, logs.String(), " events=none)")
+		assert.Contains(t, logs.String(), " events=none error_codes=default)")
 		assert.NotContains(t, logs.String(), "event CREATED")
 	})
 	t.Run("unknown name", func(t *testing.T) {
@@ -954,4 +954,45 @@ func TestServeRefusesLogOlderThanJournal(t *testing.T) {
 	assert.Contains(t, err.Error(), "highest_index=2 log_size=0")
 	_, dialErr := net.Dial("tcp", addr)
 	assert.Error(t, dialErr, "the listener never opened")
+}
+
+func TestServeRejectsUnknownErrorCodeKey(t *testing.T) {
+	file := localProfile()
+	file.ErrorCodes = writeConfig(t, "entry_busy: BUSY\nsubmission_busy: X\n")
+	err := serve(context.Background(), file, true)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `unknown key "submission_busy"`)
+}
+
+// TestServeWithErrorCodesFile: a file named relative to the data directory
+// that leaves keys out starts with one warning naming them, and answers its
+// own code for the keys it names.
+func TestServeWithErrorCodesFile(t *testing.T) {
+	addr := freeAddr(t)
+	data := t.TempDir()
+	codes := filepath.Join(data, "error-codes.yaml")
+	require.NoError(t, os.WriteFile(codes, []byte("not_implemented: NOT_YET\n"), 0o600))
+	path := writeConfig(t, "listen: "+addr+"\ndata: "+data+"\nzone: agents.example.test\nauth:\n  name: anonymous\nerror_codes: error-codes.yaml\n")
+	var status int
+	var body generated.ErrorResponse
+	logs := serveFile(t, path, func(*syncBuffer) {
+		waitHealthy(t, addr)
+		status, body = getAPI(t, addr, "/api/v1/api-keys")
+	})
+	assert.Equal(t, http.StatusNotImplemented, status)
+	assert.Equal(t, "NOT_YET", body.Error)
+	assert.Contains(t, logs.String(), "WARNING: error_codes "+codes+" leaves out self_managed_disabled, invalid_domain,")
+	assert.Contains(t, logs.String(), "error_codes="+codes+")")
+}
+
+func TestErrorCodesPath(t *testing.T) {
+	for setting, want := range map[string]string{
+		"default":               "default",
+		"legacy":                "legacy",
+		"error-codes.yaml":      "/data/error-codes.yaml",
+		"codes/legacy.yaml":     "/data/codes/legacy.yaml",
+		"/etc/dnsid/codes.yaml": "/etc/dnsid/codes.yaml",
+	} {
+		assert.Equal(t, want, errorCodesPath(setting, "/data"), setting)
+	}
 }

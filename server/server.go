@@ -24,6 +24,9 @@ type Deps struct {
 	// TransparencyLog is the log the read surface under the log path
 	// serves. A server built without one answers those routes 503.
 	TransparencyLog TransparencyLogReader
+	// ErrorCodes is the error code the server answers for each kind of
+	// refusal. The zero value is the default profile.
+	ErrorCodes ErrorCodes
 }
 
 // Option adjusts the handler New builds.
@@ -46,6 +49,7 @@ func WithHandler(pattern string, handler http.Handler) Option {
 type server struct {
 	unimplemented
 	deps   Deps
+	codes  ErrorCodes
 	mux    *http.ServeMux
 	agents *http.ServeMux
 }
@@ -62,15 +66,22 @@ func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
 	}
-	s := &server{deps: deps, mux: http.NewServeMux(), agents: newAgentMux()}
+	codes := deps.ErrorCodes
+	s := &server{
+		unimplemented: unimplemented{notImplemented: codes.body(keyNotImplemented, "this route is not implemented yet")},
+		deps:          deps,
+		codes:         codes,
+		mux:           http.NewServeMux(),
+	}
+	s.agents = s.newAgentMux()
 	strict := generated.NewStrictHandlerWithOptions(s, []generated.StrictMiddlewareFunc{withRequest}, generated.StrictHTTPServerOptions{
-		RequestErrorHandlerFunc:  requestError,
-		ResponseErrorHandlerFunc: responseError,
+		RequestErrorHandlerFunc:  codes.requestError,
+		ResponseErrorHandlerFunc: codes.responseError,
 	})
 	generated.HandlerWithOptions(strict, generated.StdHTTPServerOptions{
 		BaseRouter:       s.mux,
-		Middlewares:      []generated.MiddlewareFunc{requestValidator()},
-		ErrorHandlerFunc: requestError,
+		Middlewares:      []generated.MiddlewareFunc{requestValidator(codes)},
+		ErrorHandlerFunc: codes.requestError,
 	})
 	// The entity key and status documents are spec surface, hand-written
 	// and outside /api/v1, so they are mounted here rather than generated,
@@ -82,25 +93,11 @@ func New(deps Deps, opts ...Option) http.Handler {
 	for _, opt := range opts {
 		opt(s)
 	}
-	api := requireAuth(deps.Authenticator, s.mux)
+	api := requireAuth(deps.Authenticator, codes, s.mux)
 	if deps.Registry == nil {
 		return api
 	}
-	return &hostRouter{registry: deps.Registry, api: api, agent: s.agents}
-}
-
-// requestError answers a request whose parameters the generated wrapper
-// could not bind or whose body the generated adapter could not decode.
-func requestError(w http.ResponseWriter, _ *http.Request, err error) {
-	writeJSON(w, http.StatusBadRequest, generated.ErrorResponse{Error: "bad_request", Message: err.Error()})
-}
-
-// responseError answers a request whose handler returned an error or
-// whose response could not be written. The error is dropped: the server
-// has no logger yet, and this is where it must be logged once the logging
-// seam lands.
-func responseError(w http.ResponseWriter, _ *http.Request, _ error) {
-	writeJSON(w, http.StatusInternalServerError, generated.ErrorResponse{Error: "internal", Message: "internal error"})
+	return &hostRouter{registry: deps.Registry, codes: codes, api: api, agent: s.agents}
 }
 
 // requestKey is the context key withRequest stores the request under.

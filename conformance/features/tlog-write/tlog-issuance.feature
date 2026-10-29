@@ -18,7 +18,10 @@ Feature: tlog-issuance
   entry with no preparation to check it against; 422
   preparation_mismatch for bytes that differ from what was prepared,
   which a client that re-serialised the entry or signed something else
-  would send.
+  would send; 422 invalid_entry for a body that is not a log entry at
+  all. The codes are the server's default profile; a server configured
+  with another error_codes profile fails the scenarios whose codes it
+  respells, on purpose.
 
   Background:
     Given the runner holds a fresh operational key
@@ -54,6 +57,12 @@ Feature: tlog-issuance
     Given it has asked the registry to prepare its ISSUANCE entry
     When it countersigns the entry with its timestamp changed and submits it
     Then the registry refuses with 422 "preparation_mismatch"
+
+  @tlog-issuance-not-an-entry
+  Scenario: a body that is not a log entry is refused
+    Given it has asked the registry to prepare its ISSUANCE entry
+    When it submits a body that is not a log entry
+    Then the registry refuses with 422 "invalid_entry"
 
   @tlog-issuance-not-prepared
   Scenario: an entry the registry did not prepare is refused

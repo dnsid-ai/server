@@ -24,7 +24,7 @@ The open-source server half of the DNSid protocol. Module path `github.com/dnsid
 - Pre-1.0: a breaking change is a minor bump with no shim.
 - Commit messages carry no `Co-Authored-By` trailer for an agent.
 - Code, docs, issues and commit messages cite only this repository, public specifications and the public SDKs.
-- A wire shape shared with dnsid-go takes dnsid-go's name for it.
+- A wire shape shared with dnsid-go takes dnsid-go's name for it, except error codes: they come from the error code profile, and the default profile is this server's own.
 - The `ku`, `ek` and `su` documents answer only the methods a known client sends, GET today.
 - `server` handlers check what the validator cannot, call one `registry` method and map its errors to codes. Sequencing, recovery and edge cases live in `registry`.
 - Comments are at most two sentences unless they carry godoc a caller needs, such as the exact error returned. Reasoning goes in the docs, the commit body or the pull request.
