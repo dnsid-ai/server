@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dnsid-ai/server/components/store/storetest"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/registry/journal"
 )
@@ -22,7 +21,7 @@ func open(t *testing.T, path string) *journal.Journal {
 }
 
 func TestJournal(t *testing.T) {
-	storetest.RunJournal(t, func() registry.Journal {
+	runJournal(t, func() registry.Journal {
 		return open(t, filepath.Join(t.TempDir(), journal.File))
 	})
 }
@@ -31,9 +30,9 @@ func TestJournalSurvivesReopen(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), journal.File)
 	first := open(t, path)
-	require.NoError(t, first.Put(ctx, storetest.PendingEntry("a.example.test")))
+	require.NoError(t, first.Put(ctx, pendingEntry("a.example.test")))
 	require.NoError(t, first.RecordAttempt(ctx, "a.example.test", assert.AnError))
-	require.NoError(t, first.Put(ctx, storetest.PendingEntry("b.example.test")))
+	require.NoError(t, first.Put(ctx, pendingEntry("b.example.test")))
 	require.NoError(t, first.Complete(ctx, "b.example.test", 6))
 	require.NoError(t, first.Close())
 
@@ -44,7 +43,7 @@ func TestJournalSurvivesReopen(t *testing.T) {
 	assert.Equal(t, uint64(6), highest, "the highest index survives a reopen")
 	got, err := second.Get(ctx, "a.example.test")
 	require.NoError(t, err)
-	assert.Equal(t, storetest.PendingEntry("a.example.test").Entry, got.Entry)
+	assert.Equal(t, pendingEntry("a.example.test").Entry, got.Entry)
 	assert.Equal(t, uint64(7), got.FromSize)
 	assert.Equal(t, 1, got.Attempts)
 	assert.Equal(t, assert.AnError.Error(), got.LastError)
@@ -75,7 +74,7 @@ func TestJournalKeepsLockAfterCancel(t *testing.T) {
 	j := open(t, path)
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
-	require.NoError(t, j.Put(ended, storetest.PendingEntry("a.example.test")))
+	require.NoError(t, j.Put(ended, pendingEntry("a.example.test")))
 	_, err := j.Get(ended, "a.example.test")
 	require.NoError(t, err)
 	_, err = j.List(ended)

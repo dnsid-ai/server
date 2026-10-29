@@ -1,9 +1,10 @@
-package storetest
+package journal_test
 
 import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/stretchr/testify/assert"
@@ -12,9 +13,19 @@ import (
 	"github.com/dnsid-ai/server/registry"
 )
 
-// RunJournal runs the contract every registry.Journal honours against the
+// The contract every registry.Journal honours. It is here rather than in a
+// package of its own because the SQLite journal and the registry's memory
+// journal are the only two, and this file runs it against both.
+
+var t0 = time.Date(2026, time.October, 14, 12, 0, 0, 0, time.UTC)
+
+func TestMemoryJournal(t *testing.T) {
+	runJournal(t, func() registry.Journal { return registry.NewMemoryJournal() })
+}
+
+// runJournal runs the contract every registry.Journal honours against the
 // journals newJournal returns, each fresh and empty.
-func RunJournal(t *testing.T, newJournal func() registry.Journal) {
+func runJournal(t *testing.T, newJournal func() registry.Journal) {
 	t.Helper()
 	cases := []struct {
 		name string
@@ -31,9 +42,9 @@ func RunJournal(t *testing.T, newJournal func() registry.Journal) {
 	}
 }
 
-// PendingEntry is a pending ISSUANCE entry for fqdn, as the contract puts
+// pendingEntry is a pending ISSUANCE entry for fqdn, as the contract puts
 // it.
-func PendingEntry(fqdn string) *registry.PendingEntry {
+func pendingEntry(fqdn string) *registry.PendingEntry {
 	return &registry.PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: []byte(`{"lr":"` + fqdn + `"}`), FromSize: 7, MarkedAt: t0}
 }
 
@@ -54,7 +65,7 @@ func testJournalRoundTrip(t *testing.T, j registry.Journal) {
 	require.NoError(t, err)
 	assert.Empty(t, list)
 
-	b, a := PendingEntry("b.example.test"), PendingEntry("a.example.test")
+	b, a := pendingEntry("b.example.test"), pendingEntry("a.example.test")
 	require.NoError(t, j.Put(ctx, b))
 	require.NoError(t, j.Put(ctx, a))
 	got, err := j.Get(ctx, "b.example.test")
@@ -85,13 +96,13 @@ func testJournalRoundTrip(t *testing.T, j registry.Journal) {
 
 func testJournalOnePerAgent(t *testing.T, j registry.Journal) {
 	ctx := context.Background()
-	require.NoError(t, j.Put(ctx, PendingEntry("a.example.test")))
-	second := PendingEntry("a.example.test")
+	require.NoError(t, j.Put(ctx, pendingEntry("a.example.test")))
+	second := pendingEntry("a.example.test")
 	second.Entry = []byte("another")
 	assert.ErrorIs(t, j.Put(ctx, second), registry.ErrPendingEntryExists)
 	got, err := j.Get(ctx, "a.example.test")
 	require.NoError(t, err)
-	wantPending(t, got, PendingEntry("a.example.test"))
+	wantPending(t, got, pendingEntry("a.example.test"))
 }
 
 func testJournalUnknown(t *testing.T, j registry.Journal) {
@@ -103,7 +114,7 @@ func testJournalUnknown(t *testing.T, j registry.Journal) {
 
 func testJournalCopies(t *testing.T, j registry.Journal) {
 	ctx := context.Background()
-	e := PendingEntry("a.example.test")
+	e := pendingEntry("a.example.test")
 	require.NoError(t, j.Put(ctx, e))
 	e.Entry[0] = 'X'
 	got, err := j.Get(ctx, "a.example.test")
@@ -111,7 +122,7 @@ func testJournalCopies(t *testing.T, j registry.Journal) {
 	got.Entry[1] = 'Y'
 	again, err := j.Get(ctx, "a.example.test")
 	require.NoError(t, err)
-	assert.Equal(t, PendingEntry("a.example.test").Entry, again.Entry)
+	assert.Equal(t, pendingEntry("a.example.test").Entry, again.Entry)
 }
 
 func testJournalComplete(t *testing.T, j registry.Journal) {
@@ -120,8 +131,8 @@ func testJournalComplete(t *testing.T, j registry.Journal) {
 	require.NoError(t, err)
 	assert.False(t, ok, "a fresh journal has no highest index")
 
-	require.NoError(t, j.Put(ctx, PendingEntry("a.example.test")))
-	require.NoError(t, j.Put(ctx, PendingEntry("b.example.test")))
+	require.NoError(t, j.Put(ctx, pendingEntry("a.example.test")))
+	require.NoError(t, j.Put(ctx, pendingEntry("b.example.test")))
 	require.NoError(t, j.Complete(ctx, "a.example.test", 5))
 	_, err = j.Get(ctx, "a.example.test")
 	assert.ErrorIs(t, err, registry.ErrNoPendingEntry, "complete removes the row")
