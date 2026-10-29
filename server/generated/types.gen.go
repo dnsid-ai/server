@@ -425,7 +425,7 @@ type DNSRecord struct {
 
 // ErrorResponse defines model for ErrorResponse.
 type ErrorResponse struct {
-	// Error A stable code, such as `self_managed_disabled`. The codes this document names are the default profile's; an operator's `error_codes` setting can respell them.
+	// Error A stable code, such as `self_managed_disabled`.
 	Error string `json:"error"`
 
 	// Message Human-readable detail.
