@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: read
-  actions: write
 
 # Each job keeps its own module and build cache, one per go.mod and go.sum,
 # saved only from main; a pull request restores it and saves nothing. Cold,
@@ -46,16 +45,6 @@ jobs:
             ~/.cache/go-build
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
-      # The cache just saved replaces the ones for earlier dependencies.
-      - name: Delete older caches on main
-        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KEY: ${{ steps.go-cache.outputs.cache-primary-key }}
-        run: |
-          gh cache list --ref refs/heads/main --key "go-lint-${RUNNER_OS}-" --json id,key \
-            --jq ".[] | select(.key != \"${KEY}\") | .id" | xargs -r -n1 gh cache delete
-
       # The same version `make lint` runs with `go run`, as a prebuilt binary
       # instead of a compile from source on every run.
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
@@ -91,13 +80,3 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
-
-      # The cache just saved replaces the ones for earlier dependencies.
-      - name: Delete older caches on main
-        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KEY: ${{ steps.go-cache.outputs.cache-primary-key }}
-        run: |
-          gh cache list --ref refs/heads/main --key "go-test-${RUNNER_OS}-" --json id,key \
-            --jq ".[] | select(.key != \"${KEY}\") | .id" | xargs -r -n1 gh cache delete

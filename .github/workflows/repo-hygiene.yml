@@ -17,7 +17,6 @@ concurrency:
 
 permissions:
   contents: read
-  actions: write
 
 jobs:
   repo-hygiene:
@@ -56,16 +55,6 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
-
-      # The cache just saved replaces the ones for earlier dependencies.
-      - name: Delete older caches on main
-        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KEY: ${{ steps.go-cache.outputs.cache-primary-key }}
-        run: |
-          gh cache list --ref refs/heads/main --key "go-hygiene-${RUNNER_OS}-" --json id,key \
-            --jq ".[] | select(.key != \"${KEY}\") | .id" | xargs -r -n1 gh cache delete
 
       - name: Summary
         run: echo "Repo hygiene passed" >> "$GITHUB_STEP_SUMMARY"

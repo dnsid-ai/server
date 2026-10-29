@@ -10,7 +10,6 @@ on:
 permissions:
   contents: read
   pull-requests: write
-  actions: write
 
 jobs:
   conformance:
@@ -48,16 +47,6 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
-
-      # The cache just saved replaces the ones for earlier dependencies.
-      - name: Delete older caches on main
-        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KEY: ${{ steps.go-cache.outputs.cache-primary-key }}
-        run: |
-          gh cache list --ref refs/heads/main --key "go-conformance-${RUNNER_OS}-" --json id,key \
-            --jq ".[] | select(.key != \"${KEY}\") | .id" | xargs -r -n1 gh cache delete
 
       # Once per profile: the local profile with no configuration file,
       # SQLite at :memory:; a file selecting the sqlite block on a path
