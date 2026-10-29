@@ -4,7 +4,7 @@ status: proposed
 
 # Chain safety in the registry and in the shared log
 
-Every entry after an agent's ISSUANCE names its predecessor: its `seq`, the predecessor's event ID and the hash of the state after it. Section 11.1 of the c2sp-tlog log method requires the writer to reserve that predecessor before it prepares an entry, and to refuse the entry if the predecessor is no longer authoritative when it appends. A stream that holds two successors of one entry is a permanent contradiction: no later entry repairs it, and verification of the stream fails from then on.
+Every entry after an agent's ISSUANCE names its predecessor: its `seq`, the predecessor's event ID, a SHA-256 of its signed bytes, and the hash of the state it left. Section 11.1 of the c2sp-tlog log method requires the writer to reserve that predecessor before it prepares an entry, and to refuse the entry if the predecessor is no longer authoritative when it appends. A stream that holds two successors of one entry is a permanent contradiction: no later entry repairs it, and verification of the stream fails from then on.
 
 This server is strict and does its own book-keeping. Only `Registry.resume` calls `TransparencyLog.Append`. The running set (`claim`) and the pending-entry journal, with one row per agent, keep at most one entry per agent in flight. The chain head on the agent records the last entry the registry finished, and the next entry chains from it. Together they are the registry's reservation of the predecessor under Section 11.1, and the fast path needs no lookup in the log.
 
