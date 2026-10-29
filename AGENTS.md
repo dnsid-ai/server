@@ -36,4 +36,3 @@ The open-source server half of the DNSid protocol. Module path `github.com/dnsid
 - A question about a design choice is not a request to change it. Answer, offer the change, and wait.
 - Each round of changes on a branch is a new commit. Never amend or squash a branch; squashing happens at merge.
 - Open one pull request at a time, and push later commits to it while it is open. Never merge unless asked.
-- A pull request description starts with a one-sentence summary, and each bullet under What and Reviewer Notes is one sentence.
