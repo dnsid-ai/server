@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -255,20 +256,6 @@ func TestRevokeRefuses(t *testing.T) {
 		assert.ErrorAs(t, err, &refused)
 		assertLogSize(t, l, 1)
 	})
-	t.Run("accepted ISSUANCE with no chain head", func(t *testing.T) {
-		l := openLog(t)
-		s := newRevoking(t, l, nil)
-		s.activate(t)
-		agent := s.agent(t)
-		agent.Head = nil
-		require.NoError(t, s.store.UpdateAgent(ctx, agent))
-		_, _, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
-		assert.ErrorIs(t, err, registry.ErrNoChainHead)
-		_, _, err = s.r.Cancel(ctx, recordFQDN)
-		assert.ErrorIs(t, err, registry.ErrNoChainHead)
-		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
-		assertLogSize(t, l, 1)
-	})
 	t.Run("provider refuses the withdrawal", func(t *testing.T) {
 		l := openLog(t)
 		j := registry.NewMemoryJournal()
@@ -296,6 +283,60 @@ func TestRevokeRefuses(t *testing.T) {
 		assert.ErrorIs(t, err, registry.ErrEntryBusy)
 		close(l.release)
 		require.NoError(t, <-done)
+	})
+}
+
+// TestRevokeRestoresHead: an ACTIVE agent whose ISSUANCE was accepted
+// with no chain head stored gets the head back from the logged entry, so
+// a cancel is refused and a revoke chains to it. With no log, or a log
+// without the entry, the revoke is refused and nothing changes.
+func TestRevokeRestoresHead(t *testing.T) {
+	ctx := context.Background()
+	headless := func(t *testing.T, l registry.TransparencyLog) (*revoking, *registry.ChainHead) {
+		t.Helper()
+		s := newRevoking(t, l, nil)
+		s.activate(t)
+		agent := s.agent(t)
+		head := agent.Head
+		require.NotNil(t, head)
+		agent.Head = nil
+		require.NoError(t, s.store.UpdateAgent(ctx, agent))
+		return s, head
+	}
+	t.Run("rebuilt", func(t *testing.T) {
+		l := openLog(t)
+		s, head := headless(t, l)
+		_, _, err := s.r.Cancel(ctx, recordFQDN)
+		var refused *registry.TransitionError
+		require.ErrorAs(t, err, &refused, "an issued agent is not cancelled")
+		assert.Equal(t, head, s.agent(t).Head, "the head as the ISSUANCE's finish stored it")
+
+		agent, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		require.NoError(t, err)
+		assert.False(t, pending)
+		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
+		assert.Equal(t, uint64(1), agent.Head.Sequence)
+		assert.Len(t, revocations(t, l), 1)
+	})
+	t.Run("no log", func(t *testing.T) {
+		l := openLog(t)
+		s, _ := headless(t, l)
+		r := newRegistry(t, s.store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: s.provider})
+		_, _, err := r.Revoke(ctx, recordFQDN, "keyCompromise")
+		assert.ErrorIs(t, err, registry.ErrLogUnavailable)
+		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
+		assert.Nil(t, s.agent(t).Head)
+	})
+	t.Run("the log lacks the entry", func(t *testing.T) {
+		l := openLog(t)
+		s, _ := headless(t, l)
+		agent := s.agent(t)
+		agent.Issuance.EntryHash = strings.Repeat("0", 64)
+		require.NoError(t, s.store.UpdateAgent(ctx, agent))
+		_, _, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		assert.ErrorIs(t, err, registry.ErrNoChainHead)
+		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
+		assertLogSize(t, l, 1)
 	})
 }
 

@@ -21,8 +21,9 @@ const ReasonCessationOfOperation = "cessationOfOperation"
 var ErrRevokedForAnotherReason = errors.New("registry: the agent is revoked for another reason")
 
 // ErrNoChainHead reports an agent whose ISSUANCE was accepted with no
-// chain head stored, which only data written before chain heads can hold.
-var ErrNoChainHead = errors.New("registry: the agent's ISSUANCE is accepted but no chain head is stored")
+// chain head stored and whose entry the log does not hold, so the head
+// cannot be rebuilt: the store and the log disagree.
+var ErrNoChainHead = errors.New("registry: the agent's ISSUANCE is accepted but its chain head cannot be rebuilt from the log")
 
 // Revoke moves the agent to REVOKED with the specification's reason code
 // and, when its ISSUANCE is in the log, appends a REVOCATION after the
@@ -65,7 +66,9 @@ func (r *Registry) revoke(ctx context.Context, fqdn, reason string, cancel bool)
 		return nil, false, err
 	}
 	if agent.Head == nil && agent.Issuance != nil && agent.Issuance.State == IssuanceAccepted {
-		return nil, false, fmt.Errorf("%w: %s", ErrNoChainHead, name)
+		if agent, err = r.restoreHead(ctx, agent); err != nil {
+			return nil, false, err
+		}
 	}
 	if cancel && agent.Head != nil {
 		return nil, false, &TransitionError{From: agent.State, To: dnsidlog.AgentStateRevoked}
