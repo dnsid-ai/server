@@ -150,17 +150,17 @@ func stubTXT(t *testing.T) string {
 	return value
 }
 
-// stub is a registry that passes the core, lifecycle and tlog-write suites: health,
-// version, one agent at a fixed name in PROVISIONING with its records
-// published, whose registered key it serves as a JWKS with a kid and an
-// alg on every spelling of its name, the entity key and the status
-// document on the zone, the agent's record and its signature by that key
-// with the address record beside it, refusal of the malformed
-// registrations, a list of that agent and one other paged by a cursor
-// that names the last agent of a page, the ISSUANCE entry it prepares and takes back
-// countersigned, which flips the agent to ACTIVE and goes into its log,
-// and the revoke, cancel and retire of that agent, with a REVOCATION or
-// RETIREMENT entry after an ISSUANCE.
+// stub is a registry that passes the core, lifecycle and tlog-write
+// suites: health, version, one agent at a fixed name in PROVISIONING
+// with its records published, whose registered key it serves as a JWKS
+// with a kid and an alg on every spelling of its name, the entity key
+// and the status document on the zone, the agent's record and its
+// signature by that key with the address record beside it, refusal of
+// the malformed registrations, a list of that agent and one other paged
+// by a cursor that names the last agent of a page, the ISSUANCE entry
+// it prepares and takes back countersigned, which flips the agent to
+// ACTIVE and goes into its log, and the revoke, cancel and retire of
+// that agent, with a REVOCATION or RETIREMENT entry after an ISSUANCE.
 // Every other host reaches the API. With healthy false the health route
 // answers 503.
 func stub(t *testing.T, healthy bool) string {

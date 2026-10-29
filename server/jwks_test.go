@@ -130,9 +130,9 @@ func TestOperationalKeyDocumentCompletesKey(t *testing.T) {
 }
 
 // TestOperationalKeyDocumentByState checks the key is served in
-// PROVISIONING, ACTIVE and RETIRED, and that a REVOKED agent's document is a 410
-// tombstone in JSON naming the specification's reason, cacheable for
-// five minutes as the key was.
+// PROVISIONING, ACTIVE and RETIRED, and that a REVOKED agent's document
+// is a 410 tombstone in JSON naming the specification's reason,
+// cacheable for five minutes as the key was.
 func TestOperationalKeyDocumentByState(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
