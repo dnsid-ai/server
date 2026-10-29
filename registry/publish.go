@@ -120,8 +120,8 @@ func (r *Registry) Republish(ctx context.Context, fqdn string) ([]Record, error)
 // transition's event. An agent from before streams gets one first,
 // so the records it republishes carry a full log reference. It returns
 // the agent as stored, ErrInvalidDomain, ErrAgentNotFound, move's error
-// as it is, or the provider's error wrapped. Activation goes through
-// here, and revoke, cancel and retire will.
+// as it is, or the provider's error wrapped. Activation, revoke, cancel
+// and retire go through here.
 func (r *Registry) transition(ctx context.Context, fqdn string, move func(*Agent) error) (*Agent, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {
