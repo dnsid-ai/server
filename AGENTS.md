@@ -32,6 +32,7 @@ The open-source server half of the DNSid protocol. Module path `github.com/dnsid
 
 ## Working with agents
 
+- Public writing an agent posts says so: a comment or reply, inline or not, starts with `[agent comment]`, and a pull request or issue body ends with a footer saying an agent generated it.
 - A question about a design choice is not a request to change it. Answer, offer the change, and wait.
 - Each round of changes on a branch is a new commit. Never amend or squash a branch; squashing happens at merge.
 - Open one pull request at a time, and push later commits to it while it is open. Never merge unless asked.
