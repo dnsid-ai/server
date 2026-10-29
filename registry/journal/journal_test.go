@@ -8,9 +8,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dnsid-ai/server/components/store/storetest"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/registry/journal"
-	"github.com/dnsid-ai/server/storetest"
 )
 
 func open(t *testing.T, path string) *journal.Journal {

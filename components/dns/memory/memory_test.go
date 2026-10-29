@@ -1,4 +1,4 @@
-package registry_test
+package memory_test
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dnsid-ai/server/components/dns/memory"
 	"github.com/dnsid-ai/server/registry"
 )
 
@@ -16,8 +17,8 @@ func txt(name, value string) registry.Record {
 	return registry.Record{Name: name, Type: "TXT", TTL: time.Minute, Value: value}
 }
 
-func TestMemoryDNSProviderHasZone(t *testing.T) {
-	p := registry.NewMemoryDNSProvider("Agents.Example.Test.", "other.example.test")
+func TestHasZone(t *testing.T) {
+	p := memory.New("Agents.Example.Test.", "other.example.test")
 	assert.Equal(t, []string{"agents.example.test", "other.example.test"}, p.Zones(), "zones are normalised and sorted")
 	for name, want := range map[string]bool{
 		"agents.example.test":   true,
@@ -38,12 +39,12 @@ func TestMemoryDNSProviderHasZone(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
-// TestMemoryDNSProviderRecords is the publish, update and remove contract:
+// TestRecords is the publish, update and remove contract:
 // the three refusals, the records at each owner name, and names compared
 // normalised.
-func TestMemoryDNSProviderRecords(t *testing.T) {
+func TestRecords(t *testing.T) {
 	ctx := context.Background()
-	p := registry.NewMemoryDNSProvider("agents.example.test")
+	p := memory.New("agents.example.test")
 	const zone, fqdn = "agents.example.test", "alice.agents.example.test"
 	first := []registry.Record{txt("_dnsid."+fqdn, "v=1"), {Name: fqdn, Type: "A", TTL: time.Minute, Value: "192.0.2.1"}}
 
@@ -73,9 +74,9 @@ func TestMemoryDNSProviderRecords(t *testing.T) {
 	require.NoError(t, p.Publish(ctx, zone, fqdn, first), "publish after remove is a first publish again")
 }
 
-func TestMemoryDNSProviderRefusesOtherZones(t *testing.T) {
+func TestRefusesOtherZones(t *testing.T) {
 	ctx := context.Background()
-	p := registry.NewMemoryDNSProvider("agents.example.test")
+	p := memory.New("agents.example.test")
 	records := []registry.Record{txt("_dnsid.alice.other.example.test", "v=1")}
 	err := p.Publish(ctx, "other.example.test", "alice.other.example.test", records)
 	assert.ErrorIs(t, err, registry.ErrZoneNotHeld, "a zone the provider does not hold")
@@ -94,12 +95,12 @@ func TestMemoryDNSProviderRefusesOtherZones(t *testing.T) {
 	assert.Empty(t, p.Lookup("_dnsid.alice.other.example.test"), "a refused publish stored nothing")
 }
 
-// TestMemoryDNSProviderApex: an agent with the zone's own name is at
+// TestApex: an agent with the zone's own name is at
 // its apex, and its records are published, replaced and withdrawn there
 // like any other agent's.
-func TestMemoryDNSProviderApex(t *testing.T) {
+func TestApex(t *testing.T) {
 	ctx := context.Background()
-	p := registry.NewMemoryDNSProvider("agents.example.test")
+	p := memory.New("agents.example.test")
 	records := []registry.Record{txt("_dnsid.agents.example.test", "v=1"), {Name: "agents.example.test", Type: "A", Value: "192.0.2.1"}}
 
 	require.NoError(t, p.Publish(ctx, "agents.example.test", "Agents.Example.Test.", records))
@@ -116,8 +117,8 @@ func TestMemoryDNSProviderApex(t *testing.T) {
 	assert.ErrorIs(t, p.Remove(ctx, "agents.example.test", "agents.example.test"), registry.ErrNoRecords)
 }
 
-func TestMemoryDNSProviderHonoursContext(t *testing.T) {
-	p := registry.NewMemoryDNSProvider("agents.example.test")
+func TestHonoursContext(t *testing.T) {
+	p := memory.New("agents.example.test")
 	const zone, fqdn = "agents.example.test", "alice.agents.example.test"
 	records := []registry.Record{txt("_dnsid."+fqdn, "v=1")}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -132,8 +133,8 @@ func TestMemoryDNSProviderHonoursContext(t *testing.T) {
 	assert.Equal(t, records, p.Lookup("_dnsid."+fqdn), "a cancelled update or remove changed nothing")
 }
 
-func TestMemoryDNSProviderConcurrentUse(t *testing.T) {
-	p := registry.NewMemoryDNSProvider("agents.example.test")
+func TestConcurrentUse(t *testing.T) {
+	p := memory.New("agents.example.test")
 	ctx := context.Background()
 	var wg sync.WaitGroup
 	for i := 0; i < 16; i++ {

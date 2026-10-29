@@ -3,11 +3,6 @@ package registry
 import (
 	"context"
 	"errors"
-	"fmt"
-	"maps"
-	"slices"
-	"strings"
-	"sync"
 	"time"
 )
 
@@ -35,8 +30,8 @@ type Record struct {
 // DNSProvider is the registry's publication seam, defined here because
 // the registry is its consumer. It is the source of truth for zones: the
 // registry asks it whether a zone exists and stores nothing about zones
-// itself. The memory provider implements it; the dnsprovidertest
-// contract (step 11.1) tests exactly this comment.
+// itself. The plugins under components/dns implement it; the
+// dnsprovidertest contract (step 11.1) tests exactly this comment.
 //
 // Names are DNS names, compared without regard to case or a trailing
 // dot. An agent is at or under its zone: an agent at the zone apex has
@@ -64,178 +59,4 @@ type DNSProvider interface {
 	// ErrZoneNotHeld for a zone the provider does not hold, and
 	// ErrNoRecords when the agent has none.
 	Remove(ctx context.Context, zone, fqdn string) error
-}
-
-// MemoryDNSConfig is the memory plugin's dns block of the configuration
-// file (ADR 0003). The composition root decodes the block into it.
-type MemoryDNSConfig struct {
-	// Zones are the zones the provider holds besides the configured zone,
-	// which is always held.
-	Zones []string `yaml:"zones"`
-}
-
-// MemoryDNSProvider is the DNSProvider of the local profile and of
-// tests: a set of zones given at construction and the records published
-// into them, kept in memory where nothing resolves them. It is safe for
-// concurrent use.
-type MemoryDNSProvider struct {
-	mu    sync.RWMutex
-	zones map[string]struct{}
-	// agents holds each agent's records by zone, then by agent name.
-	agents map[string]map[string][]Record
-	// names holds the records at each owner name, for Lookup.
-	names map[string][]Record
-}
-
-// NewMemoryDNSProvider returns a provider holding the given zones and no
-// records.
-func NewMemoryDNSProvider(zones ...string) *MemoryDNSProvider {
-	p := &MemoryDNSProvider{
-		zones:  make(map[string]struct{}, len(zones)),
-		agents: make(map[string]map[string][]Record),
-		names:  make(map[string][]Record),
-	}
-	for _, zone := range zones {
-		p.zones[normalizeName(zone)] = struct{}{}
-	}
-	return p
-}
-
-// Zones lists the zones the provider holds, normalised and sorted.
-func (p *MemoryDNSProvider) Zones() []string {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return slices.Sorted(maps.Keys(p.zones))
-}
-
-// HasZone implements DNSProvider.
-func (p *MemoryDNSProvider) HasZone(ctx context.Context, zone string) (bool, error) {
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	_, ok := p.zones[normalizeName(zone)]
-	return ok, nil
-}
-
-// Publish implements DNSProvider.
-func (p *MemoryDNSProvider) Publish(ctx context.Context, zone, fqdn string, records []Record) error {
-	zone, fqdn, records, err := p.check(ctx, zone, fqdn, records)
-	if err != nil {
-		return err
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if _, ok := p.zones[zone]; !ok {
-		return fmt.Errorf("%w: %s", ErrZoneNotHeld, zone)
-	}
-	if _, ok := p.agents[zone][fqdn]; ok {
-		return fmt.Errorf("%w: %s", ErrRecordsExist, fqdn)
-	}
-	p.set(zone, fqdn, records)
-	return nil
-}
-
-// Update implements DNSProvider.
-func (p *MemoryDNSProvider) Update(ctx context.Context, zone, fqdn string, records []Record) error {
-	zone, fqdn, records, err := p.check(ctx, zone, fqdn, records)
-	if err != nil {
-		return err
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if _, ok := p.zones[zone]; !ok {
-		return fmt.Errorf("%w: %s", ErrZoneNotHeld, zone)
-	}
-	if _, ok := p.agents[zone][fqdn]; !ok {
-		return fmt.Errorf("%w: %s", ErrNoRecords, fqdn)
-	}
-	p.unset(zone, fqdn)
-	p.set(zone, fqdn, records)
-	return nil
-}
-
-// Remove implements DNSProvider.
-func (p *MemoryDNSProvider) Remove(ctx context.Context, zone, fqdn string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	zone, fqdn = normalizeName(zone), normalizeName(fqdn)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if _, ok := p.zones[zone]; !ok {
-		return fmt.Errorf("%w: %s", ErrZoneNotHeld, zone)
-	}
-	if _, ok := p.agents[zone][fqdn]; !ok {
-		return fmt.Errorf("%w: %s", ErrNoRecords, fqdn)
-	}
-	p.unset(zone, fqdn)
-	return nil
-}
-
-// Lookup returns the records at the owner name, so a test can see what
-// the registry published.
-func (p *MemoryDNSProvider) Lookup(name string) []Record {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return slices.Clone(p.names[normalizeName(name)])
-}
-
-// check normalises the arguments of Publish and Update and refuses what
-// no provider could store: a context that has ended, an agent that is
-// neither the zone nor under it, no records, or a record whose owner is
-// not the agent's name or under it.
-func (p *MemoryDNSProvider) check(ctx context.Context, zone, fqdn string, records []Record) (string, string, []Record, error) {
-	if err := ctx.Err(); err != nil {
-		return "", "", nil, err
-	}
-	zone, fqdn = normalizeName(zone), normalizeName(fqdn)
-	if fqdn != zone && !strings.HasSuffix(fqdn, "."+zone) {
-		return "", "", nil, fmt.Errorf("registry: %s is not at or under %s", fqdn, zone)
-	}
-	if len(records) == 0 {
-		return "", "", nil, fmt.Errorf("registry: no records for %s", fqdn)
-	}
-	out := make([]Record, len(records))
-	for i, r := range records {
-		r.Name = normalizeName(r.Name)
-		if r.Name != fqdn && !strings.HasSuffix(r.Name, "."+fqdn) {
-			return "", "", nil, fmt.Errorf("registry: record %s is not at or under %s", r.Name, fqdn)
-		}
-		r.Type = strings.ToUpper(r.Type)
-		out[i] = r
-	}
-	return zone, fqdn, out, nil
-}
-
-// set stores the agent's records; the caller holds the lock.
-func (p *MemoryDNSProvider) set(zone, fqdn string, records []Record) {
-	if p.agents[zone] == nil {
-		p.agents[zone] = make(map[string][]Record)
-	}
-	p.agents[zone][fqdn] = records
-	for _, r := range records {
-		p.names[r.Name] = append(p.names[r.Name], r)
-	}
-}
-
-// unset drops the agent's records; the caller holds the lock.
-func (p *MemoryDNSProvider) unset(zone, fqdn string) {
-	for _, r := range p.agents[zone][fqdn] {
-		kept := slices.DeleteFunc(p.names[r.Name], func(x Record) bool { return x == r })
-		if len(kept) == 0 {
-			delete(p.names, r.Name)
-		} else {
-			p.names[r.Name] = kept
-		}
-	}
-	delete(p.agents[zone], fqdn)
-}
-
-// normalizeName lower-cases a DNS name and drops its trailing dot. It
-// checks nothing: a record's owner can carry a label, such as _dnsid,
-// that a host name cannot.
-func normalizeName(name string) string {
-	return strings.ToLower(strings.TrimSuffix(name, "."))
 }

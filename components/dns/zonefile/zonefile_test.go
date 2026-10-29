@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dnsid-ai/server/dnsprovider/zonefile"
+	"github.com/dnsid-ai/server/components/dns/zonefile"
 	"github.com/dnsid-ai/server/registry"
 )
 

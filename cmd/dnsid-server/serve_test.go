@@ -21,11 +21,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
+	signermemory "github.com/dnsid-ai/server/components/signer/memory"
+	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/config"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/registry/journal"
 	"github.com/dnsid-ai/server/server/generated"
-	"github.com/dnsid-ai/server/sqlite"
 	"github.com/dnsid-ai/server/testkeys"
 )
 
@@ -916,7 +918,9 @@ func TestResumePassWarns(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	pending := registry.NewMemoryJournal()
-	reg, err := registry.New(st, registry.Options{Zone: "agents.example.test", Journal: pending})
+	signer, err := signermemory.New()
+	require.NoError(t, err)
+	reg, err := registry.New(st, registry.Options{Zone: "agents.example.test", Signer: signer, DNSProvider: dnsmemory.New("agents.example.test"), Journal: pending})
 	require.NoError(t, err)
 	key, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-a"))
 	require.NoError(t, err)

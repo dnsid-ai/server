@@ -55,10 +55,10 @@ func (s *recordingSink) Emit(_ context.Context, e Event) { s.events = append(s.e
 // emit nothing, since nothing committed.
 func TestEventsEmittedAfterCommit(t *testing.T) {
 	const fqdn = "alice.agents.example.test"
-	provider := &countingProvider{MemoryDNSProvider: NewMemoryDNSProvider("agents.example.test")}
+	provider := &countingProvider{fakeProvider: newFakeProvider("agents.example.test")}
 	store := &fakeStore{agents: make(map[string]*Agent)}
 	sink := &recordingSink{}
-	r, err := New(store, Options{Zone: "agents.example.test", DNSProvider: provider, Events: sink, Now: func() time.Time { return t0 }})
+	r, err := New(store, Options{Zone: "agents.example.test", Signer: newFixtureSigner(t), DNSProvider: provider, Events: sink, Now: func() time.Time { return t0 }})
 	require.NoError(t, err)
 	key, err := ParseOperationalKey([]byte(`{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}`))
 	require.NoError(t, err)

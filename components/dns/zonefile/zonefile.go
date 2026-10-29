@@ -24,6 +24,7 @@ import (
 
 	"github.com/miekg/dns"
 
+	dnsc "github.com/dnsid-ai/server/components/dns"
 	"github.com/dnsid-ai/server/registry"
 )
 
@@ -84,9 +85,9 @@ func Open(dir string, zones []string, nameserver string) (*Provider, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("zonefile: %w", err)
 	}
-	p := &Provider{dir: dir, nameserver: normalize(nameserver), zones: make(map[string]*zone)}
+	p := &Provider{dir: dir, nameserver: dnsc.Normalize(nameserver), zones: make(map[string]*zone)}
 	for _, name := range zones {
-		name = normalize(name)
+		name = dnsc.Normalize(name)
 		if name == "" {
 			return nil, errors.New("zonefile: a zone is required")
 		}
@@ -106,7 +107,7 @@ func Open(dir string, zones []string, nameserver string) (*Provider, error) {
 
 // Path is the file of the zone, whether or not it exists.
 func (p *Provider) Path(zone string) string {
-	return filepath.Join(p.dir, "db."+normalize(zone))
+	return filepath.Join(p.dir, "db."+dnsc.Normalize(zone))
 }
 
 // HasZone implements registry.DNSProvider.
@@ -116,7 +117,7 @@ func (p *Provider) HasZone(ctx context.Context, name string) (bool, error) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	_, err := p.zone(normalize(name))
+	_, err := p.zone(dnsc.Normalize(name))
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -164,7 +165,7 @@ func (p *Provider) Remove(ctx context.Context, zoneName, fqdn string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	zoneName, fqdn = normalize(zoneName), normalize(fqdn)
+	zoneName, fqdn = dnsc.Normalize(zoneName), dnsc.Normalize(fqdn)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	z, err := p.held(zoneName)
@@ -291,7 +292,7 @@ func (p *Provider) load(name string) (*zone, error) {
 		if !ok {
 			continue
 		}
-		fqdn = normalize(fqdn)
+		fqdn = dnsc.Normalize(fqdn)
 		z.agents[fqdn] = append(z.agents[fqdn], fromRR(rr))
 	}
 	if err := zp.Err(); err != nil {
@@ -331,7 +332,7 @@ func seconds(d time.Duration) uint32 {
 func fromRR(rr dns.RR) registry.Record {
 	hdr := rr.Header()
 	r := registry.Record{
-		Name: normalize(hdr.Name),
+		Name: dnsc.Normalize(hdr.Name),
 		Type: dns.TypeToString[hdr.Rrtype],
 		TTL:  time.Duration(hdr.Ttl) * time.Second,
 	}
@@ -356,38 +357,17 @@ func split(value string) []string {
 	return append(parts, value)
 }
 
-// check normalises the arguments of Publish and Update and refuses what
-// no zone file could carry: a context that has ended, an agent that is
-// neither the zone nor under it, no records, a record whose owner is
-// not the agent's name or under it, or a CNAME at the apex, where the
-// SOA and NS already are.
+// check is dns.Check plus what no zone file could carry: a CNAME at the
+// apex, where the SOA and NS already are.
 func check(ctx context.Context, zoneName, fqdn string, records []registry.Record) (string, string, []registry.Record, error) {
-	if err := ctx.Err(); err != nil {
+	zoneName, fqdn, records, err := dnsc.Check(ctx, zoneName, fqdn, records)
+	if err != nil {
 		return "", "", nil, err
 	}
-	zoneName, fqdn = normalize(zoneName), normalize(fqdn)
-	if fqdn != zoneName && !strings.HasSuffix(fqdn, "."+zoneName) {
-		return "", "", nil, fmt.Errorf("zonefile: %s is not at or under %s", fqdn, zoneName)
-	}
-	if len(records) == 0 {
-		return "", "", nil, fmt.Errorf("zonefile: no records for %s", fqdn)
-	}
-	out := make([]registry.Record, len(records))
-	for i, r := range records {
-		r.Name = normalize(r.Name)
-		if r.Name != fqdn && !strings.HasSuffix(r.Name, "."+fqdn) {
-			return "", "", nil, fmt.Errorf("zonefile: record %s is not at or under %s", r.Name, fqdn)
-		}
-		r.Type = strings.ToUpper(r.Type)
+	for _, r := range records {
 		if r.Type == "CNAME" && r.Name == zoneName {
 			return "", "", nil, fmt.Errorf("zonefile: a CNAME cannot sit at the apex of %s beside its SOA and NS", zoneName)
 		}
-		out[i] = r
 	}
-	return zoneName, fqdn, out, nil
-}
-
-// normalize lower-cases a DNS name and drops its trailing dot.
-func normalize(name string) string {
-	return strings.ToLower(strings.TrimSuffix(name, "."))
+	return zoneName, fqdn, records, nil
 }

@@ -2,10 +2,11 @@
 // transitions between its spec states, the errors a refused transition
 // reports, the Registry that drives them, the event each transition
 // emits to an optional EventSink, the Store interface that keeps agents,
-// which the sqlite package implements, and the DNSProvider interface the
-// registry publishes through, with its memory implementation. The states and the revocation reason codes come from
+// the DNSProvider interface the registry publishes through and the
+// EntitySigner that signs its records, whose plugins are under
+// components. The states and the revocation reason codes come from
 // dnsid-go, so this package and every relying party share one
-// vocabulary. It imports nothing else of this module.
+// vocabulary.
 package registry
 
 import (
@@ -37,11 +38,10 @@ type Options struct {
 	// log, such as https://registry.example.com; every agent's name also
 	// resolves to its host. Empty means https://<zone>.
 	ExternalURL string
-	// Signer holds the entity key. Nil means a key generated for this
-	// process alone.
+	// Signer holds the entity key. Required.
 	Signer EntitySigner
-	// DNSProvider says which zones exist and publishes the records. Nil
-	// means a memory provider holding only Zone.
+	// DNSProvider says which zones exist and publishes the records.
+	// Required.
 	DNSProvider DNSProvider
 	// TransparencyLog is the transparency log the ISSUANCE entry is
 	// appended to and every record's lr names. Nil means none: activation
@@ -91,9 +91,9 @@ type Registry struct {
 }
 
 // New returns a Registry over store for the zone and entity in opts. It
-// returns an error when the zone is missing, either name is not a valid
-// DNS name, the external URL is not an https origin, or the signer
-// serves no key.
+// returns an error when the zone, the signer or the DNS provider is
+// missing, either name is not a valid DNS name, the external URL is not
+// an https origin, or the signer serves no key.
 func New(store Store, opts Options) (*Registry, error) {
 	if store == nil {
 		return nil, errors.New("registry: a store is required")
@@ -117,9 +117,10 @@ func New(store Store, opts Options) (*Registry, error) {
 	}
 	signer := opts.Signer
 	if signer == nil {
-		if signer, err = NewMemorySigner(); err != nil {
-			return nil, err
-		}
+		return nil, errors.New("registry: a signer is required")
+	}
+	if opts.DNSProvider == nil {
+		return nil, errors.New("registry: a DNS provider is required")
 	}
 	if signer.PublicJWK().IsZero() {
 		return nil, errors.New("registry: entity key: the signer serves no key")
@@ -152,9 +153,6 @@ func New(store Store, opts Options) (*Registry, error) {
 	}
 	if r.rand == nil {
 		r.rand = rand.Reader
-	}
-	if r.dns == nil {
-		r.dns = NewMemoryDNSProvider(zone)
 	}
 	if opts.ZoneCacheTTL < 0 {
 		return nil, fmt.Errorf("registry: zone cache TTL %s is negative", opts.ZoneCacheTTL)

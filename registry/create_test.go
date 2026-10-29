@@ -18,8 +18,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
+	signermemory "github.com/dnsid-ai/server/components/signer/memory"
+	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/registry"
-	"github.com/dnsid-ai/server/sqlite"
 	"github.com/dnsid-ai/server/testkeys"
 )
 
@@ -53,6 +55,22 @@ func fixedRand(b byte) *strings.Reader {
 	return strings.NewReader(strings.Repeat(string([]byte{b}), 1024))
 }
 
+// newWithDefaults is registry.New with a memory signer and a memory
+// provider holding only the zone for whichever of the two opts leaves out.
+func newWithDefaults(store registry.Store, opts registry.Options) (*registry.Registry, error) {
+	if opts.Signer == nil {
+		s, err := signermemory.New()
+		if err != nil {
+			return nil, err
+		}
+		opts.Signer = s
+	}
+	if opts.DNSProvider == nil {
+		opts.DNSProvider = dnsmemory.New(opts.Zone)
+	}
+	return registry.New(store, opts)
+}
+
 func newRegistry(t *testing.T, store registry.Store, opts registry.Options) *registry.Registry {
 	t.Helper()
 	if opts.Zone == "" {
@@ -64,30 +82,36 @@ func newRegistry(t *testing.T, store registry.Store, opts registry.Options) *reg
 	if opts.Rand == nil {
 		opts.Rand = fixedRand(0xab)
 	}
-	r, err := registry.New(store, opts)
+	r, err := newWithDefaults(store, opts)
 	require.NoError(t, err)
 	return r
 }
 
 func TestNew(t *testing.T) {
 	store := memoryStore(t)
-	r, err := registry.New(store, registry.Options{Zone: "Agents.Example.Test."})
+	r, err := newWithDefaults(store, registry.Options{Zone: "Agents.Example.Test."})
 	require.NoError(t, err)
 	assert.Equal(t, "agents.example.test", r.Zone(), "the zone is normalised")
 	assert.Equal(t, "agents.example.test", r.Entity(), "the entity defaults to the zone")
 
-	r, err = registry.New(store, registry.Options{Zone: "agents.example.test", Entity: "Example.Test"})
+	r, err = newWithDefaults(store, registry.Options{Zone: "agents.example.test", Entity: "Example.Test"})
 	require.NoError(t, err)
 	assert.Equal(t, "example.test", r.Entity())
 
-	_, err = registry.New(store, registry.Options{})
+	_, err = newWithDefaults(store, registry.Options{})
 	assert.ErrorContains(t, err, "zone is required")
-	_, err = registry.New(store, registry.Options{Zone: "not a zone"})
+	_, err = newWithDefaults(store, registry.Options{Zone: "not a zone"})
 	assert.ErrorContains(t, err, "zone")
-	_, err = registry.New(store, registry.Options{Zone: "agents.example.test", Entity: "not an entity"})
+	_, err = newWithDefaults(store, registry.Options{Zone: "agents.example.test", Entity: "not an entity"})
 	assert.ErrorContains(t, err, "entity")
-	_, err = registry.New(nil, registry.Options{Zone: "agents.example.test"})
+	_, err = newWithDefaults(nil, registry.Options{Zone: "agents.example.test"})
 	assert.ErrorContains(t, err, "store is required")
+	_, err = registry.New(store, registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test")})
+	assert.ErrorContains(t, err, "signer is required")
+	signer, err := signermemory.New()
+	require.NoError(t, err)
+	_, err = registry.New(store, registry.Options{Zone: "agents.example.test", Signer: signer})
+	assert.ErrorContains(t, err, "DNS provider is required")
 }
 
 // TestCreate is the create path: the agent is stored in PROVISIONING with
@@ -336,7 +360,7 @@ func TestCreateHonoursContext(t *testing.T) {
 // given: the name is random and the times are now.
 func TestCreateUsesSystemDefaults(t *testing.T) {
 	store := memoryStore(t)
-	r, err := registry.New(store, registry.Options{Zone: "agents.example.test"})
+	r, err := newWithDefaults(store, registry.Options{Zone: "agents.example.test"})
 	require.NoError(t, err)
 	key, _ := publicJWK(t)
 	before := time.Now()
@@ -383,7 +407,7 @@ func TestCreateReadsRandomnessInFull(t *testing.T) {
 // countingProvider wraps a memory provider and records every HasZone call,
 // so a test can see which zones the walk asked about and how often.
 type countingProvider struct {
-	*registry.MemoryDNSProvider
+	*dnsmemory.Provider
 	mu    sync.Mutex
 	asked []string
 }
@@ -392,7 +416,7 @@ func (p *countingProvider) HasZone(ctx context.Context, zone string) (bool, erro
 	p.mu.Lock()
 	p.asked = append(p.asked, zone)
 	p.mu.Unlock()
-	return p.MemoryDNSProvider.HasZone(ctx, zone)
+	return p.Provider.HasZone(ctx, zone)
 }
 
 func (p *countingProvider) calls() []string {
@@ -408,7 +432,7 @@ func (p *countingProvider) calls() []string {
 // the default.
 func TestCreateZoneWalk(t *testing.T) {
 	store := memoryStore(t)
-	provider := &countingProvider{MemoryDNSProvider: registry.NewMemoryDNSProvider("agents.example.test", "er.agents.example.test", "other.example.test")}
+	provider := &countingProvider{Provider: dnsmemory.New("agents.example.test", "er.agents.example.test", "other.example.test")}
 	// An IP literal as the external URL's host, so an apex gets an A record.
 	r := newRegistry(t, store, registry.Options{ExternalURL: "https://192.0.2.1", DNSProvider: provider})
 	key, _ := publicJWK(t)
@@ -451,7 +475,7 @@ func TestCreateZoneWalk(t *testing.T) {
 // under either is an ordinary agent.
 func TestCreateRefusesReservedNames(t *testing.T) {
 	store := memoryStore(t)
-	provider := registry.NewMemoryDNSProvider("agents.example.test", "example.test", "registry.example.test")
+	provider := dnsmemory.New("agents.example.test", "example.test", "registry.example.test")
 	r := newRegistry(t, store, registry.Options{Entity: "Example.Test.", ExternalURL: "https://Registry.Example.Test:8443/", DNSProvider: provider})
 	key, _ := publicJWK(t)
 
@@ -481,7 +505,7 @@ func TestCreateRefusesReservedNames(t *testing.T) {
 // test makes agent.example.test a name and one holding nothing above
 // example.co.uk is asked about co.uk and uk before the name is refused.
 func TestCreateZoneWalkReachesTheTopLevel(t *testing.T) {
-	provider := &countingProvider{MemoryDNSProvider: registry.NewMemoryDNSProvider("test")}
+	provider := &countingProvider{Provider: dnsmemory.New("test")}
 	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "test", DNSProvider: provider})
 	key, _ := publicJWK(t)
 
@@ -498,7 +522,7 @@ func TestCreateZoneWalkReachesTheTopLevel(t *testing.T) {
 // short time, positive and negative, so a second create under the same
 // zone asks nothing until the entry expires.
 func TestCreateCachesZoneAnswers(t *testing.T) {
-	provider := &countingProvider{MemoryDNSProvider: registry.NewMemoryDNSProvider("agents.example.test", "other.example.test")}
+	provider := &countingProvider{Provider: dnsmemory.New("agents.example.test", "other.example.test")}
 	r := newRegistry(t, memoryStore(t), registry.Options{DNSProvider: provider})
 	key, _ := publicJWK(t)
 
@@ -518,7 +542,7 @@ func TestCreateCachesZoneAnswers(t *testing.T) {
 	t.Run("the TTL is a setting", func(t *testing.T) {
 		// Under a millisecond an entry is gone by the next lookup, so the
 		// same refusal twice walks the provider twice.
-		provider := &countingProvider{MemoryDNSProvider: registry.NewMemoryDNSProvider("agents.example.test")}
+		provider := &countingProvider{Provider: dnsmemory.New("agents.example.test")}
 		r := newRegistry(t, memoryStore(t), registry.Options{DNSProvider: provider, ZoneCacheTTL: time.Nanosecond})
 		for range 2 {
 			_, err := r.Create(context.Background(), registry.CreateRequest{Domain: "agent.other.example.test", OperationalKey: key})
@@ -526,7 +550,7 @@ func TestCreateCachesZoneAnswers(t *testing.T) {
 		}
 		assert.Len(t, provider.calls(), 8, "an expired entry is asked again")
 
-		_, err := registry.New(memoryStore(t), registry.Options{Zone: "test", ZoneCacheTTL: -time.Second})
+		_, err := newWithDefaults(memoryStore(t), registry.Options{Zone: "test", ZoneCacheTTL: -time.Second})
 		assert.ErrorContains(t, err, "negative")
 	})
 }

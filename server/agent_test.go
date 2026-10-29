@@ -14,13 +14,31 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
+	signermemory "github.com/dnsid-ai/server/components/signer/memory"
+	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
-	"github.com/dnsid-ai/server/sqlite"
 	"github.com/dnsid-ai/server/testkeys"
 )
 
 var t0 = time.Date(2026, time.October, 14, 12, 0, 0, 0, time.UTC)
+
+// newWithDefaults is registry.New with a memory signer and a memory
+// provider holding only the zone for whichever of the two opts leaves out.
+func newWithDefaults(store registry.Store, opts registry.Options) (*registry.Registry, error) {
+	if opts.Signer == nil {
+		s, err := signermemory.New()
+		if err != nil {
+			return nil, err
+		}
+		opts.Signer = s
+	}
+	if opts.DNSProvider == nil {
+		opts.DNSProvider = dnsmemory.New(opts.Zone)
+	}
+	return registry.New(store, opts)
+}
 
 // newRegistry returns a registry over a memory store for the zone, with a
 // fixed clock and randomness so names are known.
@@ -36,7 +54,7 @@ func newRegistryWithClock(t *testing.T, zone, entity string, now func() time.Tim
 	store, err := sqlite.Open(sqlite.Memory)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	r, err := registry.New(store, registry.Options{
+	r, err := newWithDefaults(store, registry.Options{
 		Zone:   zone,
 		Entity: entity,
 		Now:    now,
@@ -125,7 +143,7 @@ func TestCreateAgent(t *testing.T) {
 // are names other than the zone: the agent, the entity and the API on
 // three different hosts.
 func TestCreateAgentPublicationWithExternalURL(t *testing.T) {
-	signer, err := registry.NewMemorySigner()
+	signer, err := signermemory.New()
 	require.NoError(t, err)
 	r := newRegistryWithSigner(t, "agents.example.test", "example.test", "https://registry.example.test", signer)
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
