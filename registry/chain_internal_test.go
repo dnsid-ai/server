@@ -50,9 +50,9 @@ func TestChainVectors(t *testing.T) {
 	assert.Equal(t, "BcEvdCSvAUW3r4YER1-rXMGWMACv6--RGhn-CzPAnjE", prev)
 }
 
-// revokedWithEntry is an agent revoked after its ISSUANCE at index 4,
-// with the REVOCATION the registry chained to it.
-func revokedWithEntry(t *testing.T) (*Registry, *fakeStore, *PendingEntry) {
+// closedWithEntry is an agent revoked or retired after its ISSUANCE at
+// index 4, with the entry of typ the registry chained to it.
+func closedWithEntry(t *testing.T, typ dnsidlog.LogEventType) (*Registry, *fakeStore, *PendingEntry) {
 	t.Helper()
 	const fqdn = "alice.agents.example.test"
 	r, _, store := transitionRegistry(t)
@@ -64,48 +64,70 @@ func revokedWithEntry(t *testing.T) (*Registry, *fakeStore, *PendingEntry) {
 	require.NoError(t, err)
 	a.State = dnsidlog.AgentStateActive
 	a.Head = &ChainHead{EventID: id, StateHash: r.agentStateHash(a), Index: 4}
-	entry, err := r.signSuccessor(a, dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: fqdn, Timestamp: t0.Truncate(time.Second), Reason: "keyCompromise"})
+	event := dnsidlog.LogEvent{Type: typ, Domain: fqdn, Timestamp: t0.Truncate(time.Second)}
+	if typ == dnsidlog.LogEventRevocation {
+		event.Reason = "keyCompromise"
+	}
+	entry, err := r.signSuccessor(a, event)
 	require.NoError(t, err)
-	require.NoError(t, a.Revoke("keyCompromise", t0))
-	return r, store, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventRevocation, Entry: entry}
+	if typ == dnsidlog.LogEventRevocation {
+		require.NoError(t, a.Revoke("keyCompromise", t0))
+	} else {
+		require.NoError(t, a.Transition(dnsidlog.AgentStateRetired, t0))
+	}
+	return r, store, &PendingEntry{FQDN: fqdn, Type: typ, Entry: entry}
 }
 
-// TestRevocationProgress: a REVOCATION row is marked while the head is
-// its predecessor, finished once the head is the entry, and an orphan
-// for an agent that is not REVOKED or has no head.
-func TestRevocationProgress(t *testing.T) {
-	r, store, e := revokedWithEntry(t)
-	a := store.agents[e.FQDN]
-	state, _, err := progress(a, e)
-	require.NoError(t, err)
-	assert.Equal(t, entryMarked, state)
-
-	issued := *a.Head
-	require.NoError(t, r.finishMove(e, 5)(a))
-	assert.Equal(t, dnsidlog.AgentStateRevoked, a.State, "the finish moves no state")
-	assert.Equal(t, uint64(1), a.Head.Sequence)
-	assert.Equal(t, uint64(5), a.Head.Index)
-	assert.Equal(t, r.agentStateHash(a), a.Head.StateHash)
-	assert.NotEqual(t, issued.StateHash, a.Head.StateHash)
-	state, index, err := progress(a, e)
-	require.NoError(t, err)
-	assert.Equal(t, entryFinished, state)
-	assert.Equal(t, uint64(5), index)
-	assert.Error(t, r.finishMove(e, 5)(a), "a second finish finds the stream moved")
-
-	for name, edit := range map[string]func(*Agent){
-		"not revoked": func(a *Agent) { a.State = dnsidlog.AgentStateActive },
-		"no head":     func(a *Agent) { a.Head = nil },
-		"another head": func(a *Agent) {
-			a.Head = &ChainHead{EventID: "other", Sequence: 7}
-		},
+// TestClosingEntryProgress: a REVOCATION or RETIREMENT row is marked
+// while the head is its predecessor, finished once the head is the
+// entry, and an orphan for an agent not in the entry's state or with
+// another head.
+func TestClosingEntryProgress(t *testing.T) {
+	for typ, closed := range map[dnsidlog.LogEventType]dnsidlog.AgentState{
+		dnsidlog.LogEventRevocation: dnsidlog.AgentStateRevoked,
+		dnsidlog.LogEventRetirement: dnsidlog.AgentStateRetired,
 	} {
-		t.Run(name, func(t *testing.T) {
-			c := *a
-			edit(&c)
-			state, _, err := progress(&c, e)
+		t.Run(string(typ), func(t *testing.T) {
+			r, store, e := closedWithEntry(t, typ)
+			a := store.agents[e.FQDN]
+			state, _, err := progress(a, e)
 			require.NoError(t, err)
-			assert.Equal(t, entryOrphan, state)
+			assert.Equal(t, entryMarked, state)
+
+			issued := *a.Head
+			require.NoError(t, r.finishMove(e, 5)(a))
+			assert.Equal(t, closed, a.State, "the finish moves no state")
+			assert.Equal(t, uint64(1), a.Head.Sequence)
+			assert.Equal(t, uint64(5), a.Head.Index)
+			assert.Equal(t, r.agentStateHash(a), a.Head.StateHash)
+			assert.NotEqual(t, issued.StateHash, a.Head.StateHash)
+			state, index, err := progress(a, e)
+			require.NoError(t, err)
+			assert.Equal(t, entryFinished, state)
+			assert.Equal(t, uint64(5), index)
+			assert.Error(t, r.finishMove(e, 5)(a), "a second finish finds the stream moved")
+
+			for name, edit := range map[string]func(*Agent){
+				"active": func(a *Agent) { a.State = dnsidlog.AgentStateActive },
+				"the other end": func(a *Agent) {
+					a.State = dnsidlog.AgentStateRetired
+					if closed == dnsidlog.AgentStateRetired {
+						a.State = dnsidlog.AgentStateRevoked
+					}
+				},
+				"no head": func(a *Agent) { a.Head = nil },
+				"another head": func(a *Agent) {
+					a.Head = &ChainHead{EventID: "other", Sequence: 7}
+				},
+			} {
+				t.Run(name, func(t *testing.T) {
+					c := *a
+					edit(&c)
+					state, _, err := progress(&c, e)
+					require.NoError(t, err)
+					assert.Equal(t, entryOrphan, state)
+				})
+			}
 		})
 	}
 }

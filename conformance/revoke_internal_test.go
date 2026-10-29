@@ -103,3 +103,29 @@ func TestRevocationHistory(t *testing.T) {
 	}
 	assert.ErrorContains(t, (&world{}).holdsRevocationEntry("keyCompromise"), "has not read the stream")
 }
+
+// TestRetirementHistory checks the Then of retirement-entry against the
+// histories it must refuse.
+func TestRetirementHistory(t *testing.T) {
+	issuance := dnsidlog.LogEvent{Type: dnsidlog.LogEventIssuance}
+	retirement := dnsidlog.LogEvent{Type: dnsidlog.LogEventRetirement}
+	cases := map[string]struct {
+		events []dnsidlog.LogEvent
+		detail string
+	}{
+		"no retirement":    {[]dnsidlog.LogEvent{issuance}, "holds ISSUANCE for a.agents.test, want ISSUANCE then RETIREMENT"},
+		"a revocation":     {[]dnsidlog.LogEvent{issuance, {Type: dnsidlog.LogEventRevocation, Reason: "keyCompromise"}}, "holds ISSUANCE, REVOCATION for a.agents.test, want ISSUANCE then RETIREMENT"},
+		"two retirements":  {[]dnsidlog.LogEvent{issuance, retirement, retirement}, "holds ISSUANCE, RETIREMENT, RETIREMENT"},
+		"a reason":         {[]dnsidlog.LogEvent{issuance, {Type: dnsidlog.LogEventRetirement, Reason: "superseded"}}, `gives the reason "superseded", want ""`},
+		"nothing verified": {nil, "holds no entry"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := &world{fqdn: "a.agents.test", tlogRead: true, events: tc.events}
+			err := w.holdsRetirementEntry()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.detail)
+		})
+	}
+	assert.ErrorContains(t, (&world{}).holdsRetirementEntry(), "has not read the stream")
+}

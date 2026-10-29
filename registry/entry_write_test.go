@@ -446,7 +446,7 @@ func TestRevokeRecovers(t *testing.T) {
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
 		assert.Equal(t, []registry.EventType{registry.EventCreated, registry.EventReady, registry.EventRevoked}, s.sink.types())
 		assertLogSize(t, l, 2)
-		assert.Len(t, revocations(t, l), 1)
+		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1)
 	})
 	t.Run("pending ISSUANCE absent", func(t *testing.T) {
 		l, s, j := pendingIssuance(t, false)
@@ -544,7 +544,7 @@ func TestRevokeRecovers(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, left)
 			assertLogSize(t, l, 2)
-			assert.Len(t, revocations(t, l), 1)
+			assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1)
 			head := s.agent(t).Head
 			require.NotNil(t, head)
 			assert.Equal(t, uint64(1), head.Sequence)
@@ -560,7 +560,7 @@ func TestRevokeRecovers(t *testing.T) {
 		_, err = j.Get(ctx, recordFQDN)
 		assert.ErrorIs(t, err, registry.ErrNoPendingEntry)
 		assertLogSize(t, l, 2)
-		assert.Len(t, revocations(t, l), 1)
+		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1)
 	})
 	t.Run("replay while the log still fails", func(t *testing.T) {
 		l, s, _ := pendingRevocation(t, false)
@@ -603,37 +603,167 @@ func TestResumeRevocationOnStart(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, left)
 	assertLogSize(t, l, 2)
-	assert.Len(t, revocations(t, l), 1)
+	assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1)
 	assert.Equal(t, uint64(1), s.agent(t).Head.Index)
 }
 
-// TestClosingEntryKeptAcrossEnds: a pending REVOCATION that a later call
-// of another type meets is appended, never dropped; while the log fails
-// the row stays for the pass.
+// TestClosingEntryKeptAcrossEnds: a pending REVOCATION or RETIREMENT
+// that a retire or revoke meets is appended, never dropped, and the call
+// is refused.
 func TestClosingEntryKeptAcrossEnds(t *testing.T) {
 	ctx := context.Background()
-	l := &faultyLog{Log: openLog(t)}
-	j := registry.NewMemoryJournal()
-	s := newRevoking(t, l, j)
+	for typ, end := range map[dnsidlog.LogEventType]func(*registry.Registry) error{
+		dnsidlog.LogEventRevocation: func(r *registry.Registry) error { _, _, err := r.Retire(ctx, recordFQDN); return err },
+		dnsidlog.LogEventRetirement: func(r *registry.Registry) error {
+			_, _, err := r.Revoke(ctx, recordFQDN, "keyCompromise")
+			return err
+		},
+	} {
+		t.Run(string(typ), func(t *testing.T) {
+			l := &faultyLog{Log: openLog(t)}
+			j := registry.NewMemoryJournal()
+			s := newRevoking(t, l, j)
+			s.activate(t)
+			l.appendErr = assert.AnError
+			var pending bool
+			var err error
+			if typ == dnsidlog.LogEventRevocation {
+				_, pending, err = s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+			} else {
+				_, pending, err = s.r.Retire(ctx, recordFQDN)
+			}
+			require.NoError(t, err)
+			require.True(t, pending)
+
+			l.lookupErr = assert.AnError
+			var refused *registry.TransitionError
+			require.ErrorAs(t, end(s.r), &refused, "the log still fails")
+			row, err := j.Get(ctx, recordFQDN)
+			require.NoError(t, err, "the row stays")
+			assert.Equal(t, typ, row.Type)
+
+			l.lookupErr = nil
+			require.ErrorAs(t, end(s.r), &refused, "the log answers")
+			_, err = j.Get(ctx, recordFQDN)
+			assert.ErrorIs(t, err, registry.ErrNoPendingEntry)
+			assert.Len(t, entriesOf(t, l, typ), 1, "appended, not dropped")
+			assert.Equal(t, uint64(1), s.agent(t).Head.Sequence)
+		})
+	}
+}
+
+// TestRetireRecovers: a RETIREMENT whose append failed stays for the pass
+// with the retire answered, and the pass or a replay appends it once.
+func TestRetireRecovers(t *testing.T) {
+	ctx := context.Background()
+	// pendingRetirement retires an ACTIVE agent whose RETIREMENT append
+	// fails, before or after it lands.
+	pendingRetirement := func(t *testing.T, landed bool) (*faultyLog, *revoking, registry.Journal) {
+		t.Helper()
+		l := &faultyLog{Log: openLog(t)}
+		j := registry.NewMemoryJournal()
+		s := newRevoking(t, l, j)
+		s.activate(t)
+		if landed {
+			l.afterErr = assert.AnError
+		} else {
+			l.appendErr = assert.AnError
+		}
+		agent, pending, err := s.r.Retire(ctx, recordFQDN)
+		require.NoError(t, err, "the retire stands")
+		assert.True(t, pending)
+		assert.Equal(t, dnsidlog.AgentStateRetired, agent.State)
+		assert.Equal(t, 1, s.provider.removes, "the records were withdrawn")
+		row, err := j.Get(ctx, recordFQDN)
+		require.NoError(t, err)
+		assert.Equal(t, dnsidlog.LogEventRetirement, row.Type)
+		return l, s, j
+	}
+	for _, landed := range []bool{false, true} {
+		name := map[bool]string{false: "RETIREMENT append fails", true: "RETIREMENT lands and reports an error"}[landed]
+		t.Run(name, func(t *testing.T) {
+			l, s, _ := pendingRetirement(t, landed)
+			left, err := s.r.ResumePending(ctx)
+			require.NoError(t, err)
+			assert.Empty(t, left)
+			assertLogSize(t, l, 2)
+			assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRetirement), 1)
+			head := s.agent(t).Head
+			require.NotNil(t, head)
+			assert.Equal(t, uint64(1), head.Sequence)
+			assert.Equal(t, uint64(1), head.Index)
+			assert.Len(t, s.sink.types(), 3, "the finish emits nothing")
+		})
+	}
+	t.Run("pending ISSUANCE absent", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t), appendErr: assert.AnError}
+		j := registry.NewMemoryJournal()
+		s := newRevoking(t, l, j)
+		_, _, err := s.r.Activate(ctx, recordFQDN, s.entry)
+		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+		_, _, err = s.r.Retire(ctx, recordFQDN)
+		var refused *registry.TransitionError
+		require.ErrorAs(t, err, &refused)
+		assert.Equal(t, dnsidlog.AgentStateProvisioning, refused.From)
+		_, err = j.Get(ctx, recordFQDN)
+		require.NoError(t, err, "the row stays")
+		_, _, err = s.r.Activate(ctx, recordFQDN, s.entry)
+		require.NoError(t, err, "the activation is still recoverable")
+		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
+		assertLogSize(t, l, 1)
+	})
+	t.Run("replay while the RETIREMENT is pending", func(t *testing.T) {
+		l, s, j := pendingRetirement(t, false)
+		_, pending, err := s.r.Retire(ctx, recordFQDN)
+		require.NoError(t, err)
+		assert.False(t, pending, "the replay appended it")
+		_, err = j.Get(ctx, recordFQDN)
+		assert.ErrorIs(t, err, registry.ErrNoPendingEntry)
+		assertLogSize(t, l, 2)
+		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRetirement), 1)
+	})
+	t.Run("replay while the log still fails", func(t *testing.T) {
+		l, s, _ := pendingRetirement(t, false)
+		l.lookupErr = assert.AnError
+		agent, pending, err := s.r.Retire(ctx, recordFQDN)
+		require.NoError(t, err)
+		assert.True(t, pending, "the marker stays")
+		assert.Equal(t, dnsidlog.AgentStateRetired, agent.State)
+	})
+}
+
+// TestResumeRetirementOnStart: a RETIREMENT row left by a failed append
+// is appended by the pass of a server reopened over the same files.
+func TestResumeRetirementOnStart(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	dir, keyFile, witnessFile, journalFile := filepath.Join(data, "log"), filepath.Join(data, "log.key"), filepath.Join(data, "log-witness.key"), filepath.Join(data, journal.File)
+	openFiles := func() (*tessera.Log, *journal.Journal) {
+		l, err := tessera.Open(ctx, tessera.Options{Dir: dir, Prefix: issuancePrefix, Scope: "public", LogKeyFile: keyFile, WitnessKeyFile: witnessFile})
+		require.NoError(t, err)
+		j, err := journal.Open(journalFile)
+		require.NoError(t, err)
+		return l, j
+	}
+	first, firstJournal := openFiles()
+	faulty := &faultyLog{Log: first}
+	s := newRevoking(t, faulty, firstJournal)
 	s.activate(t)
-	l.appendErr = assert.AnError
-	_, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+	faulty.appendErr = assert.AnError
+	_, pending, err := s.r.Retire(ctx, recordFQDN)
 	require.NoError(t, err)
 	require.True(t, pending)
+	require.NoError(t, first.Close(ctx))
+	require.NoError(t, firstJournal.Close())
 
-	l.lookupErr = assert.AnError
-	pending, err = registry.ClearPending(ctx, s.r, recordFQDN, dnsidlog.LogEventRetirement)
-	require.NoError(t, err, "the caller meets its own state check")
-	assert.False(t, pending)
-	row, err := j.Get(ctx, recordFQDN)
-	require.NoError(t, err, "the row stays")
-	assert.Equal(t, dnsidlog.LogEventRevocation, row.Type)
-
-	l.lookupErr = nil
-	_, err = registry.ClearPending(ctx, s.r, recordFQDN, dnsidlog.LogEventRetirement)
+	l, j := openFiles()
+	t.Cleanup(func() { _ = l.Close(ctx); _ = j.Close() })
+	r := newRegistry(t, s.store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: s.provider, TransparencyLog: l, Journal: j})
+	left, err := r.ResumePending(ctx)
 	require.NoError(t, err)
-	_, err = j.Get(ctx, recordFQDN)
-	assert.ErrorIs(t, err, registry.ErrNoPendingEntry)
-	assert.Len(t, revocations(t, l), 1, "appended, not dropped")
-	assert.Equal(t, uint64(1), s.agent(t).Head.Sequence)
+	assert.Empty(t, left)
+	assertLogSize(t, l, 2)
+	assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRetirement), 1)
+	assert.Equal(t, uint64(1), s.agent(t).Head.Index)
+	assert.Equal(t, dnsidlog.AgentStateRetired, s.agent(t).State)
 }

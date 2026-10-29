@@ -1,0 +1,39 @@
+package conformance
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+)
+
+// The agent-retirement feature's steps: the runner retires the agent
+// through the reference API. What it reads afterwards uses the revoke
+// feature's steps.
+
+// retirePath is the reference API's retire route for an agent.
+func retirePath(fqdn string) string { return "/api/v1/agent/" + url.PathEscape(fqdn) + "/retire" }
+
+// retire posts the retire route with the agent's id.
+func (w *world) retire(ctx context.Context) error {
+	return w.retireAs(ctx, w.agent.id)
+}
+
+// retireAs posts the retire route naming id as the agent_id.
+func (w *world) retireAs(ctx context.Context, id string) error {
+	data, err := json.Marshal(map[string]string{"agent_id": id})
+	if err != nil {
+		return fmt.Errorf("encoding the retire: %w", err)
+	}
+	path := retirePath(w.agent.domain)
+	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, data)
+	return w.sent("POST "+path, status, header, raw, err)
+}
+
+// hasRetired is the Given that retires the agent and keeps the answer.
+func (w *world) hasRetired(ctx context.Context) error {
+	if err := w.retire(ctx); err != nil {
+		return err
+	}
+	return w.keepLifecycle()
+}

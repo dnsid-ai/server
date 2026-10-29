@@ -77,10 +77,10 @@ func (w *world) keepLifecycle() error {
 }
 
 // answersSameLifecycle checks the status and that the body is the one
-// the earlier revoke or cancel answered, field for field.
+// the earlier revoke, cancel or retire answered, field for field.
 func (w *world) answersSameLifecycle(want int) error {
 	if w.lifecycle == nil {
-		return errors.New("the runner holds no earlier answer: the scenario revokes or cancels the agent first")
+		return errors.New("the runner holds no earlier answer: the scenario revokes, cancels or retires the agent first")
 	}
 	if err := w.answers(want); err != nil {
 		return err
@@ -190,27 +190,39 @@ func (w *world) readStream(ctx context.Context) error {
 	return nil
 }
 
-// holdsRevocationEntry is the Then of revoke-log: the agent's verified
-// history is its ISSUANCE and then one REVOCATION with the reason, which
-// dnsid-go accepts only when it is signed by the entity key and chained
-// to the ISSUANCE, and the entry's inclusion proof verifies.
+// holdsRevocationEntry is the Then of revoke-log: a REVOCATION with the
+// reason, as holdsClosingEntry checks it.
 func (w *world) holdsRevocationEntry(reason string) error {
+	return w.holdsClosingEntry(dnsidlog.LogEventRevocation, reason)
+}
+
+// holdsRetirementEntry is the Then of retirement-entry: a RETIREMENT, as
+// holdsClosingEntry checks it.
+func (w *world) holdsRetirementEntry() error {
+	return w.holdsClosingEntry(dnsidlog.LogEventRetirement, "")
+}
+
+// holdsClosingEntry checks that the agent's verified history is its
+// ISSUANCE and then one entry of typ, with the reason when one is given,
+// which dnsid-go accepts only when it is signed by the entity key and
+// chained to the ISSUANCE, and that the entry's inclusion proof verifies.
+func (w *world) holdsClosingEntry(typ dnsidlog.LogEventType, reason string) error {
 	if err := w.verifiedHistory(); err != nil {
 		return err
 	}
-	if len(w.events) != 2 || w.events[0].Type != dnsidlog.LogEventIssuance || w.events[1].Type != dnsidlog.LogEventRevocation {
-		return fmt.Errorf("the stream under %s holds %s for %s, want ISSUANCE then REVOCATION", w.tlog.LogPrefix, eventTypes(w.events), w.fqdn)
+	if len(w.events) != 2 || w.events[0].Type != dnsidlog.LogEventIssuance || w.events[1].Type != typ {
+		return fmt.Errorf("the stream under %s holds %s for %s, want ISSUANCE then %s", w.tlog.LogPrefix, eventTypes(w.events), w.fqdn, typ)
 	}
 	if got := w.events[1].Reason; got != reason {
-		return fmt.Errorf("the REVOCATION entry for %s under %s gives the reason %q, want %q", w.fqdn, w.tlog.LogPrefix, got, reason)
+		return fmt.Errorf("the %s entry for %s under %s gives the reason %q, want %q", typ, w.fqdn, w.tlog.LogPrefix, got, reason)
 	}
 	last := w.history[len(w.history)-1]
 	verified, err := w.verifyingPolicy().VerifyProof(w.tlog, last.Entry, last.Proof)
 	if err != nil {
-		return fmt.Errorf("the REVOCATION entry for %s at index %d has an inclusion proof the policy refuses: %w", w.fqdn, last.Index, err)
+		return fmt.Errorf("the %s entry for %s at index %d has an inclusion proof the policy refuses: %w", typ, w.fqdn, last.Index, err)
 	}
 	if verified.Index != last.Index {
-		return fmt.Errorf("the REVOCATION entry for %s proves index %d, want %d", w.fqdn, verified.Index, last.Index)
+		return fmt.Errorf("the %s entry for %s proves index %d, want %d", typ, w.fqdn, verified.Index, last.Index)
 	}
 	return nil
 }
@@ -233,6 +245,18 @@ func (w *world) streamHoldsNoEntry(ctx context.Context) error {
 // streamHoldsOneRevocation is the Then of revoke-replay: the stream
 // still verifies and holds one REVOCATION for the agent.
 func (w *world) streamHoldsOneRevocation(ctx context.Context) error {
+	return w.streamHoldsOne(ctx, dnsidlog.LogEventRevocation)
+}
+
+// streamHoldsOneRetirement is the Then of retire-idempotent: the stream
+// still verifies and holds one RETIREMENT for the agent.
+func (w *world) streamHoldsOneRetirement(ctx context.Context) error {
+	return w.streamHoldsOne(ctx, dnsidlog.LogEventRetirement)
+}
+
+// streamHoldsOne reads the stream the status names and checks that it
+// verifies and holds one entry of typ for the agent.
+func (w *world) streamHoldsOne(ctx context.Context, typ dnsidlog.LogEventType) error {
 	if err := w.readStream(ctx); err != nil {
 		return err
 	}
@@ -241,12 +265,12 @@ func (w *world) streamHoldsOneRevocation(ctx context.Context) error {
 	}
 	n := 0
 	for _, e := range w.events {
-		if e.Type == dnsidlog.LogEventRevocation {
+		if e.Type == typ {
 			n++
 		}
 	}
 	if n != 1 || len(w.history) != len(w.events) {
-		return fmt.Errorf("the stream under %s holds %s in %d entries for %s, want one REVOCATION", w.tlog.LogPrefix, eventTypes(w.events), len(w.history), w.fqdn)
+		return fmt.Errorf("the stream under %s holds %s in %d entries for %s, want one %s", w.tlog.LogPrefix, eventTypes(w.events), len(w.history), w.fqdn, typ)
 	}
 	return nil
 }

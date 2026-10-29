@@ -130,9 +130,9 @@ func TestOperationalKeyDocumentCompletesKey(t *testing.T) {
 }
 
 // TestOperationalKeyDocumentByState checks the key is served in
-// PROVISIONING and ACTIVE, and that a REVOKED agent's document is a 410
-// tombstone in JSON naming the specification's reason, cacheable for
-// five minutes as the key was.
+// PROVISIONING, ACTIVE and RETIRED, and that a REVOKED agent's document
+// is a 410 tombstone in JSON naming the specification's reason,
+// cacheable for five minutes as the key was.
 func TestOperationalKeyDocumentByState(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
@@ -148,6 +148,12 @@ func TestOperationalKeyDocumentByState(t *testing.T) {
 	require.NoError(t, agent.Transition(dnsidlog.AgentStateActive, t0))
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 	fetchJWKS(t, h, fqdn) // ACTIVE
+
+	retired := *agent
+	require.NoError(t, retired.Transition(dnsidlog.AgentStateRetired, t0))
+	require.NoError(t, store.UpdateAgent(t.Context(), &retired))
+	fetchJWKS(t, h, fqdn) // RETIRED: the key stays for historical verification
+	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 
 	require.NoError(t, agent.Revoke("keyCompromise", t0))
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))

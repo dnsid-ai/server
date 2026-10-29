@@ -80,9 +80,9 @@ func (s *revoking) agent(t *testing.T) *registry.Agent {
 	return a
 }
 
-// revocations parses every entry of the agent the log holds and returns
-// the REVOCATION entries.
-func revocations(t *testing.T, l registry.TransparencyLog) []*c2sptlog.PreparedEvent {
+// entriesOf parses every entry of the agent the log holds and returns
+// those of type typ.
+func entriesOf(t *testing.T, l registry.TransparencyLog, typ dnsidlog.LogEventType) []*c2sptlog.PreparedEvent {
 	t.Helper()
 	logged, err := l.Find(context.Background(), recordFQDN, 0)
 	require.NoError(t, err)
@@ -96,7 +96,7 @@ func revocations(t *testing.T, l registry.TransparencyLog) []*c2sptlog.PreparedE
 		require.NoError(t, err)
 		prepared, err := client.ParsePreparedEvent(e.Entry)
 		require.NoError(t, err)
-		if event, err := prepared.Event(); err == nil && event.Type == dnsidlog.LogEventRevocation {
+		if event, err := prepared.Event(); err == nil && event.Type == typ {
 			found = append(found, prepared)
 		}
 	}
@@ -127,7 +127,7 @@ func TestRevoke(t *testing.T) {
 	assert.Equal(t, []registry.EventType{registry.EventCreated, registry.EventReady, registry.EventRevoked}, s.sink.types())
 
 	assertLogSize(t, l, 2)
-	found := revocations(t, l)
+	found := entriesOf(t, l, dnsidlog.LogEventRevocation)
 	require.Len(t, found, 1)
 	event, err := found[0].Event()
 	require.NoError(t, err)
@@ -316,7 +316,7 @@ func TestRevokeRestoresHead(t *testing.T) {
 		assert.False(t, pending)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
 		assert.Equal(t, uint64(1), agent.Head.Sequence)
-		assert.Len(t, revocations(t, l), 1)
+		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1)
 	})
 	t.Run("no log", func(t *testing.T) {
 		l := openLog(t)

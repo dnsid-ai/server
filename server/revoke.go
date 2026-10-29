@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
 )
@@ -14,10 +16,13 @@ import (
 // names.
 const codeWrongAgent = "wrong_agent"
 
-// revocationPendingNote is the status_note of a revoke or cancel whose
-// REVOCATION entry is still in the journal: the agent is REVOKED and the
-// registry appends the entry on its own.
-const revocationPendingNote = "the REVOCATION entry is pending in the transparency log"
+// The status_note of a lifecycle route whose entry is still in the
+// journal: the state has changed and the registry appends the entry on
+// its own.
+const (
+	revocationPendingNote = "the REVOCATION entry is pending in the transparency log"
+	retirementPendingNote = "the RETIREMENT entry is pending in the transparency log"
+)
 
 // specReasons maps the reference contract's revocation reasons to the
 // specification's codes.
@@ -75,18 +80,21 @@ func (s *server) CancelAgent(ctx context.Context, req generated.CancelAgentReque
 	return cancelRefusal{refused}, nil
 }
 
-// lifecycleResponse is a revoke's or cancel's 200 body.
+// lifecycleResponse is a revoke's, cancel's or retire's 200 body.
 func lifecycleResponse(agent *registry.Agent, pending bool) generated.LifecycleResponse {
 	body := generated.LifecycleResponse{Id: agent.FQDN, Status: agentRegistryStatus(agent)}
 	if pending {
 		note := revocationPendingNote
+		if agent.State == dnsidlog.AgentStateRetired {
+			note = retirementPendingNote
+		}
 		body.StatusNote = &note
 	}
 	return body
 }
 
-// refuseLifecycle maps a refused revoke or cancel to the revoke route's
-// answers, or returns the error for an unknown fault.
+// refuseLifecycle maps a refused revoke, cancel or retire to the revoke
+// route's answers, or returns the error for an unknown fault.
 func refuseLifecycle(err error, fqdn, what string) (generated.RevokeAgentResponseObject, error) {
 	var transition *registry.TransitionError
 	wrongState := func(message string) (generated.RevokeAgentResponseObject, error) {
@@ -102,6 +110,8 @@ func refuseLifecycle(err error, fqdn, what string) (generated.RevokeAgentRespons
 		return wrongState("the agent is revoked for another reason; its log stream records one revocation")
 	case errors.As(err, &transition) && what == "cancel":
 		return wrongState(fmt.Sprintf("the agent is %s and its identity is in the transparency log; revoke or retire it instead", transition.From))
+	case errors.As(err, &transition) && what == "retire":
+		return wrongState(fmt.Sprintf("the agent is %s; retire needs an ACTIVE agent", transition.From))
 	case errors.As(err, &transition):
 		return wrongState(fmt.Sprintf("the agent is %s; a %s needs an agent that is not RETIRED", transition.From, what))
 	case errors.Is(err, registry.ErrEntryBusy):

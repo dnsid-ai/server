@@ -16,7 +16,7 @@ Every scenario belongs to exactly one suite, the directory its feature file is i
 | `spec` | TXT record, operational key, entity key, status service, log checkpoint and tiles, the ISSUANCE entry in the record's stream | `--resolver`, and `--agent-fqdn` or `--base-url` |
 | `core` | health, register, the entity's name refused, an agent at a zone apex (with `--apex-zone`, skipped otherwise, once per registry since a zone has one apex), status, operational key on the agent's name, entity key, record, its signature and its republication, status service for a provisioning, an active and a revoked agent, how the log's read surface refuses a path it does not serve and any method but GET, revoke and cancel (the status, the key document's tombstone, the REVOCATION entry after the ISSUANCE in the stream, the replay and the refusals), list | `--base-url` |
 | `auth` | API keys, admin and member roles, reject | `--base-url`, an admin key |
-| `lifecycle` | retire, key rotation | `--base-url` |
+| `lifecycle` | retire (the status, the key still served, the `su` document, the RETIREMENT entry after the ISSUANCE in the stream, the replay, revoke and cancel refused afterwards, and the refusals); key rotation later | `--base-url` |
 | `oidc` | discovery, token exchange | `--base-url` |
 | `tlog-write` | the ISSUANCE entry: prepared by the registry, countersigned and submitted by the agent, which makes it active; the replays of both routes, with the stream holding the entry once; a tampered entry and one without a preparation refused | `--base-url` |
 | `self-managed` | registration where the agent hosts its own keys | `--base-url`, the runner hosts the agent |
