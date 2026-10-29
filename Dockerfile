@@ -13,9 +13,16 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
     -ldflags="-s -w -X github.com/dnsid-ai/server/buildinfo.Version=$BUILD_VERSION -X github.com/dnsid-ai/server/buildinfo.Commit=$BUILD_COMMIT" \
     -o /out/dnsid-server ./cmd/dnsid-server
 
-FROM alpine:3.24
+FROM alpine:3.24 AS runtime
 RUN apk add --no-cache ca-certificates
-COPY --from=builder /out/dnsid-server /usr/local/bin/dnsid-server
 VOLUME /data
 EXPOSE 8080
 CMD ["dnsid-server", "serve"]
+
+# The runtime over a static binary built outside the image, with the
+# context the directory holding it; the conformance workflow builds it so.
+FROM runtime AS prebuilt
+COPY dnsid-server /usr/local/bin/dnsid-server
+
+FROM runtime
+COPY --from=builder /out/dnsid-server /usr/local/bin/dnsid-server
