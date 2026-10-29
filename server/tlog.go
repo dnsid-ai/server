@@ -9,7 +9,6 @@ import (
 	"github.com/transparency-dev/tessera/api/layout"
 
 	"github.com/dnsid-ai/server/registry"
-	"github.com/dnsid-ai/server/server/generated"
 )
 
 // TransparencyLogReader is the transparency log as the read surface
@@ -43,10 +42,6 @@ const (
 	policyCacheControl     = "public, max-age=300"
 )
 
-// codeTLogUnavailable is the error code of a log route on a server built
-// with no log, or whose log has no checkpoint yet.
-const codeTLogUnavailable = "tlog_unavailable"
-
 // mountTLog mounts the C2SP read surface under the log path: the
 // checkpoint, the hash tiles, the entry bundles and the policy document.
 // Each is registered without a method so that it answers 405 itself, as
@@ -64,13 +59,13 @@ func (s *server) mountTLog() {
 func (s *server) tlogRead(w http.ResponseWriter, r *http.Request, what string) TransparencyLogReader {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
-		writeJSON(w, http.StatusMethodNotAllowed, generated.ErrorResponse{Error: codeMethodNotAllowed,
-			Message: "the log's " + what + " is read with GET"})
+		writeJSON(w, http.StatusMethodNotAllowed, s.codes.body(keyMethodNotAllowed,
+			"the log's "+what+" is read with GET"))
 		return nil
 	}
 	if s.deps.TransparencyLog == nil {
-		writeJSON(w, http.StatusServiceUnavailable, generated.ErrorResponse{Error: codeTLogUnavailable,
-			Message: "this server serves no transparency log"})
+		writeJSON(w, http.StatusServiceUnavailable, s.codes.body(keyTLogUnavailable,
+			"this server serves no transparency log"))
 		return nil
 	}
 	return s.deps.TransparencyLog
@@ -86,11 +81,11 @@ func (s *server) tlogCheckpoint(w http.ResponseWriter, r *http.Request) {
 	cp, err := l.Checkpoint(r.Context())
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		writeJSON(w, http.StatusServiceUnavailable, generated.ErrorResponse{Error: codeTLogUnavailable,
-			Message: "the log has not published a checkpoint yet"})
+		writeJSON(w, http.StatusServiceUnavailable, s.codes.body(keyTLogUnavailable,
+			"the log has not published a checkpoint yet"))
 		return
 	case err != nil:
-		responseError(w, r, err)
+		s.codes.responseError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -121,7 +116,7 @@ func (s *server) tlogTile(w http.ResponseWriter, r *http.Request) {
 	}
 	level, index, width, err := layout.ParseTileLevelIndexPartial(r.PathValue("level"), r.PathValue("index"))
 	if err != nil {
-		noTile(w, r)
+		s.noTile(w, r)
 		return
 	}
 	s.writeTile(w, r, func(ctx context.Context) ([]byte, error) { return l.ReadTile(ctx, level, index, width) })
@@ -136,7 +131,7 @@ func (s *server) tlogEntryBundle(w http.ResponseWriter, r *http.Request) {
 	}
 	index, width, err := layout.ParseTileIndexPartial(r.PathValue("index"))
 	if err != nil {
-		noTile(w, r)
+		s.noTile(w, r)
 		return
 	}
 	s.writeTile(w, r, func(ctx context.Context) ([]byte, error) { return l.ReadEntryBundle(ctx, index, width) })
@@ -148,10 +143,10 @@ func (s *server) writeTile(w http.ResponseWriter, r *http.Request, read func(con
 	data, err := read(r.Context())
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		noTile(w, r)
+		s.noTile(w, r)
 		return
 	case err != nil:
-		responseError(w, r, err)
+		s.codes.responseError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -160,6 +155,6 @@ func (s *server) writeTile(w http.ResponseWriter, r *http.Request, read func(con
 }
 
 // noTile answers a tile or entry bundle path the log does not serve.
-func noTile(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusNotFound, generated.ErrorResponse{Error: codeNotFound, Message: "the log has no tile at " + r.URL.Path})
+func (s *server) noTile(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusNotFound, s.codes.body(keyNotFound, "the log has no tile at "+r.URL.Path))
 }

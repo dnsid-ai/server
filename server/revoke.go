@@ -12,10 +12,6 @@ import (
 	"github.com/dnsid-ai/server/server/generated"
 )
 
-// codeWrongAgent is a revoke whose agent_id is not the agent the path
-// names.
-const codeWrongAgent = "wrong_agent"
-
 // The status_note of a lifecycle route whose entry is still in the
 // journal: the state has changed and the registry appends the entry on
 // its own.
@@ -43,20 +39,20 @@ func (s *server) RevokeAgent(ctx context.Context, req generated.RevokeAgentReque
 	}
 	reason, ok := specReasons[req.Body.Reason]
 	if !ok {
-		return generated.RevokeAgent400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse{Error: codeBadRequest,
-			Message: fmt.Sprintf("reason %q is not one this server takes", req.Body.Reason)}}, nil
+		return generated.RevokeAgent400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(s.codes.body(keyBadRequest,
+			fmt.Sprintf("reason %q is not one this server takes", req.Body.Reason)))}, nil
 	}
 	agent, err := s.deps.Registry.Get(ctx, req.Fqdn)
 	if err != nil {
-		return refuseLifecycle(err, req.Fqdn, "revoke")
+		return s.refuseLifecycle(err, req.Fqdn, "revoke")
 	}
 	if req.Body.AgentId != agent.FQDN {
-		return generated.RevokeAgent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse{Error: codeWrongAgent,
-			Message: fmt.Sprintf("agent_id %q is not the agent at %s", req.Body.AgentId, agent.FQDN)}}, nil
+		return generated.RevokeAgent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyWrongAgent,
+			fmt.Sprintf("agent_id %q is not the agent at %s", req.Body.AgentId, agent.FQDN)))}, nil
 	}
 	agent, pending, err := s.deps.Registry.Revoke(ctx, req.Fqdn, reason)
 	if err != nil {
-		return refuseLifecycle(err, req.Fqdn, "revoke")
+		return s.refuseLifecycle(err, req.Fqdn, "revoke")
 	}
 	return generated.RevokeAgent200JSONResponse(lifecycleResponse(agent, pending)), nil
 }
@@ -73,7 +69,7 @@ func (s *server) CancelAgent(ctx context.Context, req generated.CancelAgentReque
 	if err == nil {
 		return generated.CancelAgent200JSONResponse(lifecycleResponse(agent, pending)), nil
 	}
-	refused, err := refuseLifecycle(err, req.Fqdn, "cancel")
+	refused, err := s.refuseLifecycle(err, req.Fqdn, "cancel")
 	if err != nil {
 		return nil, err
 	}
@@ -95,17 +91,17 @@ func lifecycleResponse(agent *registry.Agent, pending bool) generated.LifecycleR
 
 // refuseLifecycle maps a refused revoke, cancel or retire to the revoke
 // route's answers, or returns the error for an unknown fault.
-func refuseLifecycle(err error, fqdn, what string) (generated.RevokeAgentResponseObject, error) {
+func (s *server) refuseLifecycle(err error, fqdn, what string) (generated.RevokeAgentResponseObject, error) {
 	var transition *registry.TransitionError
 	wrongState := func(message string) (generated.RevokeAgentResponseObject, error) {
-		return generated.RevokeAgent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse{Error: codeWrongState, Message: message}}, nil
+		return generated.RevokeAgent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyWrongState, message))}, nil
 	}
-	unavailable := func(code, message string) (generated.RevokeAgentResponseObject, error) {
-		return generated.RevokeAgentdefaultJSONResponse{StatusCode: http.StatusServiceUnavailable, Body: generated.ErrorResponse{Error: code, Message: message}}, nil
+	unavailable := func(key errorKey, message string) (generated.RevokeAgentResponseObject, error) {
+		return generated.RevokeAgentdefaultJSONResponse{StatusCode: http.StatusServiceUnavailable, Body: s.codes.body(key, message)}, nil
 	}
 	switch {
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
-		return generated.RevokeAgent404JSONResponse{NotFoundJSONResponse: noAgent(fqdn)}, nil
+		return generated.RevokeAgent404JSONResponse{NotFoundJSONResponse: s.noAgent(fqdn)}, nil
 	case errors.Is(err, registry.ErrRevokedForAnotherReason):
 		return wrongState("the agent is revoked for another reason; its log stream records one revocation")
 	case errors.As(err, &transition) && what == "cancel":
@@ -115,12 +111,12 @@ func refuseLifecycle(err error, fqdn, what string) (generated.RevokeAgentRespons
 	case errors.As(err, &transition):
 		return wrongState(fmt.Sprintf("the agent is %s; a %s needs an agent that is not RETIRED", transition.From, what))
 	case errors.Is(err, registry.ErrEntryBusy):
-		return generated.RevokeAgent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse{Error: codeSubmissionBusy,
-			Message: "a log entry for this agent is being submitted; retry"}}, nil
+		return generated.RevokeAgent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyEntryBusy,
+			"a log entry for this agent is being submitted; retry"))}, nil
 	case errors.Is(err, registry.ErrEntryIndeterminate):
-		return unavailable(codeSubmissionIndeterminate, "the agent's pending ISSUANCE entry could not be cleared and nothing changed; retry")
+		return unavailable(keyEntryIndeterminate, "the agent's pending ISSUANCE entry could not be cleared and nothing changed; retry")
 	case errors.Is(err, registry.ErrLogUnavailable):
-		return unavailable(codeTLogUnavailable, "the transparency log did not answer and nothing changed; retry")
+		return unavailable(keyTLogUnavailable, "the transparency log did not answer and nothing changed; retry")
 	default:
 		return nil, err
 	}

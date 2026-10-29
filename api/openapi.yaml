@@ -733,7 +733,7 @@ components:
       properties:
         error:
           type: string
-          description: A stable code, such as `self_managed_disabled`.
+          description: A stable code, such as `self_managed_disabled`. The codes this document names are the default profile's; an operator's `error_codes` setting can respell them.
         message:
           type: string
           description: Human-readable detail.

@@ -125,6 +125,7 @@ type stubRegistrar struct {
 	replayStatus    int           // the status of a prepare replay, 200 when zero
 	acceptTampered  bool          // accept a submission whose bytes differ from the preparation
 	acceptAnything  bool          // accept a submission with no preparation to check it against
+	invalidEntry    string        // the 422 body for a submission that is no entry, invalidEntry when empty
 	replayDiffers   bool          // answer a replay with another result
 	replayAppends   bool          // append the entry again on a replay
 	issuance        *stubIssuance // the agent's preparation, nil until the prepare route made one
@@ -992,7 +993,7 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 		}
 		submitted, err := client.ParsePreparedEvent(entry)
 		if err != nil {
-			write(w, answer{http.StatusUnprocessableEntity, invalidEntry})
+			write(w, answer{http.StatusUnprocessableEntity, cmp.Or(s.invalidEntry, invalidEntry)})
 			return
 		}
 		prepared, err := client.ParsePreparedEvent(s.issuance.prepared)

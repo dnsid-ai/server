@@ -153,13 +153,13 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		require.Equal(t, http.StatusOK, status)
 		status, body := lifecycle(t, h, "revoke", revokeBody("key_compromise"))
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, codeWrongState, errorCode(t, body))
+		assert.Equal(t, "wrong_state", errorCode(t, body))
 	})
 	t.Run("another agent", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
 		status, body := lifecycle(t, h, "revoke", `{"agent_id":"other.agents.example.test","reason":"owner_request"}`)
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, codeWrongAgent, errorCode(t, body))
+		assert.Equal(t, "wrong_agent", errorCode(t, body))
 	})
 	t.Run("a reason outside the contract", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
@@ -183,32 +183,39 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		require.NoError(t, store.UpdateAgent(t.Context(), agent))
 		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, codeWrongState, errorCode(t, body))
+		assert.Equal(t, "wrong_state", errorCode(t, body))
 	})
 	t.Run("cancel an issued agent", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
 		activateAgent(t, h)
 		status, body := lifecycle(t, h, "cancel", "")
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, codeWrongState, errorCode(t, body))
+		assert.Equal(t, "wrong_state", errorCode(t, body))
 		assert.Contains(t, errorBody(t, body).Message, "revoke or retire")
 		assert.Equal(t, generated.RegistryStatusREADY, agentStatus(t, h).Status)
 	})
 	t.Run("busy", func(t *testing.T) {
-		l := &heldLog{Log: openTLog(t), started: make(chan struct{}), release: make(chan struct{})}
-		h, _, _ := issuanceServer(t, l)
-		prepared, lr := prepare(t, h)
-		done := make(chan int)
-		go func() {
-			resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
-			done <- resp.StatusCode
-		}()
-		<-l.started
-		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
-		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, codeSubmissionBusy, errorCode(t, body))
-		close(l.release)
-		assert.Equal(t, http.StatusCreated, <-done)
+		busy := func(t *testing.T, codes ErrorCodes) *dnsid.RegistryAPIError {
+			l := &heldLog{Log: openTLog(t), started: make(chan struct{}), release: make(chan struct{})}
+			h, _, _ := issuanceServerWith(t, l, codes)
+			prepared, lr := prepare(t, h)
+			done := make(chan int)
+			go func() {
+				resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+				done <- resp.StatusCode
+			}()
+			<-l.started
+			status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+			close(l.release)
+			assert.Equal(t, http.StatusCreated, <-done)
+			return sdkError(t, status, body)
+		}
+		e := busy(t, ErrorCodes{})
+		assert.Equal(t, http.StatusConflict, e.StatusCode)
+		assert.Equal(t, "submission_busy", e.Code)
+		t.Run("legacy", func(t *testing.T) {
+			assertRetrySame(t, busy(t, legacyCodes(t)), http.StatusConflict, "TLOG_SUBMISSION_BUSY", dnsid.SubmissionStatePending)
+		})
 	})
 	t.Run("pending ISSUANCE the log cannot clear", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
@@ -219,7 +226,7 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		l.findErr = assert.AnError
 		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
 		assert.Equal(t, http.StatusServiceUnavailable, status)
-		assert.Equal(t, codeSubmissionIndeterminate, errorCode(t, body))
+		assert.Equal(t, "submission_indeterminate", errorCode(t, body))
 		assert.Equal(t, generated.RegistryStatusVERIFICATION, agentStatus(t, h).Status, "nothing changed")
 	})
 	t.Run("log does not answer", func(t *testing.T) {
@@ -229,7 +236,7 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		l.sizeErr = assert.AnError
 		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
 		assert.Equal(t, http.StatusServiceUnavailable, status)
-		assert.Equal(t, codeTLogUnavailable, errorCode(t, body))
+		assert.Equal(t, "tlog_unavailable", errorCode(t, body))
 		assert.Equal(t, generated.RegistryStatusREADY, agentStatus(t, h).Status, "nothing changed")
 	})
 }

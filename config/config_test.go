@@ -23,7 +23,7 @@ func TestParse(t *testing.T) {
 		{
 			name: "a zone alone takes the defaults",
 			doc:  "zone: agents.example.test\n",
-			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test"},
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ErrorCodes: config.DefaultErrorCodes},
 		},
 		{
 			name:    "empty document lacks a zone",
@@ -43,6 +43,7 @@ data: /srv/dnsid
 zone: agents.example.test
 entity: example.test
 external_url: https://registry.example.test
+error_codes: /srv/dnsid/error-codes.yaml
 store:
   name: sqlite
   config:
@@ -68,6 +69,7 @@ events:
 				Zone:        "agents.example.test",
 				Entity:      "example.test",
 				ExternalURL: "https://registry.example.test",
+				ErrorCodes:  "/srv/dnsid/error-codes.yaml",
 				Store: config.Plugin{
 					Name:   "sqlite",
 					Config: map[string]any{"path": "/srv/dnsid/registry.db", "busy_timeout": 5},
@@ -81,12 +83,12 @@ events:
 		{
 			name: "the external URL is a string the loader does not check",
 			doc:  "zone: agents.example.test\nexternal_url: not a url\n",
-			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ExternalURL: "not a url"},
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ErrorCodes: config.DefaultErrorCodes, ExternalURL: "not a url"},
 		},
 		{
 			name: "the zone cache TTL is a duration",
 			doc:  "zone: agents.example.test\nzone_cache_ttl: 5s\n",
-			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ZoneCacheTTL: 5 * time.Second},
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ErrorCodes: config.DefaultErrorCodes, ZoneCacheTTL: 5 * time.Second},
 		},
 		{
 			name: "the dns block",
@@ -98,10 +100,11 @@ dns:
     zones: [other.example.test, third.example.test]
 `,
 			want: config.File{
-				Listen:  config.DefaultListen,
-				DataDir: config.DefaultDataDir,
-				Zone:    "agents.example.test",
-				Entity:  "agents.example.test",
+				Listen:     config.DefaultListen,
+				DataDir:    config.DefaultDataDir,
+				Zone:       "agents.example.test",
+				Entity:     "agents.example.test",
+				ErrorCodes: config.DefaultErrorCodes,
 				DNS: config.Plugin{
 					Name:   "memory",
 					Config: map[string]any{"zones": []any{"other.example.test", "third.example.test"}},
@@ -124,10 +127,11 @@ tlog:
     witness_key: /srv/keys/log-witness.key
 `,
 			want: config.File{
-				Listen:  config.DefaultListen,
-				DataDir: config.DefaultDataDir,
-				Zone:    "agents.example.test",
-				Entity:  "agents.example.test",
+				Listen:     config.DefaultListen,
+				DataDir:    config.DefaultDataDir,
+				Zone:       "agents.example.test",
+				Entity:     "agents.example.test",
+				ErrorCodes: config.DefaultErrorCodes,
 				TLog: config.Plugin{
 					Name:   "tessera",
 					Config: map[string]any{"key": "/srv/keys/log.key", "witness_key": "/srv/keys/log-witness.key"},
@@ -137,7 +141,12 @@ tlog:
 		{
 			name: "the resume interval is a top-level duration",
 			doc:  "zone: agents.example.test\nresume_interval: 30s\n",
-			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ResumeInterval: 30 * time.Second},
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ErrorCodes: config.DefaultErrorCodes, ResumeInterval: 30 * time.Second},
+		},
+		{
+			name: "error codes name a built-in profile",
+			doc:  "zone: agents.example.test\nerror_codes: legacy\n",
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ErrorCodes: "legacy"},
 		},
 		{
 			name:    "a resume interval that is not a duration is refused",
@@ -167,12 +176,12 @@ tlog:
 		{
 			name: "no auth block leaves the part unselected",
 			doc:  "zone: agents.example.test\nstore:\n  name: sqlite\n",
-			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Name: "sqlite"}},
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ErrorCodes: config.DefaultErrorCodes, Store: config.Plugin{Name: "sqlite"}},
 		},
 		{
 			name: "a block with a name only",
 			doc:  "zone: agents.example.test\nstore:\n  name: sqlite\n",
-			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Name: "sqlite"}},
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ErrorCodes: config.DefaultErrorCodes, Store: config.Plugin{Name: "sqlite"}},
 		},
 		{
 			name:    "an unknown top-level field is refused",
@@ -220,7 +229,7 @@ func TestLoad(t *testing.T) {
 
 	got, err := config.Load(path)
 	require.NoError(t, err)
-	assert.Equal(t, config.File{Listen: config.DefaultListen, DataDir: "/var/dnsid", Zone: "agents.example.test", Entity: "agents.example.test", Store: config.Plugin{Name: "sqlite"}}, *got)
+	assert.Equal(t, config.File{Listen: config.DefaultListen, DataDir: "/var/dnsid", Zone: "agents.example.test", Entity: "agents.example.test", ErrorCodes: config.DefaultErrorCodes, Store: config.Plugin{Name: "sqlite"}}, *got)
 
 	_, err = config.Load(filepath.Join(t.TempDir(), "missing.yaml"))
 	require.Error(t, err)

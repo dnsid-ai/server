@@ -14,15 +14,6 @@ import (
 	"github.com/dnsid-ai/server/server/generated"
 )
 
-// The stable error codes the record routes answer with. A request that
-// names a signing key other than the entity key gets a 422, as the
-// document's default response, with the code a client expects.
-const (
-	codeSigningKidEmpty    = "signing_kid_empty"
-	codeSigningKidMismatch = "signing_kid_mismatch"
-	codeWrongState         = "wrong_state"
-)
-
 // refusal is a refused request on an agent route before the route's own
 // answer: the status and the error body, which each route wraps in its
 // own response type.
@@ -44,13 +35,13 @@ func (s *server) recordAgent(ctx context.Context, fqdn string) (*registry.Agent,
 	switch {
 	case err == nil:
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
-		return nil, &refusal{http.StatusNotFound, generated.ErrorResponse(noAgent(fqdn))}, nil
+		return nil, &refusal{http.StatusNotFound, generated.ErrorResponse(s.noAgent(fqdn))}, nil
 	default:
 		return nil, nil, err
 	}
 	if agent.State == dnsidlog.AgentStateRetired || agent.State == dnsidlog.AgentStateRevoked {
-		return nil, &refusal{http.StatusConflict, generated.ErrorResponse{Error: codeWrongState,
-			Message: fmt.Sprintf("the agent is %s and its record is withdrawn", agent.State)}}, nil
+		return nil, &refusal{http.StatusConflict, s.codes.body(keyWrongState,
+			fmt.Sprintf("the agent is %s and its record is withdrawn", agent.State))}, nil
 	}
 	return agent, nil, nil
 }
@@ -77,11 +68,11 @@ func (s *server) GetIdentityRecord(ctx context.Context, req generated.GetIdentit
 	switch req.Body.SigningKid {
 	case kid:
 	case "":
-		return generated.GetIdentityRecorddefaultJSONResponse{StatusCode: http.StatusUnprocessableEntity, Body: generated.ErrorResponse{
-			Error: codeSigningKidEmpty, Message: "signingKid is required: the kid of the entity key, which the entity key document serves"}}, nil
+		return generated.GetIdentityRecorddefaultJSONResponse{StatusCode: http.StatusUnprocessableEntity, Body: s.codes.body(
+			keySigningKidEmpty, "signingKid is required: the kid of the entity key, which the entity key document serves")}, nil
 	default:
-		return generated.GetIdentityRecorddefaultJSONResponse{StatusCode: http.StatusUnprocessableEntity, Body: generated.ErrorResponse{
-			Error: codeSigningKidMismatch, Message: fmt.Sprintf("the registry signs with the entity key %s, not %s", kid, req.Body.SigningKid)}}, nil
+		return generated.GetIdentityRecorddefaultJSONResponse{StatusCode: http.StatusUnprocessableEntity, Body: s.codes.body(
+			keySigningKidMismatch, fmt.Sprintf("the registry signs with the entity key %s, not %s", kid, req.Body.SigningKid))}, nil
 	}
 	rec := s.deps.Registry.Record(agent)
 	return generated.GetIdentityRecord200JSONResponse{
@@ -115,8 +106,8 @@ func (s *server) SubmitSignature(ctx context.Context, req generated.SubmitSignat
 	if errors.Is(err, registry.ErrNotPublished) {
 		// The agent reached a terminal state between the lookup and the
 		// republish; answer as the lookup would have.
-		return generated.SubmitSignature409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse{
-			Error: codeWrongState, Message: "the agent's record is withdrawn"}}, nil
+		return generated.SubmitSignature409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(
+			keyWrongState, "the agent's record is withdrawn"))}, nil
 	}
 	if err != nil {
 		return nil, err

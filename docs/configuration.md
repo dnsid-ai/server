@@ -33,6 +33,7 @@ The top level is closed. A field that is not in the following table fails the st
 | `external_url` | `https://<zone>` | The origin address written into the `_dnsid` records for the HTTP endpoints directed at this server: every agent's status document (`su`) and the log (`lr`), such as `https://registry.example.com`. Every agent's name is also pointed at its host by the address record the registry publishes. An absolute `https` URL with a host and nothing else; `http` is refused, since the draft requires `su` over HTTPS and a relying party rejects a record without it. The loader takes any string, the server checks the form at start. See [The record's hosts](#the-records-hosts). |
 | `zone_cache_ttl` | `1m` | How long the registry keeps the DNS provider's answer about whether a zone exists, positive or negative, as a duration such as `30s`. See [Managed zones](#managed-zones). |
 | `resume_interval` | `1m` | The time between two passes over the pending-entry journal, which finish the log entries a request left in flight, as a duration such as `30s`; a negative one fails the start. See [The `tlog` block](#the-tlog-block). |
+| `error_codes` | `default` | The error code profile: `default`, `legacy`, or the path of a YAML file mapping keys to error codes. See [Error codes](#error-codes). |
 | `store` | the sqlite plugin | The registry's store. See [Blocks](#blocks). |
 | `auth` | none: every `/api/v1` request is refused | The server's authenticator, which establishes who a `/api/v1` request comes from. See [Blocks](#blocks). |
 | `signer` | the file plugin | The entity key, which signs every record. See [Blocks](#blocks). |
@@ -69,6 +70,62 @@ Every record's `lr` names this server's transparency log by its scope and its UR
 An agent's records are published into its zone through the DNS provider when it is registered, republished on every later transition and withdrawn when it is retired or revoked. Each happens inside the same store transaction as the transition, so the state the registry stores and the records in DNS change together or not at all. A registration whose records the provider refuses did not happen. The status route's `dns_published` follows from the state: true in PROVISIONING and ACTIVE, false otherwise.
 
 Two records go under the name: the signed `_dnsid` TXT record at `_dnsid.<fqdn>`, and the address record at `<fqdn>` itself, an `A` or `AAAA` when the external URL's host is an IP literal and a `CNAME` when it is a name, both with a TTL of five minutes. The address record is what makes a name under a zone the registry has just started holding resolve to the front end that serves the agent's documents, with nothing added by hand. Its target is the host of `external_url`: the one front end that reaches the API is where the agents' names go too, since the server serves each agent's operational key document on the agent's own name. An operator who needs an `A` record rather than a `CNAME`, as a name at a zone apex does, gives `external_url` an IP literal, `https://192.0.2.10`, which dnsid-go accepts in `su`. For an agent at a zone apex the `A` or `AAAA` sits beside the zone's SOA and NS, where a `CNAME` cannot, so an external URL whose host is a name refuses the apex (see [Managed zones](#managed-zones)).
+
+## Error codes
+
+Every refusal the server answers has an error code, the `error` member of the body, which a client matches on; the `message` beside it is for a person. Each kind of refusal has a stable key, and an error code profile maps every key to the error code the server answers. The `error_codes` field names the profile: a built-in one, or the path of a YAML file. The codes the [API surface](surface.md) and the conformance suites name are the `default` profile's, so a server running another profile fails the scenarios that check a respelt code, on purpose.
+
+Two profiles are built in:
+
+- `default`: this server's own codes, in lower case. A file with no `error_codes` field runs it, as does the no-file profile.
+- `legacy`: the `default` codes with the four that dnsid-go v0.40.0 classifies a submission by in dnsid-go's spelling. Under `default`, dnsid-go reads a 409 `submission_busy` as a rejected submission and gives up; under `legacy`, it reads `TLOG_SUBMISSION_BUSY` as a pending one and retries the same bytes. The other three codes it classifies the same way under both, by status under `default` and by name under `legacy`. The busy and indeterminate keys answer on the revoke, cancel and retire routes as well as the events route, so those routes follow.
+
+To switch a server to `legacy`, add one line to its file:
+
+```yaml
+error_codes: legacy
+```
+
+A file of your own is a YAML map from key to error code:
+
+```yaml
+entry_busy: SUBMISSION_BUSY
+entry_indeterminate: SUBMISSION_INDETERMINATE
+```
+
+A name other than `default` or `legacy` is a path, read at start. A relative path is read from the server's working directory, as every plugin's path is, so name the file by an absolute path such as `/data/error-codes.yaml`. The start fails when the file names a key that is not in the table below, when it maps a key to an empty code, or when two keys map to the same code, a key the file leaves out included, since a client could not tell those two refusals apart. A key the file leaves out takes the `default` profile's code, and the start line is preceded by one warning naming every such key. The start line names the profile as `error_codes=`.
+
+| Key | `default` | `legacy` | Status | When |
+|---|---|---|---|---|
+| `self_managed_disabled` | `self_managed_disabled` | the same | 403 | A registration that is not managed. |
+| `invalid_domain` | `invalid_domain` | the same | 400 | A registration whose domain is not a DNS name. |
+| `domain_outside_zone` | `domain_outside_zone` | the same | 400 | A registration whose domain no held zone covers. |
+| `domain_reserved` | `domain_reserved` | the same | 400 | A registration for the entity or the external URL's host. |
+| `apex_needs_address` | `apex_needs_address` | the same | 400 | A zone apex registration while the external URL's host is a name. |
+| `invalid_public_key` | `invalid_public_key` | the same | 400 | A registration with no key or one that is not an operational key. |
+| `invalid_capabilities_url` | `invalid_capabilities_url` | the same | 400 | A `capabilities_url` the record's `cu` tag cannot carry. |
+| `agent_exists` | `agent_exists` | the same | 409 | A registration of a name already taken. |
+| `not_found` | `not_found` | the same | 404 | An agent, document, tile or route that does not exist. |
+| `method_not_allowed` | `method_not_allowed` | the same | 405 | A method other than GET on a document or the log's read routes. |
+| `bad_request` | `bad_request` | the same | 400 | A request the document or the route refuses, such as an entry over the size limit or an unknown revocation reason. |
+| `invalid_cursor` | `invalid_cursor` | the same | 400 | An agent list cursor this server did not issue. |
+| `signing_kid_empty` | `signing_kid_empty` | the same | 422 | A record request with no `signingKid`. |
+| `signing_kid_mismatch` | `signing_kid_mismatch` | the same | 422 | A record request naming a key other than the entity key. |
+| `wrong_state` | `wrong_state` | the same | 409 | A request the agent's state does not allow. |
+| `wrong_agent` | `wrong_agent` | the same | 409 | A revoke or retire whose `agent_id` is not the agent the path names. |
+| `preparation_not_found` | `preparation_not_found` | the same | 404 | An entry submitted with no preparation to check it against. |
+| `invalid_entry` | `invalid_entry` | `TLOG_INVALID_ENTRY` | 422 | A submitted body that is not a log entry the route takes. |
+| `preparation_mismatch` | `preparation_mismatch` | `TLOG_PREPARATION_MISMATCH` | 422 | An entry whose bytes differ from its preparation. |
+| `signature_invalid` | `signature_invalid` | the same | 422 | An entry without a valid operational countersignature. |
+| `entry_busy` | `submission_busy` | `TLOG_SUBMISSION_BUSY` | 409 | A submit, revoke, cancel or retire while another log entry for the agent is being submitted. |
+| `entry_indeterminate` | `submission_indeterminate` | `TLOG_SUBMISSION_INDETERMINATE` | 503 | A log entry whose submission did not finish, which the pending-entry journal keeps to resume. |
+| `tlog_unavailable` | `tlog_unavailable` | the same | 503 | No transparency log, or one that did not answer. |
+| `unauthorized` | `unauthorized` | the same | 401 | A `/api/v1` request with no credential the authenticator accepts. |
+| `internal` | `internal` | the same | 500 | A fault in a handler. |
+| `internal_server_error` | `internal_server_error` | the same | 500 | A request the validator could not check. |
+| `not_implemented` | `not_implemented` | the same | 501 | A route no step has landed yet. |
+
+`internal_server_error` and `internal` are both 500: the first is the request validator's, for a request it could not check against the embedded document, and the second a handler's fault.
 
 ## Blocks
 

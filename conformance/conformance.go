@@ -113,6 +113,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it countersigns the entry with its timestamp changed and submits it$`, w.countersignTamperedAndSubmit)
 	sc.When(`^it submits the same entry again$`, w.submitAgain)
 	sc.When(`^it submits an entry it prepared itself$`, w.submitSelfPrepared)
+	sc.When(`^it submits a body that is not a log entry$`, w.submitNotAnEntry)
 	sc.When(`^it reads the agent list a page at a time until it finds that agent$`, w.readListUntilFound)
 	sc.When(`^it reads the agent list with limit (\d+)$`, w.readListWithLimit)
 	sc.When(`^it reads the agent list with the cursor "([^"]+)"$`, w.readListWithCursor)

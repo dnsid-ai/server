@@ -11,9 +11,6 @@ import (
 	"github.com/dnsid-ai/server/server/generated"
 )
 
-// codeInvalidCursor is the code for a cursor this server did not issue.
-const codeInvalidCursor = "invalid_cursor"
-
 // defaultListLimit is the page size when the request names none, as the
 // document says.
 const defaultListLimit = 50
@@ -35,9 +32,9 @@ func (s *server) ListAgents(ctx context.Context, req generated.ListAgentsRequest
 	if req.Params.Cursor != nil {
 		var err error
 		if after, err = decodeCursor(*req.Params.Cursor); err != nil {
-			return generated.ListAgents400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse{
-				Error: codeInvalidCursor, Message: "the cursor is not one this registry issued; start from the first page",
-			}}, nil
+			return generated.ListAgents400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(s.codes.body(
+				keyInvalidCursor, "the cursor is not one this registry issued; start from the first page",
+			))}, nil
 		}
 	}
 	agents, err := s.deps.Registry.List(ctx, after, limit+1)

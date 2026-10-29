@@ -65,10 +65,10 @@ func TestRetireRoute(t *testing.T) {
 	t.Run("revoke and cancel are refused", func(t *testing.T) {
 		status, body := lifecycle(t, h, "revoke", revokeBody("key_compromise"))
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, codeWrongState, errorCode(t, body))
+		assert.Equal(t, "wrong_state", errorCode(t, body))
 		status, body = lifecycle(t, h, "cancel", "")
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, codeWrongState, errorCode(t, body))
+		assert.Equal(t, "wrong_state", errorCode(t, body))
 	})
 }
 
@@ -78,7 +78,7 @@ func TestRetireRouteRefuses(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
 		status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, codeWrongState, errorCode(t, body))
+		assert.Equal(t, "wrong_state", errorCode(t, body))
 		assert.Contains(t, errorBody(t, body).Message, "retire needs an ACTIVE agent")
 	})
 	t.Run("revoked", func(t *testing.T) {
@@ -88,14 +88,14 @@ func TestRetireRouteRefuses(t *testing.T) {
 		require.Equal(t, http.StatusOK, status)
 		status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, codeWrongState, errorCode(t, body))
+		assert.Equal(t, "wrong_state", errorCode(t, body))
 	})
 	t.Run("another agent", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
 		activateAgent(t, h)
 		status, body := lifecycle(t, h, "retire", retireBody("other.agents.example.test"))
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, codeWrongAgent, errorCode(t, body))
+		assert.Equal(t, "wrong_agent", errorCode(t, body))
 		assert.Equal(t, generated.RegistryStatusREADY, agentStatus(t, h).Status, "nothing changed")
 	})
 	t.Run("no agent_id", func(t *testing.T) {
@@ -124,7 +124,7 @@ func TestRetireRouteRefuses(t *testing.T) {
 		<-l.started
 		status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, codeSubmissionBusy, errorCode(t, body))
+		assert.Equal(t, "submission_busy", errorCode(t, body))
 		close(l.release)
 		assert.Equal(t, http.StatusCreated, <-done)
 	})
@@ -137,7 +137,7 @@ func TestRetireRouteRefuses(t *testing.T) {
 		l.findErr = assert.AnError
 		status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
 		assert.Equal(t, http.StatusServiceUnavailable, status)
-		assert.Equal(t, codeSubmissionIndeterminate, errorCode(t, body))
+		assert.Equal(t, "submission_indeterminate", errorCode(t, body))
 		assert.Equal(t, generated.RegistryStatusVERIFICATION, agentStatus(t, h).Status, "nothing changed")
 	})
 	t.Run("log does not answer", func(t *testing.T) {
@@ -147,7 +147,7 @@ func TestRetireRouteRefuses(t *testing.T) {
 		l.sizeErr = assert.AnError
 		status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
 		assert.Equal(t, http.StatusServiceUnavailable, status)
-		assert.Equal(t, codeTLogUnavailable, errorCode(t, body))
+		assert.Equal(t, "tlog_unavailable", errorCode(t, body))
 		assert.Equal(t, generated.RegistryStatusREADY, agentStatus(t, h).Status, "nothing changed")
 	})
 }

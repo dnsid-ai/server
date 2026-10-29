@@ -37,7 +37,7 @@ A Scenario Outline runs once per row of its Examples table, whose first column n
 
 A scenario passes, fails at the first step that does not pass, or is skipped; the outcomes are godog's. A failed step's error names the request and what came back: `POST /api/v1/agent returned HTTP 200 with no error code in the body, want 201`. When the runner cannot reach the target at all, the error says `target_unreachable` and carries the dial error. A reader can tell a target that is down from one that is wrong.
 
-A target that lacks what a scenario needs says so with a stable error code such as `self_managed_disabled` on the request that needed it, the registration. The rest of that scenario is skipped. The same code on any other route is a plain failure. The `dnsid-pretty` and `dnsid-markdown` reports list it as SKIPPED; godog's own formats count it as passed and show the skipped steps in the steps tally.
+A target that lacks what a scenario needs says so with a stable error code such as `self_managed_disabled` on the request that needed it, the registration. The rest of that scenario is skipped. The same code on any other route is a plain failure. The error codes the scenarios check are the server's `default` profile's; a server configured with another `error_codes` profile fails the scenarios whose codes it respells (see [Configuration](configuration.md#error-codes)). The `dnsid-pretty` and `dnsid-markdown` reports list it as SKIPPED; godog's own formats count it as passed and show the skipped steps in the steps tally.
 
 Undefined, pending and ambiguous steps fail the run (`--strict` is on). They are faults in the runner, not in the target. With `--stop-on-failure`, the scenarios after the first failure are listed as NOT RUN.
 

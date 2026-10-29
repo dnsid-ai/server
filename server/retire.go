@@ -22,22 +22,22 @@ func (s *server) RetireAgent(ctx context.Context, req generated.RetireAgentReque
 	}
 	agent, err := s.deps.Registry.Get(ctx, req.Fqdn)
 	if err != nil {
-		return refuseRetire(err, req.Fqdn)
+		return s.refuseRetire(err, req.Fqdn)
 	}
 	if req.Body.AgentId != agent.FQDN {
-		return generated.RetireAgent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse{Error: codeWrongAgent,
-			Message: fmt.Sprintf("agent_id %q is not the agent at %s", req.Body.AgentId, agent.FQDN)}}, nil
+		return generated.RetireAgent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyWrongAgent,
+			fmt.Sprintf("agent_id %q is not the agent at %s", req.Body.AgentId, agent.FQDN)))}, nil
 	}
 	agent, pending, err := s.deps.Registry.Retire(ctx, req.Fqdn)
 	if err != nil {
-		return refuseRetire(err, req.Fqdn)
+		return s.refuseRetire(err, req.Fqdn)
 	}
 	return generated.RetireAgent200JSONResponse(lifecycleResponse(agent, pending)), nil
 }
 
 // refuseRetire answers a refused retire as refuseLifecycle maps it.
-func refuseRetire(err error, fqdn string) (generated.RetireAgentResponseObject, error) {
-	refused, err := refuseLifecycle(err, fqdn, "retire")
+func (s *server) refuseRetire(err error, fqdn string) (generated.RetireAgentResponseObject, error) {
+	refused, err := s.refuseLifecycle(err, fqdn, "retire")
 	if err != nil {
 		return nil, err
 	}
