@@ -10,10 +10,8 @@ on:
 permissions:
   contents: read
 
-# Each job keeps its own module and build cache instead of setup-go's, which is
-# keyed on go.sum alone and shared by every workflow, so the repo-hygiene job
-# saved it first without a race build. The commit in the key saves a fresh
-# cache each run, since Go trims build-cache entries unused for five days.
+# Neither job keeps a Go cache, to measure how long they take cold before
+# deciding whether a cache saved from main is worth it.
 
 jobs:
   lint:
@@ -25,16 +23,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-lint-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-lint-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
-            go-lint-${{ runner.os }}-
 
       - name: Vet
         run: go vet ./...
@@ -54,16 +42,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-test-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-test-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
-            go-test-${{ runner.os }}-
 
       - name: Test
         run: make test

@@ -10,6 +10,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  actions: write
 
 jobs:
   conformance:
@@ -22,22 +23,41 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      # The job's own module and build cache, keyed as in test.yml, so the
-      # server and the runner build warm.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # The module and build cache, one per go.mod and go.sum, saved only
+      # from main; a pull request restores it and saves nothing.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: go-cache
         with:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-conformance-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-conformance-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
-            go-conformance-${{ runner.os }}-
+          key: go-conformance-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-conformance-${{ runner.os }}-
 
       # The Dockerfile's runtime stage over a binary built here, which
-      # skips the cold build in the builder stage.
-      - name: Build image
-        run: make image-prebuilt
+      # skips the cold build in the builder stage, and the runner.
+      - name: Build image and runner
+        run: |
+          make image-prebuilt
+          go build -o bin/dnsid-conformance ./cmd/dnsid-conformance
+
+      - if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
+      # The cache just saved replaces the ones for earlier dependencies.
+      - name: Delete older caches on main
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.go-cache.outputs.cache-primary-key }}
+        run: |
+          gh cache list --ref refs/heads/main --key "go-conformance-${RUNNER_OS}-" --json id,key \
+            --jq ".[] | select(.key != \"${KEY}\") | .id" | xargs -r -n1 gh cache delete
 
       # Once per profile: the local profile with no configuration file,
       # SQLite at :memory:; a file selecting the sqlite block on a path
