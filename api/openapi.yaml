@@ -321,7 +321,8 @@ paths:
         A revoke with owner_request of an agent whose ISSUANCE entry is not in
         the transparency log, answered CANCELLED; cancelling again answers the
         same. An agent whose identity was issued is 409 wrong_state and is
-        revoked or retired instead. Issue #137 removes this route.
+        revoked or retired instead, so a cancel never puts an issuance or a
+        revocation in the log, which a revoke racing a pending ISSUANCE can.
       tags: [agents]
       parameters:
         - $ref: "#/components/parameters/fqdn"
