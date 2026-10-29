@@ -316,7 +316,7 @@ func TestRevokeRestoresHead(t *testing.T) {
 		assert.False(t, pending)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
 		assert.Equal(t, uint64(1), agent.Head.Sequence)
-		assert.Len(t, revocations(t, l), 1)
+		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1)
 	})
 	t.Run("no log", func(t *testing.T) {
 		l := openLog(t)

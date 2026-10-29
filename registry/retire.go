@@ -39,6 +39,11 @@ func (r *Registry) Retire(ctx context.Context, fqdn string) (agent *Agent, pendi
 	if agent.State != dnsidlog.AgentStateActive {
 		return nil, false, &TransitionError{From: agent.State, To: dnsidlog.AgentStateRetired}
 	}
+	if agent.Head == nil && agent.Issuance != nil && agent.Issuance.State == IssuanceAccepted {
+		if agent, err = r.restoreHead(ctx, agent); err != nil {
+			return nil, false, err
+		}
+	}
 	if agent.Head == nil {
 		return nil, false, fmt.Errorf("%w: %s", ErrNoChainHead, name)
 	}
