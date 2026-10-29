@@ -33,7 +33,7 @@ The top level is closed. A field that is not in the following table fails the st
 | `external_url` | `https://<zone>` | The origin address written into the `_dnsid` records for the HTTP endpoints directed at this server: every agent's status document (`su`) and the log (`lr`), such as `https://registry.example.com`. Every agent's name is also pointed at its host by the address record the registry publishes. An absolute `https` URL with a host and nothing else; `http` is refused, since the draft requires `su` over HTTPS and a relying party rejects a record without it. The loader takes any string, the server checks the form at start. See [The record's hosts](#the-records-hosts). |
 | `zone_cache_ttl` | `1m` | How long the registry keeps the DNS provider's answer about whether a zone exists, positive or negative, as a duration such as `30s`. See [Managed zones](#managed-zones). |
 | `resume_interval` | `1m` | The time between two passes over the pending-entry journal, which finish the log entries a request left in flight, as a duration such as `30s`; a negative one fails the start. See [The `tlog` block](#the-tlog-block). |
-| `error_codes` | `default` | The error code profile: `default`, `legacy`, or the path of a YAML file mapping keys to error codes. See [Error codes](#error-codes). |
+| `error_codes` | `default` | The error code profile: `default`, `legacy`, or the path of a YAML file mapping keys to error codes, relative to `data` unless absolute. See [Error codes](#error-codes). |
 | `store` | the sqlite plugin | The registry's store. See [Blocks](#blocks). |
 | `auth` | none: every `/api/v1` request is refused | The server's authenticator, which establishes who a `/api/v1` request comes from. See [Blocks](#blocks). |
 | `signer` | the file plugin | The entity key, which signs every record. See [Blocks](#blocks). |
@@ -93,7 +93,7 @@ entry_busy: SUBMISSION_BUSY
 entry_indeterminate: SUBMISSION_INDETERMINATE
 ```
 
-A name other than `default` or `legacy` is a path, read at start. A relative path is read from the server's working directory, as every plugin's path is, so name the file by an absolute path such as `/data/error-codes.yaml`. The start fails when the file names a key that is not in the table below, when it maps a key to an empty code, or when two keys map to the same code, a key the file leaves out included, since a client could not tell those two refusals apart. A key the file leaves out takes the `default` profile's code, and the start line is preceded by one warning naming every such key. The start line names the profile as `error_codes=`.
+A name other than `default` or `legacy` is a path, read at start. A relative path is read under `data`, so `error_codes: error-codes.yaml` reads `/data/error-codes.yaml` by default; an absolute path is read as written, such as a file mounted read-only beside the configuration file. The start fails when the file names a key that is not in the table below, when it maps a key to an empty code, or when two keys map to the same code, a key the file leaves out included, since a client could not tell those two refusals apart. A key the file leaves out takes the `default` profile's code, and the start line is preceded by one warning naming every such key. The start line names the profile as `error_codes=`.
 
 | Key | `default` | `legacy` | Status | When |
 |---|---|---|---|---|

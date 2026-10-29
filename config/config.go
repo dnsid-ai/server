@@ -89,7 +89,7 @@ type File struct {
 	ResumeInterval time.Duration `yaml:"resume_interval"`
 	// ErrorCodes names the error code profile the server answers with: a
 	// built-in profile, default or legacy, or the path of a YAML file
-	// mapping keys to error codes, which the server reads at start.
+	// mapping keys to error codes, relative to DataDir unless absolute.
 	ErrorCodes string `yaml:"error_codes"`
 	// Store selects and configures the registry's Store.
 	Store Plugin `yaml:"store"`

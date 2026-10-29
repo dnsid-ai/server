@@ -123,7 +123,7 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 	file.TLog.Name = cmp.Or(file.TLog.Name, defaultLog)
 	file.Events.Name = cmp.Or(file.Events.Name, defaultEvents)
 	file.ResumeInterval = cmp.Or(file.ResumeInterval, config.DefaultResumeInterval)
-	file.ErrorCodes = cmp.Or(file.ErrorCodes, config.DefaultErrorCodes)
+	file.ErrorCodes = errorCodesPath(cmp.Or(file.ErrorCodes, config.DefaultErrorCodes), file.DataDir)
 	codes, missing, err := server.LoadErrorCodes(file.ErrorCodes)
 	if err != nil {
 		return err
@@ -239,6 +239,15 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 		defer cancel()
 		return httpSrv.Shutdown(shutdownCtx)
 	}
+}
+
+// errorCodesPath is the error_codes setting with a relative path resolved
+// under the data directory; a built-in profile name is left as it is.
+func errorCodesPath(setting, dataDir string) string {
+	if setting == server.ErrorCodesDefault || setting == server.ErrorCodesLegacy || filepath.IsAbs(setting) {
+		return setting
+	}
+	return filepath.Join(dataDir, setting)
 }
 
 // resumeLoop resumes the pending log entries at once and then every

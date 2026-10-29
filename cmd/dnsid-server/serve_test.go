@@ -964,12 +964,15 @@ func TestServeRejectsUnknownErrorCodeKey(t *testing.T) {
 	assert.Contains(t, err.Error(), `unknown key "submission_busy"`)
 }
 
-// TestServeWithErrorCodesFile: a file that leaves keys out starts with one
-// warning naming them, and answers its own code for the keys it names.
+// TestServeWithErrorCodesFile: a file named relative to the data directory
+// that leaves keys out starts with one warning naming them, and answers its
+// own code for the keys it names.
 func TestServeWithErrorCodesFile(t *testing.T) {
 	addr := freeAddr(t)
-	codes := writeConfig(t, "not_implemented: NOT_YET\n")
-	path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nzone: agents.example.test\nauth:\n  name: anonymous\nerror_codes: "+codes+"\n")
+	data := t.TempDir()
+	codes := filepath.Join(data, "error-codes.yaml")
+	require.NoError(t, os.WriteFile(codes, []byte("not_implemented: NOT_YET\n"), 0o600))
+	path := writeConfig(t, "listen: "+addr+"\ndata: "+data+"\nzone: agents.example.test\nauth:\n  name: anonymous\nerror_codes: error-codes.yaml\n")
 	var status int
 	var body generated.ErrorResponse
 	logs := serveFile(t, path, func(*syncBuffer) {
@@ -980,4 +983,16 @@ func TestServeWithErrorCodesFile(t *testing.T) {
 	assert.Equal(t, "NOT_YET", body.Error)
 	assert.Contains(t, logs.String(), "WARNING: error_codes "+codes+" leaves out self_managed_disabled, invalid_domain,")
 	assert.Contains(t, logs.String(), "error_codes="+codes+")")
+}
+
+func TestErrorCodesPath(t *testing.T) {
+	for setting, want := range map[string]string{
+		"default":               "default",
+		"legacy":                "legacy",
+		"error-codes.yaml":      "/data/error-codes.yaml",
+		"codes/legacy.yaml":     "/data/codes/legacy.yaml",
+		"/etc/dnsid/codes.yaml": "/etc/dnsid/codes.yaml",
+	} {
+		assert.Equal(t, want, errorCodesPath(setting, "/data"), setting)
+	}
 }
