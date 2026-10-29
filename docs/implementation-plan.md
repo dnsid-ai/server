@@ -125,7 +125,7 @@ Scenarios: `oidc-discovery`, `oidc-token-exchange` (oidc); completes `agent-life
 
 Scenarios: `self-managed-register`, `self-managed-verify`, `self-managed-issuance` (self-managed).
 
-A self-managed agent is one whose owner, not this registry, holds the entity key, publishes the `_dnsid` record and serves the `ek` document. Every agent holds its own operational key, managed or not.
+A self-managed agent is one whose owner is the only holder of its entity key. The server cannot sign the agent's log entries, so it cannot revoke or retire the agent on its own; where the server hosts the public keys does not change that.
 
 - [ ] **13.1 Flag and gate.** `--allow-self-managed`, off by default; the create endpoint refuses with `self_managed_disabled` when off. Done when the self-managed suite reports PRECONDITION against a default server.
 - [ ] **13.2 Outbound verification.** TLS check and fetch of the owner's entity key from the `ek` document on the `gi` host, `--agent-ca-file` to trust a local CA, and the record's `sg` verified against that key. Done when the runner, playing the owner and hosting the `ek` document over HTTPS with a throwaway CA, passes `self-managed-verify`.
