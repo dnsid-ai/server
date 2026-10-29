@@ -9,9 +9,11 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
-# Neither job keeps a Go cache, to measure how long they take cold before
-# deciding whether a cache saved from main is worth it.
+# Each job keeps its own module and build cache, one per go.mod and go.sum,
+# saved only from main; a pull request restores it and saves nothing. Cold,
+# compiling the dependencies takes lint and go-test about two minutes each.
 
 jobs:
   lint:
@@ -24,8 +26,35 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: go-cache
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-lint-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-lint-${{ runner.os }}-
+
       - name: Vet
         run: go vet ./...
+
+      - if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
+      # The cache just saved replaces the ones for earlier dependencies.
+      - name: Delete older caches on main
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.go-cache.outputs.cache-primary-key }}
+        run: |
+          gh cache list --ref refs/heads/main --key "go-lint-${RUNNER_OS}-" --json id,key \
+            --jq ".[] | select(.key != \"${KEY}\") | .id" | xargs -r -n1 gh cache delete
 
       # The same version `make lint` runs with `go run`, as a prebuilt binary
       # instead of a compile from source on every run.
@@ -43,5 +72,32 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: go-cache
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-test-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-test-${{ runner.os }}-
+
       - name: Test
         run: make test
+
+      - if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
+      # The cache just saved replaces the ones for earlier dependencies.
+      - name: Delete older caches on main
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.go-cache.outputs.cache-primary-key }}
+        run: |
+          gh cache list --ref refs/heads/main --key "go-test-${RUNNER_OS}-" --json id,key \
+            --jq ".[] | select(.key != \"${KEY}\") | .id" | xargs -r -n1 gh cache delete
