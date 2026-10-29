@@ -123,13 +123,14 @@ Scenarios: `oidc-discovery`, `oidc-token-exchange` (oidc); completes `agent-life
 
 ### Slice 13: Self-managed agents (optional feature)
 
-Scenarios: `self-managed-register`, `self-managed-verify`, `self-managed-issuance` (self-managed).
+Scenarios: `self-managed-register`, `self-managed-verify`, `self-managed-issuance`, `self-managed-revoke`, `self-managed-retire` (self-managed).
 
 A self-managed agent is one whose owner is the only holder of its entity key. The server cannot sign the agent's log entries, so it cannot revoke or retire the agent on its own; where the server hosts the public keys does not change that.
 
-- [ ] **13.1 Flag and gate.** `--allow-self-managed`, off by default; the create endpoint refuses with `self_managed_disabled` when off. Done when the self-managed suite reports PRECONDITION against a default server.
-- [ ] **13.2 Outbound verification.** TLS check and fetch of the owner's entity key from the `ek` document on the `gi` host, `--agent-ca-file` to trust a local CA, and the record's `sg` verified against that key. Done when the runner, playing the owner and hosting the `ek` document over HTTPS with a throwaway CA, passes `self-managed-verify`.
+- [ ] **13.1 Setting and gate.** `allow_self_managed` in the configuration file, off by default; the create endpoint refuses with `self_managed_disabled` when off. Done when the self-managed suite reports PRECONDITION against a default server.
+- [ ] **13.2 Outbound verification.** TLS check and fetch of the owner's entity key from the `ek` document on the `gi` host, `agent_ca_file` in the configuration file to trust a local CA, and the record's `sg` verified against that key. Done when the runner, playing the owner and hosting the `ek` document over HTTPS with a throwaway CA, passes `self-managed-verify`.
 - [ ] **13.3 Signature-checked activation.** `POST .../tlog/events` accepts a self-managed agent's ISSUANCE entry whose `ae` signature verifies against the owner's entity key from 13.2 and whose `ek`, `fqdn`, `lr`, `gi` and `ku` match the agent, with no stored preparation, since the server cannot sign for a key it does not hold (#121). A managed agent's entry keeps the check against the preparation the server signed. Done when `self-managed-issuance` activates an agent through an entry the runner signed as the owner and refuses one signed by another key.
+- [ ] **13.4 Owner-signed revoke and retire.** For a self-managed agent, `POST .../tlog/events` accepts a REVOCATION or RETIREMENT entry whose `ae` verifies against the owner's entity key and which chains to the agent's chain head, and moves the agent to REVOKED or RETIRED once the entry is in the log. `POST .../revoke` and `POST .../retire` refuse a self-managed agent with 409, since the server cannot sign the entry. Done when `self-managed-revoke` and `self-managed-retire` end agents through entries the runner signed as the owner and both routes refuse.
 
 ## Not scheduled
 
