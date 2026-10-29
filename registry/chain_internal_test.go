@@ -8,21 +8,20 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dnsid-ai/server/testkeys"
 )
 
-// The c2sp-tlog log method's Section 20 vectors: the entity and the two
-// operational keys, and the complete ISSUANCE and KEY_ROTATION entries.
+// The c2sp-tlog log method's Section 20 vectors: the complete ISSUANCE
+// and KEY_ROTATION entries. Their keys are the logmethod-* test keys.
 const (
-	vectorEntityX       = "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w"
-	vectorOperational1X = "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q"
-	vectorOperational2X = "ypOsFwUYcHHWe4PH_w7-gQjo7EUwV113JoeTM9vavnw"
-	vectorIssuance      = `{"ek":{"alg":"EdDSA","crv":"Ed25519","kid":"ae-test-1","kty":"OKP","x":"iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w"},"fqdn":"agent.example","gi":"example.com","kind":"dnsid.lifecycle","ku":{"alg":"EdDSA","crv":"Ed25519","kid":"op-test-1","kty":"OKP","x":"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q"},"log_origin":"testnet.dnsid.example/log","lr":"c2sp-tlog:testnet:https://testnet.dnsid.example/log#Q2hWbW5Ta0x5R0JtM3B0dw","method":"c2sp-tlog","seq":0,"sigs":{"ae":{"kid":"ae-test-1","sig":"4hShQ9kR1AnGUlPjN5A8YmA0Ha9m9u_cQOyC_clx1TgFhzhZg77OWTCuSOpL9LCCxHNaKDIKKjkcoSL7gJbFDw"},"op":{"kid":"op-test-1","sig":"QinVWyGvlnO0z3qdnEQZ-08fVCaL7eclRqpvw-1lM_gGuRmPgUz8-n0ISvbWfUJq8iuSkNh6ZeT_FqWuoUvXCg"}},"stream_id":"Q2hWbW5Ta0x5R0JtM3B0dw","ts":1782172800,"type":"ISSUANCE","v":1}`
-	vectorKeyRotation   = `{"fqdn":"agent.example","kind":"dnsid.lifecycle","log_origin":"testnet.dnsid.example/log","lr":"c2sp-tlog:testnet:https://testnet.dnsid.example/log#Q2hWbW5Ta0x5R0JtM3B0dw","method":"c2sp-tlog","new_ku":{"alg":"EdDSA","crv":"Ed25519","kid":"op-test-2","kty":"OKP","x":"ypOsFwUYcHHWe4PH_w7-gQjo7EUwV113JoeTM9vavnw"},"new_thumb":"d8Me3uJ82jhdsCstWyVMr3_I2ueeTYG5agM1-2r1_bY","prev_event_id":"BcEvdCSvAUW3r4YER1-rXMGWMACv6--RGhn-CzPAnjE","prev_state_hash":"YRFvPab3vZRuRdzCYwliPbQ4HmcnXMf9yqSnTUXGM9Q","prev_thumb":"aVBtapLd11SUVKIMGJfPzOEDuN0sXcmzJQNVT-_sKEU","seq":1,"sigs":{"new_op":{"kid":"op-test-2","sig":"hVzw7v7XpXbamQXFlzUQLvdUKISF-VanLoG7BJtw5BwPKMkezJ5UCiCh7lZHDFcLxzhdS_i6JXANobygihsTBg"},"prev_op":{"kid":"op-test-1","sig":"uGD9nJDBclDHeVYWuXl7BMQNbwYXYxFJQzOLwh6tziQ-2_7rJKRNiF4gh1ORG_TDdFOT_UvtacXU5M86XGq8Dw"}},"stream_id":"Q2hWbW5Ta0x5R0JtM3B0dw","ts":1782259200,"type":"KEY_ROTATION","v":1}`
+	vectorIssuance    = `{"ek":{"alg":"EdDSA","crv":"Ed25519","kid":"ae-test-1","kty":"OKP","x":"iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w"},"fqdn":"agent.example","gi":"example.com","kind":"dnsid.lifecycle","ku":{"alg":"EdDSA","crv":"Ed25519","kid":"op-test-1","kty":"OKP","x":"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q"},"log_origin":"testnet.dnsid.example/log","lr":"c2sp-tlog:testnet:https://testnet.dnsid.example/log#Q2hWbW5Ta0x5R0JtM3B0dw","method":"c2sp-tlog","seq":0,"sigs":{"ae":{"kid":"ae-test-1","sig":"4hShQ9kR1AnGUlPjN5A8YmA0Ha9m9u_cQOyC_clx1TgFhzhZg77OWTCuSOpL9LCCxHNaKDIKKjkcoSL7gJbFDw"},"op":{"kid":"op-test-1","sig":"QinVWyGvlnO0z3qdnEQZ-08fVCaL7eclRqpvw-1lM_gGuRmPgUz8-n0ISvbWfUJq8iuSkNh6ZeT_FqWuoUvXCg"}},"stream_id":"Q2hWbW5Ta0x5R0JtM3B0dw","ts":1782172800,"type":"ISSUANCE","v":1}`
+	vectorKeyRotation = `{"fqdn":"agent.example","kind":"dnsid.lifecycle","log_origin":"testnet.dnsid.example/log","lr":"c2sp-tlog:testnet:https://testnet.dnsid.example/log#Q2hWbW5Ta0x5R0JtM3B0dw","method":"c2sp-tlog","new_ku":{"alg":"EdDSA","crv":"Ed25519","kid":"op-test-2","kty":"OKP","x":"ypOsFwUYcHHWe4PH_w7-gQjo7EUwV113JoeTM9vavnw"},"new_thumb":"d8Me3uJ82jhdsCstWyVMr3_I2ueeTYG5agM1-2r1_bY","prev_event_id":"BcEvdCSvAUW3r4YER1-rXMGWMACv6--RGhn-CzPAnjE","prev_state_hash":"YRFvPab3vZRuRdzCYwliPbQ4HmcnXMf9yqSnTUXGM9Q","prev_thumb":"aVBtapLd11SUVKIMGJfPzOEDuN0sXcmzJQNVT-_sKEU","seq":1,"sigs":{"new_op":{"kid":"op-test-2","sig":"hVzw7v7XpXbamQXFlzUQLvdUKISF-VanLoG7BJtw5BwPKMkezJ5UCiCh7lZHDFcLxzhdS_i6JXANobygihsTBg"},"prev_op":{"kid":"op-test-1","sig":"uGD9nJDBclDHeVYWuXl7BMQNbwYXYxFJQzOLwh6tziQ-2_7rJKRNiF4gh1ORG_TDdFOT_UvtacXU5M86XGq8Dw"}},"stream_id":"Q2hWbW5Ta0x5R0JtM3B0dw","ts":1782259200,"type":"KEY_ROTATION","v":1}`
 )
 
-func vectorThumbprint(t *testing.T, x string) string {
+func vectorThumbprint(t *testing.T, name string) string {
 	t.Helper()
-	key, err := ParseOperationalKey([]byte(`{"kty":"OKP","crv":"Ed25519","x":"` + x + `"}`))
+	key, err := ParseOperationalKey(testkeys.JWK(t, name))
 	require.NoError(t, err)
 	return key.thumbprint()
 }
@@ -31,7 +30,7 @@ func vectorThumbprint(t *testing.T, x string) string {
 // reproduce the KEY_ROTATION and REVOCATION vectors' prev_event_id and
 // prev_state_hash from the state and the entry before each.
 func TestChainVectors(t *testing.T) {
-	entity, op1, op2 := vectorThumbprint(t, vectorEntityX), vectorThumbprint(t, vectorOperational1X), vectorThumbprint(t, vectorOperational2X)
+	entity, op1, op2 := vectorThumbprint(t, "logmethod-entity"), vectorThumbprint(t, "logmethod-operational-1"), vectorThumbprint(t, "logmethod-operational-2")
 	assert.Equal(t, "UDDReOZl1ipXAfp9wYsm13sDBMK5og--QWdBjzuf6o4", entity)
 	assert.Equal(t, "aVBtapLd11SUVKIMGJfPzOEDuN0sXcmzJQNVT-_sKEU", op1)
 	assert.Equal(t, "d8Me3uJ82jhdsCstWyVMr3_I2ueeTYG5agM1-2r1_bY", op2)

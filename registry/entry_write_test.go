@@ -2,6 +2,7 @@ package registry_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -460,6 +461,40 @@ func TestRevokeRecovers(t *testing.T) {
 		var refused *registry.TransitionError
 		assert.ErrorAs(t, err, &refused, "the ISSUANCE can no longer land")
 		assertLogSize(t, l, 0)
+	})
+	// A cancel the provider refuses leaves the agent as a crash before the
+	// move does: PROVISIONING, its ISSUANCE marked and the row kept.
+	refusedCancel := func(t *testing.T) (*faultyLog, *revoking, registry.Journal) {
+		t.Helper()
+		l, s, j := pendingIssuance(t, false)
+		s.provider.refuse = errors.New("provider down")
+		_, _, err := s.r.Cancel(ctx, recordFQDN)
+		require.ErrorIs(t, err, s.provider.refuse)
+		s.provider.refuse = nil
+		agent := s.agent(t)
+		assert.Equal(t, dnsidlog.AgentStateProvisioning, agent.State)
+		assert.Equal(t, registry.IssuanceSubmitting, agent.Issuance.State)
+		row, err := j.Get(ctx, recordFQDN)
+		require.NoError(t, err, "the row stays")
+		assert.Equal(t, dnsidlog.LogEventIssuance, row.Type)
+		assertLogSize(t, l, 0)
+		return l, s, j
+	}
+	t.Run("withdrawal refused, then the activation retried", func(t *testing.T) {
+		l, s, _ := refusedCancel(t)
+		_, _, err := s.r.Activate(ctx, recordFQDN, s.entry)
+		require.NoError(t, err)
+		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
+		assertLogSize(t, l, 1)
+	})
+	t.Run("withdrawal refused, then a restart", func(t *testing.T) {
+		l, s, j := refusedCancel(t)
+		r := newRegistry(t, s.store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: s.provider, TransparencyLog: l, Journal: j})
+		left, err := r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, left)
+		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
+		assertLogSize(t, l, 1)
 	})
 	t.Run("cancel finds the pending ISSUANCE", func(t *testing.T) {
 		l, s, _ := pendingIssuance(t, true)

@@ -255,6 +255,20 @@ func TestRevokeRefuses(t *testing.T) {
 		assert.ErrorAs(t, err, &refused)
 		assertLogSize(t, l, 1)
 	})
+	t.Run("accepted ISSUANCE with no chain head", func(t *testing.T) {
+		l := openLog(t)
+		s := newRevoking(t, l, nil)
+		s.activate(t)
+		agent := s.agent(t)
+		agent.Head = nil
+		require.NoError(t, s.store.UpdateAgent(ctx, agent))
+		_, _, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		assert.ErrorIs(t, err, registry.ErrNoChainHead)
+		_, _, err = s.r.Cancel(ctx, recordFQDN)
+		assert.ErrorIs(t, err, registry.ErrNoChainHead)
+		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
+		assertLogSize(t, l, 1)
+	})
 	t.Run("provider refuses the withdrawal", func(t *testing.T) {
 		l := openLog(t)
 		j := registry.NewMemoryJournal()
@@ -286,16 +300,52 @@ func TestRevokeRefuses(t *testing.T) {
 }
 
 // TestRevokeWithoutLog: an issued agent on a registry that has no log
-// now is revoked with no entry.
+// now is revoked with no entry, and one with a pending entry of either
+// type is refused with ErrLogUnavailable, the row kept.
 func TestRevokeWithoutLog(t *testing.T) {
 	ctx := context.Background()
-	l := openLog(t)
-	s := newRevoking(t, l, nil)
-	s.activate(t)
-	r := newRegistry(t, s.store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: s.provider})
-	agent, pending, err := r.Revoke(ctx, recordFQDN, "keyCompromise")
-	require.NoError(t, err)
-	assert.False(t, pending)
-	assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
-	assertLogSize(t, l, 1)
+	withoutLog := func(t *testing.T, s *revoking, j registry.Journal) *registry.Registry {
+		t.Helper()
+		return newRegistry(t, s.store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: s.provider, Journal: j})
+	}
+	t.Run("no pending entry", func(t *testing.T) {
+		l := openLog(t)
+		s := newRevoking(t, l, nil)
+		s.activate(t)
+		agent, pending, err := withoutLog(t, s, nil).Revoke(ctx, recordFQDN, "keyCompromise")
+		require.NoError(t, err)
+		assert.False(t, pending)
+		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
+		assertLogSize(t, l, 1)
+	})
+	t.Run("pending ISSUANCE", func(t *testing.T) {
+		j := registry.NewMemoryJournal()
+		s := newRevoking(t, &faultyLog{Log: openLog(t), appendErr: assert.AnError}, j)
+		_, _, err := s.r.Activate(ctx, recordFQDN, s.entry)
+		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+		r := withoutLog(t, s, j)
+		_, _, err = r.Revoke(ctx, recordFQDN, "keyCompromise")
+		assert.ErrorIs(t, err, registry.ErrLogUnavailable)
+		_, _, err = r.Cancel(ctx, recordFQDN)
+		assert.ErrorIs(t, err, registry.ErrLogUnavailable)
+		assert.Equal(t, dnsidlog.AgentStateProvisioning, s.agent(t).State)
+		_, err = j.Get(ctx, recordFQDN)
+		assert.NoError(t, err, "the row stays")
+	})
+	t.Run("pending REVOCATION", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t)}
+		j := registry.NewMemoryJournal()
+		s := newRevoking(t, l, j)
+		s.activate(t)
+		l.appendErr = assert.AnError
+		_, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		require.NoError(t, err)
+		require.True(t, pending)
+		_, _, err = withoutLog(t, s, j).Revoke(ctx, recordFQDN, "keyCompromise")
+		assert.ErrorIs(t, err, registry.ErrLogUnavailable)
+		row, err := j.Get(ctx, recordFQDN)
+		require.NoError(t, err, "the row stays")
+		assert.Equal(t, dnsidlog.LogEventRevocation, row.Type)
+		assert.Equal(t, uint64(0), s.agent(t).Head.Sequence, "nothing appended")
+	})
 }

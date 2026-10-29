@@ -38,10 +38,10 @@ func (l *memoryLog) Checkpoint(context.Context) ([]byte, error) { return nil, ni
 func (l *memoryLog) PolicyDocument() []byte                     { return nil }
 func (l *memoryLog) Close(context.Context) error                { return nil }
 
-// TestResumeDropIfAbsent: with dropIfAbsent, as a revoke resumes, an entry
-// the log does not hold loses its row and nothing is appended, and one it
-// holds is finished.
-func TestResumeDropIfAbsent(t *testing.T) {
+// TestResumeKeepIfAbsent: with keepIfAbsent, as a revoke resumes, an
+// entry the log does not hold keeps its row and nothing is appended, and
+// one it holds is finished.
+func TestResumeKeepIfAbsent(t *testing.T) {
 	const fqdn = "alice.agents.example.test"
 	ctx := context.Background()
 	marked := func(t *testing.T) (*Registry, *memoryLog, *fakeStore, []byte) {
@@ -58,17 +58,18 @@ func TestResumeDropIfAbsent(t *testing.T) {
 
 	t.Run("absent", func(t *testing.T) {
 		r, l, store, _ := marked(t)
-		_, _, err := r.resume(ctx, fqdn, dropIfAbsent)
-		assert.ErrorIs(t, err, errEntryDropped)
+		_, _, err := r.resume(ctx, fqdn, keepIfAbsent)
+		assert.ErrorIs(t, err, errEntryAbsent)
 		assert.Empty(t, l.entries, "nothing is appended")
 		_, err = r.journal.Get(ctx, fqdn)
-		assert.ErrorIs(t, err, ErrNoPendingEntry)
+		assert.NoError(t, err, "the row stays until the revoke moves the agent")
+		assert.Equal(t, IssuanceSubmitting, store.agents[fqdn].Issuance.State)
 		assert.Equal(t, dnsidlog.AgentStateProvisioning, store.agents[fqdn].State)
 	})
 	t.Run("in the log", func(t *testing.T) {
 		r, l, store, entry := marked(t)
 		l.entries = [][]byte{[]byte(`{"fqdn":"alice.agents.example.test","n":0}`), entry}
-		index, appended, err := r.resume(ctx, fqdn, dropIfAbsent)
+		index, appended, err := r.resume(ctx, fqdn, keepIfAbsent)
 		require.NoError(t, err)
 		assert.False(t, appended)
 		assert.Equal(t, uint64(1), index)
