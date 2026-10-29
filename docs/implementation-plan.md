@@ -76,7 +76,7 @@ The log comes first because activation is an ISSUANCE entry appended to it: unti
 - [x] **5.5 Revoke and cancel.** `POST .../revoke` with a reason code, `POST .../cancel` for a PENDING or PROVISIONING agent. The `su` document carries the reason, and the REVOCATION entry is appended through the pending-entry journal after the transition commits, chained to the chain head the ISSUANCE left on the agent; #53's REVOCATION half landed here. Done when `revoke`, `wait-revoked` and `jwks-tombstone` pass, `su-status` passes for a REVOKED agent, and the entry appears in the log after `agent-lifecycle`.
 - [x] **5.6 List.** `GET /api/v1/agent` with paging. Done when `list-agents` passes.
 - [x] **5.7 Retire.** `POST .../retire`, idempotent, refuses revoke after retire, JWKS still served for a retired agent, record withdrawn, and the RETIREMENT entry appended through the pending-entry journal after the transition commits, chained to the agent's chain head as 5.5's REVOCATION is; #53's RETIREMENT half landed here, which completes #53. Done when `agent-retirement` passes and the entry appears in the log.
-- [ ] **5.8 Signature-checked activation.** `POST .../tlog/events` accepts an ISSUANCE entry whose `ae` signature verifies against the registry's own entity key and whose `ek`, `fqdn`, `lr`, `gi` and `ku` match the agent, without comparing it to a stored preparation, so an entry prepared and entity-signed outside the server is accepted (#121). The prepare route and the stored preparation stay. Done when `tlog-issuance-not-prepared` refuses an entry the entity did not sign and the registry tests accept an entry prepared outside the server.
+- **5.8 Moved.** Signature-checked activation (#121) only matters when the entity key is outside the server, so it moved to slice 13 as step 13.3.
 - [x] **5.9 Reconcile in-flight log writes.** A retry that finds an ISSUANCE preparation still `submitting` looks for its entry in the log, from the size recorded before the append to the current checkpoint, and finishes the activation with the entry's index or appends the same bytes again; on start the registry does the same for every preparation left in flight (#123). Steps 5.5 and 5.7 append through the same path, so take this before them. Done when the registry tests recover an agent after an append that errors, a republish that is refused and a restart.
 
 ### Slice 6: API keys and roles
@@ -123,10 +123,13 @@ Scenarios: `oidc-discovery`, `oidc-token-exchange` (oidc); completes `agent-life
 
 ### Slice 13: Self-managed agents (optional feature)
 
-Scenarios: `self-managed-register`, `self-managed-verify` (self-managed).
+Scenarios: `self-managed-register`, `self-managed-verify`, `self-managed-issuance` (self-managed).
+
+A self-managed agent is one whose owner, not this registry, holds the entity key, publishes the `_dnsid` record and serves the `ek` document. Every agent holds its own operational key, managed or not.
 
 - [ ] **13.1 Flag and gate.** `--allow-self-managed`, off by default; the create endpoint refuses with `self_managed_disabled` when off. Done when the self-managed suite reports PRECONDITION against a default server.
-- [ ] **13.2 Outbound verification.** TLS check and JWKS fetch from the agent's host, `--agent-ca-file` to trust a local CA, then the same ISSUANCE entry as managed. Done when the runner, hosting an HTTPS JWKS with a throwaway CA, passes `self-managed-verify`.
+- [ ] **13.2 Outbound verification.** TLS check and fetch of the owner's entity key from the `ek` document on the `gi` host, `--agent-ca-file` to trust a local CA, and the record's `sg` verified against that key. Done when the runner, playing the owner and hosting the `ek` document over HTTPS with a throwaway CA, passes `self-managed-verify`.
+- [ ] **13.3 Signature-checked activation.** `POST .../tlog/events` accepts a self-managed agent's ISSUANCE entry whose `ae` signature verifies against the owner's entity key from 13.2 and whose `ek`, `fqdn`, `lr`, `gi` and `ku` match the agent, with no stored preparation, since the server cannot sign for a key it does not hold (#121). A managed agent's entry keeps the check against the preparation the server signed. Done when `self-managed-issuance` activates an agent through an entry the runner signed as the owner and refuses one signed by another key.
 
 ## Not scheduled
 

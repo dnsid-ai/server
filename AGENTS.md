@@ -15,7 +15,7 @@ The open-source server half of the DNSid protocol. Module path `github.com/dnsid
 
 ## Conventions
 
-`NOTICE.txt`, `go.sum` and the oapi-codegen output are generated; run `make tidy generate notices` after changing dependencies or `api/openapi.yaml`, since the repo-hygiene workflow fails when any is stale.
+`NOTICE.txt`, `go.sum` and the oapi-codegen output are generated; run `make tidy generate notices` after changing dependencies or `api/openapi.yaml`, since the repo-hygiene workflow fails when any is stale. A new generated file joins that workflow's list of make targets, not a CI step of its own. If go-licenses reports "does not have module info" for the standard library, run `GOROOT=$(go env GOROOT) make notices`.
 
 - Every published URL, issuer and log origin derives from the operator's configuration. Nothing is hard-coded to one operator.
 - Extension points are small interfaces defined where they are consumed, each with a working default, so the server runs with nothing else configured.
@@ -23,4 +23,16 @@ The open-source server half of the DNSid protocol. Module path `github.com/dnsid
 - The container does not terminate TLS, has one HTTP port, one volume at `/data`, and is a single writer.
 - Pre-1.0: a breaking change is a minor bump with no shim.
 - Commit messages carry no `Co-Authored-By` trailer for an agent.
+- Code, docs, issues and commit messages cite only this repository, public specifications and the public SDKs.
+- A wire shape shared with dnsid-go takes dnsid-go's name for it.
+- The `ku`, `ek` and `su` documents answer only the methods a known client sends, GET today.
+- `server` handlers check what the validator cannot, call one `registry` method and map its errors to codes. Sequencing, recovery and edge cases live in `registry`.
+- Comments are at most two sentences unless they carry godoc a caller needs, such as the exact error returned. Reasoning goes in the docs, the commit body or the pull request.
 - Tests load key material from `testkeys` by file name (`testkeys/keys/README.md` lists the keys) rather than generating or inlining it; a test generates a key only when freshness is the point.
+
+## Working with agents
+
+- A question about a design choice is not a request to change it. Answer, offer the change, and wait.
+- Each round of changes on a branch is a new commit. Never amend or squash a branch; squashing happens at merge.
+- Open one pull request at a time, and push later commits to it while it is open. Never merge unless asked.
+- A pull request description starts with a one-sentence summary, and each bullet under What and Reviewer Notes is one sentence.

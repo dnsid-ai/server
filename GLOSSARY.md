@@ -40,11 +40,11 @@ The last entry of an agent's stream the registry finished, kept on the agent: it
 
 ## Managed agent
 
-An agent whose operational key and status documents the registry hosts on the agent's behalf under a zone the registry controls. The main path here.
+An agent whose record the registry signs with its own entity key and publishes, and whose operational key and status documents it hosts under a zone it controls. The main path here.
 
 ## Self-managed agent
 
-An agent that hosts its own operational key and the registry verifies by fetching from the agent's host. Optional, off by default.
+An agent whose owner, not the registry, holds the entity key, publishes the `_dnsid` record and serves the `ek` document. Every agent holds its own operational key, so that is not what makes one self-managed. Optional, off by default.
 
 ## Managed zone
 
