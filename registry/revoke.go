@@ -86,8 +86,8 @@ func (r *Registry) revoke(ctx context.Context, fqdn, reason string, cancel bool)
 	event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: name, Timestamp: now, Reason: reason}
 	moved, pending, err := r.appendAfter(ctx, agent, event, func(a *Agent) error { return a.Revoke(reason, now) })
 	if err == nil && agent.Head == nil {
-		// The move made the ISSUANCE row clearPending kept an orphan; a
-		// row this leaves is dropped by the next pass.
+		// The ISSUANCE row clearPending kept is an orphan now that the agent
+		// has moved; the next pass drops it if this does not.
 		_, _, _ = r.resumeBounded(context.WithoutCancel(ctx), name, keepIfAbsent)
 	}
 	return moved, pending, err
