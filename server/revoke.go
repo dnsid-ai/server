@@ -64,7 +64,7 @@ func (s *server) RevokeAgent(ctx context.Context, req generated.RevokeAgentReque
 // CancelAgent answers POST /api/v1/agent/{fqdn}/cancel, a revoke with
 // owner_request of an agent whose ISSUANCE is not in the log, with
 // CANCELLED. An issued agent is 409 wrong_state; the other answers are as
-// on the revoke route, and issue #137 removes the route.
+// on the revoke route.
 func (s *server) CancelAgent(ctx context.Context, req generated.CancelAgentRequestObject) (generated.CancelAgentResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
