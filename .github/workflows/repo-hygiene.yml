@@ -17,6 +17,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: write
 
 jobs:
   repo-hygiene:
@@ -29,13 +30,42 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+
+      # The module and build cache, one per go.mod and go.sum, saved only
+      # from main as in test.yml.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: go-cache
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-hygiene-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-hygiene-${{ runner.os }}-
 
       - name: Install go-licenses
         run: go install github.com/google/go-licenses/v2@v2.0.1
 
       - name: Run repo hygiene checks
         run: scripts/check_repo_clean.sh tidy generate notices
+
+      - if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
+      # The cache just saved replaces the ones for earlier dependencies.
+      - name: Delete older caches on main
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.go-cache.outputs.cache-primary-key }}
+        run: |
+          gh cache list --ref refs/heads/main --key "go-hygiene-${RUNNER_OS}-" --json id,key \
+            --jq ".[] | select(.key != \"${KEY}\") | .id" | xargs -r -n1 gh cache delete
 
       - name: Summary
         run: echo "Repo hygiene passed" >> "$GITHUB_STEP_SUMMARY"
