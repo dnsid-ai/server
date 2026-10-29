@@ -117,6 +117,18 @@ func TestRetireRefuses(t *testing.T) {
 		assert.Equal(t, dnsidlog.AgentStateRevoked, refused.From)
 		assertLogSize(t, l, 2)
 	})
+	t.Run("active with no chain head", func(t *testing.T) {
+		l := openLog(t)
+		s := newRevoking(t, l, nil)
+		s.activate(t)
+		agent := s.agent(t)
+		agent.Head = nil
+		require.NoError(t, s.store.UpdateAgent(ctx, agent))
+		_, _, err := s.r.Retire(ctx, recordFQDN)
+		assert.ErrorIs(t, err, registry.ErrNoChainHead)
+		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
+		assertLogSize(t, l, 1)
+	})
 	t.Run("invalid name", func(t *testing.T) {
 		s := newRevoking(t, openLog(t), nil)
 		_, _, err := s.r.Retire(ctx, "not a name")

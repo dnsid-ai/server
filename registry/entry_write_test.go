@@ -695,6 +695,23 @@ func TestRetireRecovers(t *testing.T) {
 			assert.Len(t, s.sink.types(), 3, "the finish emits nothing")
 		})
 	}
+	t.Run("pending ISSUANCE absent", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t), appendErr: assert.AnError}
+		j := registry.NewMemoryJournal()
+		s := newRevoking(t, l, j)
+		_, _, err := s.r.Activate(ctx, recordFQDN, s.entry)
+		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+		_, _, err = s.r.Retire(ctx, recordFQDN)
+		var refused *registry.TransitionError
+		require.ErrorAs(t, err, &refused)
+		assert.Equal(t, dnsidlog.AgentStateProvisioning, refused.From)
+		_, err = j.Get(ctx, recordFQDN)
+		require.NoError(t, err, "the row stays")
+		_, _, err = s.r.Activate(ctx, recordFQDN, s.entry)
+		require.NoError(t, err, "the activation is still recoverable")
+		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
+		assertLogSize(t, l, 1)
+	})
 	t.Run("replay while the RETIREMENT is pending", func(t *testing.T) {
 		l, s, j := pendingRetirement(t, false)
 		_, pending, err := s.r.Retire(ctx, recordFQDN)
