@@ -40,11 +40,11 @@ The last entry of an agent's stream the registry finished, kept on the agent: it
 
 ## Managed agent
 
-An agent whose operational key and status documents the registry hosts on the agent's behalf under a zone the registry controls. The main path here.
+An agent whose entity key this server holds, so the server signs the agent's record and log entries and can revoke or retire it on its own. The main path here.
 
 ## Self-managed agent
 
-An agent that hosts its own operational key and the registry verifies by fetching from the agent's host. Optional, off by default.
+An agent whose owner is the only holder of its entity key, the key that makes the `ae` signature. The server cannot sign the agent's log entries, so it cannot revoke or retire the agent on its own, and a relying party needs to trust it much less. Optional, off by default.
 
 ## Managed zone
 

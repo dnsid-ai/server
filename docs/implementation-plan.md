@@ -76,7 +76,7 @@ The log comes first because activation is an ISSUANCE entry appended to it: unti
 - [x] **5.5 Revoke and cancel.** `POST .../revoke` with a reason code, `POST .../cancel` for a PENDING or PROVISIONING agent. The `su` document carries the reason, and the REVOCATION entry is appended through the pending-entry journal after the transition commits, chained to the chain head the ISSUANCE left on the agent; #53's REVOCATION half landed here. Done when `revoke`, `wait-revoked` and `jwks-tombstone` pass, `su-status` passes for a REVOKED agent, and the entry appears in the log after `agent-lifecycle`.
 - [x] **5.6 List.** `GET /api/v1/agent` with paging. Done when `list-agents` passes.
 - [x] **5.7 Retire.** `POST .../retire`, idempotent, refuses revoke after retire, JWKS still served for a retired agent, record withdrawn, and the RETIREMENT entry appended through the pending-entry journal after the transition commits, chained to the agent's chain head as 5.5's REVOCATION is; #53's RETIREMENT half landed here, which completes #53. Done when `agent-retirement` passes and the entry appears in the log.
-- [ ] **5.8 Signature-checked activation.** `POST .../tlog/events` accepts an ISSUANCE entry whose `ae` signature verifies against the registry's own entity key and whose `ek`, `fqdn`, `lr`, `gi` and `ku` match the agent, without comparing it to a stored preparation, so an entry prepared and entity-signed outside the server is accepted (#121). The prepare route and the stored preparation stay. Done when `tlog-issuance-not-prepared` refuses an entry the entity did not sign and the registry tests accept an entry prepared outside the server.
+- **5.8 Moved.** Signature-checked activation (#121) is needed only when the entity key is outside the server, so it moved to slice 13 as step 13.3.
 - [x] **5.9 Reconcile in-flight log writes.** A retry that finds an ISSUANCE preparation still `submitting` looks for its entry in the log, from the size recorded before the append to the current checkpoint, and finishes the activation with the entry's index or appends the same bytes again; on start the registry does the same for every preparation left in flight (#123). Steps 5.5 and 5.7 append through the same path, so take this before them. Done when the registry tests recover an agent after an append that errors, a republish that is refused and a restart.
 
 ### Slice 6: API keys and roles
@@ -123,11 +123,15 @@ Scenarios: `oidc-discovery`, `oidc-token-exchange` (oidc); completes `agent-life
 
 ### Slice 13: Self-managed agents (optional feature)
 
-Scenarios: `self-managed-register`, `self-managed-verify` (self-managed).
+Scenarios: named when each step's task is written (self-managed).
 
-- [ ] **13.1 Flag and gate.** `--allow-self-managed`, off by default; the create endpoint refuses with `self_managed_disabled` when off. Done when the self-managed suite reports PRECONDITION against a default server.
-- [ ] **13.2 Outbound verification.** TLS check and JWKS fetch from the agent's host, `--agent-ca-file` to trust a local CA, then the same ISSUANCE entry as managed. Done when the runner, hosting an HTTPS JWKS with a throwaway CA, passes `self-managed-verify`.
+A self-managed agent is one whose owner is the only holder of its entity key. The server cannot sign the agent's log entries, so it cannot revoke or retire the agent on its own; where the server hosts the public keys does not change that. Each step's details are decided when its task is written.
+
+- [ ] **13.1 Setting and gate.** Self-managed registration is off unless the operator turns it on. Done when a default server refuses it with a code the runner reads as a skip.
+- [ ] **13.2 The owner's entity key.** The server learns the owner's entity key and checks the record against it. Done when the runner, playing the owner, registers an agent whose record the server accepts.
+- [ ] **13.3 Signature-checked activation.** A self-managed agent is activated through an ISSUANCE entry the owner signed, since the server cannot sign one for a key it does not hold (#121). Done when the runner activates an agent through an entry it signed as the owner.
+- [ ] **13.4 Owner-signed revoke and retire.** A self-managed agent is revoked or retired through an entry the owner signed, since the server cannot sign one (#148). Done when the runner revokes and retires agents through entries it signed as the owner.
 
 ## Not scheduled
 
-- **Verifier sidecar.** A separate credentialless process for outbound DNS and TLS checks. Outbound verification is in-process in step 13.2; splitting it out is a deployment choice to make when there is a deployment.
+- **Verifier sidecar.** A separate credentialless process for outbound DNS and TLS checks. Any outbound check slice 13 needs runs in-process; splitting it out is a deployment choice to make when there is a deployment.
