@@ -93,7 +93,7 @@ entry_busy: SUBMISSION_BUSY
 entry_indeterminate: SUBMISSION_INDETERMINATE
 ```
 
-A name other than `default` or `legacy` is a path, read at start. A relative path is read under `data`, so `error_codes: error-codes.yaml` reads `/data/error-codes.yaml` by default; an absolute path is read as written, such as a file mounted read-only beside the configuration file. The start fails when the file names a key that is not in the table below, when it maps a key to an empty code, or when two keys map to the same code, a key the file leaves out included, since a client could not tell those two refusals apart. A key the file leaves out takes the `default` profile's code, and the start line is preceded by one warning naming every such key. The start line names the profile as `error_codes=`.
+A name other than `default` or `legacy` is a path, read at start. A relative path is read under `data`, so `error_codes: error-codes.yaml` reads `/data/error-codes.yaml` by default; an absolute path is read as written, such as a file mounted read-only beside the configuration file. The start fails when the file names a key that is not in the following table, or maps a key to an empty code. It also fails when two keys map to the same code, a key the file leaves out included, since a client could not tell those two refusals apart. A key the file leaves out takes the `default` profile's code, and the start line is preceded by one warning naming every such key. The start line names the profile as `error_codes=`.
 
 | Key | `default` | `legacy` | Status | When |
 |---|---|---|---|---|

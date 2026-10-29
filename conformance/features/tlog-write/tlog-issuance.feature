@@ -20,7 +20,8 @@ Feature: tlog-issuance
   which a client that re-serialised the entry or signed something else
   would send; 422 invalid_entry for a body that is not a log entry at
   all. The codes are the server's default profile; a server configured
-  with another error_codes profile fails these scenarios on purpose.
+  with another error_codes profile fails the scenarios whose codes it
+  respells, on purpose.
 
   Background:
     Given the runner holds a fresh operational key

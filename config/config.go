@@ -50,8 +50,8 @@ import (
 // Defaults for the server's own settings, applied when the file leaves
 // them out. Listen binds every interface because the container does not
 // terminate TLS and sits behind the operator's ingress or the local
-// harness. DataDir is the one persistent volume. ErrorCodes is the
-// server's own error code profile.
+// harness. DataDir is the one persistent volume. DefaultErrorCodes is
+// the server's own error code profile.
 const (
 	DefaultListen     = ":8080"
 	DefaultDataDir    = "/data"

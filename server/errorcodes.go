@@ -22,7 +22,7 @@ import (
 type errorKey string
 
 // The keys, one per error code. docs/configuration.md lists each with its
-// status and the routes that answer it.
+// status and the refusal it answers.
 const (
 	keySelfManagedDisabled errorKey = "self_managed_disabled"
 	keyInvalidDomain       errorKey = "invalid_domain"
