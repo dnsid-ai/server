@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
@@ -48,49 +47,29 @@ func (r *Registry) revoke(ctx context.Context, fqdn, reason string, cancel bool)
 	if !dnsidlog.ValidRevocationReason(reason) {
 		return nil, false, ErrInvalidRevocationReason
 	}
-	name, err := dnsid.NormalizeFQDN(fqdn)
-	if err != nil {
-		return nil, false, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
-	}
-	if !r.claim(name) {
-		return nil, false, fmt.Errorf("%w: %s", ErrEntryBusy, name)
-	}
-	defer r.release(name)
-
-	pending, err := r.clearPending(ctx, name, dnsidlog.LogEventRevocation)
-	if err != nil {
-		return nil, false, err
-	}
-	agent, err := r.store.GetAgent(ctx, name)
-	if err != nil {
-		return nil, false, err
-	}
-	if agent.Head == nil && agent.Issuance != nil && agent.Issuance.State == IssuanceAccepted {
-		if agent, err = r.restoreHead(ctx, agent); err != nil {
-			return nil, false, err
+	return r.withAgent(ctx, fqdn, dnsidlog.LogEventRevocation, func(agent *Agent, pending bool) (*Agent, bool, error) {
+		if cancel && agent.Head != nil {
+			return nil, false, &TransitionError{From: agent.State, To: dnsidlog.AgentStateRevoked}
 		}
-	}
-	if cancel && agent.Head != nil {
-		return nil, false, &TransitionError{From: agent.State, To: dnsidlog.AgentStateRevoked}
-	}
-	if agent.State == dnsidlog.AgentStateRevoked {
-		if agent.RevocationReason != reason {
-			return nil, false, fmt.Errorf("%w: %s is revoked for %s", ErrRevokedForAnotherReason, name, agent.RevocationReason)
+		if agent.State == dnsidlog.AgentStateRevoked {
+			if agent.RevocationReason != reason {
+				return nil, false, fmt.Errorf("%w: %s is revoked for %s", ErrRevokedForAnotherReason, agent.FQDN, agent.RevocationReason)
+			}
+			return agent, pending, nil
 		}
-		return agent, pending, nil
-	}
-	if !slices.Contains(transitions[agent.State], dnsidlog.AgentStateRevoked) {
-		return nil, false, &TransitionError{From: agent.State, To: dnsidlog.AgentStateRevoked}
-	}
-	now := r.now().UTC().Truncate(time.Second)
-	event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: name, Timestamp: now, Reason: reason}
-	moved, pending, err := r.appendAfter(ctx, agent, event, func(a *Agent) error { return a.Revoke(reason, now) })
-	if err == nil && agent.Head == nil {
-		// The ISSUANCE row clearPending kept is an orphan now that the agent
-		// has moved; the next pass drops it if this does not.
-		_, _, _ = r.resumeBounded(context.WithoutCancel(ctx), name, keepIfAbsent)
-	}
-	return moved, pending, err
+		if !slices.Contains(transitions[agent.State], dnsidlog.AgentStateRevoked) {
+			return nil, false, &TransitionError{From: agent.State, To: dnsidlog.AgentStateRevoked}
+		}
+		now := r.now().UTC().Truncate(time.Second)
+		event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: agent.FQDN, Timestamp: now, Reason: reason}
+		moved, pending, err := r.appendAfter(ctx, agent, event, func(a *Agent) error { return a.Revoke(reason, now) })
+		if err == nil && agent.Head == nil {
+			// The ISSUANCE row clearPending kept is an orphan now that the agent
+			// has moved; the next pass drops it if this does not.
+			_, _, _ = r.resumeBounded(context.WithoutCancel(ctx), agent.FQDN, keepIfAbsent)
+		}
+		return moved, pending, err
+	})
 }
 
 // clearPending finishes the agent's pending entry before the caller, which
