@@ -167,8 +167,8 @@ func openSigner(plugin config.Plugin, dataDir string) (registry.EntitySigner, er
 type dnsConstructor func(plugin config.Plugin, zone, dataDir string) (registry.DNSProvider, error)
 
 // The DNS provider plugins: memory holds the zones in the process, warns
-// at start and is the default, zonefile writes a zone file per zone for a nameserver
-// to load.
+// at start and is the default; zonefile writes a zone file per zone for
+// a nameserver to load.
 const (
 	dnsProviderMemory   = "memory"
 	dnsProviderZonefile = "zonefile"

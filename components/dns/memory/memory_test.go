@@ -95,9 +95,9 @@ func TestRefusesOtherZones(t *testing.T) {
 	assert.Empty(t, p.Lookup("_dnsid.alice.other.example.test"), "a refused publish stored nothing")
 }
 
-// TestApex: an agent with the zone's own name is at
-// its apex, and its records are published, replaced and withdrawn there
-// like any other agent's.
+// TestApex: an agent with the zone's own name is at its apex, and its
+// records are published, replaced and withdrawn there like any other
+// agent's.
 func TestApex(t *testing.T) {
 	ctx := context.Background()
 	p := memory.New("agents.example.test")
