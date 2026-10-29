@@ -13,7 +13,6 @@ test:
 	go test -race ./...
 
 lint:
-	go vet ./...
 	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.1 run
 
 fmt:
