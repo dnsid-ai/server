@@ -15,7 +15,6 @@ import (
 	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
 	"github.com/dnsid-ai/server/components/dns/zonefile"
 	signerfile "github.com/dnsid-ai/server/components/signer/file"
-	signermemory "github.com/dnsid-ai/server/components/signer/memory"
 	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
 	"github.com/dnsid-ai/server/config"
@@ -126,13 +125,11 @@ func openAuthenticator(plugin config.Plugin) (server.Authenticator, error) {
 // is the data directory, for the file plugin's default location.
 type signerConstructor func(plugin config.Plugin, dataDir string) (registry.EntitySigner, error)
 
-// The signer plugins: file keeps the key under the data directory and is
-// selected when a file has no signer block; memory is the local
-// profile's, a fresh key per start.
-const (
-	defaultSigner = "file"
-	signerMemory  = "memory"
-)
+// defaultSigner is selected when a file has no signer block, and is the
+// only signer plugin. The local profile's memory signer is not in the
+// table, since a file selecting it would lose every record's key at
+// restart; see openProfileSigner.
+const defaultSigner = "file"
 
 // entityKeyFile is the key file under the data directory when the file
 // block names no path.
@@ -140,7 +137,6 @@ const entityKeyFile = "entity.jwk"
 
 var signers = map[string]signerConstructor{
 	defaultSigner: openFileSigner,
-	signerMemory:  newMemorySigner,
 }
 
 func openFileSigner(plugin config.Plugin, dataDir string) (registry.EntitySigner, error) {
@@ -149,14 +145,6 @@ func openFileSigner(plugin config.Plugin, dataDir string) (registry.EntitySigner
 		return nil, err
 	}
 	return signerfile.Open(cmp.Or(c.Path, filepath.Join(dataDir, entityKeyFile)))
-}
-
-func newMemorySigner(plugin config.Plugin, _ string) (registry.EntitySigner, error) {
-	var c signermemory.Config
-	if err := plugin.Decode(&c); err != nil {
-		return nil, err
-	}
-	return signermemory.New()
 }
 
 // openSigner opens the entity key the block selects; serve has filled in

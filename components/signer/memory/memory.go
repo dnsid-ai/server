@@ -1,6 +1,7 @@
-// Package memory is the signer plugin whose entity key is generated at
-// start and kept only in the process, for the local profile, which
-// writes nothing to disk.
+// Package memory is the local profile's signer: an entity key generated
+// at start and kept only in the process. No configuration file can
+// select it, since every restart changes the key and the records it
+// signed stop verifying.
 package memory
 
 import (
@@ -10,10 +11,6 @@ import (
 
 	"github.com/dnsid-ai/server/components/signer"
 )
-
-// Config is the memory block of the signer part in the configuration
-// file (ADR 0003). It has no settings.
-type Config struct{}
 
 // Signer is an entity key kept only in the process. Every start has a
 // different key.

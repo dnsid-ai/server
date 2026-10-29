@@ -14,6 +14,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/dnsid-ai/server/buildinfo"
+	signermemory "github.com/dnsid-ai/server/components/signer/memory"
 	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
 	"github.com/dnsid-ai/server/config"
@@ -129,7 +130,7 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 	if err != nil {
 		return err
 	}
-	signer, err := openSigner(file.Signer, file.DataDir)
+	signer, err := openProfileSigner(file, local)
 	if err != nil {
 		return err
 	}
@@ -259,6 +260,25 @@ func resumePass(ctx context.Context, reg *registry.Registry) {
 	for _, e := range left {
 		log.Printf("WARNING: pending log entry fqdn=%s type=%s age=%s attempts=%d last_error=%q", e.FQDN, e.Type, now.Sub(e.MarkedAt).Truncate(time.Second), e.Attempts, e.LastError)
 	}
+}
+
+// signerMemory names the local profile's signer in the start line. It is
+// not in the signers table, so no file can select it.
+const signerMemory = "memory"
+
+// openProfileSigner opens the signer the file selects, or for the local
+// profile a key generated in memory, with a warning that it is lost at
+// exit.
+func openProfileSigner(file *config.File, local bool) (registry.EntitySigner, error) {
+	if !local || file.Signer.Name != signerMemory {
+		return openSigner(file.Signer, file.DataDir)
+	}
+	s, err := signermemory.New()
+	if err != nil {
+		return nil, fmt.Errorf("signer: %w", err)
+	}
+	log.Printf("WARNING: signer is memory: the entity key is lost at exit, and no record it signed verifies after a restart")
+	return s, nil
 }
 
 // openProfileLog opens the log the file selects, or for the local

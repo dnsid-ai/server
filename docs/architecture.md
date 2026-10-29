@@ -55,7 +55,8 @@ server/
 │   │   ├── file/            registry.EntitySigner over a private JWK file
 │   │   │                    under the data directory
 │   │   └── memory/          registry.EntitySigner over a key generated at
-│   │                        start, for the local profile
+│   │                        start, for the local profile alone; in no
+│   │                        table, so no file selects it
 │   ├── dns/                 what every DNS provider plugin shares: name
 │   │   │                    normalisation and the record-set check
 │   │   ├── memory/          registry.DNSProvider holding zones and records

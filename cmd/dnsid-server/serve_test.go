@@ -150,7 +150,7 @@ func TestServeRejectsUnknownSigner(t *testing.T) {
 	file.Signer = config.Plugin{Name: "kms"}
 	err := serve(context.Background(), file, true)
 	require.Error(t, err)
-	assert.Equal(t, `unknown signer.name "kms" (known: file, memory)`, err.Error())
+	assert.Equal(t, `unknown signer.name "kms" (known: file)`, err.Error())
 }
 
 func TestServeRejectsUnknownSignerField(t *testing.T) {
@@ -246,6 +246,7 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Contains(t, logs.String(), "anonymous")
 	assert.Contains(t, logs.String(), "zone=test entity=registry.test external_url=https://test")
 	assert.Contains(t, logs.String(), "signer=memory")
+	assert.Contains(t, logs.String(), "WARNING: signer is memory")
 	assert.Contains(t, logs.String(), "dns=memory")
 	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=test/tlog tlog_scope=public resume_interval=1m0s events=log)")
 	assert.Contains(t, logs.String(), "event CREATED agent="+created.Domain+" from=PENDING to=PROVISIONING at=", "the log plugin writes the registration's event")
@@ -305,7 +306,7 @@ func serveOnce(t *testing.T, addr, path string, fn func()) {
 // TestEntityKeySurvivesRestart is the done-when check of step 4.1 at the
 // command: a file selecting the file signer serves the same entity key
 // after a restart on the same data directory, from a key file with mode
-// 0600; the memory signer gives a different key each start.
+// 0600; a file cannot select the memory signer.
 func TestEntityKeySurvivesRestart(t *testing.T) {
 	data := t.TempDir()
 	addr := freeAddr(t)
@@ -331,13 +332,12 @@ func TestEntityKeySurvivesRestart(t *testing.T) {
 		assert.FileExists(t, keyPath)
 	})
 
-	t.Run("memory signer", func(t *testing.T) {
-		path := writeConfig(t, "data: "+t.TempDir()+"\nzone: agents.example.test\nsigner:\n  name: memory\n")
-		var first, second string
-		serveOnce(t, addr, path, func() { first = entityKeyKID(t, addr, "agents.example.test") })
-		serveOnce(t, addr, path, func() { second = entityKeyKID(t, addr, "agents.example.test") })
-		assert.NotEqual(t, first, second, "a memory key is fresh each start")
-		assert.NoFileExists(t, filepath.Join(data, "memory"))
+	t.Run("a file cannot select the memory signer", func(t *testing.T) {
+		file, err := config.Load(writeConfig(t, "data: "+t.TempDir()+"\nzone: agents.example.test\nsigner:\n  name: memory\n"))
+		require.NoError(t, err)
+		err = serve(context.Background(), file, false)
+		require.Error(t, err)
+		assert.Equal(t, `unknown signer.name "memory" (known: file)`, err.Error())
 	})
 }
 
@@ -823,6 +823,7 @@ func TestLogKeysSurviveRestart(t *testing.T) {
 func TestServeRejectsUnknownLog(t *testing.T) {
 	file := localProfile()
 	file.DataDir = t.TempDir()
+	file.Signer = config.Plugin{} // the memory signer is the local profile's alone
 	file.TLog = config.Plugin{Name: "s3"}
 	err := serve(context.Background(), file, false)
 	require.Error(t, err)
@@ -832,6 +833,7 @@ func TestServeRejectsUnknownLog(t *testing.T) {
 func TestServeRejectsUnknownLogField(t *testing.T) {
 	file := localProfile()
 	file.DataDir = t.TempDir()
+	file.Signer = config.Plugin{} // the memory signer is the local profile's alone
 	file.TLog = config.Plugin{Name: "tessera", Config: map[string]any{"path": "x"}}
 	err := serve(context.Background(), file, false)
 	require.Error(t, err)
@@ -891,6 +893,7 @@ func TestServeOpensJournal(t *testing.T) {
 		defer held.Close()
 		file := localProfile()
 		file.DataDir = data
+		file.Signer = config.Plugin{} // the memory signer is the local profile's alone
 		err = serve(context.Background(), file, false)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "is in use by another server process")
@@ -945,6 +948,7 @@ func TestServeRefusesLogOlderThanJournal(t *testing.T) {
 	addr := freeAddr(t)
 	file := localProfile()
 	file.DataDir, file.Listen = data, addr
+	file.Signer = config.Plugin{} // the memory signer is the local profile's alone
 	err = serve(context.Background(), file, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "highest_index=2 log_size=0")
