@@ -28,9 +28,10 @@ server/
 │                            Store, DNSProvider, EntitySigner,
 │                            TransparencyLog, EventSink and Journal
 │                            interfaces, the event of each
-│                            transition, the one log write path
-│                            and its resume pass, the memory
-│                            Journal and the log event sink
+│                            transition, the one log write path,
+│                            its log writer and its resume pass,
+│                            the memory Journal and the log event
+│                            sink
 │   └── journal/             the pending-entry journal on SQLite:
 │                            journal.db beside the store
 ├── server/                  HTTP: ServeMux, host routing, auth middleware,
@@ -73,9 +74,9 @@ server/
 │       │                    key files, the witness's cosignature, the
 │       │                    policy document
 │       └── tessera/         registry.TransparencyLog on tessera's posix
-│                            storage: Open and Close, Append, Size and
-│                            Find, the agent's entries read from the
-│                            bundles by their fqdn, the cosigned
+│                            storage: Open and Close, Queue, Await,
+│                            Size and Find, the agent's entries read
+│                            from the bundles by their fqdn, the cosigned
 │                            checkpoint, the reader for tiles and
 │                            entry bundles; the only tessera import
 ├── testkeys/                the key material tests share: pre-generated JWKs
@@ -124,6 +125,7 @@ conformance/tui ──► conformance, godog, dnsid-go, bubbletea
 ## Rules
 
 - **`registry` is the only package with domain logic.** It defines the interfaces it consumes, `Store`, `DNSProvider`, `EntitySigner` and `TransparencyLog`, and `New` requires a store, a signer and a DNS provider, so it ships no implementation of them; `main` supplies the defaults. `Store` has one implementation, `components/store/sqlite`: the local profile opens it at `:memory:` and a persistent deployment at a file under the data directory, so the memory store is the same code as the durable one and not a test double, and a `registry` test that needs a store opens it at `:memory:` too. `storetest.Run` is the one suite every `Store` passes; only test files import it, so it sits beside `sqlite` under `components/store` without joining the runtime graph. The `Journal` contract is a test file in `registry/journal`, which runs it against the SQLite journal and the registry's memory journal, the only two. `testkeys` is the same kind of package: the JWKs tests share, pre-generated under `testkeys/keys/` and loaded by file name, so a test reads as `ed25519-bare` rather than as base64 and every package checks the same keys. A test generates a key only when freshness is the point, as the conformance runner's agent does; the runner cannot import `testkeys`, so it keeps the copies it needs under `conformance/testdata/keys/`.
+- **One goroutine appends to the log.** `registry.New` starts the log writer and `Registry.Close` stops it, which `main` does before the log and the journal close. Every append goes through it: `resume` hands it a row the log does not hold, and it queues each row of a batch with `TransparencyLog.Queue`, waits once with `Await` for a checkpoint covering the batch, then finishes each row. The caller waits within the resume timeout and gets the same answer as before; a row whose caller stopped waiting is still finished, and the agent stays claimed until it is, so no pass or retry appends it twice.
 - **`server` is HTTP only.** It translates requests to `registry` calls and back, and serves the log's read surface through `TransparencyLogReader`, the reader it defines and `components/tlog/tessera` satisfies; tessera's `api/layout` package parses the tile paths. `Authenticator` lives here because `server` is its only consumer. API keys stay here until they outgrow it. Every error code a handler answers is looked up by a stable key in one table, `ErrorCodes` in `server/errorcodes.go`, whose profiles are YAML files embedded beside it, so `server` imports the YAML library for them (see [Configuration](configuration.md#error-codes)). The reference contract's types, `StrictServerInterface` and route registration are generated from `api/openapi.yaml` into `server/generated`. The handlers are the methods of the struct `New` builds; each contract route validates its request against the document before its handler runs; the spec surface is hand-written (ADR 0002).
 - **`server/generated` is exported for importers.** Nothing in it is written by hand. It depends on nothing else of ours and not on dnsid-go, so a program that imports the module can implement the contract with its own handlers and register them on its own mux, or add routes beside the server's. No client is generated. The conformance runner never uses it.
 - **A package exists only to isolate a dependency or to implement an interface.** `components/tlog/tessera` isolates tessera, `components/store/sqlite` and `registry/journal` the driver, `components/dns/zonefile` the DNS library, each other provider its client, `config` the YAML library for the configuration file. The memory provider and the two signers isolate nothing and implement an interface. None of them know about `server`.

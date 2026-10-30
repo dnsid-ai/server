@@ -17,13 +17,18 @@ type TransparencyLog interface {
 	Prefix() string
 	// Scope is the reference's scope: public, testnet or private-<name>.
 	Scope() string
-	// Append adds entry and returns its index once a published
-	// checkpoint commits to it, so the caller answers knowing the entry
-	// is in the log. It returns ctx's error when ctx ends first.
-	Append(ctx context.Context, entry []byte) (uint64, error)
+	// Queue adds entry to the log and returns its index once the log has
+	// sequenced it, before any checkpoint commits to it. The log writer
+	// is its only caller. It returns ctx's error when ctx ends first,
+	// and the entry may still be sequenced.
+	Queue(ctx context.Context, entry []byte) (uint64, error)
+	// Await returns once a published checkpoint commits to the entry at
+	// index, so the caller answers knowing the entry is in the log. It
+	// returns ctx's error when ctx ends first.
+	Await(ctx context.Context, index uint64) error
 	// Size returns the number of entries the log holds, including any no
-	// checkpoint covers yet, so an entry Append accepted before the call
-	// is below it whether or not Append returned. It never waits on the log.
+	// checkpoint covers yet, so an entry Queue sequenced before the call
+	// is below it whether or not Queue returned. It never waits on the log.
 	Size(ctx context.Context) (uint64, error)
 	// Find returns the entries at or after index from, below Size, whose
 	// fqdn member names the agent fqdn, in log order, each with its index,

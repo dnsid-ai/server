@@ -19,7 +19,7 @@ import (
 	"github.com/dnsid-ai/server/server/generated"
 )
 
-// flakyLog is a tessera log whose Size, Append and Find fail with the
+// flakyLog is a tessera log whose Size, Queue and Find fail with the
 // error set for each.
 type flakyLog struct {
 	*tessera.Log
@@ -33,11 +33,11 @@ func (l *flakyLog) Size(ctx context.Context) (uint64, error) {
 	return l.Log.Size(ctx)
 }
 
-func (l *flakyLog) Append(ctx context.Context, entry []byte) (uint64, error) {
+func (l *flakyLog) Queue(ctx context.Context, entry []byte) (uint64, error) {
 	if l.appendErr != nil {
 		return 0, l.appendErr
 	}
-	return l.Log.Append(ctx, entry)
+	return l.Log.Queue(ctx, entry)
 }
 
 func (l *flakyLog) Find(ctx context.Context, fqdn string, from uint64) ([]registry.LoggedEntry, error) {

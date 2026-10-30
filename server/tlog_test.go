@@ -102,8 +102,9 @@ func TestTLogReadSurface(t *testing.T) {
 		assert.True(t, stamp.Equal(tlogNow), "the cosignature carries the time of the read")
 	})
 
-	index, err := l.Append(context.Background(), []byte(`{"kind":"dnsid.lifecycle"}`))
+	index, err := l.Queue(context.Background(), []byte(`{"kind":"dnsid.lifecycle"}`))
 	require.NoError(t, err)
+	require.NoError(t, l.Await(context.Background(), index))
 	require.Equal(t, uint64(0), index)
 
 	t.Run("entry bundle", func(t *testing.T) {

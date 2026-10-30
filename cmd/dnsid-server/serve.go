@@ -108,7 +108,8 @@ func localProfile() *config.File {
 // a DNS provider that can be remote.
 const startupTimeout = 10 * time.Second
 
-// shutdownTimeout bounds the HTTP server's and the log's shutdown.
+// shutdownTimeout bounds the HTTP server's, the log writer's and the
+// log's shutdown.
 const shutdownTimeout = 5 * time.Second
 
 // serve runs the server on file until ctx ends. local says file is the
@@ -186,6 +187,15 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 	if err != nil {
 		return err
 	}
+	// The log writer stops before the log and the journal close, and
+	// after the pass, which feeds it.
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		if err := reg.Close(closeCtx); err != nil {
+			log.Printf("stopping the log writer: %v", err)
+		}
+	}()
 	// Assigned names go under the configured zone, so the provider must
 	// hold it; registry.New takes no context, so the check is here.
 	checkCtx, cancel := context.WithTimeout(context.Background(), startupTimeout)

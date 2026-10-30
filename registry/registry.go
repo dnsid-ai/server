@@ -88,9 +88,11 @@ type Registry struct {
 	// resumePassRunning is set while ResumePending runs, so passes never overlap.
 	resumePassRunning atomic.Bool
 	resumeTimeout     time.Duration
+	writer            logWriter
 }
 
-// New returns a Registry over store for the zone and entity in opts. It
+// New returns a Registry over store for the zone and entity in opts, its
+// log writer running until Close. It
 // returns an error when the zone, the signer or the DNS provider is
 // missing, either name is not a valid DNS name, the external URL is not
 // an https origin, or the signer serves no key.
@@ -160,6 +162,7 @@ func New(store Store, opts Options) (*Registry, error) {
 	if r.zones, err = newZoneCache(r.dns, cmp.Or(opts.ZoneCacheTTL, DefaultZoneCacheTTL)); err != nil {
 		return nil, fmt.Errorf("registry: zone cache: %w", err)
 	}
+	r.startWriter()
 	return r, nil
 }
 

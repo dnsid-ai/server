@@ -16,10 +16,11 @@ type memoryLog struct{ entries [][]byte }
 
 func (l *memoryLog) Prefix() string { return "https://agents.example.test/tlog" }
 func (l *memoryLog) Scope() string  { return "public" }
-func (l *memoryLog) Append(_ context.Context, entry []byte) (uint64, error) {
+func (l *memoryLog) Queue(_ context.Context, entry []byte) (uint64, error) {
 	l.entries = append(l.entries, bytes.Clone(entry))
 	return uint64(len(l.entries) - 1), nil
 }
+func (l *memoryLog) Await(context.Context, uint64) error  { return nil }
 func (l *memoryLog) Size(context.Context) (uint64, error) { return uint64(len(l.entries)), nil }
 func (l *memoryLog) Find(_ context.Context, fqdn string, from uint64) ([]LoggedEntry, error) {
 	var found []LoggedEntry

@@ -54,12 +54,16 @@ const (
 	keepIfAbsent
 )
 
-// claim adds fqdn to the running set and reports whether it was absent.
-// A caller that gets true calls release when its write is done.
+// claim adds fqdn to the running set and reports whether it was absent
+// there and from the log writer. A caller that gets true calls release
+// when its write is done.
 func (r *Registry) claim(fqdn string) bool {
 	r.runningMu.Lock()
 	defer r.runningMu.Unlock()
 	if _, ok := r.running[fqdn]; ok {
+		return false
+	}
+	if _, ok := r.writer.writing[fqdn]; ok {
 		return false
 	}
 	r.running[fqdn] = struct{}{}
@@ -189,8 +193,9 @@ func (r *Registry) finishMove(e *PendingEntry, index uint64) func(*Agent) error 
 // marked, loses its row; one whose exact bytes the log holds at or after
 // FromSize is finished with that index; any other is appended and
 // finished, or with keepIfAbsent left as it is. appended says this call
-// appended it. The caller holds fqdn in the running set, and resume is
-// the only caller of Append. The lookup takes the agent's entries from
+// appended it. The caller holds fqdn in the running set, and the append
+// and its finish run in the log writer, which finishes the entry even
+// when ctx ends first. The lookup takes the agent's entries from
 // Find and matches the exact bytes. It returns ErrNoPendingEntry,
 // errEntryDropped, errEntryAbsent, ErrLogUnavailable when the registry
 // has no log, ErrEntryIndeterminate wrapped when the lookup, the append
@@ -232,18 +237,24 @@ func (r *Registry) resume(ctx context.Context, fqdn string, absent ifAbsent) (in
 		if absent == keepIfAbsent {
 			return 0, false, errEntryAbsent
 		}
-		if index, err = r.tlog.Append(ctx, e.Entry); err != nil {
-			return 0, false, r.attemptFailed(ctx, e, "appending", err)
+		if index, err = r.writeEntry(ctx, e); err != nil {
+			return 0, false, err
 		}
-		appended = true
+		return index, true, nil
 	}
-	if _, err := r.transition(ctx, fqdn, r.finishMove(e, index)); err != nil {
-		return 0, false, r.attemptFailed(ctx, e, "finishing", err)
+	return index, false, r.finish(ctx, e, index)
+}
+
+// finish records e at index on the agent and completes its row. A finish
+// that fails is ErrEntryIndeterminate wrapped, and the row stays.
+func (r *Registry) finish(ctx context.Context, e *PendingEntry, index uint64) error {
+	if _, err := r.transition(ctx, e.FQDN, r.finishMove(e, index)); err != nil {
+		return r.attemptFailed(ctx, e, "finishing", err)
 	}
 	// A row left behind is finished on the next pass, so the answer
 	// stands whatever the journal says.
-	_ = r.journal.Complete(context.WithoutCancel(ctx), fqdn, index)
-	return index, appended, nil
+	_ = r.journal.Complete(context.WithoutCancel(ctx), e.FQDN, index)
+	return nil
 }
 
 // lookUp reports where the log holds e's exact bytes, among the agent's

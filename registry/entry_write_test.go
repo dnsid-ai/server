@@ -19,12 +19,12 @@ import (
 	"github.com/dnsid-ai/server/registry/journal"
 )
 
-// faultyLog wraps a real log: Append fails with appendErr instead of
-// appending, or with afterErr once the real append landed, and Find
-// fails with lookupErr. With started and release set, Append signals and
+// faultyLog wraps a real log: Queue fails with appendErr instead of
+// queueing, or with afterErr once the real queue step landed, and Find
+// fails with lookupErr. With started and release set, Queue signals and
 // waits before anything else. With wedged set, Size and Find wait for
 // their context to end, as a log whose checkpoint never catches up. With
-// broken set, Size, Find and Append all fail with it.
+// broken set, Size, Find and Queue all fail with it.
 type faultyLog struct {
 	*tessera.Log
 	appendErr, afterErr, lookupErr error
@@ -45,7 +45,7 @@ func (l *faultyLog) Size(ctx context.Context) (uint64, error) {
 	return l.Log.Size(ctx)
 }
 
-func (l *faultyLog) Append(ctx context.Context, entry []byte) (uint64, error) {
+func (l *faultyLog) Queue(ctx context.Context, entry []byte) (uint64, error) {
 	if l.started != nil {
 		l.started <- struct{}{}
 		<-l.release
@@ -58,7 +58,7 @@ func (l *faultyLog) Append(ctx context.Context, entry []byte) (uint64, error) {
 		return 0, err
 	}
 	l.appends.Add(1)
-	index, err := l.Log.Append(ctx, entry)
+	index, err := l.Log.Queue(ctx, entry)
 	if err == nil && l.afterErr != nil {
 		err, l.afterErr = l.afterErr, nil
 	}
