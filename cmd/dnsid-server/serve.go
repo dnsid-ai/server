@@ -108,14 +108,69 @@ func localProfile() *config.File {
 // a DNS provider that can be remote.
 const startupTimeout = 10 * time.Second
 
-// shutdownTimeout bounds the HTTP server's, the log writer's and the
-// log's shutdown.
+// shutdownTimeout bounds each of the HTTP server's, the log writer's and
+// the log's shutdown.
 const shutdownTimeout = 5 * time.Second
+
+// running is what serve has started, each part nil until it is.
+type running struct {
+	store      store
+	journal    *journal.Journal
+	log        *profileLog
+	registry   *registry.Registry
+	http       *http.Server
+	stopResume context.CancelFunc
+	resumed    chan struct{}
+}
+
+// shutdown stops what serve started, each part before the ones it feeds:
+// the listener, the resume pass, the log writer, the log, the journal and
+// the store. It returns the HTTP server's error and logs the others.
+func (r *running) shutdown() error {
+	var err error
+	if r.http != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		err = r.http.Shutdown(ctx)
+		cancel()
+	}
+	if r.stopResume != nil {
+		r.stopResume()
+		<-r.resumed
+	}
+	if r.registry != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		if err := r.registry.Close(ctx); err != nil {
+			log.Printf("stopping the log writer: %v", err)
+		}
+		cancel()
+	}
+	if r.log != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		if err := r.log.Close(ctx); err != nil {
+			log.Printf("closing the log: %v", err)
+		}
+		cancel()
+	}
+	if r.journal != nil {
+		if err := r.journal.Close(); err != nil {
+			log.Printf("closing the journal: %v", err)
+		}
+	}
+	if r.store != nil {
+		if err := r.store.Close(); err != nil {
+			log.Printf("closing the store: %v", err)
+		}
+	}
+	return err
+}
 
 // serve runs the server on file until ctx ends. local says file is the
 // local profile, whose log lives in a temporary directory with its keys
 // in memory, so nothing survives exit.
-func serve(ctx context.Context, file *config.File, local bool) error {
+func serve(ctx context.Context, file *config.File, local bool) (err error) {
+	var run running
+	defer func() { err = errors.Join(err, run.shutdown()) }()
+
 	// A block the file leaves out selects the part's default plugin. An
 	// auth block has none: see openAuthenticator.
 	file.Store.Name = cmp.Or(file.Store.Name, defaultStore)
@@ -136,7 +191,7 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	run.store = st
 	auth, err := openAuthenticator(file.Auth)
 	if err != nil {
 		return err
@@ -163,8 +218,7 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 		if err != nil {
 			return err
 		}
-		defer j.Close()
-		pending = j
+		run.journal, pending = j, j
 	}
 	// The log's prefix is the external URL as the records carry it, so
 	// it is derived the way the registry derives it.
@@ -176,26 +230,22 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 	if err != nil {
 		return err
 	}
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
-		if err := tl.Close(closeCtx); err != nil {
-			log.Printf("closing the log: %v", err)
-		}
-	}()
-	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity, ExternalURL: file.ExternalURL, Signer: signer, DNSProvider: dns, ZoneCacheTTL: file.ZoneCacheTTL, TransparencyLog: tl, Journal: pending, Events: events})
+	run.log = tl
+	reg, err := registry.New(st, registry.Options{
+		Zone:            file.Zone,
+		Entity:          file.Entity,
+		ExternalURL:     file.ExternalURL,
+		Signer:          signer,
+		DNSProvider:     dns,
+		ZoneCacheTTL:    file.ZoneCacheTTL,
+		TransparencyLog: tl,
+		Journal:         pending,
+		Events:          events,
+	})
 	if err != nil {
 		return err
 	}
-	// The log writer stops before the log and the journal close, and
-	// after the pass, which feeds it.
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
-		if err := reg.Close(closeCtx); err != nil {
-			log.Printf("stopping the log writer: %v", err)
-		}
-	}()
+	run.registry = reg
 	// Assigned names go under the configured zone, so the provider must
 	// hold it; registry.New takes no context, so the check is here.
 	checkCtx, cancel := context.WithTimeout(context.Background(), startupTimeout)
@@ -227,27 +277,22 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
+	run.http = httpSrv
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpSrv.ListenAndServe() }()
 	// The pass runs beside the listener, so a stuck log never holds the
-	// read routes, and it ends before the log and the journal close.
+	// read routes.
 	resumeCtx, stopResume := context.WithCancel(ctx)
-	resumed := make(chan struct{})
+	run.stopResume, run.resumed = stopResume, make(chan struct{})
 	go func() {
-		defer close(resumed)
+		defer close(run.resumed)
 		resumeLoop(resumeCtx, reg, file.ResumeInterval)
-	}()
-	defer func() {
-		stopResume()
-		<-resumed
 	}()
 	select {
 	case err := <-serveErr:
 		return err
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
-		return httpSrv.Shutdown(shutdownCtx)
+		return nil
 	}
 }
 
