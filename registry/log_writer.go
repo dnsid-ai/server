@@ -74,11 +74,11 @@ func (r *Registry) Close(ctx context.Context) error {
 	}
 }
 
-// writeEntry hands e to the log writer and waits for it to be appended and
+// handToWriter hands e to the log writer and waits for it to be appended and
 // finished, or for ctx to end, which leaves the writer to finish it. The
 // caller holds e's agent in the running set. An error is
 // ErrEntryIndeterminate wrapped.
-func (r *Registry) writeEntry(ctx context.Context, e *PendingEntry) (uint64, error) {
+func (r *Registry) handToWriter(ctx context.Context, e *PendingEntry) (uint64, error) {
 	w := &write{entry: e, done: make(chan writeResult, 1)}
 	r.setWriting(e.FQDN, true)
 	select {
@@ -94,9 +94,7 @@ func (r *Registry) writeEntry(ctx context.Context, e *PendingEntry) (uint64, err
 	case res := <-w.done:
 		return res.index, res.err
 	case <-ctx.Done():
-		failed := indeterminate(e, "appending", ctx.Err())
-		failed.byWriter = true
-		return 0, failed
+		return 0, indeterminate(e, "appending", ctx.Err())
 	}
 }
 
@@ -133,7 +131,7 @@ func (r *Registry) runWriter(ctx context.Context) {
 			case <-r.writer.stop:
 				timer.Stop()
 				for _, w := range batch {
-					r.answer(ctx, w, 0, indeterminate(w.entry, "appending", errWriterStopped))
+					r.answer(w, 0, indeterminate(w.entry, "appending", errWriterStopped))
 				}
 				return
 			}
@@ -144,8 +142,7 @@ func (r *Registry) runWriter(ctx context.Context) {
 }
 
 // writeBatch queues every entry of batch, awaits one checkpoint covering
-// them all, and finishes each, all under the resume timeout; a failure
-// is counted under ctx, which outlives it.
+// them all, and finishes each, all under the resume timeout.
 func (r *Registry) writeBatch(ctx context.Context, batch []*write) {
 	bounded, cancel := context.WithTimeout(ctx, r.resumeTimeout)
 	defer cancel()
@@ -174,23 +171,18 @@ func (r *Registry) writeBatch(ctx context.Context, batch []*write) {
 	for i, w := range batch {
 		wg.Go(func() {
 			if errs[i] != nil {
-				r.answer(ctx, w, 0, indeterminate(w.entry, "appending", errs[i]))
+				r.answer(w, 0, indeterminate(w.entry, "appending", errs[i]))
 				return
 			}
-			r.answer(ctx, w, indices[i], r.finish(bounded, w.entry, indices[i]))
+			r.answer(w, indices[i], r.finish(bounded, w.entry, indices[i]))
 		})
 	}
 	wg.Wait()
 }
 
-// answer counts a failure against w's row under ctx, frees w's agent for
-// the next claim and sends the result to w's caller, who may have
-// stopped waiting.
-func (r *Registry) answer(ctx context.Context, w *write, index uint64, err error) {
-	if failed := (*indeterminateError)(nil); errors.As(err, &failed) {
-		_ = r.journal.RecordAttempt(ctx, w.entry.FQDN, failed.cause)
-		failed.byWriter = true
-	}
+// answer frees w's agent for the next claim and sends the result to w's
+// caller, who may have stopped waiting.
+func (r *Registry) answer(w *write, index uint64, err error) {
 	r.setWriting(w.entry.FQDN, false)
 	w.done <- writeResult{index, err}
 }

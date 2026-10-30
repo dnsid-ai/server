@@ -237,7 +237,7 @@ func (r *Registry) resume(ctx context.Context, fqdn string, absent ifAbsent) (in
 		if absent == keepIfAbsent {
 			return 0, false, errEntryAbsent
 		}
-		if index, err = r.writeEntry(ctx, e); err != nil {
+		if index, err = r.handToWriter(ctx, e); err != nil {
 			return 0, false, err
 		}
 		return index, true, nil
@@ -273,13 +273,11 @@ func (r *Registry) lookUp(ctx context.Context, e *PendingEntry) (uint64, bool, e
 }
 
 // indeterminateError is a failure to do something with a pending entry:
-// it is ErrEntryIndeterminate and its cause. byWriter says the log writer
-// holds the entry and counts the attempt.
+// it is ErrEntryIndeterminate and its cause.
 type indeterminateError struct {
-	doing    string
-	entry    *PendingEntry
-	cause    error
-	byWriter bool
+	doing string
+	entry *PendingEntry
+	cause error
 }
 
 func indeterminate(e *PendingEntry, doing string, cause error) *indeterminateError {
@@ -293,14 +291,14 @@ func (e *indeterminateError) Error() string {
 func (e *indeterminateError) Unwrap() []error { return []error{ErrEntryIndeterminate, e.cause} }
 
 // resumeBounded is resume under the registry's resume timeout. It counts
-// an ErrEntryIndeterminate against the row under ctx, unless the log
-// writer counts it; when ctx has ended too, the attempt is not counted.
+// an ErrEntryIndeterminate against the row under ctx; when ctx has ended
+// too, the attempt is not counted.
 func (r *Registry) resumeBounded(ctx context.Context, fqdn string, absent ifAbsent) (uint64, bool, error) {
 	bounded, cancel := context.WithTimeout(ctx, r.resumeTimeout)
 	defer cancel()
 	index, appended, err := r.resume(bounded, fqdn, absent)
 	var failed *indeterminateError
-	if errors.As(err, &failed) && !failed.byWriter {
+	if errors.As(err, &failed) {
 		_ = r.journal.RecordAttempt(ctx, fqdn, failed.cause)
 	}
 	return index, appended, err
