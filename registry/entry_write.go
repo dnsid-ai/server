@@ -30,9 +30,9 @@ var ErrEntryBusy = errors.New("registry: a log entry for the agent is being subm
 // not finished: it starts no second one.
 var ErrResumeRunning = errors.New("registry: a pass over the pending log entries is already running")
 
-// resumeTimeout bounds one resume, the wait for a covering checkpoint
+// ResumeTimeout bounds one resume, the wait for a covering checkpoint
 // included, so a wedged log holds neither a request nor the pass.
-const resumeTimeout = 5 * time.Second
+const ResumeTimeout = 5 * time.Second
 
 // errEntryDropped is resume's answer when the pending entry was an orphan
 // and its row is gone.
