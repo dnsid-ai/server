@@ -119,23 +119,16 @@ type running struct {
 	journal  *journal.Journal
 	log      *profileLog
 	registry *registry.Registry
-	http     *http.Server
 	// stopResumePending ends resumePendingLoop, and resumePendingDone is
 	// closed once it has returned, so no pass is left using the registry.
 	stopResumePending context.CancelFunc
 	resumePendingDone chan struct{}
 }
 
-// shutdown stops what serve started, each part before the ones it feeds:
-// the listener, the resume pass, the log writer, the log, the journal and
-// the store. It returns the HTTP server's error and logs the others.
-func (r *running) shutdown() error {
-	var err error
-	if r.http != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		err = r.http.Shutdown(ctx)
-		cancel()
-	}
+// shutdown runs once serve has shut the listener down and stops the rest,
+// each part before the ones it feeds: the resume pass, the log writer,
+// the log, the journal and the store. It logs what fails.
+func (r *running) shutdown() {
 	if r.stopResumePending != nil {
 		r.stopResumePending()
 		<-r.resumePendingDone
@@ -164,15 +157,14 @@ func (r *running) shutdown() error {
 			log.Printf("closing the store: %v", err)
 		}
 	}
-	return err
 }
 
 // serve runs the server on file until ctx ends. local says file is the
 // local profile, whose log lives in a temporary directory with its keys
 // in memory, so nothing survives exit.
-func serve(ctx context.Context, file *config.File, local bool) (err error) {
+func serve(ctx context.Context, file *config.File, local bool) error {
 	var run running
-	defer func() { err = errors.Join(err, run.shutdown()) }()
+	defer run.shutdown()
 
 	// A block the file leaves out selects the part's default plugin. An
 	// auth block has none: see openAuthenticator.
@@ -280,7 +272,6 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
-	run.http = httpSrv
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpSrv.ListenAndServe() }()
 	// The pass runs beside the listener, so a stuck log never holds the
@@ -295,7 +286,9 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	case err := <-serveErr:
 		return err
 	case <-ctx.Done():
-		return nil
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		return httpSrv.Shutdown(shutdownCtx)
 	}
 }
 
