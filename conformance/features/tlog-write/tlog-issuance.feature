@@ -11,10 +11,14 @@ Feature: tlog-issuance
 
   The registry keeps one preparation per agent, so asking again answers
   the same bytes; submitting the same entry again answers the same
-  result, and the log takes the entry once. The routes are this server's
-  reference contract, so the statuses and codes are its choices: 201 when
-  the submit appended the entry and 200 when the entry was in the log
-  already; 404 preparation_not_found for an
+  result, and the log takes the entry once. The submit does not wait for
+  the log: the registry answers 202 with the entry submitting, its hash
+  and no index, and appends the entry on its own. The agent polls its
+  status until chain_record_status is accepted, then sends the same bytes
+  again for the 200 that carries the index and the final event
+  reference. The routes are this server's reference contract, so the
+  statuses and codes are its choices: 202 submitting and 200 accepted;
+  404 preparation_not_found for an
   entry with no preparation to check it against; 422
   preparation_mismatch for bytes that differ from what was prepared,
   which a client that re-serialised the entry or signed something else
@@ -32,12 +36,23 @@ Feature: tlog-issuance
     When it asks the registry to prepare its ISSUANCE entry
     Then the registry answers 201 with a prepared entry bound to the record's log reference
     When it countersigns the entry and submits it
-    Then the registry answers 201 with the entry accepted
-    When it reads the status of that agent
+    Then the registry answers 202 with the entry submitting
+    When it reads the status of that agent until chain_record_status is accepted
     Then the registry answers 200 with:
-      | status               | READY  |
-      | protocolStatus.state | ACTIVE |
-      | dns_published        | true   |
+      | status               | READY    |
+      | protocolStatus.state | ACTIVE   |
+      | dns_published        | true     |
+      | chain_record_status  | accepted |
+
+  @tlog-issuance-acknowledged
+  Scenario: the submit is acknowledged before its index, which the same bytes answer later
+    Given it has asked the registry to prepare its ISSUANCE entry
+    When it countersigns the entry and submits it
+    Then the registry answers 202 with the entry submitting
+    When it reads the status of that agent until chain_record_status is accepted
+    And it submits the same entry again
+    Then the registry answers 200 with the entry accepted
+    And the stream its status names holds exactly one ISSUANCE entry for that agent
 
   @tlog-issuance-prepare-replay
   Scenario: asking again answers the same entry
