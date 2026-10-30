@@ -125,10 +125,10 @@ type running struct {
 	registry       *registry.Registry
 	http           *http.Server
 	cancelRequests context.CancelFunc
-	// stopPasses ends the resume loop, and passesDone is closed once it
-	// has returned, so no pass is left using the registry.
-	stopPasses context.CancelFunc
-	passesDone chan struct{}
+	// stopResumePending ends resumePendingLoop, and resumePendingDone is
+	// closed once it has returned, so no pass is left using the registry.
+	stopResumePending context.CancelFunc
+	resumePendingDone chan struct{}
 }
 
 // shutdown stops what serve started, each part before the ones it feeds:
@@ -147,9 +147,9 @@ func (r *running) shutdown() error {
 		cancelGrace()
 		r.cancelRequests()
 	}
-	if r.stopPasses != nil {
-		r.stopPasses()
-		<-r.passesDone
+	if r.stopResumePending != nil {
+		r.stopResumePending()
+		<-r.resumePendingDone
 	}
 	if r.registry != nil {
 		if err := r.registry.Close(ctx); err != nil {
@@ -296,11 +296,11 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	go func() { serveErr <- httpSrv.ListenAndServe() }()
 	// The pass runs beside the listener, so a stuck log never holds the
 	// read routes.
-	passCtx, stopPasses := context.WithCancel(ctx)
-	run.stopPasses, run.passesDone = stopPasses, make(chan struct{})
+	resumePendingCtx, stopResumePending := context.WithCancel(ctx)
+	run.stopResumePending, run.resumePendingDone = stopResumePending, make(chan struct{})
 	go func() {
-		defer close(run.passesDone)
-		resumeLoop(passCtx, reg, file.ResumeInterval)
+		defer close(run.resumePendingDone)
+		resumePendingLoop(resumePendingCtx, reg, file.ResumeInterval)
 	}()
 	select {
 	case err := <-serveErr:
@@ -319,9 +319,9 @@ func errorCodesPath(setting, dataDir string) string {
 	return filepath.Join(dataDir, setting)
 }
 
-// resumeLoop resumes the pending log entries at once and then every
+// resumePendingLoop resumes the pending log entries at once and then every
 // interval until ctx ends.
-func resumeLoop(ctx context.Context, reg *registry.Registry, interval time.Duration) {
+func resumePendingLoop(ctx context.Context, reg *registry.Registry, interval time.Duration) {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	for {
