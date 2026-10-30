@@ -66,20 +66,16 @@ func TestJournalIsExclusive(t *testing.T) {
 	require.NoError(t, second.Close())
 }
 
-// TestJournalKeepsLockAfterCancel: calls whose context ended still run,
-// so no query is interrupted and the lock is never dropped with its
-// connection.
+// TestJournalKeepsLockAfterCancel: a call whose context ended before it
+// ran fails, and the journal still writes and refuses a second open.
 func TestJournalKeepsLockAfterCancel(t *testing.T) {
 	path := filepath.Join(t.TempDir(), journal.File)
 	j := open(t, path)
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
-	require.NoError(t, j.Put(ended, pendingEntry("a.example.test")))
-	_, err := j.Get(ended, "a.example.test")
-	require.NoError(t, err)
-	_, err = j.List(ended)
-	require.NoError(t, err)
+	assert.ErrorIs(t, j.Put(ended, pendingEntry("a.example.test")), context.Canceled)
 
-	_, err = journal.Open(path)
-	assert.ErrorContains(t, err, "is in use by another server process", "the first journal still holds the lock")
+	require.NoError(t, j.Put(context.Background(), pendingEntry("a.example.test")))
+	_, err := journal.Open(path)
+	assert.ErrorContains(t, err, "is in use by another server process", "the journal still holds the lock")
 }

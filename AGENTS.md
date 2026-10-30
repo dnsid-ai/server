@@ -18,6 +18,7 @@ The open-source server half of the DNSid protocol. Module path `github.com/dnsid
 `NOTICE.txt`, `go.sum` and the oapi-codegen output are generated; run `make tidy generate notices` after changing dependencies or `api/openapi.yaml`, since the repo-hygiene workflow fails when any is stale. A new generated file is checked by adding its make target to that workflow's list. If go-licenses reports "does not have module info" for the standard library, run `GOROOT=$(go env GOROOT) make notices`.
 
 - Every published URL, issuer and log origin derives from the operator's configuration. Nothing is hard-coded to one operator.
+- The smallest change that works wins: code that does not exist cannot break. Before building a mechanism, measure the simplest alternative, such as a dependency's option or a changed constant, and build only what it leaves undone.
 - Extension points are small interfaces defined where they are consumed, each with a working default, so the server runs with nothing else configured.
 - One internal tenant. Nothing on the wire, in configuration or in the CLI names an organisation.
 - The container does not terminate TLS, has one HTTP port, one volume at `/data`, and is a single writer.
@@ -34,5 +35,6 @@ The open-source server half of the DNSid protocol. Module path `github.com/dnsid
 
 - Public writing an agent posts says so: a comment or reply, inline or not, starts with `[agent comment]`, and a pull request or issue body ends with a footer saying an agent generated it.
 - A question about a design choice is not a request to change it. Answer, offer the change, and wait.
+- A task file's design is a hypothesis. When a measurement shows a simpler path, report the numbers and ask before building.
 - Each round of changes on a branch is a new commit. Never amend or squash a branch; squashing happens at merge.
 - Open one pull request at a time, and push later commits to it while it is open. Never merge unless asked.

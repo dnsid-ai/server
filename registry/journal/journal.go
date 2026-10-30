@@ -139,7 +139,6 @@ const columns = `fqdn, type, entry, from_size, marked_at, attempts, last_error`
 
 // Put implements registry.Journal.
 func (j *Journal) Put(ctx context.Context, e *registry.PendingEntry) error {
-	ctx = uncancelled(ctx)
 	if e.FromSize > math.MaxInt64 {
 		return fmt.Errorf("journal: log size %d does not fit", e.FromSize)
 	}
@@ -154,7 +153,6 @@ func (j *Journal) Put(ctx context.Context, e *registry.PendingEntry) error {
 
 // Get implements registry.Journal.
 func (j *Journal) Get(ctx context.Context, fqdn string) (*registry.PendingEntry, error) {
-	ctx = uncancelled(ctx)
 	e, err := scan(j.db.QueryRowContext(ctx, `SELECT `+columns+` FROM pending_entries WHERE fqdn = ?`, fqdn))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, registry.ErrNoPendingEntry
@@ -167,7 +165,6 @@ func (j *Journal) Get(ctx context.Context, fqdn string) (*registry.PendingEntry,
 
 // List implements registry.Journal.
 func (j *Journal) List(ctx context.Context) ([]*registry.PendingEntry, error) {
-	ctx = uncancelled(ctx)
 	rows, err := j.db.QueryContext(ctx, `SELECT `+columns+` FROM pending_entries ORDER BY fqdn`)
 	if err != nil {
 		return nil, fmt.Errorf("journal: list: %w", err)
@@ -189,7 +186,6 @@ func (j *Journal) List(ctx context.Context) ([]*registry.PendingEntry, error) {
 
 // Delete implements registry.Journal.
 func (j *Journal) Delete(ctx context.Context, fqdn string) error {
-	ctx = uncancelled(ctx)
 	if _, err := j.db.ExecContext(ctx, `DELETE FROM pending_entries WHERE fqdn = ?`, fqdn); err != nil {
 		return fmt.Errorf("journal: delete %s: %w", fqdn, err)
 	}
@@ -198,7 +194,6 @@ func (j *Journal) Delete(ctx context.Context, fqdn string) error {
 
 // RecordAttempt implements registry.Journal.
 func (j *Journal) RecordAttempt(ctx context.Context, fqdn string, cause error) error {
-	ctx = uncancelled(ctx)
 	message := "unknown error"
 	if cause != nil {
 		message = cause.Error()
@@ -213,7 +208,6 @@ func (j *Journal) RecordAttempt(ctx context.Context, fqdn string, cause error) e
 // Complete implements registry.Journal: the delete and the highest index
 // change in one transaction.
 func (j *Journal) Complete(ctx context.Context, fqdn string, index uint64) (err error) {
-	ctx = uncancelled(ctx)
 	if index > math.MaxInt64 {
 		return fmt.Errorf("journal: log index %d does not fit", index)
 	}
@@ -241,7 +235,6 @@ func (j *Journal) Complete(ctx context.Context, fqdn string, index uint64) (err 
 
 // HighestIndex implements registry.Journal.
 func (j *Journal) HighestIndex(ctx context.Context) (uint64, bool, error) {
-	ctx = uncancelled(ctx)
 	var index int64
 	err := j.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, highestIndexKey).Scan(&index)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -251,13 +244,6 @@ func (j *Journal) HighestIndex(ctx context.Context) (uint64, bool, error) {
 		return 0, false, fmt.Errorf("journal: highest index: %w", err)
 	}
 	return uint64(index), true, nil
-}
-
-// uncancelled is ctx without its cancellation. A cancelled query
-// interrupts SQLite, and the driver then discards the connection and
-// the exclusive lock it holds, so a journal write always runs to its end.
-func uncancelled(ctx context.Context) context.Context {
-	return context.WithoutCancel(ctx)
 }
 
 func oneRow(res sql.Result, missing error) error {

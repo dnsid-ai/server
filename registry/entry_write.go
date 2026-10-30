@@ -30,9 +30,9 @@ var ErrEntryBusy = errors.New("registry: a log entry for the agent is being subm
 // not finished: it starts no second one.
 var ErrResumeRunning = errors.New("registry: a pass over the pending log entries is already running")
 
-// resumeTimeout bounds one resume, the wait for a covering checkpoint
+// ResumeTimeout bounds one resume, the wait for a covering checkpoint
 // included, so a wedged log holds neither a request nor the pass.
-const resumeTimeout = 5 * time.Second
+const ResumeTimeout = 5 * time.Second
 
 // errEntryDropped is resume's answer when the pending entry was an orphan
 // and its row is gone.
@@ -233,17 +233,23 @@ func (r *Registry) resume(ctx context.Context, fqdn string, absent ifAbsent) (in
 			return 0, false, errEntryAbsent
 		}
 		if index, err = r.tlog.Append(ctx, e.Entry); err != nil {
-			return 0, false, r.attemptFailed(ctx, e, "appending", err)
+			return 0, false, indeterminate(e, "appending", err)
 		}
 		appended = true
 	}
-	if _, err := r.transition(ctx, fqdn, r.finishMove(e, index)); err != nil {
-		return 0, false, r.attemptFailed(ctx, e, "finishing", err)
+	return index, appended, r.finish(ctx, e, index)
+}
+
+// finish records e at index on the agent and completes its row. A finish
+// that fails is ErrEntryIndeterminate wrapped, and the row stays.
+func (r *Registry) finish(ctx context.Context, e *PendingEntry, index uint64) error {
+	if _, err := r.transition(ctx, e.FQDN, r.finishMove(e, index)); err != nil {
+		return indeterminate(e, "finishing", err)
 	}
 	// A row left behind is finished on the next pass, so the answer
 	// stands whatever the journal says.
-	_ = r.journal.Complete(context.WithoutCancel(ctx), fqdn, index)
-	return index, appended, nil
+	_ = r.journal.Complete(ctx, e.FQDN, index)
+	return nil
 }
 
 // lookUp reports where the log holds e's exact bytes, among the agent's
@@ -251,7 +257,7 @@ func (r *Registry) resume(ctx context.Context, fqdn string, absent ifAbsent) (in
 func (r *Registry) lookUp(ctx context.Context, e *PendingEntry) (uint64, bool, error) {
 	logged, err := r.tlog.Find(ctx, e.FQDN, e.FromSize)
 	if err != nil {
-		return 0, false, r.attemptFailed(ctx, e, "looking up", err)
+		return 0, false, indeterminate(e, "looking up", err)
 	}
 	for _, l := range logged {
 		if bytes.Equal(l.Entry, e.Entry) {
@@ -261,19 +267,36 @@ func (r *Registry) lookUp(ctx context.Context, e *PendingEntry) (uint64, bool, e
 	return 0, false, nil
 }
 
-// attemptFailed counts the failure against the row and returns it as
-// ErrEntryIndeterminate. The count outlives a ctx the timeout ended.
-func (r *Registry) attemptFailed(ctx context.Context, e *PendingEntry, doing string, cause error) error {
-	err := fmt.Errorf("%w: %s the %s entry of %s: %w", ErrEntryIndeterminate, doing, e.Type, e.FQDN, cause)
-	_ = r.journal.RecordAttempt(context.WithoutCancel(ctx), e.FQDN, cause)
-	return err
+// indeterminateError is a failure to do something with a pending entry:
+// it is ErrEntryIndeterminate and its cause.
+type indeterminateError struct {
+	doing string
+	entry *PendingEntry
+	cause error
 }
 
-// resumeBounded is resume under the registry's resume timeout.
+func indeterminate(e *PendingEntry, doing string, cause error) *indeterminateError {
+	return &indeterminateError{doing: doing, entry: e, cause: cause}
+}
+
+func (e *indeterminateError) Error() string {
+	return fmt.Sprintf("%v: %s the %s entry of %s: %v", ErrEntryIndeterminate, e.doing, e.entry.Type, e.entry.FQDN, e.cause)
+}
+
+func (e *indeterminateError) Unwrap() []error { return []error{ErrEntryIndeterminate, e.cause} }
+
+// resumeBounded is resume under the registry's resume timeout. It counts
+// an ErrEntryIndeterminate against the row under ctx; when ctx has ended
+// too, the attempt is not counted.
 func (r *Registry) resumeBounded(ctx context.Context, fqdn string, absent ifAbsent) (uint64, bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, r.resumeTimeout)
+	bounded, cancel := context.WithTimeout(ctx, r.resumeTimeout)
 	defer cancel()
-	return r.resume(ctx, fqdn, absent)
+	index, appended, err := r.resume(bounded, fqdn, absent)
+	var failed *indeterminateError
+	if errors.As(err, &failed) {
+		_ = r.journal.RecordAttempt(ctx, fqdn, failed.cause)
+	}
+	return index, appended, err
 }
 
 // ResumePending resumes every entry in the journal, each under the resume

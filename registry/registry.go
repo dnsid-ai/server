@@ -144,7 +144,7 @@ func New(store Store, opts Options) (*Registry, error) {
 		journal:     opts.Journal,
 		running:     map[string]struct{}{},
 	}
-	r.resumeTimeout = resumeTimeout
+	r.resumeTimeout = ResumeTimeout
 	if r.journal == nil {
 		r.journal = NewMemoryJournal()
 	}
