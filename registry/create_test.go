@@ -84,7 +84,6 @@ func newRegistry(t *testing.T, store registry.Store, opts registry.Options) *reg
 	}
 	r, err := newWithDefaults(store, opts)
 	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, r.Close(context.Background())) })
 	return r
 }
 

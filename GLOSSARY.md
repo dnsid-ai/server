@@ -34,10 +34,6 @@ The `sqlite` store opened at `:memory:`: the local profile's store, the same cod
 
 Where the registry keeps each log entry it has decided to append and has not finished: the exact bytes, the agent, the entry type and the log's size before the append, one row per agent at most. A retry, a restart and the periodic pass resume a row by looking for the bytes in the log and finishing, or appending them when they are absent. The file `journal.db` beside the store, or memory in the no-file profile; it is not a replaceable part, and the `Store` knows nothing of it. _Avoid_: outbox, queue.
 
-## Log writer
-
-The one goroutine in the registry that appends to the transparency log. A request, a restart or the pass hands it a pending-entry journal row that the log does not hold; it collects rows for a short interval, queues them, awaits one checkpoint that covers them all and finishes each, even after the request that handed it the row has stopped waiting. _Avoid_: appender, batcher.
-
 ## Chain head
 
 The last entry of an agent's stream the registry finished, kept on the agent: its sequence, its logical event ID, the hash of the state after it and its index in the log. The registry builds the next entry it signs, such as a REVOCATION, from it; it is never served as evidence that an entry is in the log, which comes from the log itself. An agent REVOKED with no chain head never had its ISSUANCE in the log, and its status reads CANCELLED. _Avoid_: stream state, last entry.

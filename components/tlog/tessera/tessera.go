@@ -22,11 +22,10 @@ import (
 	"github.com/dnsid-ai/server/components/tlog"
 )
 
-// The appender's timing. The registry's log writer hands a batch over at
-// once, so a batch as large as the writer's flushes on arrival and a short
-// age flushes a smaller one; checkpoints at the posix driver's minimum
-// interval let Await return promptly, and a republish each minute keeps
-// an idle log's checkpoint signature recent.
+// The appender's timing. Concurrent appends share a batch of up to
+// batchMaxSize, flushed after batchMaxAge, checkpoints at the posix
+// driver's minimum interval let Append return promptly, and a republish
+// each minute keeps an idle log's checkpoint signature recent.
 const (
 	batchMaxSize                = 256
 	batchMaxAge                 = 10 * time.Millisecond
@@ -188,28 +187,18 @@ func (l *Log) Checkpoint(ctx context.Context) ([]byte, error) {
 	return l.keys.Cosign(raw)
 }
 
-// Queue adds entry to the log and returns its index once tessera has
-// sequenced it, which writes the entry and counts it in Size; no
-// checkpoint need commit to it yet. Tessera's sequencing takes no
-// context, so ctx does not bound the wait for it.
-func (l *Log) Queue(ctx context.Context, entry []byte) (uint64, error) {
+// Append adds entry to the log and returns its index once a published
+// checkpoint commits to it, so a caller can answer knowing the entry is
+// in the log. It returns ctx's error when ctx ends first.
+func (l *Log) Append(ctx context.Context, entry []byte) (uint64, error) {
 	if len(entry) == 0 {
 		return 0, errors.New("tlog: an entry must not be empty")
 	}
-	index, err := l.appender.Add(ctx, tessera.NewEntry(entry))()
+	index, _, err := l.awaiter.Await(ctx, l.appender.Add(ctx, tessera.NewEntry(entry)))
 	if err != nil {
-		return 0, fmt.Errorf("tlog: queueing: %w", err)
+		return 0, fmt.Errorf("tlog: appending: %w", err)
 	}
 	return index.Index, nil
-}
-
-// Await returns once a published checkpoint commits to the entry at
-// index. It returns ctx's error when ctx ends first.
-func (l *Log) Await(ctx context.Context, index uint64) error {
-	if _, _, err := l.awaiter.Await(ctx, func() (tessera.Index, error) { return tessera.Index{Index: index}, nil }); err != nil {
-		return fmt.Errorf("tlog: waiting for a checkpoint covering index %d: %w", index, err)
-	}
-	return nil
 }
 
 // Size returns the number of entries tessera has written to the log,
@@ -234,7 +223,7 @@ type Entry = struct {
 // JSON fqdn member names fqdn, compared without case as dnsid-go's
 // scanner does, in log order. An entry that is not a JSON object with an
 // fqdn is skipped. Tessera writes a bundle before it counts its entries,
-// so every entry below Size is readable; Find then waits, as Await
+// so every entry below Size is readable; Find then waits, as Append
 // does, for a checkpoint that commits to the last one it returns.
 func (l *Log) Find(ctx context.Context, fqdn string, from uint64) ([]Entry, error) {
 	size, err := l.Size(ctx)
@@ -266,8 +255,9 @@ func (l *Log) Find(ctx context.Context, fqdn string, from uint64) ([]Entry, erro
 		}
 	}
 	if len(found) > 0 {
-		if err := l.Await(ctx, found[len(found)-1].Index); err != nil {
-			return nil, err
+		last := found[len(found)-1].Index
+		if _, _, err := l.awaiter.Await(ctx, func() (tessera.Index, error) { return tessera.Index{Index: last}, nil }); err != nil {
+			return nil, fmt.Errorf("tlog: waiting for a checkpoint covering index %d: %w", last, err)
 		}
 	}
 	return found, nil
