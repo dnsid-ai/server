@@ -22,10 +22,10 @@ import (
 	"github.com/dnsid-ai/server/components/tlog"
 )
 
-// The appender's timing. Concurrent appends share a batch of up to
-// batchMaxSize, flushed after batchMaxAge, checkpoints at the posix
-// driver's minimum interval let Append return promptly, and a republish
-// each minute keeps an idle log's checkpoint signature recent.
+// Concurrent appends share a batch of up to batchMaxSize, flushed after
+// batchMaxAge. Checkpoints at the posix driver's minimum interval let
+// Append return promptly, and a republish each minute keeps an idle log's
+// checkpoint signature recent.
 const (
 	batchMaxSize                = 256
 	batchMaxAge                 = 10 * time.Millisecond

@@ -125,7 +125,8 @@ type running struct {
 }
 
 // shutdown stops what serve started, each part before the ones it feeds:
-// the listener, the resume pass, the log, the journal and the store. It returns the HTTP server's error and logs the others.
+// the listener, the resume pass, the log, the journal and the store. It
+// returns the HTTP server's error and logs the others.
 func (r *running) shutdown() error {
 	var err error
 	if r.http != nil {
