@@ -272,9 +272,8 @@ func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (res
 }
 
 // resumeIssuance resumes the agent's marked ISSUANCE entry and returns
-// the preparation as accepted. The log writer finishes the entry when the
-// request ends first, so a client that drops the connection finds the
-// result on retry.
+// the preparation as accepted. A request that ends first leaves the entry
+// journaled, and a retry or the next pass finishes it.
 func (r *Registry) resumeIssuance(ctx context.Context, name string) (*Issuance, bool, error) {
 	_, appended, err := r.resumeBounded(ctx, name, appendIfAbsent)
 	if errors.Is(err, ErrNoPendingEntry) {

@@ -108,18 +108,16 @@ func localProfile() *config.File {
 // a DNS provider that can be remote.
 const startupTimeout = 10 * time.Second
 
-// shutdownTimeout bounds each of the HTTP server's, the log writer's and
-// the log's shutdown; it covers one resume, so a request waiting on its
-// log entry can finish.
+// shutdownTimeout bounds each of the HTTP server's and the log's shutdown;
+// it covers one resume, so a request waiting on its log entry can finish.
 const shutdownTimeout = max(3*time.Second, registry.ResumeTimeout)
 
 // running is what serve has started, each part nil until it is.
 type running struct {
-	store    store
-	journal  *journal.Journal
-	tlog     *profileLog
-	registry *registry.Registry
-	http     *http.Server
+	store   store
+	journal *journal.Journal
+	tlog    *profileLog
+	http    *http.Server
 	// stopResumePending ends resumePendingLoop, and resumePendingDone is
 	// closed once it has returned, so no pass is left using the registry.
 	stopResumePending context.CancelFunc
@@ -127,8 +125,7 @@ type running struct {
 }
 
 // shutdown stops what serve started, each part before the ones it feeds:
-// the listener, the resume pass, the log writer, the log, the journal and
-// the store. It returns the HTTP server's error and logs the others.
+// the listener, the resume pass, the log, the journal and the store. It returns the HTTP server's error and logs the others.
 func (r *running) shutdown() error {
 	var err error
 	if r.http != nil {
@@ -139,13 +136,6 @@ func (r *running) shutdown() error {
 	if r.stopResumePending != nil {
 		r.stopResumePending()
 		<-r.resumePendingDone
-	}
-	if r.registry != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		if err := r.registry.Close(ctx); err != nil {
-			log.Printf("stopping the log writer: %v", err)
-		}
-		cancel()
 	}
 	if r.tlog != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
@@ -248,7 +238,6 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	if err != nil {
 		return err
 	}
-	run.registry = reg
 	// Assigned names go under the configured zone, so the provider must
 	// hold it; registry.New takes no context, so the check is here.
 	checkCtx, cancel := context.WithTimeout(context.Background(), startupTimeout)

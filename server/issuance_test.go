@@ -35,7 +35,7 @@ type issuanceLog interface {
 	TransparencyLogReader
 }
 
-// heldLog is a tessera log whose Queue sends on started, waits for
+// heldLog is a tessera log whose Append sends on started, waits for
 // release and then fails with err when it is set, and whose Size fails
 // with sizeErr when it is set.
 type heldLog struct {
@@ -51,13 +51,13 @@ func (l *heldLog) Size(ctx context.Context) (uint64, error) {
 	return l.Log.Size(ctx)
 }
 
-func (l *heldLog) Queue(ctx context.Context, entry []byte) (uint64, error) {
+func (l *heldLog) Append(ctx context.Context, entry []byte) (uint64, error) {
 	l.started <- struct{}{}
 	<-l.release
 	if l.err != nil {
 		return 0, l.err
 	}
-	return l.Log.Queue(ctx, entry)
+	return l.Log.Append(ctx, entry)
 }
 
 // The agent the issuance tests register, under the ed25519-a key.

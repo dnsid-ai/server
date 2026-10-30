@@ -5,10 +5,8 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -125,7 +123,8 @@ func TestCheckpointVerifies(t *testing.T) {
 	assert.Equal(t, 1, policy.WitnessQuorum)
 
 	entry := []byte("entry one")
-	index := appendEntry(t, l, entry)
+	index, err := l.Append(context.Background(), entry)
+	require.NoError(t, err)
 	assert.Equal(t, uint64(0), index)
 	cp, err = l.Checkpoint(context.Background())
 	require.NoError(t, err)
@@ -169,7 +168,8 @@ func TestKeysSurviveReopen(t *testing.T) {
 	dir, keyFile, witnessFile := filepath.Join(data, "log"), filepath.Join(data, "log.key"), filepath.Join(data, "log-witness.key")
 
 	first := open(t, dir, keyFile, witnessFile)
-	appendEntry(t, first, []byte("entry"))
+	_, err := first.Append(context.Background(), []byte("entry"))
+	require.NoError(t, err)
 	logKey, witnessKey := first.LogKey(), first.WitnessKey()
 	require.NoError(t, first.Close(context.Background()))
 
@@ -270,52 +270,10 @@ func TestRefusesBadPrefixOrScope(t *testing.T) {
 	})
 }
 
-// appendEntry queues entry and awaits a checkpoint covering it, as the
-// registry's log writer does.
-func appendEntry(t *testing.T, l *tessera.Log, entry []byte) uint64 {
-	t.Helper()
-	index, err := l.Queue(context.Background(), entry)
-	require.NoError(t, err)
-	require.NoError(t, l.Await(context.Background(), index))
-	return index
-}
-
-func TestQueueRefusesEmptyEntry(t *testing.T) {
+func TestAppendRefusesEmptyEntry(t *testing.T) {
 	l := open(t, t.TempDir(), "", "")
-	_, err := l.Queue(context.Background(), nil)
+	_, err := l.Append(context.Background(), nil)
 	require.Error(t, err)
-}
-
-// TestQueueThenAwait: a queued entry has its index and is below Size
-// before Await, and Await returns once the checkpoint covers it; Await
-// for an index the log never reaches returns when its context ends.
-func TestQueueThenAwait(t *testing.T) {
-	ctx := context.Background()
-	l := open(t, t.TempDir(), "", "")
-	indices := make([]uint64, 3)
-	var wg sync.WaitGroup
-	for i := range indices {
-		wg.Go(func() {
-			var err error
-			indices[i], err = l.Queue(ctx, fmt.Appendf(nil, "entry %d", i))
-			assert.NoError(t, err)
-		})
-	}
-	wg.Wait()
-	assert.ElementsMatch(t, []uint64{0, 1, 2}, indices)
-	size, err := l.Size(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, uint64(3), size, "a queued entry is below Size")
-
-	require.NoError(t, l.Await(ctx, 2))
-	cp, err := l.Checkpoint(ctx)
-	require.NoError(t, err)
-	parsed, _ := parseCheckpoint(t, l, cp)
-	assert.Equal(t, uint64(3), parsed.Size)
-
-	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
-	defer cancel()
-	assert.ErrorIs(t, l.Await(short, 3), context.DeadlineExceeded)
 }
 
 // TestReadsTilesAndBundles checks the two reads the server's read
@@ -326,7 +284,8 @@ func TestQueueThenAwait(t *testing.T) {
 func TestReadsTilesAndBundles(t *testing.T) {
 	l := open(t, t.TempDir(), "", "")
 	entry := []byte(`{"kind":"dnsid.lifecycle"}`)
-	index := appendEntry(t, l, entry)
+	index, err := l.Append(context.Background(), entry)
+	require.NoError(t, err)
 	require.Equal(t, uint64(0), index)
 
 	tile, err := l.ReadTile(context.Background(), 0, 0, 1)
@@ -366,7 +325,8 @@ func TestSizeAndFind(t *testing.T) {
 	bob := []byte(`{"fqdn":"bob.example.test","n":1}`)
 	alice2 := []byte(`{"fqdn":"alice.example.test","n":2}`)
 	for _, entry := range [][]byte{alice0, bob, []byte("not JSON"), alice2} {
-		appendEntry(t, l, entry)
+		_, err := l.Append(ctx, entry)
+		require.NoError(t, err)
 	}
 	check := func(t *testing.T, l *tessera.Log) {
 		t.Helper()
