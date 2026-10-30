@@ -10,11 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
-	"modernc.org/sqlite" // registers the "sqlite" driver
-	sqlite3 "modernc.org/sqlite/lib"
+	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
 	"github.com/dnsid-ai/server/registry"
 )
@@ -46,9 +46,10 @@ var migrations = []string{
 const highestIndexKey = "highest_index"
 
 // Journal is a registry.Journal on one SQLite database, on a single
-// connection as the store is.
+// connection as the store is, with the file locked until Close.
 type Journal struct {
-	db *sql.DB
+	db   *sql.DB
+	lock *os.File
 }
 
 var _ registry.Journal = (*Journal)(nil)
@@ -58,45 +59,49 @@ var _ registry.Journal = (*Journal)(nil)
 // file another process holds open is an error naming it, so a second
 // server on the same volume fails to start.
 func Open(path string) (*Journal, error) {
-	// Every connection the pool opens is in exclusive mode, so one that
-	// replaces a discarded connection takes the lock again on its next
-	// write, or fails with SQLITE_BUSY when another process holds it.
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=locking_mode(EXCLUSIVE)")
+	f, err := lockFile(path)
 	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		_ = f.Close()
 		return nil, fmt.Errorf("journal: open %s: %w", path, err)
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	db.SetConnMaxLifetime(0)
 	db.SetConnMaxIdleTime(0)
-	if err := lock(context.Background(), db); err != nil {
-		_ = db.Close()
-		var busy *sqlite.Error
-		if errors.As(err, &busy) && busy.Code()&0xff == sqlite3.SQLITE_BUSY {
-			return nil, fmt.Errorf("journal: %s is in use by another server process: %w", path, err)
-		}
-		return nil, fmt.Errorf("journal: open %s: %w", path, err)
-	}
 	if err := migrate(context.Background(), db); err != nil {
 		_ = db.Close()
+		_ = f.Close()
 		return nil, fmt.Errorf("journal: migrate %s: %w", path, err)
 	}
-	return &Journal{db: db}, nil
+	return &Journal{db: db, lock: f}, nil
 }
 
-// Close releases the database.
+// Close releases the database and its lock.
 func (j *Journal) Close() error {
-	return j.db.Close()
+	err := j.db.Close()
+	return errors.Join(err, j.lock.Close())
 }
 
-// lock takes the exclusive lock with a write transaction; in exclusive
-// locking mode SQLite then holds it until the connection closes.
-func lock(ctx context.Context, db *sql.DB) error {
-	if _, err := db.ExecContext(ctx, `BEGIN EXCLUSIVE`); err != nil {
-		return err
+// lockFile creates path when absent and takes an advisory lock on it,
+// held by the returned file until it is closed and apart from any
+// connection, so a cancelled query never drops it.
+func lockFile(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("journal: open %s: %w", path, err)
 	}
-	_, err := db.ExecContext(ctx, `COMMIT`)
-	return err
+	if err := flock(f); err != nil {
+		_ = f.Close()
+		if errors.Is(err, errLocked) {
+			return nil, fmt.Errorf("journal: %s is in use by another server process", path)
+		}
+		return nil, fmt.Errorf("journal: lock %s: %w", path, err)
+	}
+	return f, nil
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
@@ -139,7 +144,6 @@ const columns = `fqdn, type, entry, from_size, marked_at, attempts, last_error`
 
 // Put implements registry.Journal.
 func (j *Journal) Put(ctx context.Context, e *registry.PendingEntry) error {
-	ctx = uncancelled(ctx)
 	if e.FromSize > math.MaxInt64 {
 		return fmt.Errorf("journal: log size %d does not fit", e.FromSize)
 	}
@@ -154,7 +158,6 @@ func (j *Journal) Put(ctx context.Context, e *registry.PendingEntry) error {
 
 // Get implements registry.Journal.
 func (j *Journal) Get(ctx context.Context, fqdn string) (*registry.PendingEntry, error) {
-	ctx = uncancelled(ctx)
 	e, err := scan(j.db.QueryRowContext(ctx, `SELECT `+columns+` FROM pending_entries WHERE fqdn = ?`, fqdn))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, registry.ErrNoPendingEntry
@@ -167,7 +170,6 @@ func (j *Journal) Get(ctx context.Context, fqdn string) (*registry.PendingEntry,
 
 // List implements registry.Journal.
 func (j *Journal) List(ctx context.Context) ([]*registry.PendingEntry, error) {
-	ctx = uncancelled(ctx)
 	rows, err := j.db.QueryContext(ctx, `SELECT `+columns+` FROM pending_entries ORDER BY fqdn`)
 	if err != nil {
 		return nil, fmt.Errorf("journal: list: %w", err)
@@ -189,7 +191,6 @@ func (j *Journal) List(ctx context.Context) ([]*registry.PendingEntry, error) {
 
 // Delete implements registry.Journal.
 func (j *Journal) Delete(ctx context.Context, fqdn string) error {
-	ctx = uncancelled(ctx)
 	if _, err := j.db.ExecContext(ctx, `DELETE FROM pending_entries WHERE fqdn = ?`, fqdn); err != nil {
 		return fmt.Errorf("journal: delete %s: %w", fqdn, err)
 	}
@@ -198,7 +199,6 @@ func (j *Journal) Delete(ctx context.Context, fqdn string) error {
 
 // RecordAttempt implements registry.Journal.
 func (j *Journal) RecordAttempt(ctx context.Context, fqdn string, cause error) error {
-	ctx = uncancelled(ctx)
 	message := "unknown error"
 	if cause != nil {
 		message = cause.Error()
@@ -213,7 +213,6 @@ func (j *Journal) RecordAttempt(ctx context.Context, fqdn string, cause error) e
 // Complete implements registry.Journal: the delete and the highest index
 // change in one transaction.
 func (j *Journal) Complete(ctx context.Context, fqdn string, index uint64) (err error) {
-	ctx = uncancelled(ctx)
 	if index > math.MaxInt64 {
 		return fmt.Errorf("journal: log index %d does not fit", index)
 	}
@@ -241,7 +240,6 @@ func (j *Journal) Complete(ctx context.Context, fqdn string, index uint64) (err 
 
 // HighestIndex implements registry.Journal.
 func (j *Journal) HighestIndex(ctx context.Context) (uint64, bool, error) {
-	ctx = uncancelled(ctx)
 	var index int64
 	err := j.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, highestIndexKey).Scan(&index)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -251,13 +249,6 @@ func (j *Journal) HighestIndex(ctx context.Context) (uint64, bool, error) {
 		return 0, false, fmt.Errorf("journal: highest index: %w", err)
 	}
 	return uint64(index), true, nil
-}
-
-// uncancelled is ctx without its cancellation. A cancelled query
-// interrupts SQLite, and the driver then discards the connection and
-// the exclusive lock it holds, so a journal write always runs to its end.
-func uncancelled(ctx context.Context) context.Context {
-	return context.WithoutCancel(ctx)
 }
 
 func oneRow(res sql.Result, missing error) error {

@@ -101,9 +101,9 @@ func Open(ctx context.Context, opts Options) (*Log, error) {
 		return nil, err
 	}
 
-	// The lifecycle context is the log's own: tessera must be shut down
-	// before its context is cancelled, and Close does both in that order.
-	lifecycle, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	// The lifecycle context is the log's own, not ctx: tessera must be
+	// shut down before its context is cancelled, and Close does both.
+	lifecycle, cancel := context.WithCancel(context.Background())
 	driver, err := posix.New(lifecycle, posix.Config{Path: opts.Dir})
 	if err != nil {
 		cancel()

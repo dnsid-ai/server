@@ -85,16 +85,18 @@ func (r *Registry) writeEntry(ctx context.Context, e *PendingEntry) (uint64, err
 	case r.writer.writes <- w:
 	case <-r.writer.stop:
 		r.setWriting(e.FQDN, false)
-		return 0, r.attemptFailed(ctx, e, "appending", errWriterStopped)
+		return 0, indeterminate(e, "appending", errWriterStopped)
 	case <-ctx.Done():
 		r.setWriting(e.FQDN, false)
-		return 0, r.attemptFailed(ctx, e, "appending", ctx.Err())
+		return 0, indeterminate(e, "appending", ctx.Err())
 	}
 	select {
 	case res := <-w.done:
 		return res.index, res.err
 	case <-ctx.Done():
-		return 0, r.attemptFailed(ctx, e, "appending", ctx.Err())
+		failed := indeterminate(e, "appending", ctx.Err())
+		failed.byWriter = true
+		return 0, failed
 	}
 }
 
@@ -131,7 +133,7 @@ func (r *Registry) runWriter(ctx context.Context) {
 			case <-r.writer.stop:
 				timer.Stop()
 				for _, w := range batch {
-					r.answer(w, 0, r.attemptFailed(ctx, w.entry, "appending", errWriterStopped))
+					r.answer(ctx, w, 0, indeterminate(w.entry, "appending", errWriterStopped))
 				}
 				return
 			}
@@ -142,14 +144,15 @@ func (r *Registry) runWriter(ctx context.Context) {
 }
 
 // writeBatch queues every entry of batch, awaits one checkpoint covering
-// them all, and finishes each, all under the resume timeout.
+// them all, and finishes each, all under the resume timeout; a failure
+// is counted under ctx, which outlives it.
 func (r *Registry) writeBatch(ctx context.Context, batch []*write) {
-	ctx, cancel := context.WithTimeout(ctx, r.resumeTimeout)
+	bounded, cancel := context.WithTimeout(ctx, r.resumeTimeout)
 	defer cancel()
 	indices, errs := make([]uint64, len(batch)), make([]error, len(batch))
 	var wg sync.WaitGroup
 	for i, w := range batch {
-		wg.Go(func() { indices[i], errs[i] = r.tlog.Queue(ctx, w.entry.Entry) })
+		wg.Go(func() { indices[i], errs[i] = r.tlog.Queue(bounded, w.entry.Entry) })
 	}
 	wg.Wait()
 	var last uint64
@@ -160,7 +163,7 @@ func (r *Registry) writeBatch(ctx context.Context, batch []*write) {
 		}
 	}
 	if queued {
-		if err := r.tlog.Await(ctx, last); err != nil {
+		if err := r.tlog.Await(bounded, last); err != nil {
 			for i := range errs {
 				if errs[i] == nil {
 					errs[i] = err
@@ -171,18 +174,23 @@ func (r *Registry) writeBatch(ctx context.Context, batch []*write) {
 	for i, w := range batch {
 		wg.Go(func() {
 			if errs[i] != nil {
-				r.answer(w, 0, r.attemptFailed(ctx, w.entry, "appending", errs[i]))
+				r.answer(ctx, w, 0, indeterminate(w.entry, "appending", errs[i]))
 				return
 			}
-			r.answer(w, indices[i], r.finish(ctx, w.entry, indices[i]))
+			r.answer(ctx, w, indices[i], r.finish(bounded, w.entry, indices[i]))
 		})
 	}
 	wg.Wait()
 }
 
-// answer frees w's agent for the next claim and sends the result to w's
-// caller, who may have stopped waiting.
-func (r *Registry) answer(w *write, index uint64, err error) {
+// answer counts a failure against w's row under ctx, frees w's agent for
+// the next claim and sends the result to w's caller, who may have
+// stopped waiting.
+func (r *Registry) answer(ctx context.Context, w *write, index uint64, err error) {
+	if failed := (*indeterminateError)(nil); errors.As(err, &failed) {
+		_ = r.journal.RecordAttempt(ctx, w.entry.FQDN, failed.cause)
+		failed.byWriter = true
+	}
 	r.setWriting(w.entry.FQDN, false)
 	w.done <- writeResult{index, err}
 }

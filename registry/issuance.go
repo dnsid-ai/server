@@ -272,11 +272,10 @@ func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (res
 }
 
 // resumeIssuance resumes the agent's marked ISSUANCE entry and returns
-// the preparation as accepted. The resume outlives the caller's request,
-// so a client that drops the connection finds the result on retry, and
-// is bounded by the resume timeout instead.
+// the preparation as accepted. The log writer finishes the entry when the
+// request ends first, so a client that drops the connection finds the
+// result on retry.
 func (r *Registry) resumeIssuance(ctx context.Context, name string) (*Issuance, bool, error) {
-	ctx = context.WithoutCancel(ctx)
 	_, appended, err := r.resumeBounded(ctx, name, appendIfAbsent)
 	if errors.Is(err, ErrNoPendingEntry) {
 		return nil, false, fmt.Errorf("%w: %s is marked submitting with no pending entry", ErrEntryIndeterminate, name)
