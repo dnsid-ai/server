@@ -150,14 +150,14 @@ func putInState(t *testing.T, store registry.Store, state dnsidlog.AgentState) {
 	require.NoError(t, store.UpdateAgent(context.Background(), agent))
 }
 
-// activate submits entry, resumes it as serve's loop does and submits the
+// activate submits entry, resumes it as Run does and submits the
 // same bytes again: a synchronous activation, for tests that start from it.
 func activate(ctx context.Context, r *registry.Registry, fqdn string, entry []byte) (*registry.Issuance, error) {
 	result, err := r.Activate(ctx, fqdn, entry)
 	if err != nil || result.State != registry.IssuanceSubmitting {
 		return result, err
 	}
-	if err := r.ResumeAcknowledged(ctx, fqdn); err != nil {
+	if err := registry.ResumeAcknowledged(ctx, r, fqdn); err != nil {
 		return nil, err
 	}
 	return r.Activate(ctx, fqdn, entry)
@@ -165,7 +165,7 @@ func activate(ctx context.Context, r *registry.Registry, fqdn string, entry []by
 
 // TestActivate is the done-when check on the registry side: the submit
 // is acknowledged as submitting with the agent still PROVISIONING and its
-// name on Acknowledged; ResumeAcknowledged appends it to a real log, the
+// name handed to Run; resuming it appends it to a real log, the
 // agent moves to ACTIVE with its records republished, and the same bytes
 // then answer the accepted preparation without touching the log again.
 func TestActivate(t *testing.T) {
@@ -186,13 +186,13 @@ func TestActivate(t *testing.T) {
 	assert.Equal(t, dnsidlog.AgentStateProvisioning, stored.State)
 	assertLogSize(t, l, 0)
 	select {
-	case name := <-r.Acknowledged():
+	case name := <-registry.Acknowledged(r):
 		assert.Equal(t, recordFQDN, name)
 	default:
-		t.Fatal("the acknowledged name is not on Acknowledged")
+		t.Fatal("the acknowledged name is not on the channel Run reads")
 	}
 
-	require.NoError(t, r.ResumeAcknowledged(ctx, recordFQDN))
+	require.NoError(t, registry.ResumeAcknowledged(ctx, r, recordFQDN))
 	result, err := r.Activate(ctx, recordFQDN, entry)
 	require.NoError(t, err)
 	assert.Equal(t, registry.IssuanceAccepted, result.State)

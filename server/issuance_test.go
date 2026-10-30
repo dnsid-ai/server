@@ -162,6 +162,33 @@ func countersign(t *testing.T, lr string, prepared []byte) []byte {
 	return entry
 }
 
+// runRegistry runs r's background appends until the test ends.
+func runRegistry(t *testing.T, r *registry.Registry) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.Run(ctx, time.Hour, nil)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+}
+
+// waitAccepted polls the agent's status until its chain_record_status is
+// accepted.
+func waitAccepted(t *testing.T, h http.Handler) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/agent/"+issuanceFQDN+"/status", nil)
+		req.Host = "registry.example.test"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		var detail generated.AgentDetail
+		return json.Unmarshal(rec.Body.Bytes(), &detail) == nil && detail.ChainRecordStatus != nil &&
+			*detail.ChainRecordStatus == generated.AgentDetailChainRecordStatusAccepted
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
 func agentStatus(t *testing.T, h http.Handler) generated.AgentDetail {
 	t.Helper()
 	resp := serveOn(t, h, "registry.example.test", "/api/v1/agent/"+issuanceFQDN+"/status")
@@ -221,7 +248,8 @@ func TestIssuanceRoutes(t *testing.T) {
 	assert.NotContains(t, string(body), `"lr"`)
 	assert.Equal(t, generated.AgentDetailChainRecordStatusSubmitting, *agentStatus(t, h).ChainRecordStatus)
 
-	require.NoError(t, r.ResumeAcknowledged(context.Background(), <-r.Acknowledged()))
+	runRegistry(t, r)
+	waitAccepted(t, h)
 	resp, body = postEntry(t, h, issuanceFQDN, "events", "", entry)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var result dnsid.SubmissionResult
@@ -378,13 +406,12 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 			close(l.sizeRelease)
 			require.Equal(t, http.StatusAccepted, <-first)
 
-			resumed := make(chan error)
-			go func() { resumed <- r.ResumeAcknowledged(ctx, <-r.Acknowledged()) }()
+			runRegistry(t, r)
 			<-l.started
 			resp, body := postEntry(t, h, issuanceFQDN, "events", "", entry)
 			assert.Equalf(t, http.StatusAccepted, resp.StatusCode, "the same bytes during the append; body: %s", body)
 			close(l.release)
-			require.NoError(t, <-resumed)
+			waitAccepted(t, h)
 			resp, body = postEntry(t, h, issuanceFQDN, "events", "", entry)
 			assert.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 

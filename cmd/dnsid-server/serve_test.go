@@ -933,7 +933,7 @@ func TestResumePassWarns(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, pending.Put(ctx, &registry.PendingEntry{FQDN: agent.FQDN, Type: dnsidlog.LogEventKeyRotation, Entry: []byte("entry"), MarkedAt: time.Now().Add(-time.Hour)}))
 
-	resumePass(ctx, reg)
+	warnPending(reg.ResumePending(ctx))
 	assert.Contains(t, logs.String(), "WARNING: pending log entry fqdn="+agent.FQDN+" type=KEY_ROTATION age=1h0m0s attempts=1 last_error=\"registry: no finish for a KEY_ROTATION entry\"")
 }
 
@@ -1050,7 +1050,7 @@ func TestShutdownWaitsForBackgroundAppend(t *testing.T) {
 	run.stopResumePending, run.resumePendingDone = stop, make(chan struct{})
 	go func() {
 		defer close(run.resumePendingDone)
-		resumePendingLoop(loopCtx, reg, time.Hour)
+		reg.Run(loopCtx, time.Hour, nil)
 	}()
 	result, err := reg.Activate(ctx, agent.FQDN, countersigned(t, prepared))
 	require.NoError(t, err)

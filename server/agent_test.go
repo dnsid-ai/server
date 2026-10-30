@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -393,7 +392,6 @@ func TestGetAgentStatus(t *testing.T) {
 // ISSUANCE entry is, submitting then accepted, and nothing before the
 // submit or for an agent cancelled before its entry landed.
 func TestGetAgentStatusChainRecordStatus(t *testing.T) {
-	ctx := context.Background()
 	h, r, _ := issuanceServer(t, openTLog(t))
 	prepared, lr := prepare(t, h)
 	assert.Nil(t, agentStatus(t, h).ChainRecordStatus, "prepared")
@@ -401,7 +399,8 @@ func TestGetAgentStatusChainRecordStatus(t *testing.T) {
 	require.Equal(t, http.StatusAccepted, resp.StatusCode)
 	require.NotNil(t, agentStatus(t, h).ChainRecordStatus)
 	assert.Equal(t, generated.AgentDetailChainRecordStatusSubmitting, *agentStatus(t, h).ChainRecordStatus)
-	require.NoError(t, r.ResumeAcknowledged(ctx, <-r.Acknowledged()))
+	runRegistry(t, r)
+	waitAccepted(t, h)
 	require.NotNil(t, agentStatus(t, h).ChainRecordStatus)
 	assert.Equal(t, generated.AgentDetailChainRecordStatusAccepted, *agentStatus(t, h).ChainRecordStatus)
 

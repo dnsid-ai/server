@@ -118,22 +118,19 @@ func TestRetireRouteRefuses(t *testing.T) {
 		prepared, lr := prepare(t, h)
 		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode)
-		done := make(chan error)
-		go func() { done <- r.ResumeAcknowledged(context.Background(), <-r.Acknowledged()) }()
+		runRegistry(t, r)
 		<-l.started
 		status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
 		assert.Equal(t, http.StatusConflict, status)
 		assert.Equal(t, "submission_busy", errorCode(t, body))
 		close(l.release)
-		assert.NoError(t, <-done)
 	})
 	t.Run("pending ISSUANCE the log cannot settle", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
-		h, r, _ := issuanceServer(t, l)
+		h, _, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
 		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
-		require.Equal(t, http.StatusAccepted, resp.StatusCode)
-		require.Error(t, r.ResumeAcknowledged(context.Background(), <-r.Acknowledged()))
+		require.Equal(t, http.StatusAccepted, resp.StatusCode, "journaled and never appended")
 		l.findErr = assert.AnError
 		status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
 		assert.Equal(t, http.StatusServiceUnavailable, status)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -333,6 +334,35 @@ func (r *Registry) ResumePending(ctx context.Context) ([]*PendingEntry, error) {
 		}
 	}
 	return left, nil
+}
+
+// Run appends each entry Activate acknowledges in its own goroutine, and
+// resumes the journal at once and every interval, until ctx ends; it then
+// waits for those appends and returns. report, when set, gets each pass's
+// result while ctx is live. Without Run, an acknowledged entry is appended
+// only by a call to ResumePending.
+func (r *Registry) Run(ctx context.Context, interval time.Duration, report func(left []*PendingEntry, err error)) {
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	var appends sync.WaitGroup
+	defer appends.Wait()
+	pass := func() {
+		left, err := r.ResumePending(ctx)
+		if report != nil && !errors.Is(err, ErrResumeRunning) && ctx.Err() == nil {
+			report(left, err)
+		}
+	}
+	pass()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case name := <-r.acknowledged:
+			appends.Go(func() { _ = r.resumeAcknowledged(ctx, name) })
+		case <-tick.C:
+			pass()
+		}
+	}
 }
 
 // LogBehindError reports a log older than the journal's record of it: an

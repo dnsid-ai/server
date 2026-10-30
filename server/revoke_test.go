@@ -71,14 +71,15 @@ func revokeBody(reason string) string {
 	return `{"agent_id":"` + issuanceFQDN + `","reason":"` + reason + `"}`
 }
 
-// activateAgent takes the agent through its ISSUANCE entry, resuming it
-// as serve's loop does.
+// activateAgent takes the agent through its ISSUANCE entry, with r's Run
+// appending it as serve's does.
 func activateAgent(t *testing.T, h http.Handler, r *registry.Registry) {
 	t.Helper()
 	prepared, lr := prepare(t, h)
 	resp, body := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
 	require.Equalf(t, http.StatusAccepted, resp.StatusCode, "body: %s", body)
-	require.NoError(t, r.ResumeAcknowledged(context.Background(), <-r.Acknowledged()))
+	runRegistry(t, r)
+	waitAccepted(t, h)
 }
 
 func errorCode(t *testing.T, raw []byte) string {
@@ -203,12 +204,10 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 			prepared, lr := prepare(t, h)
 			resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
 			require.Equal(t, http.StatusAccepted, resp.StatusCode)
-			done := make(chan error)
-			go func() { done <- r.ResumeAcknowledged(context.Background(), <-r.Acknowledged()) }()
+			runRegistry(t, r)
 			<-l.started
 			status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
 			close(l.release)
-			assert.NoError(t, <-done)
 			return sdkError(t, status, body)
 		}
 		e := busy(t, ErrorCodes{})
@@ -220,11 +219,10 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 	})
 	t.Run("pending ISSUANCE the log cannot clear", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
-		h, r, _ := issuanceServer(t, l)
+		h, _, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
 		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
-		require.Equal(t, http.StatusAccepted, resp.StatusCode)
-		require.Error(t, r.ResumeAcknowledged(context.Background(), <-r.Acknowledged()))
+		require.Equal(t, http.StatusAccepted, resp.StatusCode, "journaled and never appended")
 		l.findErr = assert.AnError
 		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
 		assert.Equal(t, http.StatusServiceUnavailable, status)

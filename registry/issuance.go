@@ -174,7 +174,7 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent) ([]byte, e
 }
 
 // Activate takes the agent's countersigned ISSUANCE entry, journals it
-// and marks it submitting; the entry is appended after the call returns,
+// and marks it submitting; Run appends the entry after the call returns,
 // and its finish moves the agent to ACTIVE and republishes its records
 // (ADR 0001). The countersignature is the proof that the agent holds the
 // key it registered. entry must be the bytes PrepareIssuance answered
@@ -215,7 +215,7 @@ func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (*Is
 		select {
 		case r.acknowledged <- name:
 		default:
-			// The next pass resumes it.
+			// Run's next pass resumes it.
 		}
 	}
 	return result, err
@@ -317,22 +317,11 @@ func (r *Registry) submitted(ctx context.Context, agent *Agent, entry []byte) (r
 	return issuance.clone(), true, nil
 }
 
-// Acknowledged carries the name of each agent whose ISSUANCE entry
-// Activate acknowledged, for ResumeAcknowledged to append; a name that
-// does not fit is dropped, and ResumePending finishes the entry. An
-// importer who builds the registry without serve must run
-// ResumeAcknowledged on these names.
-func (r *Registry) Acknowledged() <-chan string {
-	return r.acknowledged
-}
-
-// ResumeAcknowledged appends and finishes the agent's acknowledged entry
-// through the one resume path, under the resume timeout. It returns nil
-// when the entry is finished or nothing is pending for the agent,
-// ErrEntryBusy, doing nothing, while another call holds the agent, since
-// that call or the next pass finishes the entry, and resume's errors
-// otherwise, with the row kept for the next pass.
-func (r *Registry) ResumeAcknowledged(ctx context.Context, fqdn string) error {
+// resumeAcknowledged appends and finishes the agent's acknowledged entry
+// through the one resume path. It returns nil when the entry is finished
+// or nothing is pending for the agent, ErrEntryBusy while another call
+// holds the agent, and resume's errors otherwise, with the row kept.
+func (r *Registry) resumeAcknowledged(ctx context.Context, fqdn string) error {
 	if !r.claim(fqdn) {
 		return fmt.Errorf("%w: %s", ErrEntryBusy, fqdn)
 	}

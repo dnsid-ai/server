@@ -88,8 +88,8 @@ type Registry struct {
 	// resumePassRunning is set while ResumePending runs, so passes never overlap.
 	resumePassRunning atomic.Bool
 	resumeTimeout     time.Duration
-	// acknowledged carries the agents whose entry a submit acknowledged
-	// and nothing has appended yet.
+	// acknowledged carries the agents whose entry a submit acknowledged,
+	// for Run to append.
 	acknowledged chan string
 }
 

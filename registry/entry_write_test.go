@@ -173,14 +173,14 @@ func TestActivateRecovers(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, registry.IssuanceSubmitting, result.State)
 		done := make(chan error)
-		go func() { done <- r.ResumeAcknowledged(ctx, <-r.Acknowledged()) }()
+		go func() { done <- registry.ResumeNext(ctx, r) }()
 		<-l.started
 		again, err := r.Activate(ctx, recordFQDN, entry)
 		require.NoError(t, err, "a duplicate during the append is not busy")
 		assert.Equal(t, registry.IssuanceSubmitting, again.State)
 		_, err = r.Activate(ctx, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrPreparationMismatch, "other bytes meanwhile")
-		assert.ErrorIs(t, r.ResumeAcknowledged(ctx, recordFQDN), registry.ErrEntryBusy)
+		assert.ErrorIs(t, registry.ResumeAcknowledged(ctx, r, recordFQDN), registry.ErrEntryBusy)
 		left, err := r.ResumePending(ctx)
 		require.NoError(t, err)
 		assert.Len(t, left, 1, "the pass skips the agent the resume holds")
@@ -280,7 +280,7 @@ func TestActivateRecovers(t *testing.T) {
 		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
 
 		l.lookupErr = assert.AnError
-		assert.ErrorIs(t, r.ResumeAcknowledged(ctx, recordFQDN), registry.ErrEntryIndeterminate)
+		assert.ErrorIs(t, registry.ResumeAcknowledged(ctx, r, recordFQDN), registry.ErrEntryIndeterminate)
 		row, err := j.Get(ctx, recordFQDN)
 		require.NoError(t, err)
 		assert.Equal(t, 2, row.Attempts)
@@ -360,6 +360,37 @@ func TestResumeOnTicker(t *testing.T) {
 	state, _ := agentState(t, store)
 	assert.Equal(t, dnsidlog.AgentStateActive, state)
 	assertLogSize(t, l, 1)
+}
+
+// TestRun: Run appends an acknowledged entry with no other call, reports
+// each pass, and returns once ctx ends.
+func TestRun(t *testing.T) {
+	ctx := context.Background()
+	l := openLog(t)
+	r, _, store, entry := recovering(t, l, nil)
+	runCtx, stop := context.WithCancel(ctx)
+	passes := make(chan []*registry.PendingEntry, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.Run(runCtx, time.Hour, func(left []*registry.PendingEntry, err error) {
+			assert.NoError(t, err)
+			passes <- left
+		})
+	}()
+	assert.Empty(t, <-passes, "the start-up pass finds nothing")
+
+	result, err := r.Activate(ctx, recordFQDN, entry)
+	require.NoError(t, err)
+	require.Equal(t, registry.IssuanceSubmitting, result.State)
+	assert.Eventually(t, func() bool {
+		state, _ := agentState(t, store)
+		return state == dnsidlog.AgentStateActive
+	}, 5*time.Second, 10*time.Millisecond)
+	assertLogSize(t, l, 1)
+
+	stop()
+	<-done
 }
 
 // TestResumeIsBounded: passes never overlap, and a wedged log ends one
@@ -522,7 +553,7 @@ func TestRevokeRecovers(t *testing.T) {
 		_, err = j.Get(ctx, recordFQDN)
 		assert.ErrorIs(t, err, registry.ErrNoPendingEntry, "the row was dropped")
 
-		require.NoError(t, s.r.ResumeAcknowledged(ctx, <-s.r.Acknowledged()), "the resume finds nothing to do")
+		require.NoError(t, registry.ResumeNext(ctx, s.r), "the resume finds nothing to do")
 		assertLogSize(t, l, 0)
 		_, err = s.r.Activate(ctx, recordFQDN, s.entry)
 		var refused *registry.TransitionError

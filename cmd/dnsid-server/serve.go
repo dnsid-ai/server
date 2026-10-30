@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/urfave/cli/v3"
@@ -119,7 +118,7 @@ type running struct {
 	journal *journal.Journal
 	tlog    *profileLog
 	http    *http.Server
-	// stopResumePending ends resumePendingLoop, and resumePendingDone is
+	// stopResumePending ends the registry's Run, and resumePendingDone is
 	// closed once it has returned, so no pass is left using the registry.
 	stopResumePending context.CancelFunc
 	resumePendingDone chan struct{}
@@ -280,7 +279,7 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	run.stopResumePending, run.resumePendingDone = stopResumePending, make(chan struct{})
 	go func() {
 		defer close(run.resumePendingDone)
-		resumePendingLoop(resumePendingCtx, reg, file.ResumeInterval)
+		reg.Run(resumePendingCtx, file.ResumeInterval, warnPending)
 	}()
 	select {
 	case err := <-serveErr:
@@ -299,35 +298,10 @@ func errorCodesPath(setting, dataDir string) string {
 	return filepath.Join(dataDir, setting)
 }
 
-// resumePendingLoop resumes the pending log entries at once and then every
-// interval, and appends each acknowledged entry in its own goroutine, until
-// ctx ends; it returns once those appends have.
-func resumePendingLoop(ctx context.Context, reg *registry.Registry, interval time.Duration) {
-	tick := time.NewTicker(interval)
-	defer tick.Stop()
-	var appends sync.WaitGroup
-	defer appends.Wait()
-	resumePass(ctx, reg)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case name := <-reg.Acknowledged():
-			appends.Go(func() { _ = reg.ResumeAcknowledged(ctx, name) })
-		case <-tick.C:
-			resumePass(ctx, reg)
-		}
-	}
-}
-
-// resumePass runs one pass and writes a warning line per entry it could
-// not finish: the stuck-entry signal.
-func resumePass(ctx context.Context, reg *registry.Registry) {
-	left, err := reg.ResumePending(ctx)
-	if errors.Is(err, registry.ErrResumeRunning) {
-		return
-	}
-	if err != nil && ctx.Err() == nil {
+// warnPending writes a warning line per entry a pass could not finish:
+// the stuck-entry signal.
+func warnPending(left []*registry.PendingEntry, err error) {
+	if err != nil {
 		log.Printf("WARNING: resuming pending log entries: %v", err)
 	}
 	now := time.Now()

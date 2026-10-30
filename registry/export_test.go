@@ -1,6 +1,9 @@
 package registry
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // SetResumeTimeout shortens r's resume timeout for a test.
 func SetResumeTimeout(r *Registry, d time.Duration) { r.resumeTimeout = d }
@@ -8,3 +11,17 @@ func SetResumeTimeout(r *Registry, d time.Duration) { r.resumeTimeout = d }
 // DropAcknowledged makes r drop every acknowledged name, as a full channel
 // does.
 func DropAcknowledged(r *Registry) { r.acknowledged = make(chan string) }
+
+// Acknowledged is r's channel of acknowledged names, which Run reads.
+func Acknowledged(r *Registry) <-chan string { return r.acknowledged }
+
+// ResumeAcknowledged is what Run does with one acknowledged name.
+func ResumeAcknowledged(ctx context.Context, r *Registry, fqdn string) error {
+	return r.resumeAcknowledged(ctx, fqdn)
+}
+
+// ResumeNext takes the next acknowledged name and does what Run does with
+// it.
+func ResumeNext(ctx context.Context, r *Registry) error {
+	return r.resumeAcknowledged(ctx, <-r.acknowledged)
+}
