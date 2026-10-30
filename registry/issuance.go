@@ -43,8 +43,8 @@ type IssuanceState string
 const (
 	// IssuancePrepared is a preparation the agent has not submitted.
 	IssuancePrepared IssuanceState = "prepared"
-	// IssuanceSubmitting is a preparation whose countersigned entry was
-	// accepted and handed to the log, and not yet recorded as appended.
+	// IssuanceSubmitting is a preparation whose countersigned entry is
+	// journaled and acknowledged, and not yet recorded as appended.
 	IssuanceSubmitting IssuanceState = "submitting"
 	// IssuanceAccepted is a preparation whose entry is in the log.
 	IssuanceAccepted IssuanceState = "accepted"
@@ -302,12 +302,16 @@ func (r *Registry) submitted(ctx context.Context, agent *Agent, entry []byte) (r
 	}
 	_, err = r.journal.Get(ctx, name)
 	if errors.Is(err, ErrNoPendingEntry) {
-		// The finish may have completed the row since the agent was read.
+		// A finish or a cancel may have removed the row since the agent
+		// was read.
 		if agent, err = r.store.GetAgent(ctx, name); err != nil {
 			return nil, true, err
 		}
 		if agent.Issuance != nil && agent.Issuance.State == IssuanceAccepted && agent.Issuance.EntryHash == issuance.EntryHash {
 			return agent.Issuance.clone(), true, nil
+		}
+		if agent.State != dnsidlog.AgentStateProvisioning {
+			return nil, true, &TransitionError{From: agent.State, To: dnsidlog.AgentStateActive}
 		}
 		return nil, true, fmt.Errorf("%w: %s is marked submitting with no pending entry", ErrEntryIndeterminate, name)
 	}

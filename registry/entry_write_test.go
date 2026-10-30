@@ -31,6 +31,7 @@ type faultyLog struct {
 	broken                         error
 	started, release               chan struct{}
 	sizeStarted, sizeRelease       chan struct{}
+	findStarted, findRelease       chan struct{}
 	wedged                         bool
 	appends                        atomic.Int32
 }
@@ -81,7 +82,27 @@ func (l *faultyLog) Find(ctx context.Context, fqdn string, from uint64) ([]regis
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
+	if l.findStarted != nil {
+		l.findStarted <- struct{}{}
+		<-l.findRelease
+	}
 	return l.Log.Find(ctx, fqdn, from)
+}
+
+// heldJournal is a journal whose next Get, once armed, signals started
+// and waits for release.
+type heldJournal struct {
+	registry.Journal
+	armed            atomic.Bool
+	started, release chan struct{}
+}
+
+func (j *heldJournal) Get(ctx context.Context, fqdn string) (*registry.PendingEntry, error) {
+	if j.armed.CompareAndSwap(true, false) {
+		j.started <- struct{}{}
+		<-j.release
+	}
+	return j.Journal.Get(ctx, fqdn)
 }
 
 // assertLogSize checks how many entries the log holds: each test has one
@@ -537,6 +558,35 @@ func TestRevokeRecovers(t *testing.T) {
 		_, err = activate(ctx, s.r, recordFQDN, s.entry)
 		var refused *registry.TransitionError
 		assert.ErrorAs(t, err, &refused, "the ISSUANCE can no longer land")
+		assertLogSize(t, l, 0)
+	})
+	t.Run("a duplicate submit racing a cancel", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t), findStarted: make(chan struct{}, 1), findRelease: make(chan struct{})}
+		j := &heldJournal{Journal: registry.NewMemoryJournal(), started: make(chan struct{}, 1), release: make(chan struct{})}
+		s := newRevoking(t, l, j)
+		result, err := s.r.Activate(ctx, recordFQDN, s.entry)
+		require.NoError(t, err)
+		require.Equal(t, registry.IssuanceSubmitting, result.State)
+
+		revoked := make(chan error)
+		go func() {
+			_, _, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+			revoked <- err
+		}()
+		<-l.findStarted
+		j.armed.Store(true)
+		duplicate := make(chan error)
+		go func() {
+			_, err := s.r.Activate(ctx, recordFQDN, s.entry)
+			duplicate <- err
+		}()
+		<-j.started
+		close(l.findRelease)
+		require.NoError(t, <-revoked)
+		close(j.release)
+		var refused *registry.TransitionError
+		require.ErrorAs(t, <-duplicate, &refused, "the cancel removed the row on purpose")
+		assert.Equal(t, dnsidlog.AgentStateRevoked, refused.From)
 		assertLogSize(t, l, 0)
 	})
 	t.Run("revoke after the acknowledgement, before the resume", func(t *testing.T) {
