@@ -10,11 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
-	_ "modernc.org/sqlite" // registers the "sqlite" driver
+	"modernc.org/sqlite" // registers the "sqlite" driver
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/dnsid-ai/server/registry"
 )
@@ -46,10 +46,9 @@ var migrations = []string{
 const highestIndexKey = "highest_index"
 
 // Journal is a registry.Journal on one SQLite database, on a single
-// connection as the store is, with the file locked until Close.
+// connection as the store is.
 type Journal struct {
-	db   *sql.DB
-	lock *os.File
+	db *sql.DB
 }
 
 var _ registry.Journal = (*Journal)(nil)
@@ -59,49 +58,45 @@ var _ registry.Journal = (*Journal)(nil)
 // file another process holds open is an error naming it, so a second
 // server on the same volume fails to start.
 func Open(path string) (*Journal, error) {
-	f, err := lockFile(path)
+	// Every connection the pool opens is in exclusive mode, so one that
+	// replaces a discarded connection takes the lock again on its next
+	// write, or fails with SQLITE_BUSY when another process holds it.
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=locking_mode(EXCLUSIVE)")
 	if err != nil {
-		return nil, err
-	}
-	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		_ = f.Close()
 		return nil, fmt.Errorf("journal: open %s: %w", path, err)
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	db.SetConnMaxLifetime(0)
 	db.SetConnMaxIdleTime(0)
-	if err := migrate(context.Background(), db); err != nil {
+	if err := lock(context.Background(), db); err != nil {
 		_ = db.Close()
-		_ = f.Close()
-		return nil, fmt.Errorf("journal: migrate %s: %w", path, err)
-	}
-	return &Journal{db: db, lock: f}, nil
-}
-
-// Close releases the database and its lock.
-func (j *Journal) Close() error {
-	err := j.db.Close()
-	return errors.Join(err, j.lock.Close())
-}
-
-// lockFile creates path when absent and takes an advisory lock on it,
-// held by the returned file until it is closed and apart from any
-// connection, so a cancelled query never drops it.
-func lockFile(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
+		var busy *sqlite.Error
+		if errors.As(err, &busy) && busy.Code()&0xff == sqlite3.SQLITE_BUSY {
+			return nil, fmt.Errorf("journal: %s is in use by another server process: %w", path, err)
+		}
 		return nil, fmt.Errorf("journal: open %s: %w", path, err)
 	}
-	if err := flock(f); err != nil {
-		_ = f.Close()
-		if errors.Is(err, errLocked) {
-			return nil, fmt.Errorf("journal: %s is in use by another server process", path)
-		}
-		return nil, fmt.Errorf("journal: lock %s: %w", path, err)
+	if err := migrate(context.Background(), db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("journal: migrate %s: %w", path, err)
 	}
-	return f, nil
+	return &Journal{db: db}, nil
+}
+
+// Close releases the database.
+func (j *Journal) Close() error {
+	return j.db.Close()
+}
+
+// lock takes the exclusive lock with a write transaction; in exclusive
+// locking mode SQLite then holds it until the connection closes.
+func lock(ctx context.Context, db *sql.DB) error {
+	if _, err := db.ExecContext(ctx, `BEGIN EXCLUSIVE`); err != nil {
+		return err
+	}
+	_, err := db.ExecContext(ctx, `COMMIT`)
+	return err
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

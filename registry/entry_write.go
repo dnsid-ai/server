@@ -64,7 +64,7 @@ func (r *Registry) claim(fqdn string) bool {
 		return false
 	}
 	if _, ok := r.writer.writing[fqdn]; ok {
-		return false
+		return false // writing in progress
 	}
 	r.running[fqdn] = struct{}{}
 	return true
