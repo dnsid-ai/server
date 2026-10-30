@@ -71,12 +71,14 @@ func revokeBody(reason string) string {
 	return `{"agent_id":"` + issuanceFQDN + `","reason":"` + reason + `"}`
 }
 
-// activateAgent takes the agent through its ISSUANCE entry.
-func activateAgent(t *testing.T, h http.Handler) {
+// activateAgent takes the agent through its ISSUANCE entry, resuming it
+// as serve's loop does.
+func activateAgent(t *testing.T, h http.Handler, r *registry.Registry) {
 	t.Helper()
 	prepared, lr := prepare(t, h)
 	resp, body := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
-	require.Equalf(t, http.StatusCreated, resp.StatusCode, "body: %s", body)
+	require.Equalf(t, http.StatusAccepted, resp.StatusCode, "body: %s", body)
+	require.NoError(t, r.ResumeAcknowledged(context.Background(), <-r.Acknowledged()))
 }
 
 func errorCode(t *testing.T, raw []byte) string {
@@ -100,8 +102,8 @@ func TestRevokeRoutes(t *testing.T) {
 	}
 	t.Run("revoke an active agent", func(t *testing.T) {
 		l := openTLog(t)
-		h, _, _ := issuanceServer(t, l)
-		activateAgent(t, h)
+		h, r, _ := issuanceServer(t, l)
+		activateAgent(t, h, r)
 		c := client(t, h)
 		req := &dnsid.RevokeAgentRequest{AgentID: issuanceFQDN, Reason: dnsid.RegistryRevocationReasonOwnerRequest}
 		got, err := c.RevokeAgent(ctx, issuanceFQDN, req)
@@ -147,8 +149,8 @@ func TestRevokeRoutes(t *testing.T) {
 // TestRevokeRoutesRefuse: every refusal of the two routes, with its code.
 func TestRevokeRoutesRefuse(t *testing.T) {
 	t.Run("another reason", func(t *testing.T) {
-		h, _, _ := issuanceServer(t, openTLog(t))
-		activateAgent(t, h)
+		h, r, _ := issuanceServer(t, openTLog(t))
+		activateAgent(t, h, r)
 		status, _ := lifecycle(t, h, "revoke", revokeBody("owner_request"))
 		require.Equal(t, http.StatusOK, status)
 		status, body := lifecycle(t, h, "revoke", revokeBody("key_compromise"))
@@ -175,8 +177,8 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
 	t.Run("retired", func(t *testing.T) {
-		h, _, store := issuanceServer(t, openTLog(t))
-		activateAgent(t, h)
+		h, r, store := issuanceServer(t, openTLog(t))
+		activateAgent(t, h, r)
 		agent, err := store.GetAgent(t.Context(), issuanceFQDN)
 		require.NoError(t, err)
 		agent.State = dnsidlog.AgentStateRetired
@@ -186,8 +188,8 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		assert.Equal(t, "wrong_state", errorCode(t, body))
 	})
 	t.Run("cancel an issued agent", func(t *testing.T) {
-		h, _, _ := issuanceServer(t, openTLog(t))
-		activateAgent(t, h)
+		h, r, _ := issuanceServer(t, openTLog(t))
+		activateAgent(t, h, r)
 		status, body := lifecycle(t, h, "cancel", "")
 		assert.Equal(t, http.StatusConflict, status)
 		assert.Equal(t, "wrong_state", errorCode(t, body))
@@ -197,17 +199,16 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 	t.Run("busy", func(t *testing.T) {
 		busy := func(t *testing.T, codes ErrorCodes) *dnsid.RegistryAPIError {
 			l := &heldLog{Log: openTLog(t), started: make(chan struct{}), release: make(chan struct{})}
-			h, _, _ := issuanceServerWith(t, l, codes)
+			h, r, _ := issuanceServerWith(t, l, codes)
 			prepared, lr := prepare(t, h)
-			done := make(chan int)
-			go func() {
-				resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
-				done <- resp.StatusCode
-			}()
+			resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+			require.Equal(t, http.StatusAccepted, resp.StatusCode)
+			done := make(chan error)
+			go func() { done <- r.ResumeAcknowledged(context.Background(), <-r.Acknowledged()) }()
 			<-l.started
 			status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
 			close(l.release)
-			assert.Equal(t, http.StatusCreated, <-done)
+			assert.NoError(t, <-done)
 			return sdkError(t, status, body)
 		}
 		e := busy(t, ErrorCodes{})
@@ -219,10 +220,11 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 	})
 	t.Run("pending ISSUANCE the log cannot clear", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
-		h, _, _ := issuanceServer(t, l)
+		h, r, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
 		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
-		require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+		require.Equal(t, http.StatusAccepted, resp.StatusCode)
+		require.Error(t, r.ResumeAcknowledged(context.Background(), <-r.Acknowledged()))
 		l.findErr = assert.AnError
 		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
 		assert.Equal(t, http.StatusServiceUnavailable, status)
@@ -231,8 +233,8 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 	})
 	t.Run("log does not answer", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t)}
-		h, _, _ := issuanceServer(t, l)
-		activateAgent(t, h)
+		h, r, _ := issuanceServer(t, l)
+		activateAgent(t, h, r)
 		l.sizeErr = assert.AnError
 		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
 		assert.Equal(t, http.StatusServiceUnavailable, status)
@@ -246,8 +248,8 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 // once the log answers clears the note.
 func TestRevokePending(t *testing.T) {
 	l := &flakyLog{Log: openTLog(t)}
-	h, _, _ := issuanceServer(t, l)
-	activateAgent(t, h)
+	h, r, _ := issuanceServer(t, l)
+	activateAgent(t, h, r)
 	l.appendErr = assert.AnError
 	status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
 	require.Equalf(t, http.StatusOK, status, "body: %s", body)

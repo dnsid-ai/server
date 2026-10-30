@@ -147,7 +147,7 @@ func TestRetireRefuses(t *testing.T) {
 		s := newRevoking(t, l, nil)
 		done := make(chan error)
 		go func() {
-			_, _, err := s.r.Activate(ctx, recordFQDN, s.entry)
+			_, err := activate(ctx, s.r, recordFQDN, s.entry)
 			done <- err
 		}()
 		<-l.started

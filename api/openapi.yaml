@@ -523,13 +523,13 @@ paths:
               $ref: "#/components/schemas/PreparedEntry"
       responses:
         "200":
-          description: The entry was in the log already; the result is the same as the submit that appended it.
+          description: The entry is in the log; the body carries its index and final event reference.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/SubmissionResult"
-        "201":
-          description: This request appended the entry to the log.
+        "202":
+          description: The registry holds the entry in its pending-entry journal and appends it on its own; poll the status route's `chain_record_status`, then send the same bytes again for the index.
           content:
             application/json:
               schema:
@@ -551,7 +551,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
-          description: The log did not take the entry. With submission_indeterminate the registry keeps the entry and resumes it; with tlog_unavailable nothing was submitted. Retry with the exact bytes.
+          description: With submission_indeterminate the entry is marked submitting and the registry has lost its pending-entry row; with tlog_unavailable the log did not answer and nothing was submitted, so retry with the exact bytes.
           content:
             application/json:
               schema:
@@ -993,7 +993,8 @@ components:
           nullable: true
         chain_record_status:
           type: string
-          description: Absent.
+          enum: [submitting, accepted]
+          description: Where the agent's ISSUANCE entry is, so a client can poll by FQDN without resubmitting; absent before it is submitted, and for an agent cancelled before it landed.
         transaction_id:
           type: string
           description: Absent.
@@ -1187,12 +1188,12 @@ components:
         index:
           type: integer
           format: uint64
-          description: The entry's index in the log; set once accepted.
+          description: The entry's index in the log; present when `state` is `accepted`.
         key_id:
           type: string
         lr:
           type: string
-          description: The log reference the entry was appended to.
+          description: The entry's final event reference; present when `state` is `accepted`.
         error_code:
           type: string
           description: Why the entry was rejected, when it was.

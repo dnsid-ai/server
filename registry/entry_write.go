@@ -31,7 +31,7 @@ var ErrEntryBusy = errors.New("registry: a log entry for the agent is being subm
 var ErrResumeRunning = errors.New("registry: a pass over the pending log entries is already running")
 
 // ResumeTimeout bounds one resume, the wait for a covering checkpoint
-// included, so a wedged log holds neither a request nor the pass.
+// included, so a wedged log holds neither a background append nor the pass.
 const ResumeTimeout = 5 * time.Second
 
 // errEntryDropped is resume's answer when the pending entry was an orphan
@@ -300,7 +300,7 @@ func (r *Registry) resumeBounded(ctx context.Context, fqdn string, absent ifAbse
 }
 
 // ResumePending resumes every entry in the journal, each under the resume
-// timeout, skipping an agent a request holds, and returns the rows still
+// timeout, skipping an agent another call holds, and returns the rows still
 // there afterwards, re-read so their attempts and last error are current:
 // the entries it could not finish. A failure for one agent never stops
 // the pass; the error is the journal's, or ErrResumeRunning when the

@@ -88,6 +88,9 @@ type Registry struct {
 	// resumePassRunning is set while ResumePending runs, so passes never overlap.
 	resumePassRunning atomic.Bool
 	resumeTimeout     time.Duration
+	// acknowledged carries the agents whose entry a submit acknowledged
+	// and nothing has appended yet.
+	acknowledged chan string
 }
 
 // New returns a Registry over store for the zone and entity in opts. It
@@ -143,6 +146,8 @@ func New(store Store, opts Options) (*Registry, error) {
 		rand:        opts.Rand,
 		journal:     opts.Journal,
 		running:     map[string]struct{}{},
+		// tessera's batch size, so one batch of acknowledgements fits.
+		acknowledged: make(chan string, 256),
 	}
 	r.resumeTimeout = ResumeTimeout
 	if r.journal == nil {

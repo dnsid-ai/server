@@ -70,7 +70,7 @@ func newRevoking(t *testing.T, l registry.TransparencyLog, j registry.Journal) *
 // activate submits the ISSUANCE entry, moving the agent to ACTIVE.
 func (s *revoking) activate(t *testing.T) {
 	t.Helper()
-	_, _, err := s.r.Activate(context.Background(), recordFQDN, s.entry)
+	_, err := activate(context.Background(), s.r, recordFQDN, s.entry)
 	require.NoError(t, err)
 }
 
@@ -189,7 +189,7 @@ func TestRevokeBeforeIssuance(t *testing.T) {
 	assert.Nil(t, agent.Head)
 	assert.Equal(t, 1, s.provider.removes)
 	assertLogSize(t, l, 0)
-	_, _, err = s.r.Activate(ctx, recordFQDN, s.entry)
+	_, err = activate(ctx, s.r, recordFQDN, s.entry)
 	var refused *registry.TransitionError
 	assert.ErrorAs(t, err, &refused)
 }
@@ -276,7 +276,7 @@ func TestRevokeRefuses(t *testing.T) {
 		s := newRevoking(t, l, nil)
 		done := make(chan error)
 		go func() {
-			_, _, err := s.r.Activate(ctx, recordFQDN, s.entry)
+			_, err := activate(ctx, s.r, recordFQDN, s.entry)
 			done <- err
 		}()
 		<-l.started
@@ -363,7 +363,7 @@ func TestRevokeWithoutLog(t *testing.T) {
 	t.Run("pending ISSUANCE", func(t *testing.T) {
 		j := registry.NewMemoryJournal()
 		s := newRevoking(t, &faultyLog{Log: openLog(t), appendErr: assert.AnError}, j)
-		_, _, err := s.r.Activate(ctx, recordFQDN, s.entry)
+		_, err := activate(ctx, s.r, recordFQDN, s.entry)
 		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
 		r := withoutLog(t, s, j)
 		_, _, err = r.Revoke(ctx, recordFQDN, "keyCompromise")

@@ -142,6 +142,9 @@ func (s *server) agentDetail(ctx context.Context, agent *registry.Agent) generat
 	if agent.Name != "" {
 		detail.Name = &agent.Name
 	}
+	if status, ok := chainRecordStatus(agent); ok {
+		detail.ChainRecordStatus = &status
+	}
 	if agent.State == dnsidlog.AgentStateRevoked {
 		reason := generated.ProtocolRevocationReason(agent.RevocationReason)
 		detail.ProtocolStatus.RevocationReason = &reason
@@ -149,6 +152,21 @@ func (s *server) agentDetail(ctx context.Context, agent *registry.Agent) generat
 		detail.RevokedAt = &agent.LastTransitionAt
 	}
 	return detail
+}
+
+// chainRecordStatus is where the agent's ISSUANCE entry is: submitting
+// while the agent waits in PROVISIONING for it, accepted once it is in the
+// log, and nothing otherwise, a cancelled agent's submission included.
+func chainRecordStatus(agent *registry.Agent) (generated.AgentDetailChainRecordStatus, bool) {
+	switch {
+	case agent.Issuance == nil:
+		return "", false
+	case agent.Issuance.State == registry.IssuanceAccepted:
+		return generated.AgentDetailChainRecordStatusAccepted, true
+	case agent.Issuance.State == registry.IssuanceSubmitting && agent.State == dnsidlog.AgentStateProvisioning:
+		return generated.AgentDetailChainRecordStatusSubmitting, true
+	}
+	return "", false
 }
 
 // refuseCreate is a refused registration in the contract's error shape.

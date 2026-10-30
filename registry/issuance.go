@@ -173,81 +173,91 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent) ([]byte, e
 	return raw, nil
 }
 
-// Activate takes the agent's countersigned ISSUANCE entry, appends it to
-// the log and moves the agent to ACTIVE, republishing its records (ADR
-// 0001): the countersignature is the proof that the agent holds the key
-// it registered. entry must be the bytes PrepareIssuance answered with
-// the operational countersignature added and nothing else changed. The
-// entry goes through the one log write path: journaled, marked
-// submitting, then resumed. It returns the preparation as accepted, with
-// the entry's hash, index and final reference, and appended true when
-// this call appended the entry, false when it was in the log already. A
-// retry of a submission left in flight resumes its journaled entry. It
-// returns ErrNoTransparencyLog, ErrInvalidDomain, ErrAgentNotFound,
-// ErrIssuanceNotPrepared, ErrEntryBusy while another call submits for
-// the agent, ErrLogUnavailable when the log did not answer before
-// anything was journaled, ErrEntryIndeterminate when the log or the
-// finish failed after, a *TransitionError for an agent that left
-// PROVISIONING, and ErrInvalidEntry, ErrPreparationMismatch and
-// ErrSignatureInvalid for the entry.
-func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (result *Issuance, appended bool, err error) {
+// Activate takes the agent's countersigned ISSUANCE entry, journals it
+// and marks it submitting; the entry is appended after the call returns,
+// and its finish moves the agent to ACTIVE and republishes its records
+// (ADR 0001). The countersignature is the proof that the agent holds the
+// key it registered. entry must be the bytes PrepareIssuance answered
+// with the operational countersignature added and nothing else changed.
+// It returns the preparation as IssuanceSubmitting, with the entry's
+// hash, until the entry is in the log, and then as IssuanceAccepted with
+// its index and final reference; the same bytes sent again answer
+// whichever holds. It returns ErrNoTransparencyLog, ErrInvalidDomain,
+// ErrAgentNotFound, ErrIssuanceNotPrepared, ErrEntryBusy while another
+// call holds the agent before its entry is marked, ErrLogUnavailable
+// when the log did not answer before anything was journaled,
+// ErrEntryIndeterminate for an entry marked submitting whose journal row
+// is lost, a *TransitionError for an agent that left PROVISIONING, and
+// ErrInvalidEntry, ErrPreparationMismatch and ErrSignatureInvalid for the
+// entry.
+func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (*Issuance, error) {
 	if r.tlog == nil {
-		return nil, false, ErrNoTransparencyLog
+		return nil, ErrNoTransparencyLog
 	}
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {
-		return nil, false, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
 	}
 	if !r.claim(name) {
-		return nil, false, fmt.Errorf("%w: %s", ErrEntryBusy, name)
+		agent, err := r.store.GetAgent(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		result, ok, err := r.submitted(ctx, agent, entry)
+		if err == nil && !ok {
+			err = fmt.Errorf("%w: %s", ErrEntryBusy, name)
+		}
+		return result, err
 	}
-	defer r.release(name)
+	result, err := r.acknowledge(ctx, name, entry)
+	r.release(name)
+	if err == nil && result.State == IssuanceSubmitting {
+		select {
+		case r.acknowledged <- name:
+		default:
+			// The next pass resumes it.
+		}
+	}
+	return result, err
+}
 
+// acknowledge is Activate under the claim: it answers bytes already
+// submitted from the agent as stored, and journals and marks a first
+// submission.
+func (r *Registry) acknowledge(ctx context.Context, name string, entry []byte) (*Issuance, error) {
 	agent, err := r.store.GetAgent(ctx, name)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	issuance, entryHash := agent.Issuance, hashHex(entry)
-	if issuance == nil {
-		return nil, false, fmt.Errorf("%w for %s", ErrIssuanceNotPrepared, agent.FQDN)
+	if result, ok, err := r.submitted(ctx, agent, entry); ok || err != nil {
+		return result, err
 	}
-	switch issuance.State {
-	case IssuanceAccepted:
-		if issuance.EntryHash != entryHash {
-			return nil, false, fmt.Errorf("%w: the entry accepted for %s has another hash", ErrPreparationMismatch, agent.FQDN)
-		}
-		return issuance.clone(), false, nil
-	case IssuanceSubmitting:
-		if issuance.EntryHash != entryHash {
-			return nil, false, fmt.Errorf("%w: the entry submitted for %s has another hash", ErrPreparationMismatch, agent.FQDN)
-		}
-		if agent.State != dnsidlog.AgentStateProvisioning {
-			return nil, false, &TransitionError{From: agent.State, To: dnsidlog.AgentStateActive}
-		}
-		return r.resumeIssuance(ctx, name)
+	if agent.Issuance == nil {
+		return nil, fmt.Errorf("%w for %s", ErrIssuanceNotPrepared, agent.FQDN)
 	}
 	if agent.State != dnsidlog.AgentStateProvisioning {
-		return nil, false, &TransitionError{From: agent.State, To: dnsidlog.AgentStateActive}
+		return nil, &TransitionError{From: agent.State, To: dnsidlog.AgentStateActive}
 	}
 	if err := r.checkCountersigned(ctx, agent, entry); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	from, err := r.tlog.Size(ctx)
 	if err != nil {
-		return nil, false, fmt.Errorf("%w: reading the log's size: %w", ErrLogUnavailable, err)
+		return nil, fmt.Errorf("%w: reading the log's size: %w", ErrLogUnavailable, err)
 	}
 	err = r.journalEntry(ctx, name, dnsidlog.LogEventIssuance, entry, from)
 	if errors.Is(err, ErrPendingEntryExists) {
 		// A row for an agent still prepared was never marked: resume
 		// drops it, and the entry is journaled again.
 		if _, _, err := r.resumeBounded(ctx, name, appendIfAbsent); err != nil && !errors.Is(err, errEntryDropped) {
-			return nil, false, err
+			return nil, err
 		}
 		err = r.journalEntry(ctx, name, dnsidlog.LogEventIssuance, entry, from)
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
+	var marked *Issuance
 	err = r.store.InTransaction(ctx, func(tx Store) error {
 		agent, err := tx.GetAgent(ctx, name)
 		if err != nil {
@@ -259,37 +269,79 @@ func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (res
 		if agent.Issuance == nil || agent.Issuance.State != IssuancePrepared {
 			return fmt.Errorf("registry: the ISSUANCE preparation of %s changed while its entry was checked", agent.FQDN)
 		}
-		agent.Issuance.State, agent.Issuance.EntryHash = IssuanceSubmitting, entryHash
+		agent.Issuance.State, agent.Issuance.EntryHash = IssuanceSubmitting, hashHex(entry)
+		marked = agent.Issuance.clone()
 		return tx.UpdateAgent(ctx, agent)
 	})
 	if err != nil {
 		// Never marked, so nothing is appended; a row the delete leaves
 		// is an orphan the next pass drops.
 		_ = r.journal.Delete(ctx, name)
-		return nil, false, err
+		return nil, err
 	}
-	return r.resumeIssuance(ctx, name)
+	return marked, nil
 }
 
-// resumeIssuance resumes the agent's marked ISSUANCE entry and returns
-// the preparation as accepted. A request that ends first leaves the entry
-// journaled, and a retry or the next pass finishes it.
-func (r *Registry) resumeIssuance(ctx context.Context, name string) (*Issuance, bool, error) {
-	_, appended, err := r.resumeBounded(ctx, name, appendIfAbsent)
+// submitted answers entry from agent as stored when its preparation was
+// submitted already, with ok true; it needs no claim, so a duplicate is
+// answered while another call appends. ok is false for a preparation not
+// submitted yet, or none.
+func (r *Registry) submitted(ctx context.Context, agent *Agent, entry []byte) (result *Issuance, ok bool, err error) {
+	name, issuance := agent.FQDN, agent.Issuance
+	if issuance == nil || issuance.State == IssuancePrepared {
+		return nil, false, nil
+	}
+	if issuance.EntryHash != hashHex(entry) {
+		return nil, true, fmt.Errorf("%w: the entry submitted for %s has another hash", ErrPreparationMismatch, agent.FQDN)
+	}
+	if issuance.State == IssuanceAccepted {
+		return issuance.clone(), true, nil
+	}
+	if agent.State != dnsidlog.AgentStateProvisioning {
+		return nil, true, &TransitionError{From: agent.State, To: dnsidlog.AgentStateActive}
+	}
+	_, err = r.journal.Get(ctx, name)
 	if errors.Is(err, ErrNoPendingEntry) {
-		return nil, false, fmt.Errorf("%w: %s is marked submitting with no pending entry", ErrEntryIndeterminate, name)
+		// The finish may have completed the row since the agent was read.
+		if agent, err = r.store.GetAgent(ctx, name); err != nil {
+			return nil, true, err
+		}
+		if agent.Issuance != nil && agent.Issuance.State == IssuanceAccepted && agent.Issuance.EntryHash == issuance.EntryHash {
+			return agent.Issuance.clone(), true, nil
+		}
+		return nil, true, fmt.Errorf("%w: %s is marked submitting with no pending entry", ErrEntryIndeterminate, name)
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, true, err
 	}
-	agent, err := r.store.GetAgent(ctx, name)
-	if err != nil {
-		return nil, false, err
+	return issuance.clone(), true, nil
+}
+
+// Acknowledged carries the name of each agent whose ISSUANCE entry
+// Activate acknowledged, for ResumeAcknowledged to append; a name that
+// does not fit is dropped, and ResumePending finishes the entry. An
+// importer who builds the registry without serve must run
+// ResumeAcknowledged on these names.
+func (r *Registry) Acknowledged() <-chan string {
+	return r.acknowledged
+}
+
+// ResumeAcknowledged appends and finishes the agent's acknowledged entry
+// through the one resume path, under the resume timeout. It returns nil
+// when the entry is finished or nothing is pending for the agent,
+// ErrEntryBusy, doing nothing, while another call holds the agent, since
+// that call or the next pass finishes the entry, and resume's errors
+// otherwise, with the row kept for the next pass.
+func (r *Registry) ResumeAcknowledged(ctx context.Context, fqdn string) error {
+	if !r.claim(fqdn) {
+		return fmt.Errorf("%w: %s", ErrEntryBusy, fqdn)
 	}
-	if agent.Issuance == nil || agent.Issuance.State != IssuanceAccepted {
-		return nil, false, fmt.Errorf("%w: the ISSUANCE entry of %s was resumed and is not accepted", ErrEntryIndeterminate, name)
+	defer r.release(fqdn)
+	_, _, err := r.resumeBounded(ctx, fqdn, appendIfAbsent)
+	if errors.Is(err, errEntryDropped) || errors.Is(err, ErrNoPendingEntry) {
+		return nil
 	}
-	return agent.Issuance.clone(), appended, nil
+	return err
 }
 
 // checkCountersigned checks a submitted entry against the agent's

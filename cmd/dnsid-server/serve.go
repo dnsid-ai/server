@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/urfave/cli/v3"
@@ -299,16 +300,22 @@ func errorCodesPath(setting, dataDir string) string {
 }
 
 // resumePendingLoop resumes the pending log entries at once and then every
-// interval until ctx ends.
+// interval, and appends each acknowledged entry in its own goroutine, until
+// ctx ends; it returns once those appends have.
 func resumePendingLoop(ctx context.Context, reg *registry.Registry, interval time.Duration) {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
+	var appends sync.WaitGroup
+	defer appends.Wait()
+	resumePass(ctx, reg)
 	for {
-		resumePass(ctx, reg)
 		select {
 		case <-ctx.Done():
 			return
+		case name := <-reg.Acknowledged():
+			appends.Go(func() { _ = reg.ResumeAcknowledged(ctx, name) })
 		case <-tick.C:
+			resumePass(ctx, reg)
 		}
 	}
 }

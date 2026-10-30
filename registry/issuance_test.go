@@ -150,11 +150,24 @@ func putInState(t *testing.T, store registry.Store, state dnsidlog.AgentState) {
 	require.NoError(t, store.UpdateAgent(context.Background(), agent))
 }
 
-// TestActivate is the done-when check on the registry side: the
-// countersigned entry is appended to a real log, the agent moves to
-// ACTIVE with its records republished, the preparation is accepted with
-// the entry's index, and a second submit answers the same from the store
-// without touching the log again.
+// activate submits entry, resumes it as serve's loop does and submits the
+// same bytes again: a synchronous activation, for tests that start from it.
+func activate(ctx context.Context, r *registry.Registry, fqdn string, entry []byte) (*registry.Issuance, error) {
+	result, err := r.Activate(ctx, fqdn, entry)
+	if err != nil || result.State != registry.IssuanceSubmitting {
+		return result, err
+	}
+	if err := r.ResumeAcknowledged(ctx, fqdn); err != nil {
+		return nil, err
+	}
+	return r.Activate(ctx, fqdn, entry)
+}
+
+// TestActivate is the done-when check on the registry side: the submit
+// is acknowledged as submitting with the agent still PROVISIONING and its
+// name on Acknowledged; ResumeAcknowledged appends it to a real log, the
+// agent moves to ACTIVE with its records republished, and the same bytes
+// then answer the accepted preparation without touching the log again.
 func TestActivate(t *testing.T) {
 	l := openLog(t)
 	r, provider, store, _ := issuanceRegistry(t, l)
@@ -164,9 +177,24 @@ func TestActivate(t *testing.T) {
 	lr := entryLR(t, prepared)
 	entry := countersign(t, lr, prepared, operationalProvider(t))
 
-	result, appended, err := r.Activate(ctx, recordFQDN, entry)
+	submitting, err := r.Activate(ctx, recordFQDN, entry)
 	require.NoError(t, err)
-	assert.True(t, appended)
+	assert.Equal(t, registry.IssuanceSubmitting, submitting.State)
+	assert.Equal(t, sha256Hex(entry), submitting.EntryHash)
+	stored, err := store.GetAgent(ctx, recordFQDN)
+	require.NoError(t, err)
+	assert.Equal(t, dnsidlog.AgentStateProvisioning, stored.State)
+	assertLogSize(t, l, 0)
+	select {
+	case name := <-r.Acknowledged():
+		assert.Equal(t, recordFQDN, name)
+	default:
+		t.Fatal("the acknowledged name is not on Acknowledged")
+	}
+
+	require.NoError(t, r.ResumeAcknowledged(ctx, recordFQDN))
+	result, err := r.Activate(ctx, recordFQDN, entry)
+	require.NoError(t, err)
 	assert.Equal(t, registry.IssuanceAccepted, result.State)
 	assert.Equal(t, sha256Hex(entry), result.EntryHash)
 	assert.Equal(t, uint64(0), result.Index)
@@ -176,7 +204,7 @@ func TestActivate(t *testing.T) {
 	assert.Equal(t, lr, ref.String())
 	assert.Equal(t, uint64(0), index)
 
-	stored, err := store.GetAgent(ctx, recordFQDN)
+	stored, err = store.GetAgent(ctx, recordFQDN)
 	require.NoError(t, err)
 	assert.Equal(t, dnsidlog.AgentStateActive, stored.State)
 	assert.True(t, stored.LastTransitionAt.Equal(t0))
@@ -189,16 +217,15 @@ func TestActivate(t *testing.T) {
 	assert.Equal(t, append(binary.BigEndian.AppendUint16(nil, uint16(len(entry))), entry...), bundle, "the entry is in the log as submitted")
 
 	t.Run("submitted again", func(t *testing.T) {
-		again, appended, err := r.Activate(ctx, recordFQDN, entry)
+		again, err := r.Activate(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		assert.False(t, appended)
 		assert.Equal(t, result, again)
 		assert.Equal(t, 1, provider.updates, "nothing happened again")
 		_, err = l.ReadEntryBundle(ctx, 0, 2)
 		assert.Error(t, err, "the log still holds one entry")
 	})
 	t.Run("another entry after acceptance", func(t *testing.T) {
-		_, _, err := r.Activate(ctx, recordFQDN, []byte(`{}`))
+		_, err := activate(ctx, r, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrPreparationMismatch)
 	})
 	t.Run("a second preparation is the first", func(t *testing.T) {
@@ -237,13 +264,13 @@ func TestActivateRefuses(t *testing.T) {
 		envelope["ts"] = int64(envelope["ts"].(float64)) + 1
 		tampered, err := json.Marshal(envelope)
 		require.NoError(t, err)
-		_, _, err = r.Activate(ctx, recordFQDN, tampered)
+		_, err = activate(ctx, r, recordFQDN, tampered)
 		assert.ErrorIs(t, err, registry.ErrPreparationMismatch)
 		stillProvisioning(t, store)
 	})
 	t.Run("not countersigned", func(t *testing.T) {
 		r, store, prepared, _ := prepare(t, openLog(t))
-		_, _, err := r.Activate(ctx, recordFQDN, prepared)
+		_, err := activate(ctx, r, recordFQDN, prepared)
 		assert.ErrorIs(t, err, registry.ErrSignatureInvalid)
 		stillProvisioning(t, store)
 	})
@@ -260,14 +287,14 @@ func TestActivateRefuses(t *testing.T) {
 		op["sig"] = base64.RawURLEncoding.EncodeToString(sig)
 		forged, err := json.Marshal(envelope)
 		require.NoError(t, err)
-		_, _, err = r.Activate(ctx, recordFQDN, forged)
+		_, err = activate(ctx, r, recordFQDN, forged)
 		assert.ErrorIs(t, err, registry.ErrSignatureInvalid)
 		stillProvisioning(t, store)
 	})
 	t.Run("not an entry", func(t *testing.T) {
 		r, store, _, _ := prepare(t, openLog(t))
 		for name, entry := range map[string][]byte{"not JSON": []byte("entry"), "empty object": []byte(`{}`), "another kind": []byte(`{"v":1,"kind":"other"}`)} {
-			_, _, err := r.Activate(ctx, recordFQDN, entry)
+			_, err := activate(ctx, r, recordFQDN, entry)
 			assert.ErrorIs(t, err, registry.ErrInvalidEntry, name)
 		}
 		stillProvisioning(t, store)
@@ -280,13 +307,13 @@ func TestActivateRefuses(t *testing.T) {
 		envelope["type"] = "RETIREMENT"
 		retirement, err := json.Marshal(envelope)
 		require.NoError(t, err)
-		_, _, err = r.Activate(ctx, recordFQDN, retirement)
+		_, err = activate(ctx, r, recordFQDN, retirement)
 		assert.ErrorIs(t, err, registry.ErrInvalidEntry)
 		stillProvisioning(t, store)
 	})
 	t.Run("no preparation", func(t *testing.T) {
 		r, _, _, _ := issuanceRegistry(t, openLog(t))
-		_, _, err := r.Activate(ctx, recordFQDN, []byte(`{}`))
+		_, err := activate(ctx, r, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrIssuanceNotPrepared)
 	})
 	t.Run("submitting with no pending entry", func(t *testing.T) {
@@ -296,28 +323,28 @@ func TestActivateRefuses(t *testing.T) {
 		require.NoError(t, err)
 		agent.Issuance.State, agent.Issuance.EntryHash = registry.IssuanceSubmitting, sha256Hex(entry)
 		require.NoError(t, store.UpdateAgent(ctx, agent))
-		_, _, err = r.Activate(ctx, recordFQDN, entry)
+		_, err = activate(ctx, r, recordFQDN, entry)
 		assert.ErrorIs(t, err, registry.ErrEntryIndeterminate, "nothing is journaled, so nothing is appended")
 	})
 	t.Run("agent left PROVISIONING", func(t *testing.T) {
 		r, store, prepared, lr := prepare(t, openLog(t))
 		entry := countersign(t, lr, prepared, operationalProvider(t))
 		putInState(t, store, dnsidlog.AgentStateRevoked)
-		_, _, err := r.Activate(ctx, recordFQDN, entry)
+		_, err := activate(ctx, r, recordFQDN, entry)
 		var refused *registry.TransitionError
 		require.ErrorAs(t, err, &refused)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, refused.From)
 	})
 	t.Run("unknown agent", func(t *testing.T) {
 		r, _, _, _ := issuanceRegistry(t, openLog(t))
-		_, _, err := r.Activate(ctx, "nobody.agents.example.test", []byte(`{}`))
+		_, err := activate(ctx, r, "nobody.agents.example.test", []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrAgentNotFound)
-		_, _, err = r.Activate(ctx, "not a name", []byte(`{}`))
+		_, err = activate(ctx, r, "not a name", []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrInvalidDomain)
 	})
 	t.Run("no log", func(t *testing.T) {
 		r, _, _, _ := issuanceRegistry(t, nil)
-		_, _, err := r.Activate(ctx, recordFQDN, []byte(`{}`))
+		_, err := activate(ctx, r, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrNoTransparencyLog)
 	})
 	t.Run("provider refuses the republish", func(t *testing.T) {
@@ -328,18 +355,24 @@ func TestActivateRefuses(t *testing.T) {
 		lr := entryLR(t, prepared)
 		entry := countersign(t, lr, prepared, operationalProvider(t))
 		provider.refuse = assert.AnError
-		_, _, err = r.Activate(ctx, recordFQDN, entry)
-		require.ErrorIs(t, err, assert.AnError)
+		_, err = activate(ctx, r, recordFQDN, entry)
+		require.ErrorIs(t, err, assert.AnError, "the background finish fails")
 		assert.ErrorIs(t, err, registry.ErrEntryIndeterminate)
 		stored, err := store.GetAgent(ctx, recordFQDN)
 		require.NoError(t, err)
 		assert.Equal(t, dnsidlog.AgentStateProvisioning, stored.State, "the move rolled back")
 		assert.Equal(t, registry.IssuanceSubmitting, stored.Issuance.State, "the entry is in the log, so the preparation stays in flight")
 
+		again, err := r.Activate(ctx, recordFQDN, entry)
+		require.NoError(t, err)
+		assert.Equal(t, registry.IssuanceSubmitting, again.State, "the same bytes are still submitting")
 		provider.refuse = nil
-		result, appended, err := r.Activate(ctx, recordFQDN, entry)
-		require.NoError(t, err, "the retry finishes")
-		assert.False(t, appended, "the entry was in the log: 200")
+		left, err := r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, left, "the pass finishes")
+		result, err := r.Activate(ctx, recordFQDN, entry)
+		require.NoError(t, err)
+		assert.Equal(t, registry.IssuanceAccepted, result.State)
 		assert.Equal(t, uint64(0), result.Index)
 		assert.Equal(t, 1, provider.updates)
 		assertLogSize(t, l, 1)
