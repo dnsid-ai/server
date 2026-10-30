@@ -293,8 +293,8 @@ func (e *indeterminateError) Error() string {
 func (e *indeterminateError) Unwrap() []error { return []error{ErrEntryIndeterminate, e.cause} }
 
 // resumeBounded is resume under the registry's resume timeout. It counts
-// an ErrEntryIndeterminate against the row under ctx, which outlives the
-// timeout, unless the log writer counts it.
+// an ErrEntryIndeterminate against the row under ctx, unless the log
+// writer counts it; when ctx has ended too, the attempt is not counted.
 func (r *Registry) resumeBounded(ctx context.Context, fqdn string, absent ifAbsent) (uint64, bool, error) {
 	bounded, cancel := context.WithTimeout(ctx, r.resumeTimeout)
 	defer cancel()

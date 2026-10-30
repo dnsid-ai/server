@@ -66,8 +66,8 @@ func TestJournalIsExclusive(t *testing.T) {
 	require.NoError(t, second.Close())
 }
 
-// TestJournalKeepsLockAfterCancel: a call whose context ended fails, and
-// the journal still writes and refuses a second open afterwards.
+// TestJournalKeepsLockAfterCancel: a call whose context ended before it
+// ran fails, and the journal still writes and refuses a second open.
 func TestJournalKeepsLockAfterCancel(t *testing.T) {
 	path := filepath.Join(t.TempDir(), journal.File)
 	j := open(t, path)
