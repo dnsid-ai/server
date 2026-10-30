@@ -117,7 +117,7 @@ const shutdownTimeout = max(3*time.Second, registry.ResumeTimeout)
 type running struct {
 	store    store
 	journal  *journal.Journal
-	log      *profileLog
+	tlog     *profileLog
 	registry *registry.Registry
 	http     *http.Server
 	// stopResumePending ends resumePendingLoop, and resumePendingDone is
@@ -147,9 +147,9 @@ func (r *running) shutdown() error {
 		}
 		cancel()
 	}
-	if r.log != nil {
+	if r.tlog != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		if err := r.log.Close(ctx); err != nil {
+		if err := r.tlog.Close(ctx); err != nil {
 			log.Printf("closing the log: %v", err)
 		}
 		cancel()
@@ -233,7 +233,7 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	if err != nil {
 		return err
 	}
-	run.log = tl
+	run.tlog = tl
 	reg, err := registry.New(st, registry.Options{
 		Zone:            file.Zone,
 		Entity:          file.Entity,

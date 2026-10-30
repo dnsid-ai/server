@@ -103,8 +103,8 @@ func Open(ctx context.Context, opts Options) (*Log, error) {
 
 	// The lifecycle context is the log's own, not ctx: tessera must be
 	// shut down before its context is cancelled, and Close does both.
-	lifecycle, cancel := context.WithCancel(context.Background())
-	driver, err := posix.New(lifecycle, posix.Config{Path: opts.Dir})
+	lifecycleCtx, cancel := context.WithCancel(context.Background())
+	driver, err := posix.New(lifecycleCtx, posix.Config{Path: opts.Dir})
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("tlog: opening %s: %w", opts.Dir, err)
@@ -114,7 +114,7 @@ func Open(ctx context.Context, opts Options) (*Log, error) {
 		WithBatching(batchMaxSize, batchMaxAge).
 		WithCheckpointInterval(checkpointInterval).
 		WithCheckpointRepublishInterval(checkpointRepublishInterval)
-	appender, shutdown, reader, err := tessera.NewAppender(lifecycle, driver, appendOpts)
+	appender, shutdown, reader, err := tessera.NewAppender(lifecycleCtx, driver, appendOpts)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("tlog: opening %s: %w", opts.Dir, err)
@@ -126,7 +126,7 @@ func Open(ctx context.Context, opts Options) (*Log, error) {
 		keys:     keys,
 		appender: appender,
 		reader:   reader,
-		awaiter:  tessera.NewPublicationAwaiter(lifecycle, reader.ReadCheckpoint, checkpointPoll),
+		awaiter:  tessera.NewPublicationAwaiter(lifecycleCtx, reader.ReadCheckpoint, checkpointPoll),
 		shutdown: shutdown,
 		cancel:   cancel,
 	}, nil
