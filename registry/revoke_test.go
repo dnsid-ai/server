@@ -271,7 +271,7 @@ func TestRevokeRefuses(t *testing.T) {
 		assert.ErrorIs(t, err, registry.ErrNoPendingEntry, "no row")
 		assertLogSize(t, l, 1)
 	})
-	t.Run("busy", func(t *testing.T) {
+	t.Run("waits for the ISSUANCE append", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), started: make(chan struct{}), release: make(chan struct{})}
 		s := newRevoking(t, l, nil)
 		done := make(chan error)
@@ -280,10 +280,22 @@ func TestRevokeRefuses(t *testing.T) {
 			done <- err
 		}()
 		<-l.started
-		_, _, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
-		assert.ErrorIs(t, err, registry.ErrEntryBusy)
+		l.started = nil
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		_, _, err := s.r.Revoke(cancelled, recordFQDN, "keyCompromise")
+		assert.ErrorIs(t, err, registry.ErrEntryBusy, "a call whose context ends while it waits")
+
+		ended := make(chan error)
+		go func() {
+			_, _, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+			ended <- err
+		}()
 		close(l.release)
 		require.NoError(t, <-done)
+		require.NoError(t, <-ended, "the call waited for the append and went on")
+		assert.Equal(t, dnsidlog.AgentStateRevoked, s.agent(t).State)
+		assertLogSize(t, l, 2)
 	})
 }
 

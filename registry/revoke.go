@@ -29,8 +29,9 @@ var ErrNoChainHead = errors.New("registry: the agent's ISSUANCE is accepted but 
 // move, pending true while that entry is still journaled. It returns
 // ErrInvalidRevocationReason, ErrInvalidDomain, ErrAgentNotFound,
 // ErrRevokedForAnotherReason, ErrNoChainHead, a *TransitionError,
-// ErrEntryBusy, ErrEntryIndeterminate, ErrLogUnavailable, or the store's
-// or provider's error.
+// ErrEntryBusy when ctx ends while it waits for another call on the
+// agent, ErrEntryIndeterminate, ErrLogUnavailable, or the store's or
+// provider's error.
 func (r *Registry) Revoke(ctx context.Context, fqdn, reason string) (agent *Agent, pending bool, err error) {
 	return r.revoke(ctx, fqdn, reason, false)
 }

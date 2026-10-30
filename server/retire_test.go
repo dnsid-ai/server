@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	"github.com/stretchr/testify/assert"
@@ -112,18 +113,28 @@ func TestRetireRouteRefuses(t *testing.T) {
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
-	t.Run("busy", func(t *testing.T) {
-		l := &heldLog{Log: openTLog(t), started: make(chan struct{}), release: make(chan struct{})}
+	t.Run("waits for the ISSUANCE append, busy when the request ends first", func(t *testing.T) {
+		l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 2), release: make(chan struct{})}
 		h, r, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
 		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode)
 		runRegistry(t, r)
 		<-l.started
-		status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
+		ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		status, body := lifecycleWith(t, ended, h, "retire", retireBody(issuanceFQDN))
 		assert.Equal(t, http.StatusConflict, status)
 		assert.Equal(t, "submission_busy", errorCode(t, body))
+
+		waited := make(chan int)
+		go func() {
+			status, _ := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
+			waited <- status
+		}()
 		close(l.release)
+		assert.Equal(t, http.StatusOK, <-waited, "a retire waits for the append and goes on")
+		assert.Equal(t, generated.RegistryStatusRETIRED, agentStatus(t, h).Status)
 	})
 	t.Run("pending ISSUANCE the log cannot settle", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}

@@ -58,18 +58,43 @@ const (
 // claim adds fqdn to the running set and reports whether it was absent.
 // A caller that gets true calls release when its write is done.
 func (r *Registry) claim(fqdn string) bool {
+	_, ok := r.tryClaim(fqdn)
+	return ok
+}
+
+// tryClaim is claim that also returns, when fqdn is held, the channel its
+// release closes.
+func (r *Registry) tryClaim(fqdn string) (<-chan struct{}, bool) {
 	r.runningMu.Lock()
 	defer r.runningMu.Unlock()
-	if _, ok := r.running[fqdn]; ok {
-		return false
+	if held, ok := r.running[fqdn]; ok {
+		return held, false
 	}
-	r.running[fqdn] = struct{}{}
-	return true
+	r.running[fqdn] = make(chan struct{})
+	return nil, true
+}
+
+// claimWait claims fqdn, waiting for the call that holds it to release
+// it; each holder's log work is bounded by the resume timeout. It returns
+// ErrEntryBusy wrapping ctx's error when ctx ends first.
+func (r *Registry) claimWait(ctx context.Context, fqdn string) error {
+	for {
+		held, ok := r.tryClaim(fqdn)
+		if ok {
+			return nil
+		}
+		select {
+		case <-held:
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %s: %w", ErrEntryBusy, fqdn, ctx.Err())
+		}
+	}
 }
 
 func (r *Registry) release(fqdn string) {
 	r.runningMu.Lock()
 	defer r.runningMu.Unlock()
+	close(r.running[fqdn])
 	delete(r.running, fqdn)
 }
 

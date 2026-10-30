@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -51,11 +52,17 @@ func (l *flakyLog) Find(ctx context.Context, fqdn string, from uint64) ([]regist
 // the status and the body, checked against the contract.
 func lifecycle(t *testing.T, h http.Handler, route, body string) (int, []byte) {
 	t.Helper()
+	return lifecycleWith(t, context.Background(), h, route, body)
+}
+
+// lifecycleWith is lifecycle under ctx.
+func lifecycleWith(t *testing.T, ctx context.Context, h http.Handler, route, body string) (int, []byte) {
+	t.Helper()
 	var reader io.Reader
 	if body != "" {
 		reader = strings.NewReader(body)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/"+issuanceFQDN+"/"+route, reader)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/agent/"+issuanceFQDN+"/"+route, reader)
 	req.Host = "registry.example.test"
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -197,17 +204,27 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		assert.Contains(t, errorBody(t, body).Message, "revoke or retire")
 		assert.Equal(t, generated.RegistryStatusREADY, agentStatus(t, h).Status)
 	})
-	t.Run("busy", func(t *testing.T) {
+	t.Run("waits for the ISSUANCE append, busy when the request ends first", func(t *testing.T) {
 		busy := func(t *testing.T, codes ErrorCodes) *dnsid.RegistryAPIError {
-			l := &heldLog{Log: openTLog(t), started: make(chan struct{}), release: make(chan struct{})}
+			l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 2), release: make(chan struct{})}
 			h, r, _ := issuanceServerWith(t, l, codes)
 			prepared, lr := prepare(t, h)
 			resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
 			require.Equal(t, http.StatusAccepted, resp.StatusCode)
 			runRegistry(t, r)
 			<-l.started
-			status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+			ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			status, body := lifecycleWith(t, ended, h, "revoke", revokeBody("owner_request"))
+
+			waited := make(chan int)
+			go func() {
+				status, _ := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+				waited <- status
+			}()
 			close(l.release)
+			assert.Equal(t, http.StatusOK, <-waited, "a revoke waits for the append and goes on")
+			assert.Equal(t, generated.RegistryStatusREVOKED, agentStatus(t, h).Status)
 			return sdkError(t, status, body)
 		}
 		e := busy(t, ErrorCodes{})
