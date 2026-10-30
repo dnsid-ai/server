@@ -109,7 +109,7 @@ func localProfile() *config.File {
 const startupTimeout = 10 * time.Second
 
 // shutdownTimeout bounds each of the HTTP server's and the log's shutdown;
-// it covers one resume, so a request waiting on its log entry can finish.
+// it is at least one resume timeout.
 const shutdownTimeout = max(3*time.Second, registry.ResumeTimeout)
 
 // running is what serve has started, each part nil until it is.
