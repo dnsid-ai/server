@@ -125,8 +125,10 @@ type running struct {
 	registry       *registry.Registry
 	http           *http.Server
 	cancelRequests context.CancelFunc
-	stopResume     context.CancelFunc
-	resumed        chan struct{}
+	// stopPasses ends the resume loop, and passesDone is closed once it
+	// has returned, so no pass is left using the registry.
+	stopPasses context.CancelFunc
+	passesDone chan struct{}
 }
 
 // shutdown stops what serve started, each part before the ones it feeds:
@@ -145,9 +147,9 @@ func (r *running) shutdown() error {
 		cancelGrace()
 		r.cancelRequests()
 	}
-	if r.stopResume != nil {
-		r.stopResume()
-		<-r.resumed
+	if r.stopPasses != nil {
+		r.stopPasses()
+		<-r.passesDone
 	}
 	if r.registry != nil {
 		if err := r.registry.Close(ctx); err != nil {
@@ -294,11 +296,11 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	go func() { serveErr <- httpSrv.ListenAndServe() }()
 	// The pass runs beside the listener, so a stuck log never holds the
 	// read routes.
-	resumeCtx, stopResume := context.WithCancel(ctx)
-	run.stopResume, run.resumed = stopResume, make(chan struct{})
+	passCtx, stopPasses := context.WithCancel(ctx)
+	run.stopPasses, run.passesDone = stopPasses, make(chan struct{})
 	go func() {
-		defer close(run.resumed)
-		resumeLoop(resumeCtx, reg, file.ResumeInterval)
+		defer close(run.passesDone)
+		resumeLoop(passCtx, reg, file.ResumeInterval)
 	}()
 	select {
 	case err := <-serveErr:
