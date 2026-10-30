@@ -190,37 +190,17 @@ func (l *Log) Checkpoint(ctx context.Context) ([]byte, error) {
 
 // Queue adds entry to the log and returns its index once tessera has
 // sequenced it, which writes the entry and counts it in Size; no
-// checkpoint need commit to it yet. It returns ctx's error when ctx ends
-// first.
+// checkpoint need commit to it yet. Tessera's sequencing takes no
+// context, so ctx does not bound the wait for it.
 func (l *Log) Queue(ctx context.Context, entry []byte) (uint64, error) {
 	if len(entry) == 0 {
 		return 0, errors.New("tlog: an entry must not be empty")
 	}
-	index, err := awaitFuture(ctx, l.appender.Add(ctx, tessera.NewEntry(entry)))
+	index, err := l.appender.Add(ctx, tessera.NewEntry(entry))()
 	if err != nil {
 		return 0, fmt.Errorf("tlog: queueing: %w", err)
 	}
-	return index, nil
-}
-
-// awaitFuture resolves future, or returns ctx's error when ctx ends
-// first; tessera's future takes no context.
-func awaitFuture(ctx context.Context, future tessera.IndexFuture) (uint64, error) {
-	type result struct {
-		index tessera.Index
-		err   error
-	}
-	done := make(chan result, 1)
-	go func() {
-		index, err := future()
-		done <- result{index, err}
-	}()
-	select {
-	case r := <-done:
-		return r.index.Index, r.err
-	case <-ctx.Done():
-		return 0, ctx.Err()
-	}
+	return index.Index, nil
 }
 
 // Await returns once a published checkpoint commits to the entry at

@@ -19,8 +19,8 @@ type TransparencyLog interface {
 	Scope() string
 	// Queue adds entry to the log and returns its index once the log has
 	// sequenced it, before any checkpoint commits to it. The log writer
-	// is its only caller. It returns ctx's error when ctx ends first,
-	// and the entry may still be sequenced.
+	// is its only caller. A log may not stop waiting when ctx ends, and
+	// an entry whose Queue failed may still be sequenced.
 	Queue(ctx context.Context, entry []byte) (uint64, error)
 	// Await returns once a published checkpoint commits to the entry at
 	// index, so the caller answers knowing the entry is in the log. It
