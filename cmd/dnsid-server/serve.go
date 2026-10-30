@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -108,48 +109,55 @@ func localProfile() *config.File {
 // a DNS provider that can be remote.
 const startupTimeout = 10 * time.Second
 
-// shutdownTimeout bounds each of the HTTP server's, the log writer's and
-// the log's shutdown.
-const shutdownTimeout = 5 * time.Second
+// shutdownTimeout bounds the whole shutdown, and requestGrace how long of
+// it a request in flight has before its context is cancelled. Whatever is
+// unfinished stays in the journal for the next start.
+const (
+	shutdownTimeout = 3 * time.Second
+	requestGrace    = time.Second
+)
 
 // running is what serve has started, each part nil until it is.
 type running struct {
-	store      store
-	journal    *journal.Journal
-	log        *profileLog
-	registry   *registry.Registry
-	http       *http.Server
-	stopResume context.CancelFunc
-	resumed    chan struct{}
+	store          store
+	journal        *journal.Journal
+	log            *profileLog
+	registry       *registry.Registry
+	http           *http.Server
+	cancelRequests context.CancelFunc
+	stopResume     context.CancelFunc
+	resumed        chan struct{}
 }
 
 // shutdown stops what serve started, each part before the ones it feeds:
 // the listener, the resume pass, the log writer, the log, the journal and
-// the store. It returns the HTTP server's error and logs the others.
+// the store, all within shutdownTimeout. It returns the HTTP server's
+// error and logs the others.
 func (r *running) shutdown() error {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
 	var err error
 	if r.http != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		grace, cancelGrace := context.WithTimeout(ctx, requestGrace)
+		stop := context.AfterFunc(grace, r.cancelRequests)
 		err = r.http.Shutdown(ctx)
-		cancel()
+		stop()
+		cancelGrace()
+		r.cancelRequests()
 	}
 	if r.stopResume != nil {
 		r.stopResume()
 		<-r.resumed
 	}
 	if r.registry != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		if err := r.registry.Close(ctx); err != nil {
 			log.Printf("stopping the log writer: %v", err)
 		}
-		cancel()
 	}
 	if r.log != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		if err := r.log.Close(ctx); err != nil {
 			log.Printf("closing the log: %v", err)
 		}
-		cancel()
 	}
 	if r.journal != nil {
 		if err := r.journal.Close(); err != nil {
@@ -277,7 +285,11 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
-	run.http = httpSrv
+	// A request's context is cancelled when its grace at shutdown ends,
+	// not when the signal arrives.
+	requests, cancelRequests := context.WithCancel(context.Background())
+	httpSrv.BaseContext = func(net.Listener) context.Context { return requests }
+	run.http, run.cancelRequests = httpSrv, cancelRequests
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpSrv.ListenAndServe() }()
 	// The pass runs beside the listener, so a stuck log never holds the
