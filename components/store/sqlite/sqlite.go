@@ -15,6 +15,7 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
+	"github.com/dnsid-ai/server/components/store"
 	"github.com/dnsid-ai/server/registry"
 )
 
@@ -30,56 +31,22 @@ type Config struct {
 	Path string `yaml:"path"`
 }
 
-// migrations is the schema as a sequence of steps. Open applies the steps
-// past the database's user_version, so a step is appended, never edited.
-// A step can hold several statements; the driver runs them in order.
-var migrations = []string{
-	`CREATE TABLE agents (
-		fqdn               TEXT PRIMARY KEY NOT NULL,
-		state              TEXT NOT NULL,
-		last_transition_at TEXT NOT NULL,
-		revocation_reason  TEXT NOT NULL DEFAULT ''
-	)`,
-	// Step 2.2: what registration records about an agent, and its
-	// outstanding challenge. The operational key is the JWK's JSON.
-	`ALTER TABLE agents ADD COLUMN name TEXT NOT NULL DEFAULT '';
-	ALTER TABLE agents ADD COLUMN capabilities_url TEXT NOT NULL DEFAULT '';
-	ALTER TABLE agents ADD COLUMN operational_key TEXT NOT NULL DEFAULT '';
-	CREATE TABLE challenges (
-		fqdn       TEXT PRIMARY KEY NOT NULL,
-		nonce      TEXT NOT NULL,
-		expires_at TEXT NOT NULL
-	)`,
-	// Step 2.3: when the agent was registered. An agent from before this
-	// step takes its last transition time, the nearest thing recorded.
-	`ALTER TABLE agents ADD COLUMN created_at TEXT NOT NULL DEFAULT '';
-	UPDATE agents SET created_at = last_transition_at WHERE created_at = ''`,
-	// Step 2.4: the challenge is a field of the agent, NULL when it has
-	// none. The open challenges move across and their table goes.
-	`ALTER TABLE agents ADD COLUMN challenge_nonce TEXT;
-	ALTER TABLE agents ADD COLUMN challenge_expires_at TEXT;
-	UPDATE agents SET
-		challenge_nonce = (SELECT nonce FROM challenges WHERE challenges.fqdn = agents.fqdn),
-		challenge_expires_at = (SELECT expires_at FROM challenges WHERE challenges.fqdn = agents.fqdn)
-	WHERE fqdn IN (SELECT fqdn FROM challenges);
-	DROP TABLE challenges`,
-	// The challenge columns go: nothing reads them. An agent in
-	// PROVISIONING stays there for the ISSUANCE entry to activate.
-	`ALTER TABLE agents DROP COLUMN challenge_nonce;
-	ALTER TABLE agents DROP COLUMN challenge_expires_at`,
-	// Step 3.3: the zone the agent was registered under. The store cannot
-	// backfill it, so an agent from before this step keeps ''.
-	`ALTER TABLE agents ADD COLUMN zone TEXT NOT NULL DEFAULT ''`,
-	// Step 5.3: the agent's lifecycle stream, which the registry assigns
-	// to an agent from before on its next move.
-	`ALTER TABLE agents ADD COLUMN stream_id TEXT NOT NULL DEFAULT ''`,
-	// The agent's ISSUANCE preparation as one JSON value, NULL when it
-	// has none.
-	`ALTER TABLE agents ADD COLUMN issuance TEXT`,
-	// Step 5.5: the last entry of the agent's stream the registry
-	// finished, as one JSON value, NULL until its ISSUANCE is in the log.
-	`ALTER TABLE agents ADD COLUMN chain_head TEXT`,
-}
+// schema is the store's one schema, user_version 1. A change after the
+// first release brings a migration with it.
+const schema = `CREATE TABLE agents (
+	fqdn               TEXT PRIMARY KEY NOT NULL,
+	zone               TEXT NOT NULL,
+	created_at         TEXT NOT NULL,
+	state              TEXT NOT NULL,
+	last_transition_at TEXT NOT NULL,
+	revocation_reason  TEXT NOT NULL,
+	name               TEXT NOT NULL,
+	capabilities_url   TEXT NOT NULL,
+	operational_key    TEXT NOT NULL,
+	stream_id          TEXT NOT NULL,
+	issuance           TEXT,
+	chain_head         TEXT
+)`
 
 // Store is a registry.Store on one SQLite database.
 //
@@ -94,8 +61,10 @@ type Store struct {
 	db *sql.DB
 }
 
-// Open opens the database at path, creating it when absent, and brings its
-// schema up to date. The path Memory opens an in-memory database.
+// Open opens the database at path, creating it and its schema when absent.
+// The path Memory opens an in-memory database. It returns an error wrapping
+// store.ErrMigrationFailed when the file's schema is not this server's, as
+// a database from before the first release is not.
 func Open(path string) (*Store, error) {
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -104,9 +73,9 @@ func Open(path string) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	db.SetConnMaxLifetime(0)
 	db.SetConnMaxIdleTime(0)
-	if err := migrate(context.Background(), db); err != nil {
+	if err := checkSchema(context.Background(), db); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("sqlite: migrate %s: %w", path, err)
+		return nil, fmt.Errorf("sqlite: schema of %s: %w", path, err)
 	}
 	return &Store{db: db}, nil
 }
@@ -116,23 +85,19 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-func migrate(ctx context.Context, db *sql.DB) error {
+// checkSchema creates the schema on a new database and refuses one at any
+// version but this server's.
+func checkSchema(ctx context.Context, db *sql.DB) (err error) {
 	var version int
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version > len(migrations) {
-		return fmt.Errorf("schema version %d is newer than this server's %d", version, len(migrations))
+	if version == 1 {
+		return nil
 	}
-	for i := version; i < len(migrations); i++ {
-		if err := applyMigration(ctx, db, i); err != nil {
-			return fmt.Errorf("step %d: %w", i+1, err)
-		}
+	if version != 0 {
+		return fmt.Errorf("%w: schema version %d, this server's is 1; a database from before the first release cannot be opened, remove it", store.ErrMigrationFailed, version)
 	}
-	return nil
-}
-
-func applyMigration(ctx context.Context, db *sql.DB, i int) (err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -142,11 +107,10 @@ func applyMigration(ctx context.Context, db *sql.DB, i int) (err error) {
 			_ = tx.Rollback()
 		}
 	}()
-	if _, err = tx.ExecContext(ctx, migrations[i]); err != nil {
+	if _, err = tx.ExecContext(ctx, schema); err != nil {
 		return err
 	}
-	// PRAGMA takes no placeholder; the value is an int of ours.
-	if _, err = tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
+	if _, err = tx.ExecContext(ctx, `PRAGMA user_version = 1`); err != nil {
 		return err
 	}
 	return tx.Commit()

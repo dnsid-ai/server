@@ -2,6 +2,7 @@ package journal_test
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 
@@ -51,6 +52,22 @@ func TestJournalSurvivesReopen(t *testing.T) {
 
 // TestJournalIsExclusive: a second open of the same file fails while the
 // first holds it, naming the file, and succeeds once it is closed.
+// TestJournalRefusesOtherSchema: a journal at a schema version not this
+// server's, as one from before the first release is, fails Open.
+func TestJournalRefusesOtherSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), journal.File)
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	_, err = db.Exec(`PRAGMA user_version = 2`)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	_, err = journal.Open(path)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, path)
+	assert.ErrorContains(t, err, "schema version 2")
+}
+
 func TestJournalIsExclusive(t *testing.T) {
 	path := filepath.Join(t.TempDir(), journal.File)
 	first, err := journal.Open(path)

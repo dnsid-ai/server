@@ -379,20 +379,6 @@ func TestActivateRefuses(t *testing.T) {
 	})
 }
 
-// TestPrepareAssignsStream: an agent from before streams gets one when
-// its entry is prepared, and its record follows.
-func TestPrepareAssignsStream(t *testing.T) {
-	r, _, store, agent := issuanceRegistry(t, openLog(t))
-	agent.StreamID = ""
-	require.NoError(t, store.UpdateAgent(context.Background(), agent))
-	prepared, _, err := r.PrepareIssuance(context.Background(), recordFQDN)
-	require.NoError(t, err)
-	stored, err := store.GetAgent(context.Background(), recordFQDN)
-	require.NoError(t, err)
-	assert.NotEmpty(t, stored.StreamID)
-	assert.Equal(t, entryLR(t, prepared), r.Publication(stored).LogRef)
-}
-
 // TestCreateRefusesEntityKey: an agent cannot register the registry's
 // entity key as its operational key, since no ISSUANCE entry can name
 // one key twice.

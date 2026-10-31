@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dnsid-ai/server/components/store"
 	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/components/store/storetest"
 	"github.com/dnsid-ai/server/registry"
@@ -62,6 +64,21 @@ func TestFileStoreSurvivesReopen(t *testing.T) {
 
 // TestMemoryStoresAreSeparate checks that two Memory stores do not share a
 // database.
+// TestOpenRefusesOtherSchema: a file at a schema version not this
+// server's, as one from before the first release is, fails Open.
+func TestOpenRefusesOtherSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "registry.db")
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	_, err = db.Exec(`PRAGMA user_version = 9`)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	_, err = sqlite.Open(path)
+	require.ErrorIs(t, err, store.ErrMigrationFailed)
+	assert.ErrorContains(t, err, path)
+}
+
 func TestMemoryStoresAreSeparate(t *testing.T) {
 	a, b := open(t, sqlite.Memory), open(t, sqlite.Memory)
 	require.NoError(t, a.CreateAgent(context.Background(), registry.NewAgent("a.example.test", t0)))

@@ -47,7 +47,8 @@ server/
 │   │                        components/<part>/<plugin>, with what a part's
 │   │                        plugins share and its contract test in
 │   │                        components/<part>
-│   ├── store/
+│   ├── store/               what the store's plugins share:
+│   │   │                    ErrMigrationFailed
 │   │   ├── sqlite/          registry.Store on SQLite; a file under /data,
 │   │   │                    or :memory: for the local profile
 │   │   └── storetest/       the Store contract: Run drives any Store
@@ -110,7 +111,8 @@ components/tlog/tessera ──► components/tlog, tessera   (implements registr
 
 components/store/storetest ──► registry, testkeys  (the contract every Store passes)
 testkeys ──► testify          (nothing of ours; only test files and storetest import it)
-components/store/sqlite ──► registry           (implements registry.Store)
+components/store ──► (nothing of ours)
+components/store/sqlite ──► components/store, registry  (implements registry.Store)
 registry/journal ──► registry, sqlite driver  (implements registry.Journal)
 components/signer ──► registry
 components/signer/* ──► components/signer       (implement registry.EntitySigner)
