@@ -107,7 +107,7 @@ Scenarios: `oidc-discovery`, `oidc-token-exchange` (oidc); completes `agent-life
 ### Slice 10: SQLite store
 
 - [x] **10.1 Store.** `sqlite` with a pure-Go driver so the static binary stays static, the schema created on open (migrations start after the first release), single-writer. Done when `storetest` passes against it. Landed with step 1.4, since the memory store is the same package at `:memory:`.
-- [ ] **10.2 Wiring.** CI runs every suite with `--release` against both store profiles, the no-file local profile at `:memory:` and the sqlite block with a `path` on the `/data` volume, using the loader from step 1.7. Done when both runs are green.
+- [x] **10.2 Wiring.** CI runs every suite with `--release` against both store profiles, the no-file local profile at `:memory:` and the sqlite block with a `path` on the `/data` volume, using the loader from step 1.7. Done when both runs are green. Landed with step 1.7 and `.github/conformance/sqlite.yaml`; `--release` went with ADR 0004, and godog fails the run on any failed scenario.
 
 ### Slice 11: DNS providers
 
