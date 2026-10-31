@@ -1,5 +1,5 @@
-// Package store is what the store's plugins share. A plugin wraps its
-// errors in these so a caller can match them whatever the plugin.
+// Package store holds what the store's plugins share: an error a plugin
+// wraps so a caller can match it whichever plugin returned it.
 package store
 
 import "errors"

@@ -53,7 +53,7 @@ func TestJournalSurvivesReopen(t *testing.T) {
 // TestJournalIsExclusive: a second open of the same file fails while the
 // first holds it, naming the file, and succeeds once it is closed.
 // TestJournalRefusesOtherSchema: a journal at a schema version not this
-// server's, as one from before the first release is, fails Open.
+// server's, such as one an earlier build wrote, fails Open.
 func TestJournalRefusesOtherSchema(t *testing.T) {
 	path := filepath.Join(t.TempDir(), journal.File)
 	db, err := sql.Open("sqlite", path)

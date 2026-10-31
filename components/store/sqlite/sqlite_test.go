@@ -63,7 +63,7 @@ func TestFileStoreSurvivesReopen(t *testing.T) {
 }
 
 // TestOpenRefusesOtherSchema: a file at a schema version not this
-// server's, as one from before the first release is, fails Open.
+// server's, such as one an earlier build wrote, fails Open.
 func TestOpenRefusesOtherSchema(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "registry.db")
 	db, err := sql.Open("sqlite", path)

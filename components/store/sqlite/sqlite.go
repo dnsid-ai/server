@@ -64,7 +64,7 @@ type Store struct {
 // Open opens the database at path, creating it and its schema when absent.
 // The path Memory opens an in-memory database. It returns an error wrapping
 // store.ErrMigrationFailed when the file's schema is not this server's, as
-// a database from before the first release is not.
+// with a database an earlier build wrote.
 func Open(path string) (*Store, error) {
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
