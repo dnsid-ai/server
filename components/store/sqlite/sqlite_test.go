@@ -62,8 +62,6 @@ func TestFileStoreSurvivesReopen(t *testing.T) {
 	assert.Same(t, time.UTC, got.LastTransitionAt.Location())
 }
 
-// TestMemoryStoresAreSeparate checks that two Memory stores do not share a
-// database.
 // TestOpenRefusesOtherSchema: a file at a schema version not this
 // server's, as one from before the first release is, fails Open.
 func TestOpenRefusesOtherSchema(t *testing.T) {
@@ -79,6 +77,8 @@ func TestOpenRefusesOtherSchema(t *testing.T) {
 	assert.ErrorContains(t, err, path)
 }
 
+// TestMemoryStoresAreSeparate checks that two Memory stores do not share a
+// database.
 func TestMemoryStoresAreSeparate(t *testing.T) {
 	a, b := open(t, sqlite.Memory), open(t, sqlite.Memory)
 	require.NoError(t, a.CreateAgent(context.Background(), registry.NewAgent("a.example.test", t0)))
