@@ -13,11 +13,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -931,7 +933,7 @@ func TestResumePassWarns(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, pending.Put(ctx, &registry.PendingEntry{FQDN: agent.FQDN, Type: dnsidlog.LogEventKeyRotation, Entry: []byte("entry"), MarkedAt: time.Now().Add(-time.Hour)}))
 
-	resumePass(ctx, reg)
+	warnPending(reg.ResumePending(ctx))
 	assert.Contains(t, logs.String(), "WARNING: pending log entry fqdn="+agent.FQDN+" type=KEY_ROTATION age=1h0m0s attempts=1 last_error=\"registry: no finish for a KEY_ROTATION entry\"")
 }
 
@@ -995,4 +997,88 @@ func TestErrorCodesPath(t *testing.T) {
 	} {
 		assert.Equal(t, want, errorCodesPath(setting, "/data"), setting)
 	}
+}
+
+// blockedLog is an empty log whose Append blocks until its context ends,
+// and which records whether it closed after that Append returned.
+type blockedLog struct {
+	openedLog
+	started             chan struct{}
+	returned, afterward atomic.Bool
+}
+
+func (*blockedLog) Prefix() string                       { return "https://registry.example.test/tlog" }
+func (*blockedLog) Scope() string                        { return "public" }
+func (*blockedLog) Size(context.Context) (uint64, error) { return 0, nil }
+func (*blockedLog) Find(context.Context, string, uint64) ([]registry.LoggedEntry, error) {
+	return nil, nil
+}
+
+func (l *blockedLog) Append(ctx context.Context, _ []byte) (uint64, error) {
+	l.started <- struct{}{}
+	<-ctx.Done()
+	l.returned.Store(true)
+	return 0, ctx.Err()
+}
+
+func (l *blockedLog) Close(context.Context) error {
+	l.afterward.Store(l.returned.Load())
+	return nil
+}
+
+// TestShutdownWaitsForBackgroundAppend: shutdown ends an acknowledged
+// entry's append in progress and waits for it before it closes the log.
+func TestShutdownWaitsForBackgroundAppend(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlite.Open(sqlite.Memory)
+	require.NoError(t, err)
+	signer, err := signermemory.New()
+	require.NoError(t, err)
+	l := &blockedLog{started: make(chan struct{}, 1)}
+	reg, err := registry.New(st, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test",
+		Signer: signer, DNSProvider: dnsmemory.New("agents.example.test"), TransparencyLog: l})
+	require.NoError(t, err)
+	key, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-a"))
+	require.NoError(t, err)
+	agent, err := reg.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	require.NoError(t, err)
+	prepared, _, err := reg.PrepareIssuance(ctx, agent.FQDN)
+	require.NoError(t, err)
+
+	run := &running{store: st, tlog: &profileLog{openedLog: l}}
+	loopCtx, stop := context.WithCancel(ctx)
+	run.stopResumePending, run.resumePendingDone = stop, make(chan struct{})
+	go func() {
+		defer close(run.resumePendingDone)
+		reg.Run(loopCtx, time.Hour, nil)
+	}()
+	result, err := reg.Activate(ctx, agent.FQDN, countersigned(t, prepared))
+	require.NoError(t, err)
+	require.Equal(t, registry.IssuanceSubmitting, result.State)
+	<-l.started
+
+	require.NoError(t, run.shutdown())
+	assert.True(t, l.afterward.Load(), "the log closed after the append returned")
+}
+
+// countersigned adds the ed25519-a key's countersignature to prepared.
+func countersigned(t *testing.T, prepared []byte) []byte {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "operational.json")
+	require.NoError(t, os.WriteFile(path, testkeys.JWK(t, "ed25519-a-private"), 0o600))
+	keys, err := dnsid.NewLocalKeyProvider(path)
+	require.NoError(t, err)
+	var lr struct {
+		LR string `json:"lr"`
+	}
+	require.NoError(t, json.Unmarshal(prepared, &lr))
+	client, err := c2sptlog.New(lr.LR)
+	require.NoError(t, err)
+	event, err := client.ParsePreparedEvent(prepared)
+	require.NoError(t, err)
+	event, err = client.SignPreparedEvent(context.Background(), event, c2sptlog.SignerOperationalCountersignature, keys)
+	require.NoError(t, err)
+	entry, err := client.PreparedEntryBytes(context.Background(), event)
+	require.NoError(t, err)
+	return entry
 }

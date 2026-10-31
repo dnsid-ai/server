@@ -82,12 +82,15 @@ type Registry struct {
 	rand        io.Reader
 	journal     Journal
 	// running holds each agent whose log entry a call is journaling or
-	// resuming, so two never run for one agent.
+	// resuming, so two never run for one agent; release closes its channel.
 	runningMu sync.Mutex
-	running   map[string]struct{}
+	running   map[string]chan struct{}
 	// resumePassRunning is set while ResumePending runs, so passes never overlap.
 	resumePassRunning atomic.Bool
 	resumeTimeout     time.Duration
+	// acknowledged carries the agents whose entry a submit acknowledged,
+	// for Run to append.
+	acknowledged chan string
 }
 
 // New returns a Registry over store for the zone and entity in opts. It
@@ -142,7 +145,9 @@ func New(store Store, opts Options) (*Registry, error) {
 		now:         opts.Now,
 		rand:        opts.Rand,
 		journal:     opts.Journal,
-		running:     map[string]struct{}{},
+		running:     map[string]chan struct{}{},
+		// tessera's batch size, so one batch of acknowledgements fits.
+		acknowledged: make(chan string, 256),
 	}
 	r.resumeTimeout = ResumeTimeout
 	if r.journal == nil {

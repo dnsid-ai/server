@@ -78,17 +78,20 @@ func (s *server) noLog() generated.ErrorResponse {
 
 // SubmitPreparedEvent answers POST /api/v1/agent/{fqdn}/tlog/events: the
 // body is the prepared entry with the agent's countersignature added,
-// which the registry appends to the log, moving the agent to ACTIVE. It
-// answers 201 when this request appended the entry and 200 when the
-// entry was in the log already, with the same body; the deprecated
-// Idempotency-Key is ignored. A body over the entry size is 400; what the
-// registry refuses is 404 not_found or preparation_not_found, 409
-// wrong_state, or submission_busy while another submit for the agent
-// runs, 422 invalid_entry, preparation_mismatch or signature_invalid, and
-// 503 submission_indeterminate, which the registry resumes on a retry or
-// on its own, or tlog_unavailable when the log did not answer or there is
-// none, with nothing submitted. A KEY_ROTATION entry is invalid_entry
-// until rotation lands.
+// which the registry journals and appends on its own, moving the agent to
+// ACTIVE. It answers 202 submitting with the entry's hash until the entry
+// is in the log, and 200 accepted with its index and reference after; the
+// client gets the index by sending the same bytes again, or by polling
+// the status route's chain_record_status and then resubmitting once. The
+// deprecated Idempotency-Key is ignored. A body over the entry size is
+// 400; what the registry refuses is 404 not_found or
+// preparation_not_found, 409 wrong_state, or submission_busy while
+// another call holds the agent before the entry is marked, 422
+// invalid_entry, preparation_mismatch or signature_invalid, and 503
+// submission_indeterminate for a marked entry whose journal row is lost,
+// or tlog_unavailable when the log did not answer or there is none, with
+// nothing submitted. A KEY_ROTATION entry is invalid_entry until rotation
+// lands.
 func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPreparedEventRequestObject) (generated.SubmitPreparedEventResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -101,20 +104,19 @@ func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPr
 		return generated.SubmitPreparedEvent400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(s.codes.body(keyBadRequest,
 			fmt.Sprintf("the entry is %d bytes; an entry is at most %d", len(entry), maxEntryBytes)))}, nil
 	}
-	result, appended, err := s.deps.Registry.Activate(ctx, req.Fqdn, entry)
+	result, err := s.deps.Registry.Activate(ctx, req.Fqdn, entry)
 	if err != nil {
 		return s.refuseSubmit(err, req.Fqdn)
 	}
-	body := generated.SubmissionResult{
+	if result.State != registry.IssuanceAccepted {
+		return generated.SubmitPreparedEvent202JSONResponse{State: generated.SubmissionStateSubmitting, EntryHash: result.EntryHash}, nil
+	}
+	return generated.SubmitPreparedEvent200JSONResponse{
 		State:     generated.SubmissionStateAccepted,
 		EntryHash: result.EntryHash,
 		Index:     &result.Index,
 		Lr:        &result.LogRef,
-	}
-	if appended {
-		return generated.SubmitPreparedEvent201JSONResponse(body), nil
-	}
-	return generated.SubmitPreparedEvent200JSONResponse(body), nil
+	}, nil
 }
 
 // refuseSubmit maps a refused submission to the route's answers, or
@@ -144,7 +146,7 @@ func (s *server) refuseSubmit(err error, fqdn string) (generated.SubmitPreparedE
 			"a submission for this agent is in progress; retry with the same bytes"))}, nil
 	case errors.Is(err, registry.ErrEntryIndeterminate):
 		return generated.SubmitPreparedEvent503JSONResponse(s.codes.body(keyEntryIndeterminate,
-			"the entry's submission did not finish and the registry keeps it to resume; retry with the same bytes")), nil
+			"the entry is marked submitting and its pending-entry row is lost, so the registry cannot finish it")), nil
 	case errors.Is(err, registry.ErrLogUnavailable):
 		return generated.SubmitPreparedEvent503JSONResponse(s.codes.body(keyTLogUnavailable,
 			"the transparency log did not answer and nothing was submitted; retry with the same bytes")), nil

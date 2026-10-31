@@ -11,7 +11,8 @@ import (
 // Retire moves an ACTIVE agent to RETIRED and appends a RETIREMENT after
 // the move, pending true while that entry is still journaled; retiring a
 // RETIRED agent changes nothing. It returns ErrInvalidDomain,
-// ErrAgentNotFound, ErrNoChainHead, a *TransitionError, ErrEntryBusy,
+// ErrAgentNotFound, ErrNoChainHead, a *TransitionError, ErrEntryBusy when
+// ctx ends while it waits for another call on the agent,
 // ErrEntryIndeterminate, ErrLogUnavailable, or the store's or provider's
 // error.
 func (r *Registry) Retire(ctx context.Context, fqdn string) (*Agent, bool, error) {

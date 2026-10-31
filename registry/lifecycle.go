@@ -8,16 +8,17 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
-// withAgent claims the agent at fqdn, clears its pending entry before an
-// entry of typ, rebuilds a missing chain head from the log, and then runs
-// fn; fn's pending reports whether a row of typ is still journaled.
+// withAgent claims the agent at fqdn, waiting for a call that holds it,
+// such as the background append of its ISSUANCE; clears its pending entry
+// before an entry of typ, rebuilds a missing chain head from the log, and
+// then runs fn. fn's pending reports whether a row of typ is journaled.
 func (r *Registry) withAgent(ctx context.Context, fqdn string, typ dnsidlog.LogEventType, fn func(agent *Agent, pending bool) (*Agent, bool, error)) (*Agent, bool, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {
 		return nil, false, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
 	}
-	if !r.claim(name) {
-		return nil, false, fmt.Errorf("%w: %s", ErrEntryBusy, name)
+	if err := r.claimWait(ctx, name); err != nil {
+		return nil, false, err
 	}
 	defer r.release(name)
 

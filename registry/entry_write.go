@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -31,7 +32,7 @@ var ErrEntryBusy = errors.New("registry: a log entry for the agent is being subm
 var ErrResumeRunning = errors.New("registry: a pass over the pending log entries is already running")
 
 // ResumeTimeout bounds one resume, the wait for a covering checkpoint
-// included, so a wedged log holds neither a request nor the pass.
+// included, so a wedged log holds neither a background append nor the pass.
 const ResumeTimeout = 5 * time.Second
 
 // errEntryDropped is resume's answer when the pending entry was an orphan
@@ -57,18 +58,43 @@ const (
 // claim adds fqdn to the running set and reports whether it was absent.
 // A caller that gets true calls release when its write is done.
 func (r *Registry) claim(fqdn string) bool {
+	_, ok := r.tryClaim(fqdn)
+	return ok
+}
+
+// tryClaim is claim that also returns, when fqdn is held, the channel its
+// release closes.
+func (r *Registry) tryClaim(fqdn string) (<-chan struct{}, bool) {
 	r.runningMu.Lock()
 	defer r.runningMu.Unlock()
-	if _, ok := r.running[fqdn]; ok {
-		return false
+	if held, ok := r.running[fqdn]; ok {
+		return held, false
 	}
-	r.running[fqdn] = struct{}{}
-	return true
+	r.running[fqdn] = make(chan struct{})
+	return nil, true
+}
+
+// claimWait claims fqdn, waiting for the call that holds it to release
+// it; each holder's log work is bounded by the resume timeout. It returns
+// ErrEntryBusy wrapping ctx's error when ctx ends first.
+func (r *Registry) claimWait(ctx context.Context, fqdn string) error {
+	for {
+		held, ok := r.tryClaim(fqdn)
+		if ok {
+			return nil
+		}
+		select {
+		case <-held:
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %s: %w", ErrEntryBusy, fqdn, ctx.Err())
+		}
+	}
 }
 
 func (r *Registry) release(fqdn string) {
 	r.runningMu.Lock()
 	defer r.runningMu.Unlock()
+	close(r.running[fqdn])
 	delete(r.running, fqdn)
 }
 
@@ -300,7 +326,7 @@ func (r *Registry) resumeBounded(ctx context.Context, fqdn string, absent ifAbse
 }
 
 // ResumePending resumes every entry in the journal, each under the resume
-// timeout, skipping an agent a request holds, and returns the rows still
+// timeout, skipping an agent another call holds, and returns the rows still
 // there afterwards, re-read so their attempts and last error are current:
 // the entries it could not finish. A failure for one agent never stops
 // the pass; the error is the journal's, or ErrResumeRunning when the
@@ -333,6 +359,35 @@ func (r *Registry) ResumePending(ctx context.Context) ([]*PendingEntry, error) {
 		}
 	}
 	return left, nil
+}
+
+// Run appends each entry Activate acknowledges in its own goroutine, and
+// resumes the journal at once and every interval, until ctx ends; it then
+// waits for those appends and returns. report, when set, gets each pass's
+// result while ctx is live. Without Run, an acknowledged entry is appended
+// only by a call to ResumePending.
+func (r *Registry) Run(ctx context.Context, interval time.Duration, report func(left []*PendingEntry, err error)) {
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	var appends sync.WaitGroup
+	defer appends.Wait()
+	pass := func() {
+		left, err := r.ResumePending(ctx)
+		if report != nil && !errors.Is(err, ErrResumeRunning) && ctx.Err() == nil {
+			report(left, err)
+		}
+	}
+	pass()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case name := <-r.acknowledged:
+			appends.Go(func() { _ = r.resumeAcknowledged(ctx, name) })
+		case <-tick.C:
+			pass()
+		}
+	}
 }
 
 // LogBehindError reports a log older than the journal's record of it: an

@@ -318,6 +318,68 @@ func (w *world) answersAccepted(want int) error {
 	return nil
 }
 
+// answersSubmitting checks the events route's acknowledgement the way
+// dnsid-go's client reads it: the status is want, the body is a
+// submission result in state submitting whose entry_hash is the SHA-256
+// of the bytes submitted, with no index and no lr yet.
+func (w *world) answersSubmitting(want int) error {
+	if err := w.answers(want); err != nil {
+		return err
+	}
+	if w.bodyErr != nil {
+		return fmt.Errorf("%s body is not the expected JSON: %w", w.what, w.bodyErr)
+	}
+	var result dnsid.SubmissionResult
+	if err := json.Unmarshal(w.raw, &result); err != nil {
+		return fmt.Errorf("%s returned a body that is not a submission result: %w", w.what, err)
+	}
+	if result.State != dnsid.SubmissionStateSubmitting {
+		return fmt.Errorf("%s returned state %q, want %q", w.what, result.State, dnsid.SubmissionStateSubmitting)
+	}
+	sum := sha256.Sum256(w.entry)
+	if hash := hex.EncodeToString(sum[:]); result.EntryHash != hash {
+		return fmt.Errorf("%s returned entry_hash %q, want %s, the SHA-256 of the entry submitted", w.what, result.EntryHash, hash)
+	}
+	if result.Index != nil || result.LogRef != "" {
+		return fmt.Errorf("%s returned an index or an lr with state submitting", w.what)
+	}
+	return nil
+}
+
+// acceptedWithin bounds readStatusUntilAccepted, and acceptedPoll is the
+// time between its reads.
+var (
+	acceptedWithin = 10 * time.Second
+	acceptedPoll   = 100 * time.Millisecond
+)
+
+// readStatusUntilAccepted reads the agent's status until its
+// chain_record_status is accepted, keeping the last answer for the next
+// step. A status that does not answer 200 ends it at once.
+func (w *world) readStatusUntilAccepted(ctx context.Context) error {
+	deadline := time.Now().Add(acceptedWithin)
+	for {
+		if err := w.readOwnStatus(ctx); err != nil {
+			return err
+		}
+		if err := w.answers(http.StatusOK); err != nil {
+			return err
+		}
+		got, _ := w.field("chain_record_status")
+		if got == "accepted" {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s still returned chain_record_status %v after %s, want accepted", w.what, got, acceptedWithin)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(acceptedPoll):
+		}
+	}
+}
+
 // answersSameResult checks the answer as answersAccepted does and that it
 // reports the same hash, index and reference as the result before.
 func (w *world) answersSameResult(want int) error {
@@ -336,7 +398,8 @@ func (w *world) answersSameResult(want int) error {
 }
 
 // activated is the Given that takes the agent through its ISSUANCE
-// entry: prepare, countersign, submit, each answer checked, so a
+// entry: prepare, countersign, submit, poll the status until the entry is
+// accepted and submit again for the index, each answer checked, so a
 // scenario starts from an ACTIVE agent.
 func (w *world) activated(ctx context.Context) error {
 	if err := w.hasPrepared(ctx); err != nil {
@@ -345,5 +408,14 @@ func (w *world) activated(ctx context.Context) error {
 	if err := w.countersignAndSubmit(ctx); err != nil {
 		return err
 	}
-	return w.answersAccepted(http.StatusCreated)
+	if err := w.answersSubmitting(http.StatusAccepted); err != nil {
+		return err
+	}
+	if err := w.readStatusUntilAccepted(ctx); err != nil {
+		return err
+	}
+	if err := w.submitAgain(ctx); err != nil {
+		return err
+	}
+	return w.answersAccepted(http.StatusOK)
 }

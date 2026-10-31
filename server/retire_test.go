@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	"github.com/stretchr/testify/assert"
@@ -26,8 +27,8 @@ func retireBody(id string) string {
 func TestRetireRoute(t *testing.T) {
 	ctx := context.Background()
 	l := openTLog(t)
-	h, _, _ := issuanceServer(t, l)
-	activateAgent(t, h)
+	h, r, _ := issuanceServer(t, l)
+	activateAgent(t, h, r)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	c, err := dnsid.NewRegistryClientWithOptions(srv.URL, dnsid.WithRegistryHTTPClient(srv.Client()))
@@ -82,8 +83,8 @@ func TestRetireRouteRefuses(t *testing.T) {
 		assert.Contains(t, errorBody(t, body).Message, "retire needs an ACTIVE agent")
 	})
 	t.Run("revoked", func(t *testing.T) {
-		h, _, _ := issuanceServer(t, openTLog(t))
-		activateAgent(t, h)
+		h, r, _ := issuanceServer(t, openTLog(t))
+		activateAgent(t, h, r)
 		status, _ := lifecycle(t, h, "revoke", revokeBody("owner_request"))
 		require.Equal(t, http.StatusOK, status)
 		status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
@@ -91,8 +92,8 @@ func TestRetireRouteRefuses(t *testing.T) {
 		assert.Equal(t, "wrong_state", errorCode(t, body))
 	})
 	t.Run("another agent", func(t *testing.T) {
-		h, _, _ := issuanceServer(t, openTLog(t))
-		activateAgent(t, h)
+		h, r, _ := issuanceServer(t, openTLog(t))
+		activateAgent(t, h, r)
 		status, body := lifecycle(t, h, "retire", retireBody("other.agents.example.test"))
 		assert.Equal(t, http.StatusConflict, status)
 		assert.Equal(t, "wrong_agent", errorCode(t, body))
@@ -112,28 +113,35 @@ func TestRetireRouteRefuses(t *testing.T) {
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
-	t.Run("busy", func(t *testing.T) {
-		l := &heldLog{Log: openTLog(t), started: make(chan struct{}), release: make(chan struct{})}
-		h, _, _ := issuanceServer(t, l)
+	t.Run("waits for the ISSUANCE append, busy when the request ends first", func(t *testing.T) {
+		l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 2), release: make(chan struct{})}
+		h, r, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
-		done := make(chan int)
-		go func() {
-			resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
-			done <- resp.StatusCode
-		}()
+		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+		require.Equal(t, http.StatusAccepted, resp.StatusCode)
+		runRegistry(t, r)
 		<-l.started
-		status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
+		ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		status, body := lifecycleWith(t, ended, h, "retire", retireBody(issuanceFQDN))
 		assert.Equal(t, http.StatusConflict, status)
 		assert.Equal(t, "submission_busy", errorCode(t, body))
+
+		waited := make(chan int)
+		go func() {
+			status, _ := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
+			waited <- status
+		}()
 		close(l.release)
-		assert.Equal(t, http.StatusCreated, <-done)
+		assert.Equal(t, http.StatusOK, <-waited, "a retire waits for the append and goes on")
+		assert.Equal(t, generated.RegistryStatusRETIRED, agentStatus(t, h).Status)
 	})
 	t.Run("pending ISSUANCE the log cannot settle", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
 		h, _, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
 		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
-		require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+		require.Equal(t, http.StatusAccepted, resp.StatusCode, "journaled and never appended")
 		l.findErr = assert.AnError
 		status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
 		assert.Equal(t, http.StatusServiceUnavailable, status)
@@ -142,8 +150,8 @@ func TestRetireRouteRefuses(t *testing.T) {
 	})
 	t.Run("log does not answer", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t)}
-		h, _, _ := issuanceServer(t, l)
-		activateAgent(t, h)
+		h, r, _ := issuanceServer(t, l)
+		activateAgent(t, h, r)
 		l.sizeErr = assert.AnError
 		status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
 		assert.Equal(t, http.StatusServiceUnavailable, status)
@@ -157,8 +165,8 @@ func TestRetireRouteRefuses(t *testing.T) {
 // once the log answers clears the note.
 func TestRetirePending(t *testing.T) {
 	l := &flakyLog{Log: openTLog(t)}
-	h, _, _ := issuanceServer(t, l)
-	activateAgent(t, h)
+	h, r, _ := issuanceServer(t, l)
+	activateAgent(t, h, r)
 	l.appendErr = assert.AnError
 	status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
 	require.Equalf(t, http.StatusOK, status, "body: %s", body)

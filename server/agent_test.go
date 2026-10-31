@@ -381,11 +381,38 @@ func TestGetAgentStatus(t *testing.T) {
 	require.NotNil(t, detail.PublicationConfig.CapabilitiesUrl)
 	assert.Equal(t, "https://alice.example.test/caps", *detail.PublicationConfig.CapabilitiesUrl)
 
-	for _, absent := range []string{"serverStatus", "dns_published_at", "chain_record_status", "transaction_id",
+	for _, absent := range []string{"serverStatus", "dns_published_at", "transaction_id",
 		"revocation_reason", "revoked_at", "identity_record_expires_at", "identity_record_expiring", "error", "oidc_issuer_url",
 		"challenge", "challenge_expires_at"} {
 		assert.NotContains(t, raw, absent, "a field this server does not have is absent, not empty")
 	}
+}
+
+// TestGetAgentStatusChainRecordStatus: the status reports where the
+// ISSUANCE entry is, submitting then accepted, and nothing before the
+// submit or for an agent cancelled before its entry landed.
+func TestGetAgentStatusChainRecordStatus(t *testing.T) {
+	h, r, _ := issuanceServer(t, openTLog(t))
+	prepared, lr := prepare(t, h)
+	assert.Nil(t, agentStatus(t, h).ChainRecordStatus, "prepared")
+	resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+	require.Equal(t, http.StatusAccepted, resp.StatusCode)
+	require.NotNil(t, agentStatus(t, h).ChainRecordStatus)
+	assert.Equal(t, generated.AgentDetailChainRecordStatusSubmitting, *agentStatus(t, h).ChainRecordStatus)
+	runRegistry(t, r)
+	waitAccepted(t, h)
+	require.NotNil(t, agentStatus(t, h).ChainRecordStatus)
+	assert.Equal(t, generated.AgentDetailChainRecordStatusAccepted, *agentStatus(t, h).ChainRecordStatus)
+
+	t.Run("cancelled before landing", func(t *testing.T) {
+		h, _, _ := issuanceServer(t, openTLog(t))
+		prepared, lr := prepare(t, h)
+		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+		require.Equal(t, http.StatusAccepted, resp.StatusCode)
+		status, body := lifecycle(t, h, "cancel", "")
+		require.Equalf(t, http.StatusOK, status, "body: %s", body)
+		assert.Nil(t, agentStatus(t, h).ChainRecordStatus)
+	})
 }
 
 // TestGetAgentStatusAfterTransition drives the agent on through the store,
