@@ -114,9 +114,6 @@ func (r *Registry) PrepareIssuance(ctx context.Context, fqdn string) (entry []by
 		if agent.State != dnsidlog.AgentStateProvisioning {
 			return &TransitionError{From: agent.State, To: dnsidlog.AgentStateActive}
 		}
-		if err := assignStream(agent); err != nil {
-			return err
-		}
 		prepared, err := r.prepareIssuance(ctx, agent)
 		if err != nil {
 			return err
