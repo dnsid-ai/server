@@ -6,4 +6,4 @@ import "errors"
 
 // ErrMigrationFailed is the error a store returns when it cannot bring a
 // database's schema to its own.
-var ErrMigrationFailed = errors.New("store: the database's schema cannot be brought to this server's")
+var ErrMigrationFailed = errors.New("the database's schema cannot be brought to this server's")
