@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -101,16 +101,16 @@ func TestEventsEmittedAfterCommit(t *testing.T) {
 // when the transition has them.
 func TestLogEventSink(t *testing.T) {
 	var buf bytes.Buffer
-	sink := NewLogEventSink(log.New(&buf, "", 0))
+	sink := NewLogEventSink(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{ReplaceAttr: dropTime})))
 	at := time.Date(2026, time.October, 27, 12, 0, 0, 0, time.FixedZone("plus-two", 2*60*60))
 
 	sink.Emit(t.Context(), Event{FQDN: "alice.agents.example.test", From: dnsidlog.AgentStatePending, To: dnsidlog.AgentStateProvisioning, At: at})
 	sink.Emit(t.Context(), Event{FQDN: "alice.agents.example.test", From: dnsidlog.AgentStateProvisioning, To: dnsidlog.AgentStateActive, At: at})
 	sink.Emit(t.Context(), Event{FQDN: "alice.agents.example.test", From: dnsidlog.AgentStateActive, To: dnsidlog.AgentStateRevoked, At: at, RevocationReason: "keyCompromise"})
 	assert.Equal(t, ""+
-		"event CREATED agent=alice.agents.example.test from=PENDING to=PROVISIONING at=2026-10-27T10:00:00Z\n"+
-		"event READY agent=alice.agents.example.test from=PROVISIONING to=ACTIVE at=2026-10-27T10:00:00Z log_entry=ISSUANCE\n"+
-		"event REVOKED agent=alice.agents.example.test from=ACTIVE to=REVOKED at=2026-10-27T10:00:00Z reason=keyCompromise log_entry=REVOCATION\n",
+		"level=INFO msg=\"event CREATED\" agent=alice.agents.example.test from=PENDING to=PROVISIONING at=2026-10-27T10:00:00Z\n"+
+		"level=INFO msg=\"event READY\" agent=alice.agents.example.test from=PROVISIONING to=ACTIVE at=2026-10-27T10:00:00Z log_entry=ISSUANCE\n"+
+		"level=INFO msg=\"event REVOKED\" agent=alice.agents.example.test from=ACTIVE to=REVOKED at=2026-10-27T10:00:00Z reason=keyCompromise log_entry=REVOCATION\n",
 		buf.String())
 
 	assert.NotNil(t, NewLogEventSink(nil).logger, "nil means the default logger")
@@ -130,4 +130,13 @@ func TestFinishWithoutMoveEmitsNothing(t *testing.T) {
 	_, err = r.transition(context.Background(), e.FQDN, func(a *Agent) error { return nil })
 	require.NoError(t, err)
 	assert.Empty(t, sink.events, "no move, no event")
+}
+
+// dropTime removes the time from a text handler's line, so a test can pin
+// the rest.
+func dropTime(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) == 0 && a.Key == slog.TimeKey {
+		return slog.Attr{}
+	}
+	return a
 }

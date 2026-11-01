@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,6 +15,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/dnsid-ai/server/buildinfo"
+	"github.com/dnsid-ai/server/components"
 	signermemory "github.com/dnsid-ai/server/components/signer/memory"
 	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
@@ -114,6 +115,7 @@ const shutdownTimeout = max(3*time.Second, registry.ResumeTimeout)
 
 // running is what serve has started, each part nil until it is.
 type running struct {
+	logger  *slog.Logger
 	store   store
 	journal *journal.Journal
 	tlog    *profileLog
@@ -141,18 +143,18 @@ func (r *running) shutdown() error {
 	if r.tlog != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		if err := r.tlog.Close(ctx); err != nil {
-			log.Printf("closing the log: %v", err)
+			r.logger.Error("closing the log", "error", err)
 		}
 		cancel()
 	}
 	if r.journal != nil {
 		if err := r.journal.Close(); err != nil {
-			log.Printf("closing the journal: %v", err)
+			r.logger.Error("closing the journal", "error", err)
 		}
 	}
 	if r.store != nil {
 		if err := r.store.Close(); err != nil {
-			log.Printf("closing the store: %v", err)
+			r.logger.Error("closing the store", "error", err)
 		}
 	}
 	return err
@@ -162,7 +164,8 @@ func (r *running) shutdown() error {
 // local profile, whose log lives in a temporary directory with its keys
 // in memory, so nothing survives exit.
 func serve(ctx context.Context, file *config.File, local bool) (err error) {
-	var run running
+	logger := slog.Default()
+	run := running{logger: logger}
 	defer func() { err = errors.Join(err, run.shutdown()) }()
 
 	// A block the file leaves out selects the part's default plugin. An
@@ -179,7 +182,7 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 		return err
 	}
 	if len(missing) > 0 {
-		log.Printf("WARNING: error_codes %s leaves out %s, which answer the default profile's error codes", file.ErrorCodes, strings.Join(missing, ", "))
+		logger.Warn(fmt.Sprintf("error_codes %s leaves out %s, which answer the default profile's error codes", file.ErrorCodes, strings.Join(missing, ", ")))
 	}
 	st, err := openStore(file.Store, file.DataDir)
 	if err != nil {
@@ -225,6 +228,9 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 		return err
 	}
 	run.tlog = tl
+	if tl.tempDir != "" {
+		logger.Info("the log is in " + tl.tempDir + " and is removed at exit")
+	}
 	reg, err := registry.New(st, registry.Options{
 		Zone:            file.Zone,
 		Entity:          file.Entity,
@@ -238,6 +244,12 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	})
 	if err != nil {
 		return err
+	}
+	parts := []any{st, signer, dns, tl.openedLog, events, auth, pending, reg}
+	for _, c := range parts {
+		if c, ok := c.(components.LoggerApplier); ok {
+			c.ApplyLogger(logger)
+		}
 	}
 	// Assigned names go under the configured zone, so the provider must
 	// hold it; registry.New takes no context, so the check is here.
@@ -261,7 +273,7 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 		return err
 	}
 
-	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s external_url=%s store=%s auth=%s signer=%s dns=%s tlog=%s tlog_origin=%s tlog_scope=%s resume_interval=%s events=%s error_codes=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), reg.ExternalURL(), file.Store.Name, cmp.Or(file.Auth.Name, "none"), file.Signer.Name, file.DNS.Name, file.TLog.Name, tl.Origin(), tl.Scope(), file.ResumeInterval, file.Events.Name, file.ErrorCodes)
+	logger.Info("dnsid-server "+buildinfo.Version+" listening on "+file.Listen, "zone", reg.Zone(), "entity", reg.Entity(), "external_url", reg.ExternalURL(), "store", file.Store.Name, "auth", cmp.Or(file.Auth.Name, "none"), "signer", file.Signer.Name, "dns", file.DNS.Name, "tlog", file.TLog.Name, "tlog_origin", tl.Origin(), "tlog_scope", tl.Scope(), "resume_interval", file.ResumeInterval, "events", file.Events.Name, "error_codes", file.ErrorCodes)
 	httpSrv := &http.Server{
 		Addr:              file.Listen,
 		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg, TransparencyLog: tl, ErrorCodes: codes}),
@@ -279,7 +291,7 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	run.stopResumePending, run.resumePendingDone = stopResumePending, make(chan struct{})
 	go func() {
 		defer close(run.resumePendingDone)
-		reg.Run(resumePendingCtx, file.ResumeInterval, warnPending)
+		reg.Run(resumePendingCtx, file.ResumeInterval)
 	}()
 	select {
 	case err := <-serveErr:
@@ -298,25 +310,12 @@ func errorCodesPath(setting, dataDir string) string {
 	return filepath.Join(dataDir, setting)
 }
 
-// warnPending writes a warning line per entry a pass could not finish:
-// the stuck-entry signal.
-func warnPending(left []*registry.PendingEntry, err error) {
-	if err != nil {
-		log.Printf("WARNING: resuming pending log entries: %v", err)
-	}
-	now := time.Now()
-	for _, e := range left {
-		log.Printf("WARNING: pending log entry fqdn=%s type=%s age=%s attempts=%d last_error=%q", e.FQDN, e.Type, now.Sub(e.MarkedAt).Truncate(time.Second), e.Attempts, e.LastError)
-	}
-}
-
 // signerMemory names the local profile's signer in the start line. It is
 // not in the signers table, so no file can select it.
 const signerMemory = "memory"
 
 // openProfileSigner opens the signer the file selects, or for the local
-// profile a key generated in memory, with a warning that it is lost at
-// exit.
+// profile a key generated in memory, which is lost at exit.
 func openProfileSigner(file *config.File, local bool) (registry.EntitySigner, error) {
 	if !local || file.Signer.Name != signerMemory {
 		return openSigner(file.Signer, file.DataDir)
@@ -325,7 +324,6 @@ func openProfileSigner(file *config.File, local bool) (registry.EntitySigner, er
 	if err != nil {
 		return nil, fmt.Errorf("signer: %w", err)
 	}
-	log.Printf("WARNING: signer is memory: the entity key is lost at exit, and no record it signed verifies after a restart")
 	return s, nil
 }
 
@@ -354,7 +352,6 @@ func openProfileLog(ctx context.Context, file *config.File, prefix string, local
 		_ = os.RemoveAll(dir)
 		return nil, fmt.Errorf("tlog: %w", err)
 	}
-	log.Printf("the log is in %s and is removed at exit", dir)
 	return &profileLog{openedLog: l, tempDir: dir}, nil
 }
 

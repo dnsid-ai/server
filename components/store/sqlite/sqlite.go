@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -58,7 +59,8 @@ const schema = `CREATE TABLE agents (
 // cost is that a call on the Store from inside InTransaction, rather than
 // on the tx it was handed, waits forever.
 type Store struct {
-	db *sql.DB
+	db     *sql.DB
+	logger *slog.Logger
 }
 
 // Open opens the database at path, creating it and its schema when absent.
@@ -77,8 +79,12 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("sqlite: schema of %s: %w", path, err)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, logger: slog.Default()}, nil
 }
+
+// ApplyLogger sets the store's logger, slog.Default until it is called.
+// Call it before the store is used.
+func (s *Store) ApplyLogger(logger *slog.Logger) { s.logger = logger }
 
 // Close releases the database. A Memory store loses everything.
 func (s *Store) Close() error {

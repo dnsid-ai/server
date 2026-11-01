@@ -1,10 +1,14 @@
 package registry_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -383,23 +387,19 @@ func TestResumeOnTicker(t *testing.T) {
 	assertLogSize(t, l, 1)
 }
 
-// TestRun: Run appends an acknowledged entry with no other call, reports
-// each pass, and returns once ctx ends.
+// TestRun: Run appends an acknowledged entry with no other call, warns
+// nothing when every pass finishes, and returns once ctx ends.
 func TestRun(t *testing.T) {
 	ctx := context.Background()
 	l := openLog(t)
 	r, _, store, entry := recovering(t, l, nil)
+	logs := applyTextLogger(r)
 	runCtx, stop := context.WithCancel(ctx)
-	passes := make(chan []*registry.PendingEntry, 1)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		r.Run(runCtx, time.Hour, func(left []*registry.PendingEntry, err error) {
-			assert.NoError(t, err)
-			passes <- left
-		})
+		r.Run(runCtx, time.Hour)
 	}()
-	assert.Empty(t, <-passes, "the start-up pass finds nothing")
 
 	result, err := r.Activate(ctx, recordFQDN, entry)
 	require.NoError(t, err)
@@ -412,6 +412,62 @@ func TestRun(t *testing.T) {
 
 	stop()
 	<-done
+	assert.Empty(t, logs.String(), "no pass left an entry")
+}
+
+// TestRunWarns: an entry a pass cannot finish is one warning line on the
+// applied logger, in key=value form.
+func TestRunWarns(t *testing.T) {
+	ctx := context.Background()
+	pending := registry.NewMemoryJournal()
+	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test"), Journal: pending})
+	logs := applyTextLogger(r)
+	key, _ := publicJWK(t)
+	agent, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	require.NoError(t, err)
+	require.NoError(t, pending.Put(ctx, &registry.PendingEntry{FQDN: agent.FQDN, Type: dnsidlog.LogEventKeyRotation, Entry: []byte("entry"), MarkedAt: t0.Add(-time.Hour)}))
+
+	runCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.Run(runCtx, time.Hour)
+	}()
+	want := `level=WARN msg="pending log entry" fqdn=` + agent.FQDN + ` type=KEY_ROTATION age=1h0m0s attempts=1 last_error="registry: no finish for a KEY_ROTATION entry"`
+	assert.Eventually(t, func() bool { return strings.Contains(logs.String(), want) }, 5*time.Second, 10*time.Millisecond)
+	stop()
+	<-done
+}
+
+// applyTextLogger applies a text logger without times to r and returns
+// what it writes.
+func applyTextLogger(r *registry.Registry) *syncBuffer {
+	var buf syncBuffer
+	r.ApplyLogger(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+		if len(groups) == 0 && a.Key == slog.TimeKey {
+			return slog.Attr{}
+		}
+		return a
+	}})))
+	return &buf
+}
+
+// syncBuffer is a buffer Run writes while the test reads.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // TestResumeIsBounded: passes never overlap, and a wedged log ends one

@@ -2,9 +2,7 @@ package registry
 
 import (
 	"context"
-	"fmt"
-	"log"
-	"strings"
+	"log/slog"
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -120,29 +118,31 @@ type LogEventsConfig struct{}
 // LogEventSink is the EventSink that writes one line per event to a
 // logger, the server's own by default.
 type LogEventSink struct {
-	logger *log.Logger
+	logger *slog.Logger
 }
 
-// NewLogEventSink returns a sink writing to logger; nil means the
-// standard library's default logger.
-func NewLogEventSink(logger *log.Logger) *LogEventSink {
+// NewLogEventSink returns a sink writing to logger; nil means
+// slog.Default.
+func NewLogEventSink(logger *slog.Logger) *LogEventSink {
 	if logger == nil {
-		logger = log.Default()
+		logger = slog.Default()
 	}
 	return &LogEventSink{logger: logger}
 }
 
+// ApplyLogger sets the logger the sink writes to.
+func (s *LogEventSink) ApplyLogger(logger *slog.Logger) { s.logger = logger }
+
 // Emit writes the event as one line: its type, the agent, the two
 // states, the time in RFC 3339, and the reason and log entry type when
 // the transition has them.
-func (s *LogEventSink) Emit(_ context.Context, e Event) {
-	var b strings.Builder
-	fmt.Fprintf(&b, "event %s agent=%s from=%s to=%s at=%s", e.Type(), e.FQDN, e.From, e.To, e.At.UTC().Format(time.RFC3339Nano))
+func (s *LogEventSink) Emit(ctx context.Context, e Event) {
+	attrs := []any{"agent", e.FQDN, "from", e.From, "to", e.To, "at", e.At.UTC().Format(time.RFC3339Nano)}
 	if e.RevocationReason != "" {
-		fmt.Fprintf(&b, " reason=%s", e.RevocationReason)
+		attrs = append(attrs, "reason", e.RevocationReason)
 	}
 	if t := e.LogEventType(); t != "" {
-		fmt.Fprintf(&b, " log_entry=%s", t)
+		attrs = append(attrs, "log_entry", t)
 	}
-	s.logger.Print(b.String())
+	s.logger.InfoContext(ctx, "event "+string(e.Type()), attrs...)
 }

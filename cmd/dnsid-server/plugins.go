@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -81,8 +80,7 @@ func openStore(plugin config.Plugin, dataDir string) (store, error) {
 // returns the interface alone.
 type authenticatorConstructor func(plugin config.Plugin) (server.Authenticator, error)
 
-// authenticatorAnonymous is the name of the one authenticator plugin,
-// which warns at start.
+// authenticatorAnonymous is the name of the one authenticator plugin.
 const authenticatorAnonymous = "anonymous"
 
 var authenticators = map[string]authenticatorConstructor{
@@ -94,7 +92,6 @@ func newAnonymous(plugin config.Plugin) (server.Authenticator, error) {
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
 	}
-	log.Printf("WARNING: auth is anonymous: every request under /api/v1 is accepted without a credential")
 	return server.Anonymous{}, nil
 }
 
@@ -166,9 +163,9 @@ func openSigner(plugin config.Plugin, dataDir string) (registry.EntitySigner, er
 // directory, for the zonefile plugin's default location.
 type dnsConstructor func(plugin config.Plugin, zone, dataDir string) (registry.DNSProvider, error)
 
-// The DNS provider plugins: memory holds the zones in the process, warns
-// at start and is the default; zonefile writes a zone file per zone for
-// a nameserver to load.
+// The DNS provider plugins: memory holds the zones in the process and is
+// the default; zonefile writes a zone file per zone for a nameserver to
+// load.
 const (
 	dnsProviderMemory   = "memory"
 	dnsProviderZonefile = "zonefile"
@@ -189,7 +186,6 @@ func openMemoryDNS(plugin config.Plugin, zone, _ string) (registry.DNSProvider, 
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
 	}
-	log.Printf("WARNING: dns is memory: records are published nowhere a resolver can see")
 	return dnsmemory.New(append([]string{zone}, c.Zones...)...), nil
 }
 
@@ -306,7 +302,7 @@ func openLogEvents(plugin config.Plugin) (registry.EventSink, error) {
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
 	}
-	return registry.NewLogEventSink(log.Default()), nil
+	return registry.NewLogEventSink(nil), nil
 }
 
 func openNoEvents(plugin config.Plugin) (registry.EventSink, error) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -363,18 +364,18 @@ func (r *Registry) ResumePending(ctx context.Context) ([]*PendingEntry, error) {
 
 // Run appends each entry Activate acknowledges in its own goroutine, and
 // resumes the journal at once and every interval, until ctx ends; it then
-// waits for those appends and returns. report, when set, gets each pass's
-// result while ctx is live. Without Run, an acknowledged entry is appended
-// only by a call to ResumePending.
-func (r *Registry) Run(ctx context.Context, interval time.Duration, report func(left []*PendingEntry, err error)) {
+// waits for those appends and returns. Each pass while ctx is live writes
+// one warning per entry it could not finish. Without Run, an acknowledged
+// entry is appended only by a call to ResumePending.
+func (r *Registry) Run(ctx context.Context, interval time.Duration) {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	var appends sync.WaitGroup
 	defer appends.Wait()
 	pass := func() {
 		left, err := r.ResumePending(ctx)
-		if report != nil && !errors.Is(err, ErrResumeRunning) && ctx.Err() == nil {
-			report(left, err)
+		if !errors.Is(err, ErrResumeRunning) && ctx.Err() == nil {
+			r.warnPending(left, err)
 		}
 	}
 	pass()
@@ -389,6 +390,22 @@ func (r *Registry) Run(ctx context.Context, interval time.Duration, report func(
 		}
 	}
 }
+
+// warnPending writes a warning per entry a pass could not finish: the
+// stuck-entry signal.
+func (r *Registry) warnPending(left []*PendingEntry, err error) {
+	if err != nil {
+		r.logger.Warn("resuming pending log entries", "error", err)
+	}
+	now := r.now()
+	for _, e := range left {
+		r.logger.Warn("pending log entry", "fqdn", e.FQDN, "type", e.Type, "age", now.Sub(e.MarkedAt).Truncate(time.Second), "attempts", e.Attempts, "last_error", e.LastError)
+	}
+}
+
+// ApplyLogger sets the logger Run writes its warnings to, slog.Default
+// until it is called. Call it before Run.
+func (r *Registry) ApplyLogger(logger *slog.Logger) { r.logger = logger }
 
 // LogBehindError reports a log older than the journal's record of it: an
 // entry was finished at Highest, which the log's Size no longer covers,

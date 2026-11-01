@@ -169,7 +169,7 @@ func runRegistry(t *testing.T, r *registry.Registry) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		r.Run(ctx, time.Hour, nil)
+		r.Run(ctx, time.Hour)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 }

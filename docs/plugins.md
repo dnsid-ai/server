@@ -12,7 +12,7 @@ A plugin is one implementation of a part. It consists of:
 2. An exported `Config` struct in that package, with YAML tags, holding every setting the operator can give it.
 3. One entry in the table for that part in `cmd/dnsid-server`, from the plugin's name to a constructor.
 
-A plugin does not register itself from `init`, satisfies no interface beyond the part's own, and contains no YAML handling. The `main` package is the only one that knows every plugin, so the tables live there, and it decodes each block, so a plugin declares its settings and never parses them.
+A plugin does not register itself from `init`, satisfies no interface beyond the part's own and the optional hooks under [Log through the server's logger](#log-through-the-servers-logger), and contains no YAML handling. The `main` package is the only one that knows every plugin, so the tables live there, and it decodes each block, so a plugin declares its settings and never parses them.
 
 ## Implement the part
 
@@ -42,7 +42,7 @@ type Config struct {
 - A secret never goes in the file. A client library with its own credential chain, such as the AWS SDK, gets no field at all; a plugin that needs a credential of its own takes the path of a file holding it, as the signer's `path` does.
 - Do not import a YAML library. The `config` package reads the struct's tags, and it is the one package that imports YAML.
 
-The package's constructor takes ordinary arguments, as `sqlite.Open(path)` does, and never the `Config` struct. The table entry in `main` turns one into the other, which keeps the package usable by a program that never reads a file. A plugin that warns the operator at start, as the memory DNS provider and the anonymous authenticator do, prints the warning from its table entry.
+The package's constructor takes ordinary arguments, as `sqlite.Open(path)` does, and never the `Config` struct. The table entry in `main` turns one into the other, which keeps the package usable by a program that never reads a file. A plugin that warns the operator at start logs the warning from its `ApplyLogger` method, as the memory DNS provider and the anonymous authenticator do.
 
 ## Add the table entry
 
@@ -76,9 +76,17 @@ A DNS provider constructor takes the block, the configured zone and the data dir
 
 A transparency log constructor takes a context, the `tlog` block, the data directory and the log's prefix. It returns `registry.TransparencyLog` plus `Origin`, which the start line names. The prefix is the external URL plus `registry.LogPath`, as every record's `lr` names it, so the shipped plugin never chooses the origin. The scope is a key in the plugin's own block, because a log run elsewhere reports its own. The data directory gives the `tessera` plugin its default directory and key files. `components/tlog/tessera` is the only package that imports tessera, so another tessera storage driver is a key under the `tessera` block. A log written by another library, such as `sumdb/tlog`, is a sibling package, for example `components/tlog/sumdb`, with its own `Config` and its own entry in the table. It shares the key files, the witness and the policy document in `components/tlog`. A plugin for a log run elsewhere is its own package that implements `registry.TransparencyLog` over that log's submission API and reports the shared log's prefix.
 
-An event sink constructor takes only the `events` block and returns `registry.EventSink`, or nil for none, as the `none` plugin does. The registry calls `Emit` once for each transition, after the store transaction commits, on the request that made the transition. A sink therefore returns quickly and reports its own failures, since the transition has already happened. A sink that sends events elsewhere hands them to a queue of its own. The `log` plugin is `registry.LogEventSink`, beside the interface, with `registry.LogEventsConfig` as its block.
+An event sink constructor takes only the `events` block and returns `registry.EventSink`, or nil for none, as the `none` plugin does. The `log` plugin gets the server's logger through the `ApplyLogger` hook. The registry calls `Emit` once for each transition, after the store transaction commits, on the request that made the transition. A sink therefore returns quickly and reports its own failures, since the transition has already happened. A sink that sends events elsewhere hands them to a queue of its own. The `log` plugin is `registry.LogEventSink`, beside the interface, with `registry.LogEventsConfig` as its block.
 
 The name is the operator's contract with the plugin. Keep it lowercase, short and stable: `sqlite`, `postgres`, `route53`, `namecom`. Renaming one is a breaking change, which before 1.0 is a minor bump with no shim.
+
+## Log through the server's logger
+
+If the plugin logs, or holds state that might need to, implement `ApplyLogger(*slog.Logger)`, the `LoggerApplier` hook in `components/hooks.go`. That file holds the optional hooks a plugin of any part can implement; a plugin satisfies one without importing it. Before the server starts, `serve` builds one logger, collects the built parts and the registry in one list, and hands the logger to each part that implements the hook. Every part then writes to one log in one format. Keep the logger the plugin is given, and use `slog.Default()` until then, so the plugin also works in a program that never calls the hook. The sqlite store, the journal and the tessera log keep the logger without writing to it yet. `serve` finds each hook by type assertion, so a new optional hook is one interface and one line in that loop.
+
+```go
+func (s *LogEventSink) ApplyLogger(logger *slog.Logger) { s.logger = logger }
+```
 
 ## Test and document the plugin
 
