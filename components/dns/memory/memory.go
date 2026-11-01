@@ -6,6 +6,7 @@ package memory
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"sync"
@@ -46,6 +47,12 @@ func New(zones ...string) *Provider {
 		p.zones[dns.Normalize(zone)] = struct{}{}
 	}
 	return p
+}
+
+// ApplyLogger warns on logger that the records are published nowhere a
+// resolver can see.
+func (p *Provider) ApplyLogger(logger *slog.Logger) {
+	logger.Warn("dns is memory: records are published nowhere a resolver can see")
 }
 
 // Zones lists the zones the provider holds, normalised and sorted.

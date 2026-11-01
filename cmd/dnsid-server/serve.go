@@ -15,6 +15,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/dnsid-ai/server/buildinfo"
+	"github.com/dnsid-ai/server/components"
 	signermemory "github.com/dnsid-ai/server/components/signer/memory"
 	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
@@ -112,12 +113,6 @@ const startupTimeout = 10 * time.Second
 // it is at least one resume timeout.
 const shutdownTimeout = max(3*time.Second, registry.ResumeTimeout)
 
-// loggerApplier is the optional hook of a component that logs: serve
-// hands it the server's logger once the component is built.
-type loggerApplier interface {
-	ApplyLogger(*slog.Logger)
-}
-
 // running is what serve has started, each part nil until it is.
 type running struct {
 	logger  *slog.Logger
@@ -194,7 +189,7 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 		return err
 	}
 	run.store = st
-	auth, err := openAuthenticator(file.Auth, logger)
+	auth, err := openAuthenticator(file.Auth)
 	if err != nil {
 		return err
 	}
@@ -202,7 +197,7 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	if err != nil {
 		return err
 	}
-	dns, err := openDNS(file.DNS, file.Zone, file.DataDir, logger)
+	dns, err := openDNS(file.DNS, file.Zone, file.DataDir)
 	if err != nil {
 		return err
 	}
@@ -247,9 +242,9 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	if err != nil {
 		return err
 	}
-	components := []any{st, signer, dns, tl.openedLog, events, auth, pending, reg}
-	for _, c := range components {
-		if c, ok := c.(loggerApplier); ok {
+	parts := []any{st, signer, dns, tl.openedLog, events, auth, pending, reg}
+	for _, c := range parts {
+		if c, ok := c.(components.LoggerApplier); ok {
 			c.ApplyLogger(logger)
 		}
 	}

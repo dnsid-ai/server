@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -78,24 +77,21 @@ func openStore(plugin config.Plugin, dataDir string) (store, error) {
 
 // authenticatorConstructor builds the authenticator an auth block
 // selects. Nothing here needs closing, so unlike a store the table
-// returns the interface alone. logger is for the warning a plugin gives
-// at start.
-type authenticatorConstructor func(plugin config.Plugin, logger *slog.Logger) (server.Authenticator, error)
+// returns the interface alone.
+type authenticatorConstructor func(plugin config.Plugin) (server.Authenticator, error)
 
-// authenticatorAnonymous is the name of the one authenticator plugin,
-// which warns at start.
+// authenticatorAnonymous is the name of the one authenticator plugin.
 const authenticatorAnonymous = "anonymous"
 
 var authenticators = map[string]authenticatorConstructor{
 	authenticatorAnonymous: newAnonymous,
 }
 
-func newAnonymous(plugin config.Plugin, logger *slog.Logger) (server.Authenticator, error) {
+func newAnonymous(plugin config.Plugin) (server.Authenticator, error) {
 	var c server.AnonymousConfig
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
 	}
-	logger.Warn("auth is anonymous: every request under /api/v1 is accepted without a credential")
 	return server.Anonymous{}, nil
 }
 
@@ -104,7 +100,7 @@ func newAnonymous(plugin config.Plugin, logger *slog.Logger) (server.Authenticat
 // /api/v1 request: a file means a deployment, and a deployment does not
 // accept anonymous callers by omission. A block with settings but no
 // name is refused rather than silently running with no authenticator.
-func openAuthenticator(plugin config.Plugin, logger *slog.Logger) (server.Authenticator, error) {
+func openAuthenticator(plugin config.Plugin) (server.Authenticator, error) {
 	if plugin.Name == "" {
 		if len(plugin.Config) != 0 {
 			return nil, errors.New("auth.name is required when auth.config is set")
@@ -115,7 +111,7 @@ func openAuthenticator(plugin config.Plugin, logger *slog.Logger) (server.Authen
 	if err != nil {
 		return nil, err
 	}
-	a, err := build(plugin, logger)
+	a, err := build(plugin)
 	if err != nil {
 		return nil, fmt.Errorf("auth: %w", err)
 	}
@@ -164,13 +160,12 @@ func openSigner(plugin config.Plugin, dataDir string) (registry.EntitySigner, er
 
 // dnsConstructor builds the provider a dns block selects. zone is the
 // configured zone, which every provider must hold; dataDir is the data
-// directory, for the zonefile plugin's default location; logger is for
-// the warning a plugin gives at start.
-type dnsConstructor func(plugin config.Plugin, zone, dataDir string, logger *slog.Logger) (registry.DNSProvider, error)
+// directory, for the zonefile plugin's default location.
+type dnsConstructor func(plugin config.Plugin, zone, dataDir string) (registry.DNSProvider, error)
 
-// The DNS provider plugins: memory holds the zones in the process, warns
-// at start and is the default; zonefile writes a zone file per zone for
-// a nameserver to load.
+// The DNS provider plugins: memory holds the zones in the process and is
+// the default; zonefile writes a zone file per zone for a nameserver to
+// load.
 const (
 	dnsProviderMemory   = "memory"
 	dnsProviderZonefile = "zonefile"
@@ -186,16 +181,15 @@ var dnsProviders = map[string]dnsConstructor{
 	dnsProviderZonefile: openZonefileDNS,
 }
 
-func openMemoryDNS(plugin config.Plugin, zone, _ string, logger *slog.Logger) (registry.DNSProvider, error) {
+func openMemoryDNS(plugin config.Plugin, zone, _ string) (registry.DNSProvider, error) {
 	var c dnsmemory.Config
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
 	}
-	logger.Warn("dns is memory: records are published nowhere a resolver can see")
 	return dnsmemory.New(append([]string{zone}, c.Zones...)...), nil
 }
 
-func openZonefileDNS(plugin config.Plugin, zone, dataDir string, _ *slog.Logger) (registry.DNSProvider, error) {
+func openZonefileDNS(plugin config.Plugin, zone, dataDir string) (registry.DNSProvider, error) {
 	var c zonefile.Config
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
@@ -205,12 +199,12 @@ func openZonefileDNS(plugin config.Plugin, zone, dataDir string, _ *slog.Logger)
 
 // openDNS builds the DNS provider the block selects for zone; serve has
 // filled in the default name.
-func openDNS(plugin config.Plugin, zone, dataDir string, logger *slog.Logger) (registry.DNSProvider, error) {
+func openDNS(plugin config.Plugin, zone, dataDir string) (registry.DNSProvider, error) {
 	open, err := pick("dns", plugin.Name, dnsProviders)
 	if err != nil {
 		return nil, err
 	}
-	d, err := open(plugin, zone, dataDir, logger)
+	d, err := open(plugin, zone, dataDir)
 	if err != nil {
 		return nil, fmt.Errorf("dns: %w", err)
 	}

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"log"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -700,7 +699,7 @@ func (emptyProvider) HasZone(context.Context, string) (bool, error) { return fal
 // the configured zone, so a provider that does not hold it fails the
 // start with the zone and the provider named.
 func TestServeRejectsZoneTheProviderDoesNotHold(t *testing.T) {
-	dnsProviders["empty"] = func(config.Plugin, string, string, *slog.Logger) (registry.DNSProvider, error) {
+	dnsProviders["empty"] = func(config.Plugin, string, string) (registry.DNSProvider, error) {
 		return emptyProvider{}, nil
 	}
 	t.Cleanup(func() { delete(dnsProviders, "empty") })

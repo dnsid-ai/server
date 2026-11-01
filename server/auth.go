@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
 )
@@ -46,6 +47,11 @@ type Anonymous struct{}
 // 0003). It has no settings yet; it exists so that a key under the block
 // is refused the way every plugin's unknown key is.
 type AnonymousConfig struct{}
+
+// ApplyLogger warns on logger that every request is accepted.
+func (Anonymous) ApplyLogger(logger *slog.Logger) {
+	logger.Warn("auth is anonymous: every request under /api/v1 is accepted without a credential")
+}
 
 // Authenticate implements Authenticator.
 func (Anonymous) Authenticate(*http.Request) (*Principal, error) {
