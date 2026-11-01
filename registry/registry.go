@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/url"
 	"strings"
 	"sync"
@@ -78,6 +79,7 @@ type Registry struct {
 	address     address
 	zones       *zoneCache
 	events      EventSink
+	logger      *slog.Logger
 	now         func() time.Time
 	rand        io.Reader
 	journal     Journal
@@ -142,6 +144,7 @@ func New(store Store, opts Options) (*Registry, error) {
 		tlog:        opts.TransparencyLog,
 		address:     addr,
 		events:      opts.Events,
+		logger:      slog.Default(),
 		now:         opts.Now,
 		rand:        opts.Rand,
 		journal:     opts.Journal,

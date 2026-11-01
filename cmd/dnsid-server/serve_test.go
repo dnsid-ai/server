@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -18,7 +19,6 @@ import (
 	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
-	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -244,13 +244,12 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Equal(t, generated.RegistryStatusVERIFICATION, detail.Status)
 	require.NotNil(t, detail.ProtocolStatus)
 	assert.Equal(t, generated.ProtocolStatusPROVISIONING, detail.ProtocolStatus.State)
-	assert.Contains(t, logs.String(), "WARNING")
-	assert.Contains(t, logs.String(), "anonymous")
+	assert.Contains(t, logs.String(), "WARN auth is anonymous")
 	assert.Contains(t, logs.String(), "zone=test entity=registry.test external_url=https://test")
 	assert.Contains(t, logs.String(), "signer=memory")
-	assert.Contains(t, logs.String(), "WARNING: signer is memory")
+	assert.Contains(t, logs.String(), "WARN signer is memory")
 	assert.Contains(t, logs.String(), "dns=memory")
-	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=test/tlog tlog_scope=public resume_interval=1m0s events=log error_codes=default)")
+	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=test/tlog tlog_scope=public resume_interval=1m0s events=log error_codes=default\n")
 	assert.Contains(t, logs.String(), "event CREATED agent="+created.Domain+" from=PENDING to=PROVISIONING at=", "the log plugin writes the registration's event")
 	dir := logDirFromLogs(t, logs)
 	assert.NoDirExists(t, dir, "the local profile's log is removed at exit")
@@ -406,7 +405,7 @@ func TestServeWithAnonymousFile(t *testing.T) {
 	assert.Equal(t, http.StatusCreated, createStatus)
 	assert.True(t, strings.HasSuffix(created.Domain, ".agents.example.test"), "domain %q is not under the file's zone", created.Domain)
 	assert.Equal(t, "example.test", created.PublicationConfig.GovernanceId)
-	assert.Contains(t, logs.String(), "WARNING")
+	assert.Contains(t, logs.String(), "WARN auth is anonymous")
 	assert.Contains(t, logs.String(), "zone=agents.example.test entity=example.test")
 }
 
@@ -546,7 +545,7 @@ dns:
 	assert.Equal(t, "domain_outside_zone", outside.Error)
 	assert.Contains(t, outside.Message, "agent.example.test")
 	assert.Contains(t, logs.String(), "dns=memory")
-	assert.Contains(t, logs.String(), "WARNING: dns is memory")
+	assert.Contains(t, logs.String(), "WARN dns is memory")
 }
 
 // postAPI registers an agent under domain with a fresh key and returns the
@@ -701,7 +700,7 @@ func (emptyProvider) HasZone(context.Context, string) (bool, error) { return fal
 // the configured zone, so a provider that does not hold it fails the
 // start with the zone and the provider named.
 func TestServeRejectsZoneTheProviderDoesNotHold(t *testing.T) {
-	dnsProviders["empty"] = func(config.Plugin, string, string) (registry.DNSProvider, error) {
+	dnsProviders["empty"] = func(config.Plugin, string, string, *slog.Logger) (registry.DNSProvider, error) {
 		return emptyProvider{}, nil
 	}
 	t.Cleanup(func() { delete(dnsProviders, "empty") })
@@ -863,7 +862,7 @@ func TestServeEvents(t *testing.T) {
 			status, _ := createAgent(t, addr)
 			require.Equal(t, http.StatusCreated, status)
 		})
-		assert.Contains(t, logs.String(), " events=none error_codes=default)")
+		assert.Contains(t, logs.String(), " events=none error_codes=default\n")
 		assert.NotContains(t, logs.String(), "event CREATED")
 	})
 	t.Run("unknown name", func(t *testing.T) {
@@ -914,29 +913,6 @@ func TestServeOpensJournal(t *testing.T) {
 	assert.Contains(t, logs.String(), " resume_interval=1m0s ", "a minute by default")
 }
 
-// TestResumePassWarns: an entry the pass cannot finish is one warning line
-// in key=value form.
-func TestResumePassWarns(t *testing.T) {
-	logs := captureLog(t)
-	ctx := context.Background()
-	st, err := sqlite.Open(sqlite.Memory)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = st.Close() })
-	pending := registry.NewMemoryJournal()
-	signer, err := signermemory.New()
-	require.NoError(t, err)
-	reg, err := registry.New(st, registry.Options{Zone: "agents.example.test", Signer: signer, DNSProvider: dnsmemory.New("agents.example.test"), Journal: pending})
-	require.NoError(t, err)
-	key, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-a"))
-	require.NoError(t, err)
-	agent, err := reg.Create(ctx, registry.CreateRequest{OperationalKey: key})
-	require.NoError(t, err)
-	require.NoError(t, pending.Put(ctx, &registry.PendingEntry{FQDN: agent.FQDN, Type: dnsidlog.LogEventKeyRotation, Entry: []byte("entry"), MarkedAt: time.Now().Add(-time.Hour)}))
-
-	warnPending(reg.ResumePending(ctx))
-	assert.Contains(t, logs.String(), "WARNING: pending log entry fqdn="+agent.FQDN+" type=KEY_ROTATION age=1h0m0s attempts=1 last_error=\"registry: no finish for a KEY_ROTATION entry\"")
-}
-
 // TestServeRefusesLogOlderThanJournal: a journal that finished an entry
 // over a log that does not reach it stops the start before the listener
 // opens, naming both numbers.
@@ -983,8 +959,8 @@ func TestServeWithErrorCodesFile(t *testing.T) {
 	})
 	assert.Equal(t, http.StatusNotImplemented, status)
 	assert.Equal(t, "NOT_YET", body.Error)
-	assert.Contains(t, logs.String(), "WARNING: error_codes "+codes+" leaves out self_managed_disabled, invalid_domain,")
-	assert.Contains(t, logs.String(), "error_codes="+codes+")")
+	assert.Contains(t, logs.String(), "WARN error_codes "+codes+" leaves out self_managed_disabled, invalid_domain,")
+	assert.Contains(t, logs.String(), "error_codes="+codes+"\n")
 }
 
 func TestErrorCodesPath(t *testing.T) {
@@ -1050,7 +1026,7 @@ func TestShutdownWaitsForBackgroundAppend(t *testing.T) {
 	run.stopResumePending, run.resumePendingDone = stop, make(chan struct{})
 	go func() {
 		defer close(run.resumePendingDone)
-		reg.Run(loopCtx, time.Hour, nil)
+		reg.Run(loopCtx, time.Hour)
 	}()
 	result, err := reg.Activate(ctx, agent.FQDN, countersigned(t, prepared))
 	require.NoError(t, err)
