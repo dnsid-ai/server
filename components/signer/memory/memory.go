@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
+	"log/slog"
 
 	"github.com/dnsid-ai/server/components/signer"
 )
@@ -27,4 +28,9 @@ func New() (*Signer, error) {
 		return nil, err
 	}
 	return &Signer{s}, nil
+}
+
+// ApplyLogger warns on logger that the key is lost at exit.
+func (*Signer) ApplyLogger(logger *slog.Logger) {
+	logger.Warn("signer is memory: the entity key is lost at exit, and no record it signed verifies after a restart")
 }

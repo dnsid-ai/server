@@ -197,9 +197,6 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	if err != nil {
 		return err
 	}
-	if local && file.Signer.Name == signerMemory {
-		logger.Warn("signer is memory: the entity key is lost at exit, and no record it signed verifies after a restart")
-	}
 	dns, err := openDNS(file.DNS, file.Zone, file.DataDir)
 	if err != nil {
 		return err
