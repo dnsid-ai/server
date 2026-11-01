@@ -193,9 +193,12 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	if err != nil {
 		return err
 	}
-	signer, err := openProfileSigner(file, local, logger)
+	signer, err := openProfileSigner(file, local)
 	if err != nil {
 		return err
+	}
+	if local && file.Signer.Name == signerMemory {
+		logger.Warn("signer is memory: the entity key is lost at exit, and no record it signed verifies after a restart")
 	}
 	dns, err := openDNS(file.DNS, file.Zone, file.DataDir)
 	if err != nil {
@@ -315,9 +318,8 @@ func errorCodesPath(setting, dataDir string) string {
 const signerMemory = "memory"
 
 // openProfileSigner opens the signer the file selects, or for the local
-// profile a key generated in memory, with a warning that it is lost at
-// exit.
-func openProfileSigner(file *config.File, local bool, logger *slog.Logger) (registry.EntitySigner, error) {
+// profile a key generated in memory, which is lost at exit.
+func openProfileSigner(file *config.File, local bool) (registry.EntitySigner, error) {
 	if !local || file.Signer.Name != signerMemory {
 		return openSigner(file.Signer, file.DataDir)
 	}
@@ -325,7 +327,6 @@ func openProfileSigner(file *config.File, local bool, logger *slog.Logger) (regi
 	if err != nil {
 		return nil, fmt.Errorf("signer: %w", err)
 	}
-	logger.Warn("signer is memory: the entity key is lost at exit, and no record it signed verifies after a restart")
 	return s, nil
 }
 
