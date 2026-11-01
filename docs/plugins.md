@@ -42,7 +42,7 @@ type Config struct {
 - A secret never goes in the file. A client library with its own credential chain, such as the AWS SDK, gets no field at all; a plugin that needs a credential of its own takes the path of a file holding it, as the signer's `path` does.
 - Do not import a YAML library. The `config` package reads the struct's tags, and it is the one package that imports YAML.
 
-The package's constructor takes ordinary arguments, as `sqlite.Open(path)` does, and never the `Config` struct. The table entry in `main` turns one into the other, which keeps the package usable by a program that never reads a file. A plugin that warns the operator at start, as the memory DNS provider and the anonymous authenticator do, logs the warning from its `ApplyLogger`, so the table entry never sees the logger.
+The package's constructor takes ordinary arguments, as `sqlite.Open(path)` does, and never the `Config` struct. The table entry in `main` turns one into the other, which keeps the package usable by a program that never reads a file. A plugin that warns the operator at start logs the warning from its `ApplyLogger` method, as the memory DNS provider and the anonymous authenticator do.
 
 ## Add the table entry
 
@@ -82,7 +82,7 @@ The name is the operator's contract with the plugin. Keep it lowercase, short an
 
 ## Log through the server's logger
 
-A plugin that logs, or holds state that may need to, implements `ApplyLogger(*slog.Logger)`, the `LoggerApplier` hook in `components/hooks.go`. The sqlite store, the journal and the tessera log keep the logger they are given without writing to it yet, so a line added later needs no wiring. A hook in that file is one any part's plugin may implement, and the plugin needs no import to do so. `serve` builds one logger, collects the built parts and the registry in one list, and hands the logger to each that implements the hook before the server starts, so every part writes to the same log with the same format. Keep the logger the plugin is given; until it is called, log to `slog.Default()`, so the plugin works in a program that never calls the hook. `serve` checks each part for the hook by type assertion, so a later optional hook is one interface and one line in that loop.
+If the plugin logs, or holds state that might need to, implement `ApplyLogger(*slog.Logger)`, the `LoggerApplier` hook in `components/hooks.go`. That file holds the optional hooks a plugin of any part can implement; a plugin satisfies one without importing it. Before the server starts, `serve` builds one logger, collects the built parts and the registry in one list, and hands the logger to each part that implements the hook. Every part then writes to one log in one format. Keep the logger the plugin is given, and use `slog.Default()` until then, so the plugin also works in a program that never calls the hook. The sqlite store, the journal and the tessera log keep the logger without writing to it yet. `serve` finds each hook by type assertion, so a new optional hook is one interface and one line in that loop.
 
 ```go
 func (s *LogEventSink) ApplyLogger(logger *slog.Logger) { s.logger = logger }
