@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"time"
 
@@ -45,7 +46,8 @@ const highestIndexKey = "highest_index"
 // Journal is a registry.Journal on one SQLite database, on a single
 // connection as the store is.
 type Journal struct {
-	db *sql.DB
+	db     *sql.DB
+	logger *slog.Logger
 }
 
 var _ registry.Journal = (*Journal)(nil)
@@ -78,8 +80,12 @@ func Open(path string) (*Journal, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("journal: schema of %s: %w", path, err)
 	}
-	return &Journal{db: db}, nil
+	return &Journal{db: db, logger: slog.Default()}, nil
 }
+
+// ApplyLogger sets the journal's logger, slog.Default until it is called.
+// Call it before the journal is used.
+func (j *Journal) ApplyLogger(logger *slog.Logger) { j.logger = logger }
 
 // Close releases the database.
 func (j *Journal) Close() error {

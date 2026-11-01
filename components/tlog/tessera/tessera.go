@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -82,6 +83,7 @@ type Log struct {
 	awaiter  *tessera.PublicationAwaiter
 	shutdown func(context.Context) error
 	cancel   context.CancelFunc
+	logger   *slog.Logger
 }
 
 // Open opens the log in opts.Dir, creating it when the directory is
@@ -119,6 +121,7 @@ func Open(ctx context.Context, opts Options) (*Log, error) {
 		return nil, fmt.Errorf("tlog: opening %s: %w", opts.Dir, err)
 	}
 	return &Log{
+		logger:   slog.Default(),
 		origin:   origin,
 		prefix:   opts.Prefix,
 		scope:    scope,
@@ -130,6 +133,10 @@ func Open(ctx context.Context, opts Options) (*Log, error) {
 		cancel:   cancel,
 	}, nil
 }
+
+// ApplyLogger sets the log's logger, slog.Default until it is called.
+// Call it before the log is used.
+func (l *Log) ApplyLogger(logger *slog.Logger) { l.logger = logger }
 
 // Close shuts tessera down, waiting for queued entries within ctx, then
 // cancels the log's context.
