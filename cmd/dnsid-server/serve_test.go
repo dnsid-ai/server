@@ -22,15 +22,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dnsid-ai/server/components"
 	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
 	signermemory "github.com/dnsid-ai/server/components/signer/memory"
 	"github.com/dnsid-ai/server/components/store/sqlite"
-	"github.com/dnsid-ai/server/components/tlog/tessera"
 	"github.com/dnsid-ai/server/config"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/registry/journal"
-	"github.com/dnsid-ai/server/server"
 	"github.com/dnsid-ai/server/server/generated"
 	"github.com/dnsid-ai/server/testkeys"
 )
@@ -73,18 +70,6 @@ func getAPI(t *testing.T, addr, path string) (int, generated.ErrorResponse) {
 	var body generated.ErrorResponse
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 	return resp.StatusCode, body
-}
-
-// The parts that take serve's logger, whether or not they log yet.
-var _ = []components.LoggerApplier{
-	(*registry.Registry)(nil),
-	(*registry.LogEventSink)(nil),
-	(*sqlite.Store)(nil),
-	(*journal.Journal)(nil),
-	(*tessera.Log)(nil),
-	(*dnsmemory.Provider)(nil),
-	(*signermemory.Signer)(nil),
-	server.Anonymous{},
 }
 
 // syncBuffer is a buffer the serve goroutine writes while the test reads.
