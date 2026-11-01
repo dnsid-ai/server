@@ -223,11 +223,14 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	if err != nil {
 		return fmt.Errorf("external URL: %w", err)
 	}
-	tl, err := openProfileLog(ctx, file, externalURL+registry.LogPath, local, logger)
+	tl, err := openProfileLog(ctx, file, externalURL+registry.LogPath, local)
 	if err != nil {
 		return err
 	}
 	run.tlog = tl
+	if tl.tempDir != "" {
+		logger.Info("the log is in " + tl.tempDir + " and is removed at exit")
+	}
 	reg, err := registry.New(st, registry.Options{
 		Zone:            file.Zone,
 		Entity:          file.Entity,
@@ -329,7 +332,7 @@ func openProfileSigner(file *config.File, local bool, logger *slog.Logger) (regi
 // openProfileLog opens the log the file selects, or for the local
 // profile the tessera plugin on a temporary directory with both keys
 // generated in memory, which the returned log removes when closed.
-func openProfileLog(ctx context.Context, file *config.File, prefix string, local bool, logger *slog.Logger) (*profileLog, error) {
+func openProfileLog(ctx context.Context, file *config.File, prefix string, local bool) (*profileLog, error) {
 	if !local {
 		l, err := openTLog(ctx, file.TLog, file.DataDir, prefix)
 		if err != nil {
@@ -351,7 +354,6 @@ func openProfileLog(ctx context.Context, file *config.File, prefix string, local
 		_ = os.RemoveAll(dir)
 		return nil, fmt.Errorf("tlog: %w", err)
 	}
-	logger.Info("the log is in " + dir + " and is removed at exit")
 	return &profileLog{openedLog: l, tempDir: dir}, nil
 }
 
