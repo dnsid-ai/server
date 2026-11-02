@@ -84,8 +84,8 @@ type File struct {
 	// answer about whether a zone exists. Zero means the registry's
 	// default, a minute.
 	ZoneCacheTTL time.Duration `yaml:"zone_cache_ttl"`
-	// ResumeInterval is the time between two passes over the log entries
-	// the pending-entry journal holds. Zero means DefaultResumeInterval.
+	// ResumeInterval is the time between two runs of the resume pending
+	// process. Zero means DefaultResumeInterval.
 	ResumeInterval time.Duration `yaml:"resume_interval"`
 	// ErrorCodes names the error code profile the server answers with: a
 	// built-in profile, default or legacy, or the path of a YAML file
@@ -118,8 +118,8 @@ type Plugin struct {
 	Config map[string]any `yaml:"config"`
 }
 
-// DefaultResumeInterval is the time between two passes over the pending
-// log entries when the file names none.
+// DefaultResumeInterval is the time between two runs of the resume
+// pending process when the file names none.
 const DefaultResumeInterval = time.Minute
 
 // Decode fills v, a pointer to the plugin's exported Config struct, from

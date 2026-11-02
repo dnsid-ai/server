@@ -212,7 +212,7 @@ func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (*Is
 		select {
 		case r.acknowledged <- name:
 		default:
-			// Run's next pass resumes it.
+			// The resume pending process resumes it.
 		}
 	}
 	return result, err
@@ -272,7 +272,7 @@ func (r *Registry) acknowledge(ctx context.Context, name string, entry []byte) (
 	})
 	if err != nil {
 		// Never marked, so nothing is appended; a row the delete leaves
-		// is an orphan the next pass drops.
+		// is an orphan the resume pending process drops.
 		_ = r.journal.Delete(ctx, name)
 		return nil, err
 	}

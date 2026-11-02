@@ -121,14 +121,15 @@ type running struct {
 	tlog    *profileLog
 	http    *http.Server
 	// stopResumePending ends the registry's Run, and resumePendingDone is
-	// closed once it has returned, so no pass is left using the registry.
+	// closed once it has returned, so the resume pending process no longer
+	// uses the registry.
 	stopResumePending context.CancelFunc
 	resumePendingDone chan struct{}
 }
 
 // shutdown stops what serve started, each part before the ones it feeds:
-// the listener, the resume pass, the log, the journal and the store. It
-// returns the HTTP server's error and logs the others.
+// the listener, the resume pending process, the log, the journal and the
+// store. It returns the HTTP server's error and logs the others.
 func (r *running) shutdown() error {
 	var err error
 	if r.http != nil {
@@ -285,8 +286,8 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	run.http = httpSrv
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpSrv.ListenAndServe() }()
-	// The pass runs beside the listener, so a stuck log never holds the
-	// read routes.
+	// The resume pending process runs beside the listener, so a stuck log
+	// never holds the read routes.
 	resumePendingCtx, stopResumePending := context.WithCancel(ctx)
 	run.stopResumePending, run.resumePendingDone = stopResumePending, make(chan struct{})
 	go func() {

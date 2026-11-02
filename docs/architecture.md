@@ -28,9 +28,10 @@ server/
 │                            Store, DNSProvider, EntitySigner,
 │                            TransparencyLog, EventSink and Journal
 │                            interfaces, the event of each
-│                            transition, the one log write path
-│                            and its resume pass, Run, which
-│                            appends acknowledged entries, the memory
+│                            transition, the one log write path,
+│                            Run, which drives the resume pending
+│                            process and appends acknowledged
+│                            entries, the memory
 │                            Journal and the log event sink
 │   └── journal/             the pending-entry journal on SQLite:
 │                            journal.db beside the store

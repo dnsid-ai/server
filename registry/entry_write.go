@@ -14,8 +14,8 @@ import (
 
 // ErrEntryIndeterminate reports a log write whose outcome is not known
 // yet: the lookup, the append or the finish failed, and the entry stays
-// in the journal for a retry or the periodic pass to resume. The caller
-// retries with the same bytes.
+// in the journal for a retry or the resume pending process to finish. The
+// caller retries with the same bytes.
 var ErrEntryIndeterminate = errors.New("registry: the log entry's submission is in progress and its outcome is not known")
 
 // ErrLogUnavailable reports a write the log did not take before
@@ -28,12 +28,13 @@ var ErrLogUnavailable = errors.New("registry: the transparency log did not answe
 // bytes.
 var ErrEntryBusy = errors.New("registry: a log entry for the agent is being submitted")
 
-// ErrResumeRunning is ResumePending's answer when the previous pass has
+// ErrResumeRunning is ResumePending's answer when the previous run has
 // not finished: it starts no second one.
-var ErrResumeRunning = errors.New("registry: a pass over the pending log entries is already running")
+var ErrResumeRunning = errors.New("registry: the resume pending process is already running")
 
 // ResumeTimeout bounds one resume, the wait for a covering checkpoint
-// included, so a wedged log holds neither a background append nor the pass.
+// included, so a wedged log holds neither a background append nor the
+// resume pending process.
 const ResumeTimeout = 5 * time.Second
 
 // errEntryDropped is resume's answer when the pending entry was an orphan
@@ -273,8 +274,8 @@ func (r *Registry) finish(ctx context.Context, e *PendingEntry, index uint64) er
 	if _, err := r.transition(ctx, e.FQDN, r.finishMove(e, index)); err != nil {
 		return indeterminate(e, "finishing", err)
 	}
-	// A row left behind is finished on the next pass, so the answer
-	// stands whatever the journal says.
+	// A row left behind is finished by the resume pending process, so the
+	// answer stands whatever the journal says.
 	_ = r.journal.Complete(ctx, e.FQDN, index)
 	return nil
 }
@@ -330,13 +331,13 @@ func (r *Registry) resumeBounded(ctx context.Context, fqdn string, absent ifAbse
 // timeout, skipping an agent another call holds, and returns the rows still
 // there afterwards, re-read so their attempts and last error are current:
 // the entries it could not finish. A failure for one agent never stops
-// the pass; the error is the journal's, or ErrResumeRunning when the
-// previous pass is still running, in which case nothing starts.
+// the run; the error is the journal's, or ErrResumeRunning when the
+// previous run has not finished, in which case nothing starts.
 func (r *Registry) ResumePending(ctx context.Context) ([]*PendingEntry, error) {
-	if !r.resumePassRunning.CompareAndSwap(false, true) {
+	if !r.resumePendingRunning.CompareAndSwap(false, true) {
 		return nil, ErrResumeRunning
 	}
-	defer r.resumePassRunning.Store(false)
+	defer r.resumePendingRunning.Store(false)
 	pending, err := r.journal.List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("registry: listing pending log entries: %w", err)
@@ -363,22 +364,22 @@ func (r *Registry) ResumePending(ctx context.Context) ([]*PendingEntry, error) {
 }
 
 // Run appends each entry Activate acknowledges in its own goroutine, and
-// resumes the journal at once and every interval, until ctx ends; it then
-// waits for those appends and returns. Each pass while ctx is live writes
-// one warning per entry it could not finish. Without Run, an acknowledged
-// entry is appended only by a call to ResumePending.
+// drives the resume pending process at once and every interval, until ctx
+// ends; it then waits for those appends and returns. Each run while ctx is
+// live writes one warning per entry it could not finish. Without Run, an
+// acknowledged entry is appended only by a call to ResumePending.
 func (r *Registry) Run(ctx context.Context, interval time.Duration) {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	var appends sync.WaitGroup
 	defer appends.Wait()
-	pass := func() {
+	resumePending := func() {
 		left, err := r.ResumePending(ctx)
 		if !errors.Is(err, ErrResumeRunning) && ctx.Err() == nil {
 			r.warnPending(left, err)
 		}
 	}
-	pass()
+	resumePending()
 	for {
 		select {
 		case <-ctx.Done():
@@ -386,13 +387,13 @@ func (r *Registry) Run(ctx context.Context, interval time.Duration) {
 		case name := <-r.acknowledged:
 			appends.Go(func() { _ = r.resumeAcknowledged(ctx, name) })
 		case <-tick.C:
-			pass()
+			resumePending()
 		}
 	}
 }
 
-// warnPending writes a warning per entry a pass could not finish: the
-// stuck-entry signal.
+// warnPending writes a warning per entry a run of the resume pending
+// process could not finish: the stuck-entry signal.
 func (r *Registry) warnPending(left []*PendingEntry, err error) {
 	if err != nil {
 		r.logger.Warn("resuming pending log entries", "error", err)
