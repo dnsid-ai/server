@@ -36,7 +36,7 @@ Where the registry keeps each log entry it has decided to append and has not fin
 
 ## Resume pending process
 
-The registry's periodic cleanup, which `Run` drives at start and every `resume_interval`: it resumes each row of the pending-entry journal, whether or not an earlier attempt failed, and writes a warning line for each entry it could not finish. One run at a time. _Avoid_: resume pass, journal pass, periodic pass, sweep, reconciler.
+The registry's periodic cleanup, which `Run` drives at start and every `resume_interval`: it resumes each row of the pending-entry journal, whether or not an earlier attempt failed, and writes a warning line for each entry it could not finish. Runs never overlap. _Avoid_: resume pass, journal pass, periodic pass, sweep, reconciler.
 
 ## Chain head
 

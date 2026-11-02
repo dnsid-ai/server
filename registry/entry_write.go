@@ -14,8 +14,8 @@ import (
 
 // ErrEntryIndeterminate reports a log write whose outcome is not known
 // yet: the lookup, the append or the finish failed, and the entry stays
-// in the journal for a retry or the resume pending process to resume. The caller
-// retries with the same bytes.
+// in the journal for a retry or the resume pending process to finish. The
+// caller retries with the same bytes.
 var ErrEntryIndeterminate = errors.New("registry: the log entry's submission is in progress and its outcome is not known")
 
 // ErrLogUnavailable reports a write the log did not take before
@@ -393,8 +393,7 @@ func (r *Registry) Run(ctx context.Context, interval time.Duration) {
 }
 
 // warnPending writes a warning per entry a run of the resume pending
-// process could not finish: the
-// stuck-entry signal.
+// process could not finish: the stuck-entry signal.
 func (r *Registry) warnPending(left []*PendingEntry, err error) {
 	if err != nil {
 		r.logger.Warn("resuming pending log entries", "error", err)
