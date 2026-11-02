@@ -334,10 +334,10 @@ func (r *Registry) resumeBounded(ctx context.Context, fqdn string, absent ifAbse
 // the run; the error is the journal's, or ErrResumeRunning when the
 // previous run has not finished, in which case nothing starts.
 func (r *Registry) ResumePending(ctx context.Context) ([]*PendingEntry, error) {
-	if !r.resumePassRunning.CompareAndSwap(false, true) {
+	if !r.resumePendingRunning.CompareAndSwap(false, true) {
 		return nil, ErrResumeRunning
 	}
-	defer r.resumePassRunning.Store(false)
+	defer r.resumePendingRunning.Store(false)
 	pending, err := r.journal.List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("registry: listing pending log entries: %w", err)
@@ -373,13 +373,13 @@ func (r *Registry) Run(ctx context.Context, interval time.Duration) {
 	defer tick.Stop()
 	var appends sync.WaitGroup
 	defer appends.Wait()
-	pass := func() {
+	resumePending := func() {
 		left, err := r.ResumePending(ctx)
 		if !errors.Is(err, ErrResumeRunning) && ctx.Err() == nil {
 			r.warnPending(left, err)
 		}
 	}
-	pass()
+	resumePending()
 	for {
 		select {
 		case <-ctx.Done():
@@ -387,7 +387,7 @@ func (r *Registry) Run(ctx context.Context, interval time.Duration) {
 		case name := <-r.acknowledged:
 			appends.Go(func() { _ = r.resumeAcknowledged(ctx, name) })
 		case <-tick.C:
-			pass()
+			resumePending()
 		}
 	}
 }
