@@ -66,7 +66,7 @@ func (r *Registry) revoke(ctx context.Context, fqdn, reason string, cancel bool)
 		moved, pending, err := r.appendAfter(ctx, agent, event, func(a *Agent) error { return a.Revoke(reason, now) })
 		if err == nil && agent.Head == nil {
 			// The ISSUANCE row clearPending kept is an orphan now that the agent
-			// has moved; the next pass drops it if this does not.
+			// has moved; the resume pending process drops it if this does not.
 			_, _, _ = r.resumeBounded(ctx, agent.FQDN, keepIfAbsent)
 		}
 		return moved, pending, err
@@ -124,7 +124,7 @@ func (r *Registry) appendAfter(ctx context.Context, agent *Agent, event dnsidlog
 	}
 	if moved, err = r.transition(ctx, name, move); err != nil {
 		// Never moved, so nothing is appended; a row the delete leaves is
-		// an orphan the next pass drops.
+		// an orphan the resume pending process drops.
 		_ = r.journal.Delete(ctx, name)
 		return nil, false, err
 	}
