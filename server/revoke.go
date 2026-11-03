@@ -12,12 +12,12 @@ import (
 	"github.com/dnsid-ai/server/server/generated"
 )
 
-// The status_note of a lifecycle route whose entry is still in the
-// journal: the state has changed and the registry appends the entry on
-// its own.
+// The status_note of a lifecycle route whose entries are still in the
+// journal: the state has changed and the registry appends them on its own.
 const (
-	revocationPendingNote = "the REVOCATION entry is pending in the transparency log"
-	retirementPendingNote = "the RETIREMENT entry is pending in the transparency log"
+	revocationPendingNote         = "the REVOCATION entry is pending in the transparency log"
+	issuanceRevocationPendingNote = "the ISSUANCE and REVOCATION entries are pending in the transparency log"
+	retirementPendingNote         = "the RETIREMENT entry is pending in the transparency log"
 )
 
 // specReasons maps the reference contract's revocation reasons to the
@@ -28,8 +28,8 @@ var specReasons = map[generated.RevocationReason]string{
 }
 
 // RevokeAgent answers POST /api/v1/agent/{fqdn}/revoke with 200 and the
-// agent's status, CANCELLED when its ISSUANCE is not in the log, with a
-// status_note while the REVOCATION entry is pending; the same reason again
+// agent's status, CANCELLED when it had nothing submitted, with a
+// status_note while its entries are pending; the same reason again
 // answers the same. An agent_id that is not the agent is 409 wrong_agent,
 // another reason or a RETIRED agent is 409 wrong_state, and the other
 // refusals are as on the events route.
@@ -58,9 +58,9 @@ func (s *server) RevokeAgent(ctx context.Context, req generated.RevokeAgentReque
 }
 
 // CancelAgent answers POST /api/v1/agent/{fqdn}/cancel, a revoke with
-// owner_request of an agent whose ISSUANCE is not in the log, with
-// CANCELLED. An issued agent is 409 wrong_state; the other answers are as
-// on the revoke route.
+// owner_request of an agent with nothing submitted, with CANCELLED. An
+// agent whose ISSUANCE is submitted or issued is 409 wrong_state; the
+// other answers are as on the revoke route.
 func (s *server) CancelAgent(ctx context.Context, req generated.CancelAgentRequestObject) (generated.CancelAgentResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -76,13 +76,18 @@ func (s *server) CancelAgent(ctx context.Context, req generated.CancelAgentReque
 	return cancelRefusal{refused}, nil
 }
 
-// lifecycleResponse is a revoke's, cancel's or retire's 200 body.
+// lifecycleResponse is a revoke's, cancel's or retire's 200 body. A
+// pending REVOKED agent whose preparation is not accepted has its
+// ISSUANCE queued ahead of the REVOCATION.
 func lifecycleResponse(agent *registry.Agent, pending bool) generated.LifecycleResponse {
 	body := generated.LifecycleResponse{Id: agent.FQDN, Status: agentRegistryStatus(agent)}
 	if pending {
 		note := revocationPendingNote
-		if agent.State == dnsidlog.AgentStateRetired {
+		switch {
+		case agent.State == dnsidlog.AgentStateRetired:
 			note = retirementPendingNote
+		case agent.Issuance != nil && agent.Issuance.State == registry.IssuancePrepared:
+			note = issuanceRevocationPendingNote
 		}
 		body.StatusNote = &note
 	}
@@ -104,8 +109,10 @@ func (s *server) refuseLifecycle(err error, fqdn, what string) (generated.Revoke
 		return generated.RevokeAgent404JSONResponse{NotFoundJSONResponse: s.noAgent(fqdn)}, nil
 	case errors.Is(err, registry.ErrRevokedForAnotherReason):
 		return wrongState("the agent is revoked for another reason; its log stream records one revocation")
+	case errors.Is(err, registry.ErrIssuanceInProgress):
+		return wrongState("issuance in progress: the agent's ISSUANCE is submitted to the transparency log; revoke it instead")
 	case errors.As(err, &transition) && what == "cancel":
-		return wrongState(fmt.Sprintf("the agent is %s and its identity is in the transparency log; revoke or retire it instead", transition.From))
+		return wrongState(fmt.Sprintf("the identity is issued: the agent is %s and its ISSUANCE is in the transparency log; revoke or retire it instead", transition.From))
 	case errors.As(err, &transition) && what == "retire":
 		return wrongState(fmt.Sprintf("the agent is %s; retire needs an ACTIVE agent", transition.From))
 	case errors.As(err, &transition):
@@ -113,8 +120,6 @@ func (s *server) refuseLifecycle(err error, fqdn, what string) (generated.Revoke
 	case errors.Is(err, registry.ErrEntryBusy):
 		return generated.RevokeAgent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyEntryBusy,
 			"a log entry for this agent is being submitted; retry"))}, nil
-	case errors.Is(err, registry.ErrEntryIndeterminate):
-		return unavailable(keyEntryIndeterminate, "the agent's pending ISSUANCE entry could not be cleared and nothing changed; retry")
 	case errors.Is(err, registry.ErrLogUnavailable):
 		return unavailable(keyTLogUnavailable, "the transparency log did not answer and nothing changed; retry")
 	default:

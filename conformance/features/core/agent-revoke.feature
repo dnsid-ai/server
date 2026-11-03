@@ -13,9 +13,10 @@ Feature: agent-revoke
   REVOCATION entry in its stream after it, signed by the entity key and
   chained to the ISSUANCE, so the log says the identity ended. The entry
   follows the state: the agent is REVOKED before the entry is appended.
-  An agent with no ISSUANCE has no stream to end, so its revoke appends
-  nothing and its status reads CANCELLED; a cancel is that revoke, and
-  an agent whose identity was issued is revoked or retired instead.
+  An agent with nothing submitted has no stream to end, so its revoke
+  appends nothing and its status reads CANCELLED; a cancel is that
+  revoke. Once the ISSUANCE is submitted it counts as written, so the
+  agent is revoked or retired instead of cancelled.
 
   A stream holds one REVOCATION, so revoking again with the same reason,
   or cancelling again, answers the same and changes nothing, and another
@@ -123,5 +124,15 @@ Feature: agent-revoke
     When it cancels that agent
     Then the registry refuses with 409 "wrong_state"
     When it reads the status of that agent
+    Then the registry answers 200 with:
+      | status | READY |
+
+  @cancel-after-submit
+  Scenario: a registration whose ISSUANCE is submitted cannot be cancelled
+    Given it has asked the registry to prepare its ISSUANCE entry
+    When it countersigns the entry and submits it
+    And it cancels that agent
+    Then the registry refuses with 409 "wrong_state" and a message naming "issuance in progress" or "the identity is issued"
+    When it reads the status of that agent until chain_record_status is accepted
     Then the registry answers 200 with:
       | status | READY |

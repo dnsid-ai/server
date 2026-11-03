@@ -62,7 +62,6 @@ func TestDefaultProfile(t *testing.T) {
 		"preparation_mismatch":     "preparation_mismatch",
 		"signature_invalid":        "signature_invalid",
 		"entry_busy":               "submission_busy",
-		"entry_indeterminate":      "submission_indeterminate",
 		"tlog_unavailable":         "tlog_unavailable",
 		"unauthorized":             "unauthorized",
 		"internal":                 "internal",
@@ -93,7 +92,6 @@ func TestLegacyProfile(t *testing.T) {
 		keyInvalidEntry:        "TLOG_INVALID_ENTRY",
 		keyPreparationMismatch: "TLOG_PREPARATION_MISMATCH",
 		keyEntryBusy:           "TLOG_SUBMISSION_BUSY",
-		keyEntryIndeterminate:  "TLOG_SUBMISSION_INDETERMINATE",
 	}, differ)
 }
 
@@ -119,7 +117,7 @@ func TestLoadErrorCodesFile(t *testing.T) {
 		assert.Len(t, missing, len(errorKeys)-1)
 		assert.NotContains(t, missing, "entry_busy")
 		assert.Equal(t, "BUSY", codes.code(keyEntryBusy))
-		assert.Equal(t, "submission_indeterminate", codes.code(keyEntryIndeterminate))
+		assert.Equal(t, "tlog_unavailable", codes.code(keyTLogUnavailable))
 	})
 	t.Run("two keys missing", func(t *testing.T) {
 		var doc []byte
@@ -146,7 +144,7 @@ func TestLoadErrorCodesFile(t *testing.T) {
 		"an unknown key":                    {"entry_busy: BUSY\nsubmission_busy: X\n", `unknown key "submission_busy"`},
 		"an empty code":                     {"entry_busy: ''\n", `empty error code for "entry_busy"`},
 		"a null code":                       {"entry_busy:\n", `empty error code for "entry_busy"`},
-		"a duplicate":                       {"entry_busy: X\nentry_indeterminate: X\n", `keys "entry_busy" and "entry_indeterminate" both map to error code "X"`},
+		"a duplicate":                       {"entry_busy: X\ntlog_unavailable: X\n", `keys "entry_busy" and "tlog_unavailable" both map to error code "X"`},
 		"a collision with a defaulted code": {"entry_busy: not_found\n", `keys "not_found" and "entry_busy" both map to error code "not_found"`},
 		"not a map":                         {"- entry_busy\n", "cannot unmarshal"},
 	}

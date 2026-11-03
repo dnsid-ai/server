@@ -25,6 +25,8 @@ type recordingProvider struct {
 	*dnsmemory.Provider
 	publishes, updates, removes int
 	refuse                      error
+	// removeDelay is how long Remove takes, unless ctx ends first.
+	removeDelay time.Duration
 }
 
 func (p *recordingProvider) Publish(ctx context.Context, zone, fqdn string, records []registry.Record) error {
@@ -46,6 +48,11 @@ func (p *recordingProvider) Update(ctx context.Context, zone, fqdn string, recor
 func (p *recordingProvider) Remove(ctx context.Context, zone, fqdn string) error {
 	if p.refuse != nil {
 		return p.refuse
+	}
+	select {
+	case <-time.After(p.removeDelay):
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 	p.removes++
 	return p.Provider.Remove(ctx, zone, fqdn)

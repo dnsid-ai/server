@@ -136,7 +136,7 @@ func TestRetireRouteRefuses(t *testing.T) {
 		assert.Equal(t, http.StatusOK, <-waited, "a retire waits for the append and goes on")
 		assert.Equal(t, generated.RegistryStatusRETIRED, agentStatus(t, h).Status)
 	})
-	t.Run("pending ISSUANCE the log cannot settle", func(t *testing.T) {
+	t.Run("pending ISSUANCE", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
 		h, _, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
@@ -144,19 +144,9 @@ func TestRetireRouteRefuses(t *testing.T) {
 		require.Equal(t, http.StatusAccepted, resp.StatusCode, "journaled and never appended")
 		l.findErr = assert.AnError
 		status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
-		assert.Equal(t, http.StatusServiceUnavailable, status)
-		assert.Equal(t, "submission_indeterminate", errorCode(t, body))
+		assert.Equal(t, http.StatusConflict, status)
+		assert.Equal(t, "wrong_state", errorCode(t, body))
 		assert.Equal(t, generated.RegistryStatusVERIFICATION, agentStatus(t, h).Status, "nothing changed")
-	})
-	t.Run("log does not answer", func(t *testing.T) {
-		l := &flakyLog{Log: openTLog(t)}
-		h, r, _ := issuanceServer(t, l)
-		activateAgent(t, h, r)
-		l.sizeErr = assert.AnError
-		status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
-		assert.Equal(t, http.StatusServiceUnavailable, status)
-		assert.Equal(t, "tlog_unavailable", errorCode(t, body))
-		assert.Equal(t, generated.RegistryStatusREADY, agentStatus(t, h).Status, "nothing changed")
 	})
 }
 

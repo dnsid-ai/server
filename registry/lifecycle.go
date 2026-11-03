@@ -5,14 +5,16 @@ import (
 	"fmt"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
-	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
-// withAgent claims the agent at fqdn, waiting for a call that holds it,
-// such as the background append of its ISSUANCE; clears its pending entry
-// before an entry of typ, rebuilds a missing chain head from the log, and
-// then runs fn. fn's pending reports whether a row of typ is journaled.
-func (r *Registry) withAgent(ctx context.Context, fqdn string, typ dnsidlog.LogEventType, fn func(agent *Agent, pending bool) (*Agent, bool, error)) (*Agent, bool, error) {
+// withProjectedAgent claims the agent at fqdn, waiting for a call that
+// holds it, such as the background append of its ISSUANCE; reads it and
+// its queue, rebuilds a missing chain head from the log, and runs fn with
+// the agent projected through its queue and the queue. It writes nothing
+// for the queue: resume makes those moves. Apart from that rebuild, which
+// only an agent stored before chain heads needs, nothing waits on the log
+// before fn decides.
+func (r *Registry) withProjectedAgent(ctx context.Context, fqdn string, fn func(agent *Agent, queue []*PendingEntry) (*Agent, bool, error)) (*Agent, bool, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {
 		return nil, false, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
@@ -22,7 +24,7 @@ func (r *Registry) withAgent(ctx context.Context, fqdn string, typ dnsidlog.LogE
 	}
 	defer r.release(name)
 
-	pending, err := r.clearPending(ctx, name, typ)
+	queue, err := r.journal.Pending(ctx, name)
 	if err != nil {
 		return nil, false, err
 	}
@@ -35,5 +37,9 @@ func (r *Registry) withAgent(ctx context.Context, fqdn string, typ dnsidlog.LogE
 			return nil, false, err
 		}
 	}
-	return fn(agent, pending)
+	projected, err := project(agent, queue)
+	if err != nil {
+		return nil, false, err
+	}
+	return fn(projected, queue)
 }

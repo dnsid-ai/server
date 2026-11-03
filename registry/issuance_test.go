@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -144,6 +145,10 @@ func putInState(t *testing.T, store registry.Store, state dnsidlog.AgentState) {
 	require.NoError(t, store.UpdateAgent(context.Background(), agent))
 }
 
+// errStillPending is activate's answer when the resume leaves the entry
+// in the journal; the cause is on the row.
+var errStillPending = errors.New("the entry is still pending")
+
 // activate submits entry, resumes it as Run does and submits the
 // same bytes again: a synchronous activation, for tests that start from it.
 func activate(ctx context.Context, r *registry.Registry, fqdn string, entry []byte) (*registry.Issuance, error) {
@@ -151,8 +156,12 @@ func activate(ctx context.Context, r *registry.Registry, fqdn string, entry []by
 	if err != nil || result.State != registry.IssuanceSubmitting {
 		return result, err
 	}
-	if err := registry.ResumeAcknowledged(ctx, r, fqdn); err != nil {
+	pending, err := registry.ResumeAcknowledged(ctx, r, fqdn)
+	if err != nil {
 		return nil, err
+	}
+	if pending {
+		return nil, errStillPending
 	}
 	return r.Activate(ctx, fqdn, entry)
 }
@@ -186,7 +195,9 @@ func TestActivate(t *testing.T) {
 		t.Fatal("the acknowledged name is not on the channel Run reads")
 	}
 
-	require.NoError(t, registry.ResumeAcknowledged(ctx, r, recordFQDN))
+	pending, err := registry.ResumeAcknowledged(ctx, r, recordFQDN)
+	require.NoError(t, err)
+	require.False(t, pending)
 	result, err := r.Activate(ctx, recordFQDN, entry)
 	require.NoError(t, err)
 	assert.Equal(t, registry.IssuanceAccepted, result.State)
@@ -310,16 +321,6 @@ func TestActivateRefuses(t *testing.T) {
 		_, err := activate(ctx, r, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrIssuanceNotPrepared)
 	})
-	t.Run("submitting with no pending entry", func(t *testing.T) {
-		r, store, prepared, lr := prepare(t, openLog(t))
-		entry := countersign(t, lr, prepared, operationalProvider(t))
-		agent, err := store.GetAgent(ctx, recordFQDN)
-		require.NoError(t, err)
-		agent.Issuance.State, agent.Issuance.EntryHash = registry.IssuanceSubmitting, sha256Hex(entry)
-		require.NoError(t, store.UpdateAgent(ctx, agent))
-		_, err = activate(ctx, r, recordFQDN, entry)
-		assert.ErrorIs(t, err, registry.ErrEntryIndeterminate, "nothing is journaled, so nothing is appended")
-	})
 	t.Run("agent left PROVISIONING", func(t *testing.T) {
 		r, store, prepared, lr := prepare(t, openLog(t))
 		entry := countersign(t, lr, prepared, operationalProvider(t))
@@ -345,12 +346,11 @@ func TestActivateRefuses(t *testing.T) {
 		entry := countersign(t, lr, prepared, operationalProvider(t))
 		provider.refuse = assert.AnError
 		_, err = activate(ctx, r, recordFQDN, entry)
-		require.ErrorIs(t, err, assert.AnError, "the background finish fails")
-		assert.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+		require.ErrorIs(t, err, errStillPending, "the background finish fails")
 		stored, err := store.GetAgent(ctx, recordFQDN)
 		require.NoError(t, err)
 		assert.Equal(t, dnsidlog.AgentStateProvisioning, stored.State, "the move rolled back")
-		assert.Equal(t, registry.IssuanceSubmitting, stored.Issuance.State, "the entry is in the log, so the preparation stays in flight")
+		assert.Equal(t, registry.IssuancePrepared, stored.Issuance.State, "prepared until the finish")
 
 		again, err := r.Activate(ctx, recordFQDN, entry)
 		require.NoError(t, err)

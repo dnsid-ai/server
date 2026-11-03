@@ -551,7 +551,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
-          description: With submission_indeterminate the entry is marked submitting and the registry has lost its pending-entry row; with tlog_unavailable the log did not answer and nothing was submitted, so retry with the exact bytes.
+          description: The log did not answer before the entry was journaled, tlog_unavailable, and nothing was submitted, so retry with the exact bytes.
           content:
             application/json:
               schema:
@@ -994,7 +994,7 @@ components:
         chain_record_status:
           type: string
           enum: [submitting, accepted]
-          description: Where the agent's ISSUANCE entry is, so a client can poll by FQDN without resubmitting; absent before it is submitted, and for an agent cancelled before it landed.
+          description: Where the agent's ISSUANCE entry is, so a client can poll by FQDN without resubmitting; submitting while the registry's pending-entry journal holds it, accepted once it is in the log, and absent before it is submitted.
         transaction_id:
           type: string
           description: Absent.

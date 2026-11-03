@@ -49,12 +49,6 @@ func stateHash(fqdn, status, entityThumb, operationalThumb string) string {
 	return base64.RawURLEncoding.EncodeToString(digest.Sum(nil))
 }
 
-// agentStateHash is the hash of the agent's state as it is: its name,
-// its spec state, and the entity's and its operational key's thumbprints.
-func (r *Registry) agentStateHash(a *Agent) string {
-	return stateHash(a.FQDN, string(a.State), r.signer.PublicJWK().thumbprint(), a.OperationalKey.thumbprint())
-}
-
 // entryChain reads an entry as the registry built it: its logical event
 // ID, and the sequence and predecessor's event ID it names. The entry
 // carries its own lr, so no stream is needed to parse it.
@@ -78,17 +72,40 @@ func entryChain(entry []byte) (id string, seq uint64, prev string, err error) {
 	return c2sptlog.EventID(prepared.SignedBytes()), named.Seq, named.Prev, nil
 }
 
+// impliedStates is the state each entry type leaves the agent in.
+var impliedStates = map[dnsidlog.LogEventType]dnsidlog.AgentState{
+	dnsidlog.LogEventIssuance:   dnsidlog.AgentStateActive,
+	dnsidlog.LogEventRevocation: dnsidlog.AgentStateRevoked,
+	dnsidlog.LogEventRetirement: dnsidlog.AgentStateRetired,
+}
+
+// link is the head the agent has once e is finished, Index aside. The
+// state hash is of the state e implies, whatever state the agent is in,
+// so a REVOCATION queued behind an ISSUANCE chains to its ACTIVE hash. It
+// also returns e's predecessor's event ID.
+func (r *Registry) link(agent *Agent, e *PendingEntry) (head ChainHead, prev string, err error) {
+	state, ok := impliedStates[e.Type]
+	if !ok {
+		return ChainHead{}, "", fmt.Errorf("registry: no finish for a %s entry", e.Type)
+	}
+	id, seq, prev, err := entryChain(e.Entry)
+	if err != nil {
+		return ChainHead{}, "", err
+	}
+	hash := stateHash(agent.FQDN, string(state), r.signer.PublicJWK().thumbprint(), agent.OperationalKey.thumbprint())
+	return ChainHead{Sequence: seq, EventID: id, StateHash: hash}, prev, nil
+}
+
 // signSuccessor builds event as the next entry of the agent's stream,
-// chained to its head, and signs it with the entity key alone. It sets the
+// chained to tail, and signs it with the entity key alone. It sets the
 // signature through the event's fields because dnsid-go's
 // SignPreparedEvent needs the stream's history to find the entity key.
-func (r *Registry) signSuccessor(agent *Agent, event dnsidlog.LogEvent) ([]byte, error) {
+func (r *Registry) signSuccessor(agent *Agent, tail ChainHead, event dnsidlog.LogEvent) ([]byte, error) {
 	client, err := c2sptlog.New(r.streamReference(agent).String())
 	if err != nil {
 		return nil, fmt.Errorf("registry: log reference of %s: %w", agent.FQDN, err)
 	}
-	head := agent.Head
-	chain := c2sptlog.Chain{Sequence: head.Sequence + 1, PreviousEventID: head.EventID, PreviousStateHash: head.StateHash}
+	chain := c2sptlog.Chain{Sequence: tail.Sequence + 1, PreviousEventID: tail.EventID, PreviousStateHash: tail.StateHash}
 	unsigned, err := client.PrepareEventWithChain(event, chain)
 	if err != nil {
 		return nil, fmt.Errorf("registry: preparing the %s entry of %s: %w", event.Type, agent.FQDN, err)

@@ -78,12 +78,10 @@ func (s *server) refusePrepare(err error, fqdn string) (generated.PrepareIssuanc
 // deprecated Idempotency-Key is ignored. A body over the entry size is
 // 400; what the registry refuses is 404 not_found or
 // preparation_not_found, 409 wrong_state, or submission_busy while
-// another call holds the agent before the entry is marked, 422
+// another call holds the agent before the entry is journaled, 422
 // invalid_entry, preparation_mismatch or signature_invalid, and 503
-// submission_indeterminate for a marked entry whose journal row is lost,
-// or tlog_unavailable when the log did not answer or there is none, with
-// nothing submitted. A KEY_ROTATION entry is invalid_entry until rotation
-// lands.
+// tlog_unavailable when the log did not answer, with nothing submitted.
+// A KEY_ROTATION entry is invalid_entry until rotation lands.
 func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPreparedEventRequestObject) (generated.SubmitPreparedEventResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -136,9 +134,6 @@ func (s *server) refuseSubmit(err error, fqdn string) (generated.SubmitPreparedE
 	case errors.Is(err, registry.ErrEntryBusy):
 		return generated.SubmitPreparedEvent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyEntryBusy,
 			"a submission for this agent is in progress; retry with the same bytes"))}, nil
-	case errors.Is(err, registry.ErrEntryIndeterminate):
-		return generated.SubmitPreparedEvent503JSONResponse(s.codes.body(keyEntryIndeterminate,
-			"the entry is marked submitting and its pending-entry row is lost, so the registry cannot finish it")), nil
 	case errors.Is(err, registry.ErrLogUnavailable):
 		return generated.SubmitPreparedEvent503JSONResponse(s.codes.body(keyTLogUnavailable,
 			"the transparency log did not answer and nothing was submitted; retry with the same bytes")), nil

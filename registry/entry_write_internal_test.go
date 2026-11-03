@@ -5,13 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// memoryLog is a TransparencyLog over a slice, for resume's options.
+// memoryLog is a TransparencyLog over a slice.
 type memoryLog struct{ entries [][]byte }
 
 func (l *memoryLog) Prefix() string { return "https://agents.example.test/tlog" }
@@ -38,47 +39,72 @@ func (l *memoryLog) Checkpoint(context.Context) ([]byte, error) { return nil, ni
 func (l *memoryLog) PolicyDocument() []byte                     { return nil }
 func (l *memoryLog) Close(context.Context) error                { return nil }
 
-// TestResumeKeepIfAbsent: with keepIfAbsent, as a revoke resumes, an
-// entry the log does not hold keeps its row and nothing is appended, and
-// one it holds is finished.
-func TestResumeKeepIfAbsent(t *testing.T) {
+// TestResumeStopsAtContradiction: a REVOCATION queued for a RETIRED agent
+// is a move the table refuses, so the walk never appends it, and the row
+// stays with the refusal on every run.
+func TestResumeStopsAtContradiction(t *testing.T) {
 	const fqdn = "alice.agents.example.test"
 	ctx := context.Background()
-	marked := func(t *testing.T) (*Registry, *memoryLog, *fakeStore, []byte) {
-		t.Helper()
-		r, _, store := transitionRegistry(t)
-		l := &memoryLog{}
-		r.tlog = l
-		entry, err := r.prepareIssuance(ctx, store.agents[fqdn])
-		require.NoError(t, err)
-		store.agents[fqdn].Issuance = &Issuance{State: IssuanceSubmitting, EntryHash: hashHex(entry)}
-		require.NoError(t, r.journalEntry(ctx, fqdn, dnsidlog.LogEventIssuance, entry, 0))
-		return r, l, store, entry
-	}
+	r, _, store := transitionRegistry(t)
+	l := &memoryLog{}
+	r.tlog = l
+	a := store.agents[fqdn]
+	issuance, err := r.prepareIssuance(ctx, a)
+	require.NoError(t, err)
+	head, _, err := r.link(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
+	require.NoError(t, err)
+	event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: fqdn, Timestamp: t0.Truncate(time.Second), Reason: "keyCompromise"}
+	revocation, err := r.signSuccessor(a, head, event)
+	require.NoError(t, err)
+	a.State, a.Head = dnsidlog.AgentStateRetired, &head
+	require.NoError(t, r.journal.Put(ctx, &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventRevocation, Entry: revocation, MarkedAt: t0}))
 
-	t.Run("absent", func(t *testing.T) {
-		r, l, store, _ := marked(t)
-		_, _, err := r.resume(ctx, fqdn, keepIfAbsent)
-		assert.ErrorIs(t, err, errEntryAbsent)
-		assert.Empty(t, l.entries, "nothing is appended")
-		_, err = r.journal.Get(ctx, fqdn)
-		assert.NoError(t, err, "the row stays until the revoke moves the agent")
-		assert.Equal(t, IssuanceSubmitting, store.agents[fqdn].Issuance.State)
-		assert.Equal(t, dnsidlog.AgentStateProvisioning, store.agents[fqdn].State)
-	})
-	t.Run("in the log", func(t *testing.T) {
-		r, l, store, entry := marked(t)
-		l.entries = [][]byte{[]byte(`{"fqdn":"alice.agents.example.test","n":0}`), entry}
-		index, appended, err := r.resume(ctx, fqdn, keepIfAbsent)
+	for range 2 {
+		_, pending, err := r.resume(ctx, fqdn)
+		require.NoError(t, err, "a contradiction is not the request's move failing")
+		assert.True(t, pending)
+		queue, err := r.journal.Pending(ctx, fqdn)
 		require.NoError(t, err)
-		assert.False(t, appended)
-		assert.Equal(t, uint64(1), index)
-		assert.Equal(t, dnsidlog.AgentStateActive, store.agents[fqdn].State)
-		assert.Equal(t, IssuanceAccepted, store.agents[fqdn].Issuance.State)
-	})
-	t.Run("a second row is refused", func(t *testing.T) {
-		r, _, _, entry := marked(t)
-		err := r.journalEntry(ctx, fqdn, dnsidlog.LogEventIssuance, entry, 0)
-		assert.ErrorIs(t, err, ErrPendingEntryExists)
-	})
+		require.Len(t, queue, 1, "the row stays")
+		assert.Contains(t, queue[0].LastError, "transition RETIRED to REVOKED refused")
+	}
+	assert.Empty(t, l.entries, "nothing appended")
+}
+
+// TestResumeRefusesAnotherEntryAtTheHead: a row at the head's sequence
+// whose bytes are not the head's entry is contradicted, not completed.
+func TestResumeRefusesAnotherEntryAtTheHead(t *testing.T) {
+	const fqdn = "alice.agents.example.test"
+	ctx := context.Background()
+	r, _, store := transitionRegistry(t)
+	l := &memoryLog{}
+	r.tlog = l
+	a := store.agents[fqdn]
+	issuance, err := r.prepareIssuance(ctx, a)
+	require.NoError(t, err)
+	issued, _, err := r.link(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
+	require.NoError(t, err)
+	revoke := func(at time.Time) []byte {
+		event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: fqdn, Timestamp: at.Truncate(time.Second), Reason: "keyCompromise"}
+		entry, err := r.signSuccessor(a, issued, event)
+		require.NoError(t, err)
+		return entry
+	}
+	logged := &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventRevocation, Entry: revoke(t0)}
+	a.State, a.RevocationReason, a.Head = dnsidlog.AgentStateRevoked, "keyCompromise", &issued
+	head, _, err := r.link(a, logged)
+	require.NoError(t, err)
+	a.Head = &head
+	require.NoError(t, r.journal.Put(ctx, &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventRevocation, Entry: revoke(t0.Add(time.Hour)), MarkedAt: t0}))
+
+	for range 2 {
+		_, pending, err := r.resume(ctx, fqdn)
+		require.NoError(t, err)
+		assert.True(t, pending)
+		queue, err := r.journal.Pending(ctx, fqdn)
+		require.NoError(t, err)
+		require.Len(t, queue, 1, "the row stays")
+		assert.Contains(t, queue[0].LastError, "does not follow the head")
+	}
+	assert.Empty(t, l.entries, "nothing appended")
 }

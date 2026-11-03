@@ -32,15 +32,15 @@ The `sqlite` store opened at `:memory:`: the local profile's store, the same cod
 
 ## Pending-entry journal
 
-Where the registry keeps each log entry it has decided to append and has not finished: the exact bytes, the agent, the entry type and the log's size before the append, one row per agent at most. A retry, a restart and the resume pending process resume a row by looking for the bytes in the log and finishing, or appending them when they are absent. The file `journal.db` beside the store, or memory in the no-file profile; it is not a replaceable part, and the `Store` knows nothing of it. _Avoid_: outbox, queue.
+Where the registry keeps each log entry it has taken and not finished: an ordered queue per agent, each entry chained to the one before it or to the agent's chain head, with its exact bytes, its sequence, its type and the log position its lookup starts from. Once the journal holds an entry it counts as submitted, and the server alone finishes it (ADR 0008): the resume pending process makes the store move the entry implies, then looks for the bytes in the log and finishes, or appends them when they are absent. An entry is removed only when the store holds both its move and its head. The file `journal.db` beside the store, or memory in the no-file profile; it is not a replaceable part, and the `Store` knows nothing of it. _Avoid_: outbox.
 
 ## Resume pending process
 
-The registry's periodic cleanup, which `Run` drives at start and every `resume_interval`: it resumes each row of the pending-entry journal, whether or not an earlier attempt failed, and writes a warning line for each entry it could not finish. Runs never overlap. _Avoid_: resume pass, journal pass, periodic pass, sweep, reconciler.
+The registry's periodic cleanup, which `Run` drives at start and every `resume_interval`: it walks each agent's queue in the pending-entry journal, whether or not an earlier attempt failed, making the store moves the queue calls for and then, whether or not a move failed, appending in order, and writes a warning line for each entry it could not finish. Runs never overlap. _Avoid_: resume pass, journal pass, periodic pass, sweep, reconciler.
 
 ## Chain head
 
-The last entry of an agent's stream the registry finished, kept on the agent: its sequence, its logical event ID, the hash of the state after it and its index in the log. The registry builds the next entry it signs, such as a REVOCATION, from it; it is never served as evidence that an entry is in the log, which comes from the log itself. An agent REVOKED with no chain head never had its ISSUANCE in the log, and its status reads CANCELLED. _Avoid_: stream state, last entry.
+The last entry of an agent's stream the registry finished, kept on the agent: its sequence, its logical event ID, the hash of the state after it and its index in the log. The registry builds the next entry it signs, such as a REVOCATION, from it; it is never served as evidence that an entry is in the log, which comes from the log itself. An agent cancelled before its ISSUANCE was journaled has no chain head and its status reads CANCELLED; an agent revoked after the submit is REVOKED with its ISSUANCE and REVOCATION queued, and has no chain head until they are in the log. _Avoid_: stream state, last entry.
 
 ## Managed agent
 

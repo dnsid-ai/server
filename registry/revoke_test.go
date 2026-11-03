@@ -53,7 +53,13 @@ type revoking struct {
 
 func newRevoking(t *testing.T, l registry.TransparencyLog, j registry.Journal) *revoking {
 	t.Helper()
-	s := &revoking{provider: &recordingProvider{Provider: dnsmemory.New("agents.example.test")}, store: memoryStore(t), sink: &eventLog{}}
+	return newRevokingOn(t, memoryStore(t), l, j)
+}
+
+// newRevokingOn is newRevoking over store.
+func newRevokingOn(t *testing.T, store registry.Store, l registry.TransparencyLog, j registry.Journal) *revoking {
+	t.Helper()
+	s := &revoking{provider: &recordingProvider{Provider: dnsmemory.New("agents.example.test")}, store: store, sink: &eventLog{}}
 	s.r = newRegistry(t, s.store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL,
 		DNSProvider: s.provider, TransparencyLog: l, Journal: j, Events: s.sink})
 	key, _ := publicJWK(t)
@@ -267,9 +273,16 @@ func TestRevokeRefuses(t *testing.T) {
 		assert.ErrorIs(t, err, s.provider.refuse)
 		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
 		assert.Len(t, s.sink.types(), 2, "no REVOKED event")
-		_, err = j.Get(ctx, recordFQDN)
-		assert.ErrorIs(t, err, registry.ErrNoPendingEntry, "no row")
-		assertLogSize(t, l, 1)
+		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j), "the row stays")
+		assertLogSize(t, l, 2)
+		assert.Equal(t, uint64(1), s.agent(t).Head.Sequence, "the log leads the store")
+
+		s.provider.refuse = nil
+		left, err := s.r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, left)
+		assert.Equal(t, dnsidlog.AgentStateRevoked, s.agent(t).State, "the pass makes the move")
+		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1)
 	})
 	t.Run("waits for the ISSUANCE append", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), started: make(chan struct{}), release: make(chan struct{})}

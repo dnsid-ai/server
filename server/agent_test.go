@@ -394,8 +394,9 @@ func TestGetAgentStatus(t *testing.T) {
 }
 
 // TestGetAgentStatusChainRecordStatus: the status reports where the
-// ISSUANCE entry is, submitting then accepted, and nothing before the
-// submit or for an agent cancelled before its entry landed.
+// ISSUANCE entry is, submitting from the journal write and accepted once
+// it is in the log, and nothing before the submit; an agent revoked
+// after the 202 reads REVOKED, never CANCELLED.
 func TestGetAgentStatusChainRecordStatus(t *testing.T) {
 	h, r, _ := issuanceServer(t, openTLog(t))
 	prepared, lr := prepare(t, h)
@@ -409,14 +410,21 @@ func TestGetAgentStatusChainRecordStatus(t *testing.T) {
 	require.NotNil(t, agentStatus(t, h).ChainRecordStatus)
 	assert.Equal(t, generated.AgentDetailChainRecordStatusAccepted, *agentStatus(t, h).ChainRecordStatus)
 
-	t.Run("cancelled before landing", func(t *testing.T) {
+	t.Run("revoked after the 202", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
 		prepared, lr := prepare(t, h)
 		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode)
 		status, body := lifecycle(t, h, "cancel", "")
+		require.Equalf(t, http.StatusConflict, status, "body: %s", body)
+		assert.Contains(t, string(body), "issuance in progress")
+		status, body = lifecycle(t, h, "revoke", `{"agent_id":"`+issuanceFQDN+`","reason":"key_compromise"}`)
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
-		assert.Nil(t, agentStatus(t, h).ChainRecordStatus)
+		assert.Contains(t, string(body), `"status":"REVOKED"`)
+		detail := agentStatus(t, h)
+		assert.Equal(t, generated.RegistryStatusREVOKED, detail.Status)
+		require.NotNil(t, detail.ChainRecordStatus, "the revoke's walk appends the ISSUANCE first")
+		assert.Equal(t, generated.AgentDetailChainRecordStatusAccepted, *detail.ChainRecordStatus)
 	})
 }
 
@@ -436,6 +444,7 @@ func TestGetAgentStatusAfterTransition(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, agent.Transition(dnsidlog.AgentStateActive, t1))
 	agent.Head = &registry.ChainHead{EventID: "issued"}
+	agent.Issuance = &registry.Issuance{State: registry.IssuanceAccepted}
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 
 	t.Run("active", func(t *testing.T) {

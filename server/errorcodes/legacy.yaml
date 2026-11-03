@@ -1,4 +1,4 @@
-# The legacy error code profile: the default profile with the four error
+# The legacy error code profile: the default profile with the three error
 # codes dnsid-go v0.40.0 classifies a submission by in its own spelling.
 self_managed_disabled: self_managed_disabled
 invalid_domain: invalid_domain
@@ -21,7 +21,6 @@ invalid_entry: TLOG_INVALID_ENTRY
 preparation_mismatch: TLOG_PREPARATION_MISMATCH
 signature_invalid: signature_invalid
 entry_busy: TLOG_SUBMISSION_BUSY
-entry_indeterminate: TLOG_SUBMISSION_INDETERMINATE
 tlog_unavailable: tlog_unavailable
 unauthorized: unauthorized
 internal: internal

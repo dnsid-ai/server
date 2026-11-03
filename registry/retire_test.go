@@ -138,9 +138,16 @@ func TestRetireRefuses(t *testing.T) {
 		assert.ErrorIs(t, err, s.provider.refuse)
 		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
 		assert.Len(t, s.sink.types(), 2, "no RETIRED event")
-		_, err = j.Get(ctx, recordFQDN)
-		assert.ErrorIs(t, err, registry.ErrNoPendingEntry, "no row")
-		assertLogSize(t, l, 1)
+		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRetirement}, queueTypes(t, j), "the row stays")
+		assertLogSize(t, l, 2)
+		assert.Equal(t, uint64(1), s.agent(t).Head.Sequence, "the log leads the store")
+
+		s.provider.refuse = nil
+		left, err := s.r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, left)
+		assert.Equal(t, dnsidlog.AgentStateRetired, s.agent(t).State, "the pass makes the move")
+		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRetirement), 1)
 	})
 	t.Run("waits for the ISSUANCE append", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), started: make(chan struct{}), release: make(chan struct{})}
