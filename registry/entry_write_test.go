@@ -38,7 +38,7 @@ type faultyLog struct {
 	sizeStarted, sizeRelease       chan struct{}
 	findStarted, findRelease       chan struct{}
 	wedged                         bool
-	appends                        atomic.Int32
+	appends, finds                 atomic.Int32
 }
 
 func (l *faultyLog) Size(ctx context.Context) (uint64, error) {
@@ -77,6 +77,7 @@ func (l *faultyLog) Append(ctx context.Context, entry []byte) (uint64, error) {
 }
 
 func (l *faultyLog) Find(ctx context.Context, fqdn string, from uint64) ([]registry.LoggedEntry, error) {
+	l.finds.Add(1)
 	if l.lookupErr != nil {
 		return nil, l.lookupErr
 	}
@@ -1089,9 +1090,12 @@ func TestClosingEntryKeptAcrossEnds(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, pending)
 
+			appends, finds := l.appends.Load(), l.finds.Load()
 			var refused *registry.TransitionError
 			require.ErrorAs(t, end(s.r), &refused)
 			assert.Equal(t, []dnsidlog.LogEventType{typ}, queueTypes(t, j), "the row stays")
+			assert.Equal(t, appends, l.appends.Load(), "no append")
+			assert.Equal(t, finds, l.finds.Load(), "no lookup")
 
 			l.lookupErr = nil
 			left, err := s.r.ResumePending(ctx)
