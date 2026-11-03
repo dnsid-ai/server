@@ -45,7 +45,6 @@ const (
 	keyPreparationMismatch errorKey = "preparation_mismatch"
 	keySignatureInvalid    errorKey = "signature_invalid"
 	keyEntryBusy           errorKey = "entry_busy"
-	keyEntryIndeterminate  errorKey = "entry_indeterminate"
 	keyTLogUnavailable     errorKey = "tlog_unavailable"
 	keyUnauthorized        errorKey = "unauthorized"
 	keyInternal            errorKey = "internal"
@@ -60,12 +59,12 @@ var errorKeys = []errorKey{
 	keyNotFound, keyMethodNotAllowed, keyBadRequest, keyInvalidCursor,
 	keySigningKidEmpty, keySigningKidMismatch, keyWrongState, keyWrongAgent,
 	keyPreparationNotFound, keyInvalidEntry, keyPreparationMismatch, keySignatureInvalid,
-	keyEntryBusy, keyEntryIndeterminate, keyTLogUnavailable, keyUnauthorized,
+	keyEntryBusy, keyTLogUnavailable, keyUnauthorized,
 	keyInternal, keyInternalServerError, keyNotImplemented,
 }
 
 // The built-in error code profiles an error_codes setting can name.
-// ErrorCodesLegacy spells the four codes dnsid-go v0.40.0 classifies a
+// ErrorCodesLegacy spells the three codes dnsid-go v0.40.0 classifies a
 // submission by as it does.
 const (
 	ErrorCodesDefault = "default"

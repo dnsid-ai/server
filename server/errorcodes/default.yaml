@@ -21,7 +21,6 @@ invalid_entry: invalid_entry
 preparation_mismatch: preparation_mismatch
 signature_invalid: signature_invalid
 entry_busy: submission_busy
-entry_indeterminate: submission_indeterminate
 tlog_unavailable: tlog_unavailable
 unauthorized: unauthorized
 internal: internal

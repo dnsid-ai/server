@@ -78,7 +78,7 @@ Every refusal the server answers has an error code, the `error` member of the bo
 Two profiles are built in:
 
 - `default`: this server's own codes, in lower case. A file with no `error_codes` field runs it, as does the no-file profile.
-- `legacy`: the `default` codes with the four that dnsid-go v0.40.0 classifies a submission by in dnsid-go's spelling. Under `default`, dnsid-go reads a 409 `submission_busy` as a rejected submission and gives up; under `legacy`, it reads `TLOG_SUBMISSION_BUSY` as a pending one and retries the same bytes. The other three codes it classifies the same way under both, by status under `default` and by name under `legacy`. The busy and indeterminate keys answer on the revoke, cancel and retire routes as well as the events route, so those routes follow.
+- `legacy`: the `default` codes with the three this server sends that dnsid-go v0.40.0 classifies a submission by in dnsid-go's spelling. Under `default`, dnsid-go reads a 409 `submission_busy` as a rejected submission and gives up; under `legacy`, it reads `TLOG_SUBMISSION_BUSY` as a pending one and retries the same bytes. The other two codes it classifies the same way under both, by status under `default` and by name under `legacy`. The busy key answers on the revoke, cancel and retire routes as well as the events route, so those routes follow.
 
 To switch a server to `legacy`, add one line to its file:
 
@@ -90,7 +90,7 @@ A file of your own is a YAML map from key to error code:
 
 ```yaml
 entry_busy: SUBMISSION_BUSY
-entry_indeterminate: SUBMISSION_INDETERMINATE
+tlog_unavailable: LOG_UNAVAILABLE
 ```
 
 A name other than `default` or `legacy` is a path, read at start. A relative path is read under `data`, so `error_codes: error-codes.yaml` reads `/data/error-codes.yaml` by default; an absolute path is read as written, such as a file mounted read-only beside the configuration file. The start fails when the file names a key that is not in the following table, or maps a key to an empty code. It also fails when two keys map to the same code, a key the file leaves out included, since a client could not tell those two refusals apart. A key the file leaves out takes the `default` profile's code, and the start line is preceded by one warning naming every such key. The start line names the profile as `error_codes=`.
@@ -118,7 +118,6 @@ A name other than `default` or `legacy` is a path, read at start. A relative pat
 | `preparation_mismatch` | `preparation_mismatch` | `TLOG_PREPARATION_MISMATCH` | 422 | An entry whose bytes differ from its preparation. |
 | `signature_invalid` | `signature_invalid` | the same | 422 | An entry without a valid operational countersignature. |
 | `entry_busy` | `submission_busy` | `TLOG_SUBMISSION_BUSY` | 409 | A submit, revoke, cancel or retire while another log entry for the agent is being submitted. |
-| `entry_indeterminate` | `submission_indeterminate` | `TLOG_SUBMISSION_INDETERMINATE` | 503 | A log entry whose submission did not finish, which the pending-entry journal keeps to resume. |
 | `tlog_unavailable` | `tlog_unavailable` | the same | 503 | No transparency log, or one that did not answer. |
 | `unauthorized` | `unauthorized` | the same | 401 | A `/api/v1` request with no credential the authenticator accepts. |
 | `internal` | `internal` | the same | 500 | A fault in a handler. |
