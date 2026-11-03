@@ -11,3 +11,5 @@ A registry can either refuse to publish an agent until it has proven possession 
 2026-10-27: the proof landed with step 5.3. `POST .../tlog/issuance/prepare` answers the agent's ISSUANCE entry signed by the entity key, `POST .../tlog/events` takes it back countersigned by the operational key, appends it to the log and moves the agent to ACTIVE in the same transaction that republishes its records. Nothing else moves an agent there.
 
 2026-11-03: the countersigned ISSUANCE counts as submitted once it is in the pending-entry journal, and the server finishes it from there; see ADR 0008.
+
+2026-11-03: registration no longer publishes ([#170](https://github.com/dnsid-ai/server/issues/170)). The records are published once the countersigned ISSUANCE is in the pending-entry journal, which is after the proof of possession is checked and before the log holds the entry, by the resume pending process (ADR 0008). A PROVISIONING agent is no longer discoverable before its proof, so this record's title no longer describes the code. The status is still reported honestly, and a relying party that needs the entry in the log still checks for ACTIVE.

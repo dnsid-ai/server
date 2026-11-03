@@ -8,7 +8,8 @@ Feature: agent-register
   holds the zone and can give it an address record; the runner cannot
   name such a zone on its own, so the apex scenario runs only when
   --apex-zone names one and is skipped otherwise. A zone has one apex
-  name, so the scenario registers it once and then reads the documents
+  name, so the scenario registers it once, submits its ISSUANCE, which is
+  when the registry publishes its records, and then reads the documents
   under it; a second run against the same registry finds the name taken.
 
   A registration the registry cannot use is refused, and nothing is
@@ -62,6 +63,14 @@ Feature: agent-register
       | status     | VERIFICATION |
       | status_url | <non-empty>  |
     When it reads the status of that agent
+    Then the registry answers 200 with:
+      | domain        | <that zone> |
+      | dns_published | false       |
+    When it asks the registry to prepare its ISSUANCE entry
+    Then the registry answers 201 with a prepared entry bound to the record's log reference
+    When it countersigns the entry and submits it
+    Then the registry answers 202 with the entry submitting
+    When it reads the status of that agent until chain_record_status is accepted
     Then the registry answers 200 with:
       | domain        | <that zone> |
       | dns_published | true        |

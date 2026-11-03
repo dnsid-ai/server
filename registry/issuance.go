@@ -169,10 +169,11 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent) ([]byte, e
 
 // Activate takes the agent's countersigned ISSUANCE entry and journals
 // it; from then on it counts as submitted, and Run appends it after the
-// call returns. Its finish moves the agent to ACTIVE and republishes its
-// records, unless a REVOCATION or RETIREMENT is queued behind it (ADR
-// 0001, ADR 0008). The countersignature is the proof that
-// the agent holds the key it registered. entry must be the bytes
+// call returns. The resume after the journal write publishes the agent's
+// records, before the entry is in the log, and the finish moves the agent
+// to ACTIVE, unless a REVOCATION or RETIREMENT is queued behind it (ADR
+// 0001, ADR 0008). The countersignature is the proof that the agent holds
+// the key it registered. entry must be the bytes
 // PrepareIssuance answered with the operational countersignature added
 // and nothing else changed. It returns IssuanceSubmitting with the
 // entry's hash until the entry is in the log, and then the preparation as

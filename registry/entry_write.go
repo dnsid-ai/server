@@ -168,10 +168,9 @@ func project(agent *Agent, queue []*PendingEntry) (*Agent, error) {
 	return &projected, nil
 }
 
-// move makes in the store the move e implies, through transition so DNS
-// changes with it, unless the agent is in that state already. It returns
-// errContradicted wrapped for a move the transition table refuses, or the
-// store's or provider's error.
+// move makes in the store the move e implies, through transition, unless
+// the agent is in that state already. It returns errContradicted wrapped
+// for a move the transition table refuses, or the store's error.
 func (r *Registry) move(ctx context.Context, agent *Agent, e *PendingEntry, m func(*Agent) error) (*Agent, error) {
 	if m == nil || agent.State == impliedStates[e.Type] {
 		return agent, nil
@@ -184,16 +183,18 @@ func (r *Registry) move(ctx context.Context, agent *Agent, e *PendingEntry, m fu
 }
 
 // resume settles the agent's queue under the claim the caller holds; the
-// log walk runs within the resume timeout, the moves under ctx. A row
-// owes two things, its store move and its place in the log, and resume
-// pays both without one blocking the other: first every move, then each
-// entry in order through the log,
-// stopping at the first step that fails and before any entry the store
-// contradicts. A row is completed once the store holds both, so after a
-// failed move the log may lead the store until a later run makes it.
-// Each failure is recorded on its row. resume is the only caller of
-// Append. It returns the agent as last stored and whether rows are left,
-// or the first move the store or the provider refused.
+// log walk runs within the resume timeout, the moves and the DNS sync
+// under ctx. A row owes its store move, its place in the log and DNS that
+// matches the store, and resume pays each without one blocking another:
+// first every move, then the sync of the agent as the moves left it, then
+// each entry in order through the log, stopping at the first step that
+// fails and before any entry the store contradicts. A row is completed
+// once the store holds its move and its head and DNS matches the store,
+// so after a failed move the log may lead the store until a later run
+// makes it, and a failed sync keeps every row. Each failure is recorded
+// on its row, a sync's on the last. resume is the only caller of Append
+// and of the provider's writes. It returns the agent as last stored and
+// whether rows are left, or the first move the store refused.
 func (r *Registry) resume(ctx context.Context, fqdn string) (*Agent, bool, error) {
 	// Attempts are recorded under ctx, so the timeout itself counts.
 	record := func(e *PendingEntry, cause error) { _ = r.journal.RecordAttempt(ctx, fqdn, e.Sequence, cause) }
@@ -227,16 +228,21 @@ func (r *Registry) resume(ctx context.Context, fqdn string) (*Agent, bool, error
 		}
 	}
 
+	synced := r.sync(ctx, agent)
+	if synced != nil {
+		record(queue[len(queue)-1], synced)
+	}
+
 	bounded, cancel := context.WithTimeout(ctx, r.resumeTimeout)
 	defer cancel()
-	pending := stop < len(queue)
+	pending := stop < len(queue) || synced != nil
 	for i, e := range queue[:stop] {
 		if agent, err = r.walk(bounded, agent, e, queue[i+1:]); err != nil {
 			record(e, err)
 			pending = true
 			break
 		}
-		if e.Type != dnsidlog.LogEventIssuance && agent.State != impliedStates[e.Type] {
+		if synced != nil || e.Type != dnsidlog.LogEventIssuance && agent.State != impliedStates[e.Type] {
 			pending = true
 			continue
 		}
@@ -261,8 +267,12 @@ func (r *Registry) walk(ctx context.Context, agent *Agent, e *PendingEntry, behi
 		return agent, err
 	}
 	head := agent.Head
+	covered, err := r.covers(agent, link, behind)
+	if err != nil {
+		return agent, err
+	}
 	switch {
-	case head != nil && head.Sequence == link.Sequence && head.EventID == link.EventID:
+	case covered:
 		return agent, nil
 	case head == nil && e.Type == dnsidlog.LogEventIssuance && link.Sequence == 0,
 		head != nil && head.EventID == prev && head.Sequence+1 == link.Sequence:
@@ -285,6 +295,27 @@ func (r *Registry) walk(ctx context.Context, agent *Agent, e *PendingEntry, behi
 		return agent, err
 	}
 	return finished, nil
+}
+
+// covers reports whether the agent's head is link, or the link of a row
+// in behind that chains back to it through the rows between. A failed DNS
+// sync keeps finished rows, so the head can be past the row being walked.
+func (r *Registry) covers(agent *Agent, link ChainHead, behind []*PendingEntry) (bool, error) {
+	head := agent.Head
+	for _, f := range behind {
+		if head == nil || head.Sequence <= link.Sequence {
+			break
+		}
+		next, prev, err := r.link(agent, f)
+		if err != nil {
+			return false, err
+		}
+		if prev != link.EventID || next.Sequence != link.Sequence+1 {
+			return false, nil
+		}
+		link = next
+	}
+	return head != nil && head.Sequence == link.Sequence && head.EventID == link.EventID, nil
 }
 
 // closes reports whether queue holds a REVOCATION or RETIREMENT, which
