@@ -220,9 +220,8 @@ func (r *Registry) finishMove(e *PendingEntry, index uint64) func(*Agent) error 
 // appended it. The caller holds fqdn in the running set, and resume is
 // the only caller of Append. The lookup takes the agent's entries from
 // Find and matches the exact bytes. It returns ErrNoPendingEntry,
-// errEntryDropped, errEntryAbsent, ErrLogUnavailable when the registry
-// has no log, ErrEntryIndeterminate wrapped when the lookup, the append
-// or the finish failed, or the store's error.
+// errEntryDropped, errEntryAbsent, ErrEntryIndeterminate wrapped when
+// the lookup, the append or the finish failed, or the store's error.
 func (r *Registry) resume(ctx context.Context, fqdn string, absent ifAbsent) (index uint64, appended bool, err error) {
 	e, err := r.journal.Get(ctx, fqdn)
 	if err != nil {
@@ -249,9 +248,6 @@ func (r *Registry) resume(ctx context.Context, fqdn string, absent ifAbsent) (in
 		return 0, false, errEntryDropped
 	}
 
-	if r.tlog == nil {
-		return 0, false, fmt.Errorf("%w: %s has a pending %s entry and the registry has no log", ErrLogUnavailable, fqdn, e.Type)
-	}
 	index, found, err := r.lookUp(ctx, e)
 	if err != nil {
 		return 0, false, err
@@ -421,11 +417,8 @@ func (e *LogBehindError) Error() string {
 
 // CheckLog compares the highest index a finished entry recorded with the
 // log's Size and returns a *LogBehindError when the log does not reach
-// it. A registry with no log, or a journal that finished nothing, passes.
+// it. A journal that finished nothing passes.
 func (r *Registry) CheckLog(ctx context.Context) error {
-	if r.tlog == nil {
-		return nil
-	}
 	highest, ok, err := r.journal.HighestIndex(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: reading the highest finished index: %w", err)

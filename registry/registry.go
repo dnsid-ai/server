@@ -44,10 +44,8 @@ type Options struct {
 	// DNSProvider says which zones exist and publishes the records.
 	// Required.
 	DNSProvider DNSProvider
-	// TransparencyLog is the transparency log the ISSUANCE entry is
-	// appended to and every record's lr names. Nil means none: activation
-	// is refused with ErrNoTransparencyLog and the records name the log's
-	// URL without a stream.
+	// TransparencyLog is the transparency log every lifecycle entry is
+	// appended to and every record's lr names. Required.
 	TransparencyLog TransparencyLog
 	// Journal keeps each log entry from before the store marks it until it
 	// is finished. Nil means a MemoryJournal, lost at exit.
@@ -96,9 +94,9 @@ type Registry struct {
 }
 
 // New returns a Registry over store for the zone and entity in opts. It
-// returns an error when the zone, the signer or the DNS provider is
-// missing, either name is not a valid DNS name, the external URL is not
-// an https origin, or the signer serves no key.
+// returns an error when the zone, the signer, the DNS provider or the
+// transparency log is missing, either name is not a valid DNS name, the
+// external URL is not an https origin, or the signer serves no key.
 func New(store Store, opts Options) (*Registry, error) {
 	if store == nil {
 		return nil, errors.New("registry: a store is required")
@@ -126,6 +124,9 @@ func New(store Store, opts Options) (*Registry, error) {
 	}
 	if opts.DNSProvider == nil {
 		return nil, errors.New("registry: a DNS provider is required")
+	}
+	if opts.TransparencyLog == nil {
+		return nil, errors.New("registry: a transparency log is required")
 	}
 	if signer.PublicJWK().IsZero() {
 		return nil, errors.New("registry: entity key: the signer serves no key")
@@ -186,8 +187,7 @@ func (r *Registry) ExternalURL() string { return r.externalURL }
 // document serves, with kid and alg.
 func (r *Registry) EntityKey() PublicJWK { return r.signer.PublicJWK() }
 
-// TransparencyLog is the transparency log, or nil when the registry has
-// none.
+// TransparencyLog is the transparency log.
 func (r *Registry) TransparencyLog() TransparencyLog { return r.tlog }
 
 // SigningKID is the kid of the entity key, the key that signs every

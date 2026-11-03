@@ -301,8 +301,8 @@ func TestRevokeRefuses(t *testing.T) {
 
 // TestRevokeRestoresHead: an ACTIVE agent whose ISSUANCE was accepted
 // with no chain head stored gets the head back from the logged entry, so
-// a cancel is refused and a revoke chains to it. With no log, or a log
-// without the entry, the revoke is refused and nothing changes.
+// a cancel is refused and a revoke chains to it. With a log without the
+// entry, the revoke is refused and nothing changes.
 func TestRevokeRestoresHead(t *testing.T) {
 	ctx := context.Background()
 	headless := func(t *testing.T, l registry.TransparencyLog) (*revoking, *registry.ChainHead) {
@@ -331,15 +331,6 @@ func TestRevokeRestoresHead(t *testing.T) {
 		assert.Equal(t, uint64(1), agent.Head.Sequence)
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1)
 	})
-	t.Run("no log", func(t *testing.T) {
-		l := openLog(t)
-		s, _ := headless(t, l)
-		r := newRegistry(t, s.store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: s.provider})
-		_, _, err := r.Revoke(ctx, recordFQDN, "keyCompromise")
-		assert.ErrorIs(t, err, registry.ErrLogUnavailable)
-		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
-		assert.Nil(t, s.agent(t).Head)
-	})
 	t.Run("the log lacks the entry", func(t *testing.T) {
 		l := openLog(t)
 		s, _ := headless(t, l)
@@ -350,56 +341,5 @@ func TestRevokeRestoresHead(t *testing.T) {
 		assert.ErrorIs(t, err, registry.ErrNoChainHead)
 		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
 		assertLogSize(t, l, 1)
-	})
-}
-
-// TestRevokeWithoutLog: an issued agent on a registry that has no log
-// now is revoked with no entry, and one with a pending entry of either
-// type is refused with ErrLogUnavailable, the row kept.
-func TestRevokeWithoutLog(t *testing.T) {
-	ctx := context.Background()
-	withoutLog := func(t *testing.T, s *revoking, j registry.Journal) *registry.Registry {
-		t.Helper()
-		return newRegistry(t, s.store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: s.provider, Journal: j})
-	}
-	t.Run("no pending entry", func(t *testing.T) {
-		l := openLog(t)
-		s := newRevoking(t, l, nil)
-		s.activate(t)
-		agent, pending, err := withoutLog(t, s, nil).Revoke(ctx, recordFQDN, "keyCompromise")
-		require.NoError(t, err)
-		assert.False(t, pending)
-		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
-		assertLogSize(t, l, 1)
-	})
-	t.Run("pending ISSUANCE", func(t *testing.T) {
-		j := registry.NewMemoryJournal()
-		s := newRevoking(t, &faultyLog{Log: openLog(t), appendErr: assert.AnError}, j)
-		_, err := activate(ctx, s.r, recordFQDN, s.entry)
-		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
-		r := withoutLog(t, s, j)
-		_, _, err = r.Revoke(ctx, recordFQDN, "keyCompromise")
-		assert.ErrorIs(t, err, registry.ErrLogUnavailable)
-		_, _, err = r.Cancel(ctx, recordFQDN)
-		assert.ErrorIs(t, err, registry.ErrLogUnavailable)
-		assert.Equal(t, dnsidlog.AgentStateProvisioning, s.agent(t).State)
-		_, err = j.Get(ctx, recordFQDN)
-		assert.NoError(t, err, "the row stays")
-	})
-	t.Run("pending REVOCATION", func(t *testing.T) {
-		l := &faultyLog{Log: openLog(t)}
-		j := registry.NewMemoryJournal()
-		s := newRevoking(t, l, j)
-		s.activate(t)
-		l.appendErr = assert.AnError
-		_, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
-		require.NoError(t, err)
-		require.True(t, pending)
-		_, _, err = withoutLog(t, s, j).Revoke(ctx, recordFQDN, "keyCompromise")
-		assert.ErrorIs(t, err, registry.ErrLogUnavailable)
-		row, err := j.Get(ctx, recordFQDN)
-		require.NoError(t, err, "the row stays")
-		assert.Equal(t, dnsidlog.LogEventRevocation, row.Type)
-		assert.Equal(t, uint64(0), s.agent(t).Head.Sequence, "nothing appended")
 	})
 }

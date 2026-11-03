@@ -58,7 +58,7 @@ func TestEventsEmittedAfterCommit(t *testing.T) {
 	provider := &countingProvider{fakeProvider: newFakeProvider("agents.example.test")}
 	store := &fakeStore{agents: make(map[string]*Agent)}
 	sink := &recordingSink{}
-	r, err := New(store, Options{Zone: "agents.example.test", Signer: newFixtureSigner(t), DNSProvider: provider, Events: sink, Now: func() time.Time { return t0 }})
+	r, err := New(store, Options{Zone: "agents.example.test", Signer: newFixtureSigner(t), DNSProvider: provider, TransparencyLog: &memoryLog{}, Events: sink, Now: func() time.Time { return t0 }})
 	require.NoError(t, err)
 	key, err := ParseOperationalKey([]byte(`{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}`))
 	require.NoError(t, err)

@@ -21,13 +21,20 @@ import (
 	"github.com/dnsid-ai/server/testkeys"
 )
 
-const (
-	recordFQDN      = "abababababababab.agents.example.test"
-	recordCanonical = "ek=https://example.test/.well-known/dnsid/entity.jwks;gi=example.test;" +
+const recordFQDN = "abababababababab.agents.example.test"
+
+// recordLR is the lr of the agent's stream in the log openLog opens.
+func recordLR(agent *registry.Agent) string {
+	return "c2sp-tlog:public:" + issuancePrefix + "#" + agent.StreamID
+}
+
+// recordCanonical is the canonical content of the agent's record, without cu.
+func recordCanonical(agent *registry.Agent) string {
+	return "ek=https://example.test/.well-known/dnsid/entity.jwks;gi=example.test;" +
 		"ku=https://" + recordFQDN + "/.well-known/jwks.json;" +
-		"lr=c2sp-tlog:https://registry.example.test/tlog;" +
+		"lr=" + recordLR(agent) + ";" +
 		"su=https://registry.example.test/.well-known/dnsid/status/" + recordFQDN + ";v=dnsid-draft-01"
-)
+}
 
 // otherKey is the ed25519-b fixture as an operational key: the one an
 // agent registers under the fixture entity key, which it may not share.
@@ -78,9 +85,9 @@ func TestRecord(t *testing.T) {
 			"ek": "https://example.test/.well-known/dnsid/entity.jwks",
 			"ku": "https://" + recordFQDN + "/.well-known/jwks.json",
 			"su": "https://registry.example.test/.well-known/dnsid/status/" + recordFQDN,
-			"lr": "c2sp-tlog:https://registry.example.test/tlog",
+			"lr": recordLR(agent),
 		}, dnsid.Tags(rec))
-		assert.Equal(t, recordCanonical, string(rec.CanonicalContent()))
+		assert.Equal(t, recordCanonical(agent), string(rec.CanonicalContent()))
 		parsed, err := dnsid.ParseUnsignedCanonical(string(rec.CanonicalContent()))
 		require.NoError(t, err, "a client parses the canonical content")
 		assert.Equal(t, dnsid.Tags(rec), dnsid.Tags(parsed))
@@ -89,7 +96,7 @@ func TestRecord(t *testing.T) {
 		r, agent := recordRegistry(t, fixtureSigner(t), "https://alice.example.test/caps")
 		rec := r.Record(agent)
 		assert.Equal(t, "https://alice.example.test/caps", dnsid.Tags(rec)["cu"])
-		assert.Equal(t, "cu=https://alice.example.test/caps;"+recordCanonical, string(rec.CanonicalContent()))
+		assert.Equal(t, "cu=https://alice.example.test/caps;"+recordCanonical(agent), string(rec.CanonicalContent()))
 		_, err := dnsid.ParseUnsignedCanonical(string(rec.CanonicalContent()))
 		require.NoError(t, err)
 	})
@@ -176,7 +183,7 @@ func TestSignedRecordSignerFailure(t *testing.T) {
 // TestNewRequiresKey checks that a signer serving the zero PublicJWK, the
 // only one without a kid, fails New, since the record route reports it.
 func TestNewRequiresKey(t *testing.T) {
-	_, err := newWithDefaults(memoryStore(t), registry.Options{Zone: "agents.example.test", Signer: noKeySigner{}})
+	_, err := newWithDefaults(t, memoryStore(t), registry.Options{Zone: "agents.example.test", Signer: noKeySigner{}})
 	assert.ErrorContains(t, err, "serves no key")
 	assert.Equal(t, "_dnsid.alice.agents.example.test.", registry.RecordName("alice.agents.example.test"))
 	assert.Equal(t, 300, registry.RecordTTL)

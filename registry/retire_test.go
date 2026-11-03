@@ -170,25 +170,10 @@ func TestRetireRefuses(t *testing.T) {
 	})
 }
 
-// TestRetireWithoutLog: an issued agent on a registry that has no log
-// now is retired with no entry.
-func TestRetireWithoutLog(t *testing.T) {
-	ctx := context.Background()
-	l := openLog(t)
-	s := newRevoking(t, l, nil)
-	s.activate(t)
-	r := newRegistry(t, s.store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: s.provider})
-	agent, pending, err := r.Retire(ctx, recordFQDN)
-	require.NoError(t, err)
-	assert.False(t, pending)
-	assert.Equal(t, dnsidlog.AgentStateRetired, agent.State)
-	assertLogSize(t, l, 1)
-}
-
 // TestRetireRestoresHead: an ACTIVE agent with no chain head stored gets
 // the head back from the logged ISSUANCE and its RETIREMENT chains to it.
-// With no log, or a log without the entry, the retire is refused and
-// nothing changes.
+// With a log without the entry, the retire is refused and nothing
+// changes.
 func TestRetireRestoresHead(t *testing.T) {
 	ctx := context.Background()
 	headless := func(t *testing.T, l registry.TransparencyLog) *revoking {
@@ -210,14 +195,6 @@ func TestRetireRestoresHead(t *testing.T) {
 		assert.Equal(t, dnsidlog.AgentStateRetired, agent.State)
 		assert.Equal(t, uint64(1), agent.Head.Sequence)
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRetirement), 1)
-	})
-	t.Run("no log", func(t *testing.T) {
-		s := headless(t, openLog(t))
-		r := newRegistry(t, s.store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: s.provider})
-		_, _, err := r.Retire(ctx, recordFQDN)
-		assert.ErrorIs(t, err, registry.ErrLogUnavailable)
-		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
-		assert.Nil(t, s.agent(t).Head)
 	})
 	t.Run("the log lacks the entry", func(t *testing.T) {
 		l := openLog(t)

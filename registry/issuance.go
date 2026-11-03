@@ -15,10 +15,6 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 )
 
-// ErrNoTransparencyLog reports an operation that needs the transparency
-// log on a registry configured without one.
-var ErrNoTransparencyLog = errors.New("registry: no transparency log is configured")
-
 // ErrIssuanceNotPrepared reports a submit for an agent that has no
 // preparation to compare the entry with.
 var ErrIssuanceNotPrepared = errors.New("registry: no ISSUANCE entry is prepared")
@@ -91,13 +87,10 @@ func hashHex(b []byte) string {
 // agent has one preparation: a later call returns the existing bytes
 // with existing true, whatever has happened to them since. The entry
 // names the agent's stream in its lr member. It returns the entry and
-// whether it already existed, or ErrNoTransparencyLog, ErrInvalidDomain,
+// whether it already existed, or ErrInvalidDomain,
 // ErrAgentNotFound, or a *TransitionError for an agent not in
 // PROVISIONING, since the entry is what moves it to ACTIVE.
 func (r *Registry) PrepareIssuance(ctx context.Context, fqdn string) (entry []byte, existing bool, err error) {
-	if r.tlog == nil {
-		return nil, false, ErrNoTransparencyLog
-	}
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {
 		return nil, false, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
@@ -179,7 +172,7 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent) ([]byte, e
 // It returns the preparation as IssuanceSubmitting, with the entry's
 // hash, until the entry is in the log, and then as IssuanceAccepted with
 // its index and final reference; the same bytes sent again answer
-// whichever holds. It returns ErrNoTransparencyLog, ErrInvalidDomain,
+// whichever holds. It returns ErrInvalidDomain,
 // ErrAgentNotFound, ErrIssuanceNotPrepared, ErrEntryBusy while another
 // call holds the agent before its entry is marked, ErrLogUnavailable
 // when the log did not answer before anything was journaled,
@@ -188,9 +181,6 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent) ([]byte, e
 // ErrInvalidEntry, ErrPreparationMismatch and ErrSignatureInvalid for the
 // entry.
 func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (*Issuance, error) {
-	if r.tlog == nil {
-		return nil, ErrNoTransparencyLog
-	}
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidDomain, err)

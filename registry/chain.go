@@ -115,12 +115,9 @@ func (r *Registry) signSuccessor(agent *Agent, event dnsidlog.LogEvent) ([]byte,
 
 // restoreHead stores the chain head of an agent whose ISSUANCE was
 // accepted before chain heads were kept, rebuilt from the entry the log
-// holds at the accepted index. It returns ErrLogUnavailable when there is
-// no log or it does not answer, and ErrNoChainHead when it lacks the entry.
+// holds at the accepted index. It returns ErrLogUnavailable when the log
+// does not answer, and ErrNoChainHead when it lacks the entry.
 func (r *Registry) restoreHead(ctx context.Context, agent *Agent) (*Agent, error) {
-	if r.tlog == nil {
-		return nil, fmt.Errorf("%w: rebuilding the chain head of %s needs the log", ErrLogUnavailable, agent.FQDN)
-	}
 	issuance := agent.Issuance
 	logged, err := r.tlog.Find(ctx, agent.FQDN, issuance.Index)
 	if err != nil {

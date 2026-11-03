@@ -84,17 +84,11 @@ func issuanceServerWith(t *testing.T, l issuanceLog, codes ErrorCodes) (http.Han
 	opts := registry.Options{
 		Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test",
 		Now: func() time.Time { return t0 }, Rand: strings.NewReader(strings.Repeat("\xab", 1024)),
+		TransparencyLog: l,
 	}
-	if l != nil {
-		opts.TransparencyLog = l
-	}
-	r, err := newWithDefaults(store, opts)
+	r, err := newWithDefaults(t, store, opts)
 	require.NoError(t, err)
-	deps := Deps{Authenticator: Anonymous{}, Registry: r, ErrorCodes: codes}
-	if l != nil {
-		deps.TransparencyLog = l
-	}
-	h := New(deps)
+	h := New(Deps{Authenticator: Anonymous{}, Registry: r, TransparencyLog: l, ErrorCodes: codes})
 	require.Equal(t, issuanceFQDN, registerAgent(t, h))
 	return h, r, store
 }
@@ -456,14 +450,6 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
 		resp, body := postEntry(t, h, issuanceFQDN, "events", "", []byte(`{}`))
 		refused(t, resp, body, http.StatusNotFound, "preparation_not_found")
-	})
-
-	t.Run("no log", func(t *testing.T) {
-		h, _, _ := issuanceServer(t, nil)
-		resp, body := postEntry(t, h, issuanceFQDN, "issuance/prepare", "", nil)
-		refused(t, resp, body, http.StatusServiceUnavailable, "tlog_unavailable")
-		resp, body = postEntry(t, h, issuanceFQDN, "events", "", []byte(`{}`))
-		refused(t, resp, body, http.StatusServiceUnavailable, "tlog_unavailable")
 	})
 
 	t.Run("a principal is required", func(t *testing.T) {

@@ -24,9 +24,11 @@ import (
 
 var t0 = time.Date(2026, time.October, 14, 12, 0, 0, 0, time.UTC)
 
-// newWithDefaults is registry.New with a memory signer and a memory
-// provider holding only the zone for whichever of the two opts leaves out.
-func newWithDefaults(store registry.Store, opts registry.Options) (*registry.Registry, error) {
+// newWithDefaults is registry.New with a memory signer, a memory provider
+// holding only the zone and a log on a temporary directory for whichever
+// of the three opts leaves out.
+func newWithDefaults(t *testing.T, store registry.Store, opts registry.Options) (*registry.Registry, error) {
+	t.Helper()
 	if opts.Signer == nil {
 		s, err := signermemory.New()
 		if err != nil {
@@ -36,6 +38,9 @@ func newWithDefaults(store registry.Store, opts registry.Options) (*registry.Reg
 	}
 	if opts.DNSProvider == nil {
 		opts.DNSProvider = dnsmemory.New(opts.Zone)
+	}
+	if opts.TransparencyLog == nil {
+		opts.TransparencyLog = openTLog(t)
 	}
 	return registry.New(store, opts)
 }
@@ -54,7 +59,7 @@ func newRegistryWithClock(t *testing.T, zone, entity string, now func() time.Tim
 	store, err := sqlite.Open(sqlite.Memory)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	r, err := newWithDefaults(store, registry.Options{
+	r, err := newWithDefaults(t, store, registry.Options{
 		Zone:   zone,
 		Entity: entity,
 		Now:    now,
@@ -123,7 +128,7 @@ func TestCreateAgent(t *testing.T) {
 	assert.Equal(t, "https://"+fqdn+"/.well-known/jwks.json", pc.KuUrl)
 	assert.Equal(t, "https://example.test/.well-known/dnsid/entity.jwks", pc.EkUrl)
 	assert.Equal(t, "https://agents.example.test/.well-known/dnsid/status/"+fqdn, pc.StatusUrl)
-	assert.Equal(t, "c2sp-tlog:https://agents.example.test/tlog", pc.LogRef)
+	assert.True(t, strings.HasPrefix(pc.LogRef, "c2sp-tlog:public:"+tlogPrefix+"#"), "lr names the agent's stream: %s", pc.LogRef)
 	require.NotNil(t, pc.CapabilitiesUrl)
 	assert.Equal(t, "https://alice.example.test/caps", *pc.CapabilitiesUrl)
 	assert.Nil(t, pc.MaxKeyAge)
@@ -157,7 +162,7 @@ func TestCreateAgentPublicationWithExternalURL(t *testing.T) {
 	assert.Equal(t, "https://alice.agents.example.test/.well-known/jwks.json", pc.KuUrl)
 	assert.Equal(t, "https://example.test/.well-known/dnsid/entity.jwks", pc.EkUrl)
 	assert.Equal(t, "https://registry.example.test/.well-known/dnsid/status/alice.agents.example.test", pc.StatusUrl)
-	assert.Equal(t, "c2sp-tlog:https://registry.example.test/tlog", pc.LogRef)
+	assert.True(t, strings.HasPrefix(pc.LogRef, "c2sp-tlog:public:"+tlogPrefix+"#"), "lr names the agent's stream: %s", pc.LogRef)
 	assert.Nil(t, pc.CapabilitiesUrl)
 
 	detail, _ := decodeDetail(t, getStatus(t, h, "alice.agents.example.test"))

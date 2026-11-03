@@ -72,8 +72,7 @@ func entryLR(t *testing.T, entry []byte) string {
 // TestPrepareIssuance: the preparation is an entity-signed ISSUANCE for
 // the agent's stream that dnsid-go parses and that wants the operational
 // countersignature, kept on the agent; a later call returns the same
-// bytes; another state, an unknown name and a registry with no log are
-// refused.
+// bytes; another state and an unknown name are refused.
 func TestPrepareIssuance(t *testing.T) {
 	r, _, store, agent := issuanceRegistry(t, openLog(t))
 	ctx := context.Background()
@@ -132,11 +131,6 @@ func TestPrepareIssuance(t *testing.T) {
 		var refused *registry.TransitionError
 		require.ErrorAs(t, err, &refused)
 		assert.Equal(t, dnsidlog.AgentStateActive, refused.From)
-	})
-	t.Run("no log", func(t *testing.T) {
-		r, _, _, _ := issuanceRegistry(t, nil)
-		_, _, err := r.PrepareIssuance(ctx, recordFQDN)
-		assert.ErrorIs(t, err, registry.ErrNoTransparencyLog)
 	})
 }
 
@@ -341,11 +335,6 @@ func TestActivateRefuses(t *testing.T) {
 		assert.ErrorIs(t, err, registry.ErrAgentNotFound)
 		_, err = activate(ctx, r, "not a name", []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrInvalidDomain)
-	})
-	t.Run("no log", func(t *testing.T) {
-		r, _, _, _ := issuanceRegistry(t, nil)
-		_, err := activate(ctx, r, recordFQDN, []byte(`{}`))
-		assert.ErrorIs(t, err, registry.ErrNoTransparencyLog)
 	})
 	t.Run("provider refuses the republish", func(t *testing.T) {
 		l := openLog(t)

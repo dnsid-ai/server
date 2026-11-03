@@ -40,7 +40,7 @@ func newRegistryWithSigner(t *testing.T, zone, entity, externalURL string, signe
 	store, err := sqlite.Open(sqlite.Memory)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	r, err := newWithDefaults(store, registry.Options{
+	r, err := newWithDefaults(t, store, registry.Options{
 		Zone:        zone,
 		Entity:      entity,
 		ExternalURL: externalURL,

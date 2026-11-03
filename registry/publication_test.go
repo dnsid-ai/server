@@ -27,7 +27,6 @@ func TestPublication(t *testing.T) {
 				EntityKeyURL:      "https://agents.example.test/.well-known/dnsid/entity.jwks",
 				OperationalKeyURL: "https://" + fqdn + "/.well-known/jwks.json",
 				StatusURL:         "https://agents.example.test/.well-known/dnsid/status/" + fqdn,
-				LogRef:            "c2sp-tlog:https://agents.example.test/tlog",
 			},
 		},
 		"entity another name": {
@@ -37,7 +36,6 @@ func TestPublication(t *testing.T) {
 				EntityKeyURL:      "https://example.test/.well-known/dnsid/entity.jwks",
 				OperationalKeyURL: "https://" + fqdn + "/.well-known/jwks.json",
 				StatusURL:         "https://agents.example.test/.well-known/dnsid/status/" + fqdn,
-				LogRef:            "c2sp-tlog:https://agents.example.test/tlog",
 			},
 		},
 		"external URL set": {
@@ -47,7 +45,6 @@ func TestPublication(t *testing.T) {
 				EntityKeyURL:      "https://example.test/.well-known/dnsid/entity.jwks",
 				OperationalKeyURL: "https://" + fqdn + "/.well-known/jwks.json",
 				StatusURL:         "https://registry.example.test/.well-known/dnsid/status/" + fqdn,
-				LogRef:            "c2sp-tlog:https://registry.example.test/tlog",
 			},
 		},
 		"external URL with a port": {
@@ -57,7 +54,6 @@ func TestPublication(t *testing.T) {
 				EntityKeyURL:      "https://agents.example.test/.well-known/dnsid/entity.jwks",
 				OperationalKeyURL: "https://" + fqdn + "/.well-known/jwks.json",
 				StatusURL:         "https://localhost:8443/.well-known/dnsid/status/" + fqdn,
-				LogRef:            "c2sp-tlog:https://localhost:8443/tlog",
 			},
 		},
 	}
@@ -68,6 +64,7 @@ func TestPublication(t *testing.T) {
 			agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 			require.NoError(t, err)
 			require.Equal(t, fqdn, agent.FQDN)
+			tc.want.LogRef = recordLR(agent)
 			assert.Equal(t, tc.want, r.Publication(agent))
 		})
 	}
@@ -97,13 +94,13 @@ func TestNewRefusesExternalURL(t *testing.T) {
 		"https://registry.example.test#frag",
 		"://bad",
 	} {
-		_, err := newWithDefaults(memoryStore(t), registry.Options{Zone: "agents.example.test", ExternalURL: raw})
+		_, err := newWithDefaults(t, memoryStore(t), registry.Options{Zone: "agents.example.test", ExternalURL: raw})
 		assert.ErrorContainsf(t, err, "external URL", "%q", raw)
 	}
-	r, err := newWithDefaults(memoryStore(t), registry.Options{Zone: "agents.example.test", ExternalURL: "https://registry.example.test/"})
+	r, err := newWithDefaults(t, memoryStore(t), registry.Options{Zone: "agents.example.test", ExternalURL: "https://registry.example.test/"})
 	require.NoError(t, err)
 	assert.Equal(t, "https://registry.example.test", r.ExternalURL(), "a trailing slash alone is dropped")
-	r, err = newWithDefaults(memoryStore(t), registry.Options{Zone: "agents.example.test"})
+	r, err = newWithDefaults(t, memoryStore(t), registry.Options{Zone: "agents.example.test"})
 	require.NoError(t, err)
 	assert.Equal(t, "https://agents.example.test", r.ExternalURL(), "the default is the zone")
 }
@@ -111,13 +108,13 @@ func TestNewRefusesExternalURL(t *testing.T) {
 // TestNewSignerDefault checks that a registry built without a signer has
 // a key of its own and one built with a signer serves that key.
 func TestNewSignerDefault(t *testing.T) {
-	r, err := newWithDefaults(memoryStore(t), registry.Options{Zone: "agents.example.test"})
+	r, err := newWithDefaults(t, memoryStore(t), registry.Options{Zone: "agents.example.test"})
 	require.NoError(t, err)
 	assert.False(t, r.EntityKey().IsZero())
 
 	signer, err := signermemory.New()
 	require.NoError(t, err)
-	r, err = newWithDefaults(memoryStore(t), registry.Options{Zone: "agents.example.test", Signer: signer})
+	r, err = newWithDefaults(t, memoryStore(t), registry.Options{Zone: "agents.example.test", Signer: signer})
 	require.NoError(t, err)
 	assert.True(t, signer.PublicJWK().Equal(r.EntityKey()))
 }

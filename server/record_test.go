@@ -47,7 +47,7 @@ func recordServer(t *testing.T) (http.Handler, *registry.Registry, *sqlite.Store
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	provider := &updateCounter{Provider: dnsmemory.New("agents.example.test")}
-	r, err := newWithDefaults(store, registry.Options{
+	r, err := newWithDefaults(t, store, registry.Options{
 		Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test",
 		Signer: fixtureSigner(t), Rand: strings.NewReader(strings.Repeat("\xab", 1024)),
 		DNSProvider: provider,
