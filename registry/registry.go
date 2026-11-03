@@ -94,9 +94,9 @@ type Registry struct {
 }
 
 // New returns a Registry over store for the zone and entity in opts. It
-// returns an error when the zone, the signer or the DNS provider is
-// missing, the transparency log is missing, either name is not a valid DNS name, the external URL is not
-// an https origin, or the signer serves no key.
+// returns an error when the zone, the signer, the DNS provider or the
+// transparency log is missing, either name is not a valid DNS name, the
+// external URL is not an https origin, or the signer serves no key.
 func New(store Store, opts Options) (*Registry, error) {
 	if store == nil {
 		return nil, errors.New("registry: a store is required")

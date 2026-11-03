@@ -220,8 +220,8 @@ func (r *Registry) finishMove(e *PendingEntry, index uint64) func(*Agent) error 
 // appended it. The caller holds fqdn in the running set, and resume is
 // the only caller of Append. The lookup takes the agent's entries from
 // Find and matches the exact bytes. It returns ErrNoPendingEntry,
-// errEntryDropped, errEntryAbsent, ErrEntryIndeterminate wrapped when the lookup, the append
-// or the finish failed, or the store's error.
+// errEntryDropped, errEntryAbsent, ErrEntryIndeterminate wrapped when
+// the lookup, the append or the finish failed, or the store's error.
 func (r *Registry) resume(ctx context.Context, fqdn string, absent ifAbsent) (index uint64, appended bool, err error) {
 	e, err := r.journal.Get(ctx, fqdn)
 	if err != nil {
