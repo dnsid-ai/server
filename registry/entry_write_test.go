@@ -699,6 +699,16 @@ func TestResumeIsBounded(t *testing.T) {
 		_, issuance := agentState(t, store)
 		assert.Equal(t, registry.IssuancePrepared, issuance)
 	})
+	t.Run("the request's move is not bounded by the resume timeout", func(t *testing.T) {
+		s := newRevoking(t, openLog(t), registry.NewMemoryJournal())
+		s.activate(t)
+		registry.SetResumeTimeout(s.r, 20*time.Millisecond)
+		s.provider.removeDelay = 100 * time.Millisecond
+		agent, _, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		require.NoError(t, err, "a slow withdrawal finishes")
+		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
+		assert.Equal(t, 1, s.provider.removes)
+	})
 	t.Run("a revoke never asks a wedged log its size", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t)}
 		j := registry.NewMemoryJournal()

@@ -183,8 +183,8 @@ func (r *Registry) move(ctx context.Context, agent *Agent, e *PendingEntry, m fu
 	return moved, nil
 }
 
-// resume settles the agent's queue under the claim the caller holds,
-// within the resume timeout. A row owes two things, its store move and
+// resume settles the agent's queue under the claim the caller holds; the
+// log walk runs within the resume timeout, the moves under ctx. A row owes two things, its store move and
 // its place in the log, and resume pays both without one blocking the
 // other: first every move, then each entry in order through the log,
 // stopping at the first step that fails and before any entry the store
@@ -194,15 +194,13 @@ func (r *Registry) move(ctx context.Context, agent *Agent, e *PendingEntry, m fu
 // Append. It returns the agent as last stored and whether rows are left,
 // or the first move the store or the provider refused.
 func (r *Registry) resume(ctx context.Context, fqdn string) (*Agent, bool, error) {
-	bounded, cancel := context.WithTimeout(ctx, r.resumeTimeout)
-	defer cancel()
 	// Attempts are recorded under ctx, so the timeout itself counts.
 	record := func(e *PendingEntry, cause error) { _ = r.journal.RecordAttempt(ctx, fqdn, e.Sequence, cause) }
-	queue, err := r.journal.Pending(bounded, fqdn)
+	queue, err := r.journal.Pending(ctx, fqdn)
 	if err != nil {
 		return nil, false, err
 	}
-	agent, err := r.store.GetAgent(bounded, fqdn)
+	agent, err := r.store.GetAgent(ctx, fqdn)
 	if len(queue) == 0 || err != nil {
 		if errors.Is(err, ErrAgentNotFound) && len(queue) > 0 {
 			record(queue[0], fmt.Errorf("%w: the store holds no agent %s", errContradicted, fqdn))
@@ -215,7 +213,7 @@ func (r *Registry) resume(ctx context.Context, fqdn string) (*Agent, bool, error
 	for i, e := range queue {
 		m, err := queuedMove(e)
 		if err == nil {
-			agent, err = r.move(bounded, agent, e, m)
+			agent, err = r.move(ctx, agent, e, m)
 		}
 		if err == nil {
 			continue
@@ -228,6 +226,8 @@ func (r *Registry) resume(ctx context.Context, fqdn string) (*Agent, bool, error
 		}
 	}
 
+	bounded, cancel := context.WithTimeout(ctx, r.resumeTimeout)
+	defer cancel()
 	pending := stop < len(queue)
 	for i, e := range queue[:stop] {
 		if agent, err = r.walk(bounded, agent, e, queue[i+1:]); err != nil {
