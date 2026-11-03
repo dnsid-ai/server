@@ -47,7 +47,8 @@ func (r *Registry) Revoke(ctx context.Context, fqdn, reason string) (agent *Agen
 // Cancel is Revoke with ReasonCessationOfOperation for an agent with no
 // head and no pending entry, and changes nothing for a cancelled agent.
 // An agent whose ISSUANCE is journaled is a *TransitionError with
-// ErrIssuanceInProgress, and one with a head a *TransitionError.
+// ErrIssuanceInProgress, and one with a head or another entry queued a
+// *TransitionError.
 func (r *Registry) Cancel(ctx context.Context, fqdn string) (agent *Agent, pending bool, err error) {
 	return r.revoke(ctx, fqdn, ReasonCessationOfOperation, true)
 }
@@ -58,10 +59,10 @@ func (r *Registry) revoke(ctx context.Context, fqdn, reason string, cancel bool)
 	}
 	return r.withProjectedAgent(ctx, fqdn, func(agent *Agent, queue []*PendingEntry) (*Agent, bool, error) {
 		refused := &TransitionError{From: agent.State, To: dnsidlog.AgentStateRevoked}
-		if cancel && len(queue) > 0 {
+		if cancel && slices.ContainsFunc(queue, func(e *PendingEntry) bool { return e.Type == dnsidlog.LogEventIssuance }) {
 			return nil, false, fmt.Errorf("%w: %w", ErrIssuanceInProgress, refused)
 		}
-		if cancel && agent.Head != nil {
+		if cancel && (agent.Head != nil || len(queue) > 0) {
 			return nil, false, refused
 		}
 		if agent.State == dnsidlog.AgentStateRevoked {

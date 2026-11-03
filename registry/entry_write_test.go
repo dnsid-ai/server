@@ -1007,6 +1007,14 @@ func TestRevokeRecovers(t *testing.T) {
 			assert.Len(t, s.sink.types(), 3, "the finish emits nothing")
 		})
 	}
+	t.Run("cancel while the REVOCATION is pending", func(t *testing.T) {
+		_, s, j := pendingRevocation(t, false)
+		_, _, err := s.r.Cancel(ctx, recordFQDN)
+		var refused *registry.TransitionError
+		require.ErrorAs(t, err, &refused)
+		assert.NotErrorIs(t, err, registry.ErrIssuanceInProgress, "the ISSUANCE is in the log")
+		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j))
+	})
 	t.Run("replay while the REVOCATION is pending", func(t *testing.T) {
 		l, s, j := pendingRevocation(t, false)
 		_, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
