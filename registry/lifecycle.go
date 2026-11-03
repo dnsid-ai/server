@@ -11,7 +11,8 @@ import (
 // holds it, such as the background append of its ISSUANCE; reads it and
 // its queue, rebuilds a missing chain head from the log, and runs fn with
 // the agent projected through its queue and the queue. It writes nothing
-// for the queue: resume makes those moves. No request waits on the log
+// for the queue: resume makes those moves. Apart from that rebuild, which
+// only an agent stored before chain heads needs, nothing waits on the log
 // before fn decides.
 func (r *Registry) withProjectedAgent(ctx context.Context, fqdn string, fn func(agent *Agent, queue []*PendingEntry) (*Agent, bool, error)) (*Agent, bool, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)

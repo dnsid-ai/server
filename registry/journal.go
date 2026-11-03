@@ -53,8 +53,9 @@ func (e *PendingEntry) clone() *PendingEntry {
 
 // Journal is the pending-entry journal: an ordered queue of log entries
 // per agent, each chained to the one before it, kept from the journal
-// write until the store holds both the entry's move and its head. It is apart from Store so the
-// store stays domain-only, and no transaction spans its calls.
+// write until the store holds both the entry's move and its head. It is
+// apart from Store so the store stays domain-only, and no transaction
+// spans its calls.
 // registry/journal is the file the server keeps beside the store, and
 // NewMemoryJournal the default.
 type Journal interface {

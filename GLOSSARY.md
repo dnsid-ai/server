@@ -32,7 +32,7 @@ The `sqlite` store opened at `:memory:`: the local profile's store, the same cod
 
 ## Pending-entry journal
 
-Where the registry keeps each log entry it has taken and not finished: an ordered queue per agent, each entry chained to the one before it or to the agent's chain head, with its exact bytes, its sequence, its type and the log position its lookup starts from. Once the journal holds an entry it counts as submitted, and the server alone finishes it (ADR 0008): the resume pending process makes the store move the entry implies, then looks for the bytes in the log and finishes, or appends them when they are absent. An entry is removed only when it is finished. The file `journal.db` beside the store, or memory in the no-file profile; it is not a replaceable part, and the `Store` knows nothing of it. _Avoid_: outbox.
+Where the registry keeps each log entry it has taken and not finished: an ordered queue per agent, each entry chained to the one before it or to the agent's chain head, with its exact bytes, its sequence, its type and the log position its lookup starts from. Once the journal holds an entry it counts as submitted, and the server alone finishes it (ADR 0008): the resume pending process makes the store move the entry implies, then looks for the bytes in the log and finishes, or appends them when they are absent. An entry is removed only when the store holds both its move and its head. The file `journal.db` beside the store, or memory in the no-file profile; it is not a replaceable part, and the `Store` knows nothing of it. _Avoid_: outbox.
 
 ## Resume pending process
 

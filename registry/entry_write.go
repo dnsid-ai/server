@@ -82,8 +82,8 @@ func (r *Registry) release(fqdn string) {
 	delete(r.running, fqdn)
 }
 
-// journalEntry puts entry in the agent's queue at seq. from is the log's
-// Size, read before. The caller holds fqdn in the running set.
+// journalEntry puts entry in the agent's queue at seq. from is where the
+// entry's lookup starts in the log. The caller holds fqdn in the running set.
 func (r *Registry) journalEntry(ctx context.Context, fqdn string, seq uint64, typ dnsidlog.LogEventType, entry []byte, from uint64) error {
 	err := r.journal.Put(ctx, &PendingEntry{FQDN: fqdn, Sequence: seq, Type: typ, Entry: bytes.Clone(entry), FromSize: from, MarkedAt: r.now()})
 	if err != nil {
@@ -184,9 +184,10 @@ func (r *Registry) move(ctx context.Context, agent *Agent, e *PendingEntry, m fu
 }
 
 // resume settles the agent's queue under the claim the caller holds; the
-// log walk runs within the resume timeout, the moves under ctx. A row owes two things, its store move and
-// its place in the log, and resume pays both without one blocking the
-// other: first every move, then each entry in order through the log,
+// log walk runs within the resume timeout, the moves under ctx. A row
+// owes two things, its store move and its place in the log, and resume
+// pays both without one blocking the other: first every move, then each
+// entry in order through the log,
 // stopping at the first step that fails and before any entry the store
 // contradicts. A row is completed once the store holds both, so after a
 // failed move the log may lead the store until a later run makes it.
@@ -341,12 +342,12 @@ func (r *Registry) lookUp(ctx context.Context, e *PendingEntry) (uint64, bool, e
 	return 0, false, nil
 }
 
-// ResumePending settles each agent's queue once, under the resume timeout,
-// skipping an agent another call holds, and returns the rows still there
-// afterwards, re-read so their attempts and last error are current: the
-// entries it could not finish. A failure for one agent never stops the
-// run; the error is the journal's, or ErrResumeRunning when the previous
-// run has not finished, in which case nothing starts.
+// ResumePending settles each agent's queue once, its log walk under the
+// resume timeout, skipping an agent another call holds, and returns the
+// rows still there afterwards, re-read so their attempts and last error
+// are current: the entries it could not finish. A failure for one agent
+// never stops the run; the error is the journal's, or ErrResumeRunning
+// when the previous run has not finished, in which case nothing starts.
 func (r *Registry) ResumePending(ctx context.Context) ([]*PendingEntry, error) {
 	if !r.resumePendingRunning.CompareAndSwap(false, true) {
 		return nil, ErrResumeRunning

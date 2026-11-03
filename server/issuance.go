@@ -80,8 +80,8 @@ func (s *server) refusePrepare(err error, fqdn string) (generated.PrepareIssuanc
 // preparation_not_found, 409 wrong_state, or submission_busy while
 // another call holds the agent before the entry is journaled, 422
 // invalid_entry, preparation_mismatch or signature_invalid, and 503
-// tlog_unavailable when the log did not answer, with nothing submitted. A KEY_ROTATION entry is invalid_entry until rotation
-// lands.
+// tlog_unavailable when the log did not answer, with nothing submitted.
+// A KEY_ROTATION entry is invalid_entry until rotation lands.
 func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPreparedEventRequestObject) (generated.SubmitPreparedEventResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
