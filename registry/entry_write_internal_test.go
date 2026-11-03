@@ -70,3 +70,41 @@ func TestResumeStopsAtContradiction(t *testing.T) {
 	}
 	assert.Empty(t, l.entries, "nothing appended")
 }
+
+// TestResumeRefusesAnotherEntryAtTheHead: a row at the head's sequence
+// whose bytes are not the head's entry is contradicted, not completed.
+func TestResumeRefusesAnotherEntryAtTheHead(t *testing.T) {
+	const fqdn = "alice.agents.example.test"
+	ctx := context.Background()
+	r, _, store := transitionRegistry(t)
+	l := &memoryLog{}
+	r.tlog = l
+	a := store.agents[fqdn]
+	issuance, err := r.prepareIssuance(ctx, a)
+	require.NoError(t, err)
+	issued, _, err := r.link(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
+	require.NoError(t, err)
+	revoke := func(at time.Time) []byte {
+		event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: fqdn, Timestamp: at.Truncate(time.Second), Reason: "keyCompromise"}
+		entry, err := r.signSuccessor(a, issued, event)
+		require.NoError(t, err)
+		return entry
+	}
+	logged := &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventRevocation, Entry: revoke(t0)}
+	a.State, a.RevocationReason, a.Head = dnsidlog.AgentStateRevoked, "keyCompromise", &issued
+	head, _, err := r.link(a, logged)
+	require.NoError(t, err)
+	a.Head = &head
+	require.NoError(t, r.journal.Put(ctx, &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventRevocation, Entry: revoke(t0.Add(time.Hour)), MarkedAt: t0}))
+
+	for range 2 {
+		_, pending, err := r.resume(ctx, fqdn)
+		require.NoError(t, err)
+		assert.True(t, pending)
+		queue, err := r.journal.Pending(ctx, fqdn)
+		require.NoError(t, err)
+		require.Len(t, queue, 1, "the row stays")
+		assert.Contains(t, queue[0].LastError, "does not follow the head")
+	}
+	assert.Empty(t, l.entries, "nothing appended")
+}

@@ -261,7 +261,7 @@ func (r *Registry) walk(ctx context.Context, agent *Agent, e *PendingEntry, behi
 	}
 	head := agent.Head
 	switch {
-	case head != nil && head.Sequence >= link.Sequence:
+	case head != nil && head.Sequence == link.Sequence && head.EventID == link.EventID:
 		return agent, nil
 	case head == nil && e.Type == dnsidlog.LogEventIssuance && link.Sequence == 0,
 		head != nil && head.EventID == prev && head.Sequence+1 == link.Sequence:
