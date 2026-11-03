@@ -25,7 +25,7 @@ func apexRegistry(t *testing.T, externalURL string) *registry.Registry {
 	store, err := sqlite.Open(sqlite.Memory)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	r, err := newWithDefaults(store, registry.Options{
+	r, err := newWithDefaults(t, store, registry.Options{
 		Zone:        "agents.example.test",
 		Entity:      "example.test",
 		ExternalURL: externalURL,

@@ -20,8 +20,8 @@ const maxEntryBytes = math.MaxUint16
 // for the agent to countersign and submit unchanged: 201, or 200 for the
 // preparation already made. The entry names its stream in its own lr
 // member, and the deprecated Idempotency-Key is ignored. What the registry
-// refuses is 404 not_found, 409 wrong_state for an agent not in
-// PROVISIONING, and 503 tlog_unavailable with no transparency log.
+// refuses is 404 not_found and 409 wrong_state for an agent not in
+// PROVISIONING.
 func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssuanceRequestObject) (generated.PrepareIssuanceResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -63,17 +63,9 @@ func (s *server) refusePrepare(err error, fqdn string) (generated.PrepareIssuanc
 	case errors.As(err, &transition):
 		return generated.PrepareIssuance409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyWrongState,
 			fmt.Sprintf("the agent is %s; an ISSUANCE entry is prepared for an agent in PROVISIONING", transition.From)))}, nil
-	case errors.Is(err, registry.ErrNoTransparencyLog):
-		return generated.PrepareIssuancedefaultJSONResponse{StatusCode: http.StatusServiceUnavailable, Body: s.noLog()}, nil
 	default:
 		return nil, err
 	}
-}
-
-// noLog is the 503 body of a write that needs the log on a server with
-// none.
-func (s *server) noLog() generated.ErrorResponse {
-	return s.codes.body(keyTLogUnavailable, "this server has no transparency log to append to")
 }
 
 // SubmitPreparedEvent answers POST /api/v1/agent/{fqdn}/tlog/events: the
@@ -150,8 +142,6 @@ func (s *server) refuseSubmit(err error, fqdn string) (generated.SubmitPreparedE
 	case errors.Is(err, registry.ErrLogUnavailable):
 		return generated.SubmitPreparedEvent503JSONResponse(s.codes.body(keyTLogUnavailable,
 			"the transparency log did not answer and nothing was submitted; retry with the same bytes")), nil
-	case errors.Is(err, registry.ErrNoTransparencyLog):
-		return generated.SubmitPreparedEvent503JSONResponse(s.noLog()), nil
 	default:
 		return nil, err
 	}

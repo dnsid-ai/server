@@ -84,7 +84,7 @@ func TestCreatePublishes(t *testing.T) {
 	rec, err := dnsid.ParseTXTRecord(txt[0].Value)
 	require.NoError(t, err)
 	require.NoError(t, rec.Validate(recordFQDN))
-	assert.Equal(t, recordCanonical, string(rec.CanonicalContent()))
+	assert.Equal(t, recordCanonical(agent), string(rec.CanonicalContent()))
 	sig, err := base64.RawURLEncoding.DecodeString(rec.Signature)
 	require.NoError(t, err)
 	assert.True(t, ed25519.Verify(testkeys.Public(t, "ed25519-a"), rec.CanonicalContent(), sig), "the published value verifies against the entity key")

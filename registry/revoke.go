@@ -101,13 +101,12 @@ func (r *Registry) clearPending(ctx context.Context, name string, typ dnsidlog.L
 
 // appendAfter moves the agent with move, then appends event, timestamped
 // by the caller at the move's time and chained to the agent's head,
-// through the journal; an agent with no head, or a registry with no log,
-// moves with no entry. A failed append leaves the move standing with
+// through the journal; an agent with no head moves with no entry. A failed append leaves the move standing with
 // pending true, and a failed move, or ErrLogUnavailable before anything
 // was journaled, changes nothing.
 func (r *Registry) appendAfter(ctx context.Context, agent *Agent, event dnsidlog.LogEvent, move func(*Agent) error) (moved *Agent, pending bool, err error) {
 	name := agent.FQDN
-	if agent.Head == nil || r.tlog == nil {
+	if agent.Head == nil {
 		moved, err = r.transition(ctx, name, move)
 		return moved, false, err
 	}

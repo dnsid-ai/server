@@ -55,9 +55,11 @@ func fixedRand(b byte) *strings.Reader {
 	return strings.NewReader(strings.Repeat(string([]byte{b}), 1024))
 }
 
-// newWithDefaults is registry.New with a memory signer and a memory
-// provider holding only the zone for whichever of the two opts leaves out.
-func newWithDefaults(store registry.Store, opts registry.Options) (*registry.Registry, error) {
+// newWithDefaults is registry.New with a memory signer, a memory provider
+// holding only the zone and a log on a temporary directory for whichever
+// of the three opts leaves out.
+func newWithDefaults(t *testing.T, store registry.Store, opts registry.Options) (*registry.Registry, error) {
+	t.Helper()
 	if opts.Signer == nil {
 		s, err := signermemory.New()
 		if err != nil {
@@ -67,6 +69,9 @@ func newWithDefaults(store registry.Store, opts registry.Options) (*registry.Reg
 	}
 	if opts.DNSProvider == nil {
 		opts.DNSProvider = dnsmemory.New(opts.Zone)
+	}
+	if opts.TransparencyLog == nil {
+		opts.TransparencyLog = openLog(t)
 	}
 	return registry.New(store, opts)
 }
@@ -82,29 +87,29 @@ func newRegistry(t *testing.T, store registry.Store, opts registry.Options) *reg
 	if opts.Rand == nil {
 		opts.Rand = fixedRand(0xab)
 	}
-	r, err := newWithDefaults(store, opts)
+	r, err := newWithDefaults(t, store, opts)
 	require.NoError(t, err)
 	return r
 }
 
 func TestNew(t *testing.T) {
 	store := memoryStore(t)
-	r, err := newWithDefaults(store, registry.Options{Zone: "Agents.Example.Test."})
+	r, err := newWithDefaults(t, store, registry.Options{Zone: "Agents.Example.Test."})
 	require.NoError(t, err)
 	assert.Equal(t, "agents.example.test", r.Zone(), "the zone is normalised")
 	assert.Equal(t, "agents.example.test", r.Entity(), "the entity defaults to the zone")
 
-	r, err = newWithDefaults(store, registry.Options{Zone: "agents.example.test", Entity: "Example.Test"})
+	r, err = newWithDefaults(t, store, registry.Options{Zone: "agents.example.test", Entity: "Example.Test"})
 	require.NoError(t, err)
 	assert.Equal(t, "example.test", r.Entity())
 
-	_, err = newWithDefaults(store, registry.Options{})
+	_, err = newWithDefaults(t, store, registry.Options{})
 	assert.ErrorContains(t, err, "zone is required")
-	_, err = newWithDefaults(store, registry.Options{Zone: "not a zone"})
+	_, err = newWithDefaults(t, store, registry.Options{Zone: "not a zone"})
 	assert.ErrorContains(t, err, "zone")
-	_, err = newWithDefaults(store, registry.Options{Zone: "agents.example.test", Entity: "not an entity"})
+	_, err = newWithDefaults(t, store, registry.Options{Zone: "agents.example.test", Entity: "not an entity"})
 	assert.ErrorContains(t, err, "entity")
-	_, err = newWithDefaults(nil, registry.Options{Zone: "agents.example.test"})
+	_, err = newWithDefaults(t, nil, registry.Options{Zone: "agents.example.test"})
 	assert.ErrorContains(t, err, "store is required")
 	_, err = registry.New(store, registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test")})
 	assert.ErrorContains(t, err, "signer is required")
@@ -112,6 +117,8 @@ func TestNew(t *testing.T) {
 	require.NoError(t, err)
 	_, err = registry.New(store, registry.Options{Zone: "agents.example.test", Signer: signer})
 	assert.ErrorContains(t, err, "DNS provider is required")
+	_, err = registry.New(store, registry.Options{Zone: "agents.example.test", Signer: signer, DNSProvider: dnsmemory.New("agents.example.test")})
+	assert.ErrorContains(t, err, "transparency log is required")
 }
 
 // TestCreate is the create path: the agent is stored in PROVISIONING with
@@ -360,7 +367,7 @@ func TestCreateHonoursContext(t *testing.T) {
 // given: the name is random and the times are now.
 func TestCreateUsesSystemDefaults(t *testing.T) {
 	store := memoryStore(t)
-	r, err := newWithDefaults(store, registry.Options{Zone: "agents.example.test"})
+	r, err := newWithDefaults(t, store, registry.Options{Zone: "agents.example.test"})
 	require.NoError(t, err)
 	key, _ := publicJWK(t)
 	before := time.Now()
@@ -550,7 +557,7 @@ func TestCreateCachesZoneAnswers(t *testing.T) {
 		}
 		assert.Len(t, provider.calls(), 8, "an expired entry is asked again")
 
-		_, err := newWithDefaults(memoryStore(t), registry.Options{Zone: "test", ZoneCacheTTL: -time.Second})
+		_, err := newWithDefaults(t, memoryStore(t), registry.Options{Zone: "test", ZoneCacheTTL: -time.Second})
 		assert.ErrorContains(t, err, "negative")
 	})
 }
