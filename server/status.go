@@ -8,7 +8,6 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 
 	"github.com/dnsid-ai/server/registry"
-	"github.com/dnsid-ai/server/server/generated"
 )
 
 // The Cache-Control a relying party gets with the status document: none
@@ -34,12 +33,12 @@ type statusDocument struct {
 func (s *server) statusService(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
-		writeJSON(w, http.StatusMethodNotAllowed, generated.ErrorResponse{Error: codeMethodNotAllowed,
-			Message: "the status document is read with GET"})
+		writeJSON(w, http.StatusMethodNotAllowed, s.codes.body(keyMethodNotAllowed,
+			"the status document is read with GET"))
 		return
 	}
 	if s.deps.Registry == nil {
-		responseError(w, r, errNoRegistry)
+		s.codes.responseError(w, r, errNoRegistry)
 		return
 	}
 	fqdn := r.PathValue("fqdn")
@@ -47,10 +46,10 @@ func (s *server) statusService(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
-		writeJSON(w, http.StatusNotFound, noAgent(fqdn))
+		writeJSON(w, http.StatusNotFound, s.noAgent(fqdn))
 		return
 	default:
-		responseError(w, r, err)
+		s.codes.responseError(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", statusCacheControl(agent.State))

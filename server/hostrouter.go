@@ -11,7 +11,6 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 
 	"github.com/dnsid-ai/server/registry"
-	"github.com/dnsid-ai/server/server/generated"
 )
 
 // hostRouter routes on the request's Host: a registered agent's name
@@ -22,6 +21,7 @@ import (
 // for the host.
 type hostRouter struct {
 	registry *registry.Registry
+	codes    ErrorCodes
 	api      http.Handler
 	agent    http.Handler
 }
@@ -39,7 +39,7 @@ func (h *hostRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, registry.ErrAgentNotFound):
 		h.api.ServeHTTP(w, r)
 	default:
-		responseError(w, r, err)
+		h.codes.responseError(w, r, err)
 	}
 }
 
@@ -87,18 +87,18 @@ func agentFrom(ctx context.Context) (agent *registry.Agent, ok bool) {
 // path answers 404 in the error shape. A document is registered without
 // a method and answers 405 itself, since with a method in the pattern
 // the catch-all would call a POST a missing document.
-func newAgentMux() *http.ServeMux {
+func (s *server) newAgentMux() *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc(registry.OperationalKeyPath, operationalKeyDocument)
-	mux.HandleFunc("/", noDocument)
+	mux.HandleFunc(registry.OperationalKeyPath, s.operationalKeyDocument)
+	mux.HandleFunc("/", s.noDocument)
 	return mux
 }
 
 // noDocument answers a path on an agent's host that serves nothing.
-func noDocument(w http.ResponseWriter, r *http.Request) {
+func (s *server) noDocument(w http.ResponseWriter, r *http.Request) {
 	host := r.Host
 	if agent, ok := agentFrom(r.Context()); ok {
 		host = agent.FQDN
 	}
-	writeJSON(w, http.StatusNotFound, generated.ErrorResponse{Error: codeNotFound, Message: fmt.Sprintf("no such document on %s", host)})
+	writeJSON(w, http.StatusNotFound, s.codes.body(keyNotFound, fmt.Sprintf("no such document on %s", host)))
 }

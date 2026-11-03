@@ -1,0 +1,131 @@
+package conformance
+
+import (
+	"net/http"
+	"testing"
+
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// answered is a world holding one answer, as a When step leaves it.
+func answered(t *testing.T, status int, header http.Header, body string) *world {
+	t.Helper()
+	w := &world{}
+	if header == nil {
+		header = http.Header{"Content-Type": {"application/json"}}
+	}
+	require.NoError(t, w.sent("GET https://a.agents.test/.well-known/jwks.json", status, header, []byte(body), nil))
+	return w
+}
+
+// TestTombstone checks the key document a revoked agent answers with,
+// and that each wrong shape fails with a message naming it.
+func TestTombstone(t *testing.T) {
+	const good = `{"status":"revoked","reason":"keyCompromise"}`
+	require.NoError(t, answered(t, http.StatusGone, nil, good).answersTombstone(http.StatusGone, "keyCompromise"))
+	cases := map[string]struct {
+		status int
+		header http.Header
+		body   string
+		detail string
+	}{
+		"still the key":  {http.StatusOK, nil, `{"keys":[]}`, "want 410"},
+		"not json":       {http.StatusGone, http.Header{"Content-Type": {"text/plain"}}, good, `Content-Type "text/plain"`},
+		"another status": {http.StatusGone, nil, `{"status":"retired","reason":"keyCompromise"}`, `status "retired", want "revoked"`},
+		"another reason": {http.StatusGone, nil, `{"status":"revoked","reason":"key_compromise"}`, `reason "key_compromise", want "keyCompromise"`},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			err := answered(t, tc.status, tc.header, tc.body).answersTombstone(http.StatusGone, "keyCompromise")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.detail)
+		})
+	}
+}
+
+// TestSameLifecycle checks that a repeated revoke must answer the body
+// the first one did.
+func TestSameLifecycle(t *testing.T) {
+	w := answered(t, http.StatusOK, nil, `{"id":"a.agents.test","status":"REVOKED"}`)
+	require.NoError(t, w.keepLifecycle())
+	require.NoError(t, w.answersSameLifecycle(http.StatusOK))
+	require.NoError(t, w.sent("POST /revoke", http.StatusOK, http.Header{}, []byte(`{"id":"a.agents.test","status":"REVOKED","status_note":"pending"}`), nil))
+	err := w.answersSameLifecycle(http.StatusOK)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "want the earlier answer")
+	assert.ErrorContains(t, (&world{}).answersSameLifecycle(http.StatusOK), "holds no earlier answer")
+}
+
+// TestCacheableFor checks the cache rule the revoked su document carries.
+func TestCacheableFor(t *testing.T) {
+	for value, ok := range map[string]bool{
+		"public, max-age=300": true,
+		"max-age=300,public":  true,
+		"public, max-age=30":  false,
+		"no-store":            false,
+		"":                    false,
+	} {
+		err := answered(t, http.StatusOK, http.Header{"Cache-Control": {value}}, `{}`).cacheableFor(300)
+		assert.Equalf(t, ok, err == nil, "Cache-Control %q: %v", value, err)
+	}
+}
+
+// TestAbsentMarker checks the <absent> marker of an answer's table.
+func TestAbsentMarker(t *testing.T) {
+	w := answered(t, http.StatusOK, nil, `{"id":"a","status_note":"pending"}`)
+	assert.NoError(t, w.expect("note", "<absent>"))
+	assert.ErrorContains(t, w.expect("status_note", "<absent>"), "returned status_note pending, want none")
+}
+
+// TestRevocationHistory checks the Then of revoke-log against the
+// histories it must refuse.
+func TestRevocationHistory(t *testing.T) {
+	issuance := dnsidlog.LogEvent{Type: dnsidlog.LogEventIssuance}
+	revocation := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Reason: "keyCompromise"}
+	cases := map[string]struct {
+		events []dnsidlog.LogEvent
+		detail string
+	}{
+		"no revocation":    {[]dnsidlog.LogEvent{issuance}, "holds ISSUANCE for a.agents.test, want ISSUANCE then REVOCATION"},
+		"two revocations":  {[]dnsidlog.LogEvent{issuance, revocation, revocation}, "holds ISSUANCE, REVOCATION, REVOCATION"},
+		"another reason":   {[]dnsidlog.LogEvent{issuance, {Type: dnsidlog.LogEventRevocation, Reason: "superseded"}}, `gives the reason "superseded", want "keyCompromise"`},
+		"nothing verified": {nil, "holds no entry"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := &world{fqdn: "a.agents.test", tlogRead: true, events: tc.events}
+			err := w.holdsRevocationEntry("keyCompromise")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.detail)
+		})
+	}
+	assert.ErrorContains(t, (&world{}).holdsRevocationEntry("keyCompromise"), "has not read the stream")
+}
+
+// TestRetirementHistory checks the Then of retirement-entry against the
+// histories it must refuse.
+func TestRetirementHistory(t *testing.T) {
+	issuance := dnsidlog.LogEvent{Type: dnsidlog.LogEventIssuance}
+	retirement := dnsidlog.LogEvent{Type: dnsidlog.LogEventRetirement}
+	cases := map[string]struct {
+		events []dnsidlog.LogEvent
+		detail string
+	}{
+		"no retirement":    {[]dnsidlog.LogEvent{issuance}, "holds ISSUANCE for a.agents.test, want ISSUANCE then RETIREMENT"},
+		"a revocation":     {[]dnsidlog.LogEvent{issuance, {Type: dnsidlog.LogEventRevocation, Reason: "keyCompromise"}}, "holds ISSUANCE, REVOCATION for a.agents.test, want ISSUANCE then RETIREMENT"},
+		"two retirements":  {[]dnsidlog.LogEvent{issuance, retirement, retirement}, "holds ISSUANCE, RETIREMENT, RETIREMENT"},
+		"a reason":         {[]dnsidlog.LogEvent{issuance, {Type: dnsidlog.LogEventRetirement, Reason: "superseded"}}, `gives the reason "superseded", want ""`},
+		"nothing verified": {nil, "holds no entry"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := &world{fqdn: "a.agents.test", tlogRead: true, events: tc.events}
+			err := w.holdsRetirementEntry()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.detail)
+		})
+	}
+	assert.ErrorContains(t, (&world{}).holdsRetirementEntry(), "has not read the stream")
+}

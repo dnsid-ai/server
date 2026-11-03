@@ -1,4 +1,4 @@
-package registry_test
+package signer_test
 
 import (
 	"crypto/ed25519"
@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dnsid-ai/server/components/signer/file"
+	"github.com/dnsid-ai/server/components/signer/memory"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/testkeys"
 )
@@ -60,9 +62,9 @@ func testPublic(t *testing.T, key *dnsid.JWK) ed25519.PublicKey {
 }
 
 func TestMemorySigner(t *testing.T) {
-	a, err := registry.NewMemorySigner()
+	a, err := memory.New()
 	require.NoError(t, err)
-	b, err := registry.NewMemorySigner()
+	b, err := memory.New()
 	require.NoError(t, err)
 	ka, kb := checkEntityKey(t, a), checkEntityKey(t, b)
 	assert.NotEqual(t, ka.Kid(), kb.Kid(), "each memory signer has its own key")
@@ -72,7 +74,7 @@ func TestMemorySigner(t *testing.T) {
 // open creates the file with mode 0600 and the second reads the same key.
 func TestFileSigner(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "keys", "entity.jwk")
-	first, err := registry.OpenFileSigner(path)
+	first, err := file.Open(path)
 	require.NoError(t, err)
 	assert.Equal(t, path, first.Path())
 	info, err := os.Stat(path)
@@ -90,7 +92,7 @@ func TestFileSigner(t *testing.T) {
 	assert.Equal(t, "EdDSA", members["alg"])
 	assert.NotEmpty(t, members["d"], "the file holds the private half")
 
-	second, err := registry.OpenFileSigner(path)
+	second, err := file.Open(path)
 	require.NoError(t, err)
 	assert.Equal(t, key.Kid(), checkEntityKey(t, second).Kid(), "the second start serves the same key")
 	assert.True(t, first.PublicJWK().Equal(second.PublicJWK()))
@@ -101,7 +103,7 @@ func TestFileSigner(t *testing.T) {
 func TestFileSignerReadsFixture(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "entity.jwk")
 	require.NoError(t, os.WriteFile(path, testkeys.JWK(t, "ed25519-a-private"), 0o600))
-	s, err := registry.OpenFileSigner(path)
+	s, err := file.Open(path)
 	require.NoError(t, err)
 	key := checkEntityKey(t, s)
 	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), key.Kid())
@@ -124,7 +126,7 @@ func TestFileSignerRefusesBadFile(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "entity.jwk")
 			require.NoError(t, os.WriteFile(path, raw, 0o600))
-			_, err := registry.OpenFileSigner(path)
+			_, err := file.Open(path)
 			require.Error(t, err)
 			assert.ErrorContains(t, err, path)
 			after, readErr := os.ReadFile(path)
@@ -136,6 +138,6 @@ func TestFileSignerRefusesBadFile(t *testing.T) {
 
 func TestFileSignerUnreadablePath(t *testing.T) {
 	dir := t.TempDir()
-	_, err := registry.OpenFileSigner(dir)
+	_, err := file.Open(dir)
 	assert.Error(t, err, "a directory is not a key file")
 }

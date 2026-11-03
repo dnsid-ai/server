@@ -13,7 +13,6 @@ test:
 	go test -race ./...
 
 lint:
-	go vet ./...
 	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.1 run
 
 fmt:
@@ -30,6 +29,12 @@ generate:
 
 image:
 	docker build -t dnsid-server:dev .
+
+# The image the conformance workflow runs against: the Dockerfile's
+# runtime over a binary built here with the Go build cache.
+image-prebuilt:
+	CGO_ENABLED=0 GOOS=linux go build -ldflags='-s -w $(GOLDFLAGS)' -o bin/image/dnsid-server ./cmd/dnsid-server
+	docker build --target prebuilt -t dnsid-server:dev -f Dockerfile bin/image
 
 # The server beside CoreDNS from compose.yaml: the API on 127.0.0.1:8080
 # and a resolver on 127.0.0.1:15353 serving the zones the server writes.
@@ -54,4 +59,4 @@ down:
 notices:
 	./scripts/generate-third-party-notices.sh
 
-.PHONY: all build install test lint fmt tidy generate image up down notices
+.PHONY: all build install test lint fmt tidy generate image image-prebuilt up down notices

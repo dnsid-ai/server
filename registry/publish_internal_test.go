@@ -2,12 +2,15 @@ package registry
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"maps"
+	"strings"
 	"testing"
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/dnsid-ai/server/testkeys"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -59,10 +62,93 @@ func (s *fakeStore) InTransaction(_ context.Context, fn func(tx Store) error) er
 	return nil
 }
 
-// countingProvider is the memory provider counting its calls and
+// fakeProvider is a DNSProvider over a map for the tests inside the
+// package, which cannot import a provider from components. It holds one
+// zone and each agent's records by name.
+type fakeProvider struct {
+	zone   string
+	agents map[string][]Record
+}
+
+func newFakeProvider(zone string) *fakeProvider {
+	return &fakeProvider{zone: zone, agents: make(map[string][]Record)}
+}
+
+func (p *fakeProvider) HasZone(_ context.Context, zone string) (bool, error) {
+	return zone == p.zone, nil
+}
+
+func (p *fakeProvider) Publish(_ context.Context, zone, fqdn string, records []Record) error {
+	if zone != p.zone {
+		return ErrZoneNotHeld
+	}
+	if _, ok := p.agents[fqdn]; ok {
+		return ErrRecordsExist
+	}
+	p.agents[fqdn] = records
+	return nil
+}
+
+func (p *fakeProvider) Update(_ context.Context, zone, fqdn string, records []Record) error {
+	if zone != p.zone {
+		return ErrZoneNotHeld
+	}
+	if _, ok := p.agents[fqdn]; !ok {
+		return ErrNoRecords
+	}
+	p.agents[fqdn] = records
+	return nil
+}
+
+func (p *fakeProvider) Remove(_ context.Context, zone, fqdn string) error {
+	if zone != p.zone {
+		return ErrZoneNotHeld
+	}
+	if _, ok := p.agents[fqdn]; !ok {
+		return ErrNoRecords
+	}
+	delete(p.agents, fqdn)
+	return nil
+}
+
+// Lookup returns the records at the owner name, compared without regard
+// to case or a trailing dot.
+func (p *fakeProvider) Lookup(name string) []Record {
+	var out []Record
+	for _, records := range p.agents {
+		for _, r := range records {
+			if strings.EqualFold(strings.TrimSuffix(r.Name, "."), strings.TrimSuffix(name, ".")) {
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+// fixtureSigner is an EntitySigner over the ed25519-a-private fixture.
+type fixtureSigner struct {
+	priv ed25519.PrivateKey
+	key  PublicJWK
+}
+
+func newFixtureSigner(t *testing.T) *fixtureSigner {
+	t.Helper()
+	priv := testkeys.Private(t, "ed25519-a-private")
+	key, err := NewPublicJWK(priv.Public().(ed25519.PublicKey))
+	require.NoError(t, err)
+	return &fixtureSigner{priv: priv, key: key}
+}
+
+func (s *fixtureSigner) PublicJWK() PublicJWK { return s.key }
+
+func (s *fixtureSigner) Sign(message []byte) ([]byte, error) {
+	return ed25519.Sign(s.priv, message), nil
+}
+
+// countingProvider is the fake provider counting its calls and
 // refusing every write when refuse is set.
 type countingProvider struct {
-	*MemoryDNSProvider
+	*fakeProvider
 	publishes, updates, removes int
 	refuse                      error
 }
@@ -72,7 +158,7 @@ func (p *countingProvider) Publish(ctx context.Context, zone, fqdn string, recor
 		return p.refuse
 	}
 	p.publishes++
-	return p.MemoryDNSProvider.Publish(ctx, zone, fqdn, records)
+	return p.fakeProvider.Publish(ctx, zone, fqdn, records)
 }
 
 func (p *countingProvider) Update(ctx context.Context, zone, fqdn string, records []Record) error {
@@ -80,7 +166,7 @@ func (p *countingProvider) Update(ctx context.Context, zone, fqdn string, record
 		return p.refuse
 	}
 	p.updates++
-	return p.MemoryDNSProvider.Update(ctx, zone, fqdn, records)
+	return p.fakeProvider.Update(ctx, zone, fqdn, records)
 }
 
 func (p *countingProvider) Remove(ctx context.Context, zone, fqdn string) error {
@@ -88,7 +174,7 @@ func (p *countingProvider) Remove(ctx context.Context, zone, fqdn string) error 
 		return p.refuse
 	}
 	p.removes++
-	return p.MemoryDNSProvider.Remove(ctx, zone, fqdn)
+	return p.fakeProvider.Remove(ctx, zone, fqdn)
 }
 
 var t0 = time.Date(2026, time.October, 14, 12, 0, 0, 0, time.UTC)
@@ -97,9 +183,9 @@ var t0 = time.Date(2026, time.October, 14, 12, 0, 0, 0, time.UTC)
 // provider, with one agent registered as alice.agents.example.test.
 func transitionRegistry(t *testing.T) (*Registry, *countingProvider, *fakeStore) {
 	t.Helper()
-	provider := &countingProvider{MemoryDNSProvider: NewMemoryDNSProvider("agents.example.test")}
+	provider := &countingProvider{fakeProvider: newFakeProvider("agents.example.test")}
 	store := &fakeStore{agents: make(map[string]*Agent)}
-	r, err := New(store, Options{Zone: "agents.example.test", DNSProvider: provider, Now: func() time.Time { return t0 }})
+	r, err := New(store, Options{Zone: "agents.example.test", Signer: newFixtureSigner(t), DNSProvider: provider, TransparencyLog: &memoryLog{}, Now: func() time.Time { return t0 }})
 	require.NoError(t, err)
 	key, err := ParseOperationalKey([]byte(`{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}`))
 	require.NoError(t, err)
@@ -207,26 +293,4 @@ func TestTransitionBetweenUnpublishedStates(t *testing.T) {
 	assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
 	assert.Equal(t, 0, provider.removes, "nothing was published, so nothing is withdrawn")
 	assert.Equal(t, 0, provider.updates)
-}
-
-// TestTransitionAssignsStream: an agent from before streams gets one on
-// its next move, so the records it republishes can name it.
-func TestTransitionAssignsStream(t *testing.T) {
-	const fqdn = "alice.agents.example.test"
-	r, _, store := transitionRegistry(t)
-	store.agents[fqdn].StreamID = ""
-
-	agent, err := r.transition(context.Background(), fqdn, activate)
-	require.NoError(t, err)
-	assert.NotEmpty(t, agent.StreamID)
-	assert.Equal(t, agent.StreamID, store.agents[fqdn].StreamID)
-
-	t.Run("a stream is kept", func(t *testing.T) {
-		r, _, store := transitionRegistry(t)
-		before := store.agents[fqdn].StreamID
-		require.NotEmpty(t, before, "create assigns one")
-		agent, err := r.transition(context.Background(), fqdn, activate)
-		require.NoError(t, err)
-		assert.Equal(t, before, agent.StreamID)
-	})
 }

@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -12,9 +13,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dnsid-ai/server/components/store"
+	"github.com/dnsid-ai/server/components/store/sqlite"
+	"github.com/dnsid-ai/server/components/store/storetest"
 	"github.com/dnsid-ai/server/registry"
-	"github.com/dnsid-ai/server/sqlite"
-	"github.com/dnsid-ai/server/storetest"
 )
 
 var t0 = time.Date(2026, time.October, 14, 12, 0, 0, 123456789, time.UTC)
@@ -58,6 +60,21 @@ func TestFileStoreSurvivesReopen(t *testing.T) {
 	assert.Equal(t, "keyCompromise", got.RevocationReason, "agent after reopen")
 	assert.WithinDuration(t, want.LastTransitionAt, got.LastTransitionAt, 0)
 	assert.Same(t, time.UTC, got.LastTransitionAt.Location())
+}
+
+// TestOpenRefusesOtherSchema: a file at a schema version not this
+// server's, such as one an earlier build wrote, fails Open.
+func TestOpenRefusesOtherSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "registry.db")
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	_, err = db.Exec(`PRAGMA user_version = 9`)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	_, err = sqlite.Open(path)
+	require.ErrorIs(t, err, store.ErrMigrationFailed)
+	assert.ErrorContains(t, err, path)
 }
 
 // TestMemoryStoresAreSeparate checks that two Memory stores do not share a

@@ -15,12 +15,26 @@ The open-source server half of the DNSid protocol. Module path `github.com/dnsid
 
 ## Conventions
 
-`NOTICE.txt`, `go.sum` and the oapi-codegen output are generated; run `make tidy generate notices` after changing dependencies or `api/openapi.yaml`, since the repo-hygiene workflow fails when any is stale.
+`NOTICE.txt`, `go.sum` and the oapi-codegen output are generated; run `make tidy generate notices` after changing dependencies or `api/openapi.yaml`, since the repo-hygiene workflow fails when any is stale. A new generated file is checked by adding its make target to that workflow's list. If go-licenses reports "does not have module info" for the standard library, run `GOROOT=$(go env GOROOT) make notices`.
 
 - Every published URL, issuer and log origin derives from the operator's configuration. Nothing is hard-coded to one operator.
+- The smallest change that works wins: code that does not exist cannot break. Before building a mechanism, measure the simplest alternative, such as a dependency's option or a changed constant, and build only what it leaves undone.
 - Extension points are small interfaces defined where they are consumed, each with a working default, so the server runs with nothing else configured.
 - One internal tenant. Nothing on the wire, in configuration or in the CLI names an organisation.
 - The container does not terminate TLS, has one HTTP port, one volume at `/data`, and is a single writer.
 - Pre-1.0: a breaking change is a minor bump with no shim.
 - Commit messages carry no `Co-Authored-By` trailer for an agent.
+- Code, docs, issues and commit messages cite only this repository, public specifications and the public SDKs.
+- A wire shape shared with dnsid-go takes dnsid-go's name for it, except error codes: they come from the error code profile, and the default profile is this server's own.
+- The `ku`, `ek` and `su` documents answer only the methods a known client sends, GET today.
+- `server` handlers check what the validator cannot, call one `registry` method and map its errors to codes. Sequencing, recovery and edge cases live in `registry`.
+- Comments are at most two sentences unless they carry godoc a caller needs, such as the exact error returned. Reasoning goes in the docs, the commit body or the pull request.
 - Tests load key material from `testkeys` by file name (`testkeys/keys/README.md` lists the keys) rather than generating or inlining it; a test generates a key only when freshness is the point.
+
+## Working with agents
+
+- Public writing an agent posts says so: a comment or reply, inline or not, starts with `[agent comment]`, and a pull request or issue body ends with a footer saying an agent generated it.
+- A question about a design choice is not a request to change it. Answer, offer the change, and wait.
+- A task file's design is a hypothesis. When a measurement shows a simpler path, report the numbers and ask before building.
+- Each round of changes on a branch is a new commit. Never amend or squash a branch; squashing happens at merge.
+- Open one pull request at a time, and push later commits to it while it is open. Never merge unless asked.

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -55,10 +55,10 @@ func (s *recordingSink) Emit(_ context.Context, e Event) { s.events = append(s.e
 // emit nothing, since nothing committed.
 func TestEventsEmittedAfterCommit(t *testing.T) {
 	const fqdn = "alice.agents.example.test"
-	provider := &countingProvider{MemoryDNSProvider: NewMemoryDNSProvider("agents.example.test")}
+	provider := &countingProvider{fakeProvider: newFakeProvider("agents.example.test")}
 	store := &fakeStore{agents: make(map[string]*Agent)}
 	sink := &recordingSink{}
-	r, err := New(store, Options{Zone: "agents.example.test", DNSProvider: provider, Events: sink, Now: func() time.Time { return t0 }})
+	r, err := New(store, Options{Zone: "agents.example.test", Signer: newFixtureSigner(t), DNSProvider: provider, TransparencyLog: &memoryLog{}, Events: sink, Now: func() time.Time { return t0 }})
 	require.NoError(t, err)
 	key, err := ParseOperationalKey([]byte(`{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}`))
 	require.NoError(t, err)
@@ -101,17 +101,59 @@ func TestEventsEmittedAfterCommit(t *testing.T) {
 // when the transition has them.
 func TestLogEventSink(t *testing.T) {
 	var buf bytes.Buffer
-	sink := NewLogEventSink(log.New(&buf, "", 0))
+	sink := NewLogEventSink(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{ReplaceAttr: dropTime})))
 	at := time.Date(2026, time.October, 27, 12, 0, 0, 0, time.FixedZone("plus-two", 2*60*60))
 
 	sink.Emit(t.Context(), Event{FQDN: "alice.agents.example.test", From: dnsidlog.AgentStatePending, To: dnsidlog.AgentStateProvisioning, At: at})
 	sink.Emit(t.Context(), Event{FQDN: "alice.agents.example.test", From: dnsidlog.AgentStateProvisioning, To: dnsidlog.AgentStateActive, At: at})
 	sink.Emit(t.Context(), Event{FQDN: "alice.agents.example.test", From: dnsidlog.AgentStateActive, To: dnsidlog.AgentStateRevoked, At: at, RevocationReason: "keyCompromise"})
 	assert.Equal(t, ""+
-		"event CREATED agent=alice.agents.example.test from=PENDING to=PROVISIONING at=2026-10-27T10:00:00Z\n"+
-		"event READY agent=alice.agents.example.test from=PROVISIONING to=ACTIVE at=2026-10-27T10:00:00Z log_entry=ISSUANCE\n"+
-		"event REVOKED agent=alice.agents.example.test from=ACTIVE to=REVOKED at=2026-10-27T10:00:00Z reason=keyCompromise log_entry=REVOCATION\n",
+		"level=INFO msg=\"event CREATED\" agent=alice.agents.example.test from=PENDING to=PROVISIONING at=2026-10-27T10:00:00Z\n"+
+		"level=INFO msg=\"event READY\" agent=alice.agents.example.test from=PROVISIONING to=ACTIVE at=2026-10-27T10:00:00Z log_entry=ISSUANCE\n"+
+		"level=INFO msg=\"event REVOKED\" agent=alice.agents.example.test from=ACTIVE to=REVOKED at=2026-10-27T10:00:00Z reason=keyCompromise log_entry=REVOCATION\n",
 		buf.String())
 
 	assert.NotNil(t, NewLogEventSink(nil).logger, "nil means the default logger")
+}
+
+// TestFinishWithoutMoveEmitsNothing: a REVOCATION finish advances the
+// head of an agent already REVOKED and emits no event, nor does a move
+// that changes nothing; TestRevoke sees the ISSUANCE finish emit READY.
+func TestFinishWithoutMoveEmitsNothing(t *testing.T) {
+	const fqdn = "alice.agents.example.test"
+	r, _, store := transitionRegistry(t)
+	r.tlog = &memoryLog{}
+	a := store.agents[fqdn]
+	issuance, err := r.prepareIssuance(context.Background(), a)
+	require.NoError(t, err)
+	head, _, err := r.link(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
+	require.NoError(t, err)
+	event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: fqdn, Timestamp: t0.Truncate(time.Second), Reason: "keyCompromise"}
+	entry, err := r.signSuccessor(a, head, event)
+	require.NoError(t, err)
+	a.State, a.RevocationReason, a.Head = dnsidlog.AgentStateRevoked, "keyCompromise", &head
+	e := &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventRevocation, Entry: entry}
+	link, _, err := r.link(a, e)
+	require.NoError(t, err)
+	link.Index = 5
+
+	sink := &recordingSink{}
+	r.events = sink
+	finished, err := r.finish(context.Background(), e, link, true)
+	require.NoError(t, err)
+	assert.Equal(t, link, *finished.Head)
+	assert.Empty(t, sink.events)
+
+	_, err = r.transition(context.Background(), e.FQDN, func(a *Agent) error { return nil })
+	require.NoError(t, err)
+	assert.Empty(t, sink.events, "no move, no event")
+}
+
+// dropTime removes the time from a text handler's line, so a test can pin
+// the rest.
+func dropTime(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) == 0 && a.Key == slog.TimeKey {
+		return slog.Attr{}
+	}
+	return a
 }

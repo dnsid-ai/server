@@ -117,11 +117,9 @@ func (r *Registry) Republish(ctx context.Context, fqdn string) ([]Record, error)
 // Agent.Revoke on the agent as stored, in one store transaction that
 // writes the agent back and then publishes or withdraws its records, so
 // the state and DNS change together or not at all, and then emits the
-// transition's event. An agent from before streams gets one first,
-// so the records it republishes carry a full log reference. It returns
-// the agent as stored, ErrInvalidDomain, ErrAgentNotFound, move's error
-// as it is, or the provider's error wrapped. Activation goes through
-// here, and revoke, cancel and retire will.
+// transition's event. It returns the agent as stored, ErrInvalidDomain,
+// ErrAgentNotFound, move's error as it is, or the provider's error
+// wrapped. Activation, revoke, cancel and retire go through here.
 func (r *Registry) transition(ctx context.Context, fqdn string, move func(*Agent) error) (*Agent, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {
@@ -137,9 +135,6 @@ func (r *Registry) transition(ctx context.Context, fqdn string, move func(*Agent
 			return err
 		}
 		from = agent.State
-		if err := assignStream(agent); err != nil {
-			return err
-		}
 		if err := move(agent); err != nil {
 			return err
 		}
@@ -151,19 +146,23 @@ func (r *Registry) transition(ctx context.Context, fqdn string, move func(*Agent
 	if err != nil {
 		return nil, err
 	}
-	r.emit(ctx, eventFor(agent, from))
+	if from != agent.State {
+		r.emit(ctx, eventFor(agent, from))
+	}
 	return agent, nil
 }
 
 // publish puts the agent's records in DNS as its move from the state
 // from says: Publish on entering a published state, Update on moving
 // between two, Remove on leaving one, and nothing between two
-// unpublished states. The state decides, not the provider's sentinels:
+// unpublished states or when the state did not change, as when a finish
+// only advances the head. The state decides, not the provider's sentinels:
 // a sentinel then means the store and DNS disagree, which is an error
 // the operator should see rather than one the registry papers over.
 func (r *Registry) publish(ctx context.Context, agent *Agent, from dnsidlog.AgentState) error {
 	was, is := Published(from), Published(agent.State)
 	switch {
+	case from == agent.State:
 	case !was && is:
 		records, err := r.Records(agent)
 		if err != nil {

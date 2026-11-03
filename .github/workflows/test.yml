@@ -10,10 +10,9 @@ on:
 permissions:
   contents: read
 
-# Each job keeps its own module and build cache instead of setup-go's, which is
-# keyed on go.sum alone and shared by every workflow, so the repo-hygiene job
-# saved it first without a race build. The commit in the key saves a fresh
-# cache each run, since Go trims build-cache entries unused for five days.
+# Each job keeps one module and build cache per go.mod and go.sum, saved
+# only from main; a pull request restores it and saves nothing. Without it,
+# go-test spends about two minutes compiling its dependencies with -race.
 
 jobs:
   lint:
@@ -26,24 +25,28 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: go-cache
         with:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-lint-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-lint-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
-            go-lint-${{ runner.os }}-
-
-      - name: Vet
-        run: go vet ./...
+          key: go-lint-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-lint-${{ runner.os }}-
 
       # The same version `make lint` runs with `go run`, as a prebuilt binary
       # instead of a compile from source on every run.
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.13.1
+
+      - if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
   go-test:
     runs-on: ubuntu-latest
@@ -55,15 +58,22 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: go-cache
         with:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-test-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-test-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
-            go-test-${{ runner.os }}-
+          key: go-test-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-test-${{ runner.os }}-
 
       - name: Test
         run: make test
+
+      - if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}

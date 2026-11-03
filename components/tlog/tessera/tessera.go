@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -22,12 +23,13 @@ import (
 	"github.com/dnsid-ai/server/components/tlog"
 )
 
-// The appender's timing. One entry per batch with a short age sequences an
-// entry as soon as it arrives, checkpoints at the posix driver's minimum
-// interval let Append return promptly, and a republish each minute keeps
-// an idle log's checkpoint signature recent.
+// Concurrent appends share a batch of up to batchMaxSize, flushed after
+// batchMaxAge. Checkpoints at the posix driver's minimum interval let
+// Append return promptly, and a republish each minute keeps an idle log's
+// checkpoint signature recent.
 const (
-	batchMaxAge                 = 100 * time.Millisecond
+	batchMaxSize                = 256
+	batchMaxAge                 = 10 * time.Millisecond
 	checkpointInterval          = 100 * time.Millisecond
 	checkpointRepublishInterval = time.Minute
 	checkpointPoll              = 25 * time.Millisecond
@@ -81,6 +83,7 @@ type Log struct {
 	awaiter  *tessera.PublicationAwaiter
 	shutdown func(context.Context) error
 	cancel   context.CancelFunc
+	logger   *slog.Logger
 }
 
 // Open opens the log in opts.Dir, creating it when the directory is
@@ -99,36 +102,41 @@ func Open(ctx context.Context, opts Options) (*Log, error) {
 		return nil, err
 	}
 
-	// The lifecycle context is the log's own: tessera must be shut down
-	// before its context is cancelled, and Close does both in that order.
-	lifecycle, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	driver, err := posix.New(lifecycle, posix.Config{Path: opts.Dir})
+	// The lifecycle context is the log's own, not ctx: tessera must be
+	// shut down before its context is cancelled, and Close does both.
+	lifecycleCtx, cancel := context.WithCancel(context.Background())
+	driver, err := posix.New(lifecycleCtx, posix.Config{Path: opts.Dir})
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("tlog: opening %s: %w", opts.Dir, err)
 	}
 	appendOpts := tessera.NewAppendOptions().
 		WithCheckpointSigner(keys.LogSigner()).
-		WithBatching(1, batchMaxAge).
+		WithBatching(batchMaxSize, batchMaxAge).
 		WithCheckpointInterval(checkpointInterval).
 		WithCheckpointRepublishInterval(checkpointRepublishInterval)
-	appender, shutdown, reader, err := tessera.NewAppender(lifecycle, driver, appendOpts)
+	appender, shutdown, reader, err := tessera.NewAppender(lifecycleCtx, driver, appendOpts)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("tlog: opening %s: %w", opts.Dir, err)
 	}
 	return &Log{
+		logger:   slog.Default(),
 		origin:   origin,
 		prefix:   opts.Prefix,
 		scope:    scope,
 		keys:     keys,
 		appender: appender,
 		reader:   reader,
-		awaiter:  tessera.NewPublicationAwaiter(lifecycle, reader.ReadCheckpoint, checkpointPoll),
+		awaiter:  tessera.NewPublicationAwaiter(lifecycleCtx, reader.ReadCheckpoint, checkpointPoll),
 		shutdown: shutdown,
 		cancel:   cancel,
 	}, nil
 }
+
+// ApplyLogger sets the log's logger, slog.Default until it is called.
+// Call it before the log is used.
+func (l *Log) ApplyLogger(logger *slog.Logger) { l.logger = logger }
 
 // Close shuts tessera down, waiting for queued entries within ctx, then
 // cancels the log's context.

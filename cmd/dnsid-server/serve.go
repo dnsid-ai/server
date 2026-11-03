@@ -5,21 +5,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/urfave/cli/v3"
 
 	"github.com/dnsid-ai/server/buildinfo"
+	"github.com/dnsid-ai/server/components"
+	signermemory "github.com/dnsid-ai/server/components/signer/memory"
+	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
 	"github.com/dnsid-ai/server/config"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/registry/journal"
 	"github.com/dnsid-ai/server/server"
-	"github.com/dnsid-ai/server/sqlite"
 )
 
 func serveCommand() *cli.Command {
@@ -95,9 +98,10 @@ func localProfile() *config.File {
 			Name:   "sqlite",
 			Config: map[string]any{"path": sqlite.Memory},
 		},
-		Auth:   config.Plugin{Name: authenticatorAnonymous},
-		Signer: config.Plugin{Name: signerMemory},
-		TLog:   config.Plugin{Name: defaultLog},
+		Auth:       config.Plugin{Name: authenticatorAnonymous},
+		Signer:     config.Plugin{Name: signerMemory},
+		TLog:       config.Plugin{Name: defaultLog},
+		ErrorCodes: config.DefaultErrorCodes,
 	}
 }
 
@@ -105,13 +109,66 @@ func localProfile() *config.File {
 // a DNS provider that can be remote.
 const startupTimeout = 10 * time.Second
 
-// shutdownTimeout bounds the HTTP server's and the log's shutdown.
-const shutdownTimeout = 5 * time.Second
+// shutdownTimeout bounds each of the HTTP server's and the log's shutdown;
+// it is at least one resume timeout.
+const shutdownTimeout = max(3*time.Second, registry.ResumeTimeout)
+
+// running is what serve has started, each part nil until it is.
+type running struct {
+	logger  *slog.Logger
+	store   store
+	journal *journal.Journal
+	tlog    *profileLog
+	http    *http.Server
+	// stopResumePending ends the registry's Run, and resumePendingDone is
+	// closed once it has returned, so the resume pending process no longer
+	// uses the registry.
+	stopResumePending context.CancelFunc
+	resumePendingDone chan struct{}
+}
+
+// shutdown stops what serve started, each part before the ones it feeds:
+// the listener, the resume pending process, the log, the journal and the
+// store. It returns the HTTP server's error and logs the others.
+func (r *running) shutdown() error {
+	var err error
+	if r.http != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		err = r.http.Shutdown(ctx)
+		cancel()
+	}
+	if r.stopResumePending != nil {
+		r.stopResumePending()
+		<-r.resumePendingDone
+	}
+	if r.tlog != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		if err := r.tlog.Close(ctx); err != nil {
+			r.logger.Error("closing the log", "error", err)
+		}
+		cancel()
+	}
+	if r.journal != nil {
+		if err := r.journal.Close(); err != nil {
+			r.logger.Error("closing the journal", "error", err)
+		}
+	}
+	if r.store != nil {
+		if err := r.store.Close(); err != nil {
+			r.logger.Error("closing the store", "error", err)
+		}
+	}
+	return err
+}
 
 // serve runs the server on file until ctx ends. local says file is the
 // local profile, whose log lives in a temporary directory with its keys
 // in memory, so nothing survives exit.
-func serve(ctx context.Context, file *config.File, local bool) error {
+func serve(ctx context.Context, file *config.File, local bool) (err error) {
+	logger := slog.Default()
+	run := running{logger: logger}
+	defer func() { err = errors.Join(err, run.shutdown()) }()
+
 	// A block the file leaves out selects the part's default plugin. An
 	// auth block has none: see openAuthenticator.
 	file.Store.Name = cmp.Or(file.Store.Name, defaultStore)
@@ -120,30 +177,32 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 	file.TLog.Name = cmp.Or(file.TLog.Name, defaultLog)
 	file.Events.Name = cmp.Or(file.Events.Name, defaultEvents)
 	file.ResumeInterval = cmp.Or(file.ResumeInterval, config.DefaultResumeInterval)
-	st, err := openStore(file)
+	file.ErrorCodes = errorCodesPath(cmp.Or(file.ErrorCodes, config.DefaultErrorCodes), file.DataDir)
+	codes, missing, err := server.LoadErrorCodes(file.ErrorCodes)
 	if err != nil {
 		return err
 	}
-	defer st.Close()
-	auth, err := openAuthenticator(file)
+	if len(missing) > 0 {
+		logger.Warn(fmt.Sprintf("error_codes %s leaves out %s, which answer the default profile's error codes", file.ErrorCodes, strings.Join(missing, ", ")))
+	}
+	st, err := openStore(file.Store, file.DataDir)
 	if err != nil {
 		return err
 	}
-	if file.Auth.Name == authenticatorAnonymous {
-		log.Printf("WARNING: auth is anonymous: every request under /api/v1 is accepted without a credential")
-	}
-	signer, err := openSigner(file)
+	run.store = st
+	auth, err := openAuthenticator(file.Auth)
 	if err != nil {
 		return err
 	}
-	dns, err := openDNS(file)
+	signer, err := openProfileSigner(file, local)
 	if err != nil {
 		return err
 	}
-	if file.DNS.Name == dnsProviderMemory {
-		log.Printf("WARNING: dns is memory: records are published nowhere a resolver can see")
+	dns, err := openDNS(file.DNS, file.Zone, file.DataDir)
+	if err != nil {
+		return err
 	}
-	events, err := openEvents(file)
+	events, err := openEvents(file.Events)
 	if err != nil {
 		return err
 	}
@@ -157,8 +216,7 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 		if err != nil {
 			return err
 		}
-		defer j.Close()
-		pending = j
+		run.journal, pending = j, j
 	}
 	// The log's prefix is the external URL as the records carry it, so
 	// it is derived the way the registry derives it.
@@ -170,16 +228,29 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 	if err != nil {
 		return err
 	}
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
-		if err := tl.Close(closeCtx); err != nil {
-			log.Printf("closing the log: %v", err)
-		}
-	}()
-	reg, err := registry.New(st, registry.Options{Zone: file.Zone, Entity: file.Entity, ExternalURL: file.ExternalURL, Signer: signer, DNSProvider: dns, ZoneCacheTTL: file.ZoneCacheTTL, TransparencyLog: tl, Journal: pending, Events: events})
+	run.tlog = tl
+	if tl.tempDir != "" {
+		logger.Info("the log is in " + tl.tempDir + " and is removed at exit")
+	}
+	reg, err := registry.New(st, registry.Options{
+		Zone:            file.Zone,
+		Entity:          file.Entity,
+		ExternalURL:     file.ExternalURL,
+		Signer:          signer,
+		DNSProvider:     dns,
+		ZoneCacheTTL:    file.ZoneCacheTTL,
+		TransparencyLog: tl,
+		Journal:         pending,
+		Events:          events,
+	})
 	if err != nil {
 		return err
+	}
+	parts := []any{st, signer, dns, tl.openedLog, events, auth, pending, reg}
+	for _, c := range parts {
+		if c, ok := c.(components.LoggerApplier); ok {
+			c.ApplyLogger(logger)
+		}
 	}
 	// Assigned names go under the configured zone, so the provider must
 	// hold it; registry.New takes no context, so the check is here.
@@ -203,68 +274,58 @@ func serve(ctx context.Context, file *config.File, local bool) error {
 		return err
 	}
 
-	log.Printf("dnsid-server %s listening on %s (zone=%s entity=%s external_url=%s store=%s auth=%s signer=%s dns=%s tlog=%s tlog_origin=%s tlog_scope=%s resume_interval=%s events=%s)", buildinfo.Version, file.Listen, reg.Zone(), reg.Entity(), reg.ExternalURL(), file.Store.Name, cmp.Or(file.Auth.Name, "none"), file.Signer.Name, file.DNS.Name, file.TLog.Name, tl.Origin(), tl.Scope(), file.ResumeInterval, file.Events.Name)
+	logger.Info("dnsid-server "+buildinfo.Version+" listening on "+file.Listen, "zone", reg.Zone(), "entity", reg.Entity(), "external_url", reg.ExternalURL(), "store", file.Store.Name, "auth", cmp.Or(file.Auth.Name, "none"), "signer", file.Signer.Name, "dns", file.DNS.Name, "tlog", file.TLog.Name, "tlog_origin", tl.Origin(), "tlog_scope", tl.Scope(), "resume_interval", file.ResumeInterval, "events", file.Events.Name, "error_codes", file.ErrorCodes)
 	httpSrv := &http.Server{
 		Addr:              file.Listen,
-		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg, TransparencyLog: tl}),
+		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg, TransparencyLog: tl, ErrorCodes: codes}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
+	run.http = httpSrv
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpSrv.ListenAndServe() }()
-	// The pass runs beside the listener, so a stuck log never holds the
-	// read routes, and it ends before the log and the journal close.
-	resumeCtx, stopResume := context.WithCancel(ctx)
-	resumed := make(chan struct{})
+	// The resume pending process runs beside the listener, so a stuck log
+	// never holds the read routes.
+	resumePendingCtx, stopResumePending := context.WithCancel(ctx)
+	run.stopResumePending, run.resumePendingDone = stopResumePending, make(chan struct{})
 	go func() {
-		defer close(resumed)
-		resumeLoop(resumeCtx, reg, file.ResumeInterval)
-	}()
-	defer func() {
-		stopResume()
-		<-resumed
+		defer close(run.resumePendingDone)
+		reg.Run(resumePendingCtx, file.ResumeInterval)
 	}()
 	select {
 	case err := <-serveErr:
 		return err
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
-		return httpSrv.Shutdown(shutdownCtx)
+		return nil
 	}
 }
 
-// resumeLoop resumes the pending log entries at once and then every
-// interval until ctx ends.
-func resumeLoop(ctx context.Context, reg *registry.Registry, interval time.Duration) {
-	tick := time.NewTicker(interval)
-	defer tick.Stop()
-	for {
-		resumePass(ctx, reg)
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
+// errorCodesPath is the error_codes setting with a relative path resolved
+// under the data directory; a built-in profile name is left as it is.
+func errorCodesPath(setting, dataDir string) string {
+	if setting == server.ErrorCodesDefault || setting == server.ErrorCodesLegacy || filepath.IsAbs(setting) {
+		return setting
 	}
+	return filepath.Join(dataDir, setting)
 }
 
-// resumePass runs one pass and writes a warning line per entry it could
-// not finish: the stuck-entry signal.
-func resumePass(ctx context.Context, reg *registry.Registry) {
-	left, err := reg.ResumePending(ctx)
-	if errors.Is(err, registry.ErrResumeRunning) {
-		return
+// signerMemory names the local profile's signer in the start line. It is
+// not in the signers table, so no file can select it.
+const signerMemory = "memory"
+
+// openProfileSigner opens the signer the file selects, or for the local
+// profile a key generated in memory, which is lost at exit.
+func openProfileSigner(file *config.File, local bool) (registry.EntitySigner, error) {
+	if !local || file.Signer.Name != signerMemory {
+		return openSigner(file.Signer, file.DataDir)
 	}
-	if err != nil && ctx.Err() == nil {
-		log.Printf("WARNING: resuming pending log entries: %v", err)
+	s, err := signermemory.New()
+	if err != nil {
+		return nil, fmt.Errorf("signer: %w", err)
 	}
-	now := time.Now()
-	for _, e := range left {
-		log.Printf("WARNING: pending log entry fqdn=%s type=%s age=%s attempts=%d last_error=%q", e.FQDN, e.Type, now.Sub(e.MarkedAt).Truncate(time.Second), e.Attempts, e.LastError)
-	}
+	return s, nil
 }
 
 // openProfileLog opens the log the file selects, or for the local
@@ -272,7 +333,7 @@ func resumePass(ctx context.Context, reg *registry.Registry) {
 // generated in memory, which the returned log removes when closed.
 func openProfileLog(ctx context.Context, file *config.File, prefix string, local bool) (*profileLog, error) {
 	if !local {
-		l, err := openTLog(ctx, file, prefix)
+		l, err := openTLog(ctx, file.TLog, file.DataDir, prefix)
 		if err != nil {
 			return nil, err
 		}
@@ -292,7 +353,6 @@ func openProfileLog(ctx context.Context, file *config.File, prefix string, local
 		_ = os.RemoveAll(dir)
 		return nil, fmt.Errorf("tlog: %w", err)
 	}
-	log.Printf("the log is in %s and is removed at exit", dir)
 	return &profileLog{openedLog: l, tempDir: dir}, nil
 }
 

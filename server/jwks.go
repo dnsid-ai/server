@@ -3,8 +3,9 @@ package server
 import (
 	"net/http"
 
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+
 	"github.com/dnsid-ai/server/registry"
-	"github.com/dnsid-ai/server/server/generated"
 )
 
 // keyDocumentCacheControl lets a relying party cache a key document for
@@ -18,18 +19,30 @@ type jwks struct {
 	Keys []registry.PublicJWK `json:"keys"`
 }
 
+// tombstone is the operational key document of a REVOKED agent: the key
+// is withdrawn, with the specification's reason.
+type tombstone struct {
+	Status string `json:"status"`
+	Reason string `json:"reason"`
+}
+
 // operationalKeyDocument answers GET /.well-known/jwks.json on an agent's
 // host with the agent's operational key as a JWKS holding exactly one
-// key, completed with kid and alg at acceptance. It is served in every
-// state today; what a REVOKED or RETIRED agent's host answers is for
-// slice 5.
-func operationalKeyDocument(w http.ResponseWriter, r *http.Request) {
+// key, completed with kid and alg at acceptance. A REVOKED agent's host
+// answers 410 with a tombstone naming the reason instead, cacheable as
+// the key was; every other state keeps serving the key.
+func (s *server) operationalKeyDocument(w http.ResponseWriter, r *http.Request) {
 	agent, ok := agentFrom(r.Context())
 	if !ok {
-		noDocument(w, r)
+		s.noDocument(w, r)
 		return
 	}
-	keyDocument(w, r, "operational", agent.OperationalKey.PublicJWK)
+	if agent.State == dnsidlog.AgentStateRevoked && r.Method == http.MethodGet {
+		w.Header().Set("Cache-Control", keyDocumentCacheControl)
+		writeJSON(w, http.StatusGone, tombstone{Status: "revoked", Reason: agent.RevocationReason})
+		return
+	}
+	s.keyDocument(w, r, "operational", agent.OperationalKey.PublicJWK)
 }
 
 // entityKeyDocument answers GET /.well-known/dnsid/entity.jwks with the
@@ -38,20 +51,20 @@ func operationalKeyDocument(w http.ResponseWriter, r *http.Request) {
 // reaches the API, the entity's among them.
 func (s *server) entityKeyDocument(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Registry == nil {
-		responseError(w, r, errNoRegistry)
+		s.codes.responseError(w, r, errNoRegistry)
 		return
 	}
-	keyDocument(w, r, "entity", s.deps.Registry.EntityKey())
+	s.keyDocument(w, r, "entity", s.deps.Registry.EntityKey())
 }
 
 // keyDocument answers a key document holding one key on GET, cacheable
 // for five minutes, and any other method 405 in the error shape, naming
 // the document as which says.
-func keyDocument(w http.ResponseWriter, r *http.Request, which string, key registry.PublicJWK) {
+func (s *server) keyDocument(w http.ResponseWriter, r *http.Request, which string, key registry.PublicJWK) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
-		writeJSON(w, http.StatusMethodNotAllowed, generated.ErrorResponse{Error: codeMethodNotAllowed,
-			Message: "the " + which + " key document is read with GET"})
+		writeJSON(w, http.StatusMethodNotAllowed, s.codes.body(keyMethodNotAllowed,
+			"the "+which+" key document is read with GET"))
 		return
 	}
 	w.Header().Set("Cache-Control", keyDocumentCacheControl)

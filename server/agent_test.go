@@ -14,13 +14,36 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
+	signermemory "github.com/dnsid-ai/server/components/signer/memory"
+	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
-	"github.com/dnsid-ai/server/sqlite"
 	"github.com/dnsid-ai/server/testkeys"
 )
 
 var t0 = time.Date(2026, time.October, 14, 12, 0, 0, 0, time.UTC)
+
+// newWithDefaults is registry.New with a memory signer, a memory provider
+// holding only the zone and a log on a temporary directory for whichever
+// of the three opts leaves out.
+func newWithDefaults(t *testing.T, store registry.Store, opts registry.Options) (*registry.Registry, error) {
+	t.Helper()
+	if opts.Signer == nil {
+		s, err := signermemory.New()
+		if err != nil {
+			return nil, err
+		}
+		opts.Signer = s
+	}
+	if opts.DNSProvider == nil {
+		opts.DNSProvider = dnsmemory.New(opts.Zone)
+	}
+	if opts.TransparencyLog == nil {
+		opts.TransparencyLog = openTLog(t)
+	}
+	return registry.New(store, opts)
+}
 
 // newRegistry returns a registry over a memory store for the zone, with a
 // fixed clock and randomness so names are known.
@@ -36,7 +59,7 @@ func newRegistryWithClock(t *testing.T, zone, entity string, now func() time.Tim
 	store, err := sqlite.Open(sqlite.Memory)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	r, err := registry.New(store, registry.Options{
+	r, err := newWithDefaults(t, store, registry.Options{
 		Zone:   zone,
 		Entity: entity,
 		Now:    now,
@@ -105,7 +128,7 @@ func TestCreateAgent(t *testing.T) {
 	assert.Equal(t, "https://"+fqdn+"/.well-known/jwks.json", pc.KuUrl)
 	assert.Equal(t, "https://example.test/.well-known/dnsid/entity.jwks", pc.EkUrl)
 	assert.Equal(t, "https://agents.example.test/.well-known/dnsid/status/"+fqdn, pc.StatusUrl)
-	assert.Equal(t, "c2sp-tlog:https://agents.example.test/tlog", pc.LogRef)
+	assert.True(t, strings.HasPrefix(pc.LogRef, "c2sp-tlog:public:"+tlogPrefix+"#"), "lr names the agent's stream: %s", pc.LogRef)
 	require.NotNil(t, pc.CapabilitiesUrl)
 	assert.Equal(t, "https://alice.example.test/caps", *pc.CapabilitiesUrl)
 	assert.Nil(t, pc.MaxKeyAge)
@@ -125,7 +148,7 @@ func TestCreateAgent(t *testing.T) {
 // are names other than the zone: the agent, the entity and the API on
 // three different hosts.
 func TestCreateAgentPublicationWithExternalURL(t *testing.T) {
-	signer, err := registry.NewMemorySigner()
+	signer, err := signermemory.New()
 	require.NoError(t, err)
 	r := newRegistryWithSigner(t, "agents.example.test", "example.test", "https://registry.example.test", signer)
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
@@ -139,7 +162,7 @@ func TestCreateAgentPublicationWithExternalURL(t *testing.T) {
 	assert.Equal(t, "https://alice.agents.example.test/.well-known/jwks.json", pc.KuUrl)
 	assert.Equal(t, "https://example.test/.well-known/dnsid/entity.jwks", pc.EkUrl)
 	assert.Equal(t, "https://registry.example.test/.well-known/dnsid/status/alice.agents.example.test", pc.StatusUrl)
-	assert.Equal(t, "c2sp-tlog:https://registry.example.test/tlog", pc.LogRef)
+	assert.True(t, strings.HasPrefix(pc.LogRef, "c2sp-tlog:public:"+tlogPrefix+"#"), "lr names the agent's stream: %s", pc.LogRef)
 	assert.Nil(t, pc.CapabilitiesUrl)
 
 	detail, _ := decodeDetail(t, getStatus(t, h, "alice.agents.example.test"))
@@ -363,11 +386,46 @@ func TestGetAgentStatus(t *testing.T) {
 	require.NotNil(t, detail.PublicationConfig.CapabilitiesUrl)
 	assert.Equal(t, "https://alice.example.test/caps", *detail.PublicationConfig.CapabilitiesUrl)
 
-	for _, absent := range []string{"serverStatus", "dns_published_at", "chain_record_status", "transaction_id",
+	for _, absent := range []string{"serverStatus", "dns_published_at", "transaction_id",
 		"revocation_reason", "revoked_at", "identity_record_expires_at", "identity_record_expiring", "error", "oidc_issuer_url",
 		"challenge", "challenge_expires_at"} {
 		assert.NotContains(t, raw, absent, "a field this server does not have is absent, not empty")
 	}
+}
+
+// TestGetAgentStatusChainRecordStatus: the status reports where the
+// ISSUANCE entry is, submitting from the journal write and accepted once
+// it is in the log, and nothing before the submit; an agent revoked
+// after the 202 reads REVOKED, never CANCELLED.
+func TestGetAgentStatusChainRecordStatus(t *testing.T) {
+	h, r, _ := issuanceServer(t, openTLog(t))
+	prepared, lr := prepare(t, h)
+	assert.Nil(t, agentStatus(t, h).ChainRecordStatus, "prepared")
+	resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+	require.Equal(t, http.StatusAccepted, resp.StatusCode)
+	require.NotNil(t, agentStatus(t, h).ChainRecordStatus)
+	assert.Equal(t, generated.AgentDetailChainRecordStatusSubmitting, *agentStatus(t, h).ChainRecordStatus)
+	runRegistry(t, r)
+	waitAccepted(t, h)
+	require.NotNil(t, agentStatus(t, h).ChainRecordStatus)
+	assert.Equal(t, generated.AgentDetailChainRecordStatusAccepted, *agentStatus(t, h).ChainRecordStatus)
+
+	t.Run("revoked after the 202", func(t *testing.T) {
+		h, _, _ := issuanceServer(t, openTLog(t))
+		prepared, lr := prepare(t, h)
+		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+		require.Equal(t, http.StatusAccepted, resp.StatusCode)
+		status, body := lifecycle(t, h, "cancel", "")
+		require.Equalf(t, http.StatusConflict, status, "body: %s", body)
+		assert.Contains(t, string(body), "issuance in progress")
+		status, body = lifecycle(t, h, "revoke", `{"agent_id":"`+issuanceFQDN+`","reason":"key_compromise"}`)
+		require.Equalf(t, http.StatusOK, status, "body: %s", body)
+		assert.Contains(t, string(body), `"status":"REVOKED"`)
+		detail := agentStatus(t, h)
+		assert.Equal(t, generated.RegistryStatusREVOKED, detail.Status)
+		require.NotNil(t, detail.ChainRecordStatus, "the revoke's walk appends the ISSUANCE first")
+		assert.Equal(t, generated.AgentDetailChainRecordStatusAccepted, *detail.ChainRecordStatus)
+	})
 }
 
 // TestGetAgentStatusAfterTransition drives the agent on through the store,
@@ -385,6 +443,8 @@ func TestGetAgentStatusAfterTransition(t *testing.T) {
 	agent, err := store.GetAgent(t.Context(), fqdn)
 	require.NoError(t, err)
 	require.NoError(t, agent.Transition(dnsidlog.AgentStateActive, t1))
+	agent.Head = &registry.ChainHead{EventID: "issued"}
+	agent.Issuance = &registry.Issuance{State: registry.IssuanceAccepted}
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 
 	t.Run("active", func(t *testing.T) {

@@ -10,9 +10,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
+	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
-	"github.com/dnsid-ai/server/sqlite"
 )
 
 // apexRegistry is a registry whose provider holds other.example.test, so
@@ -24,11 +25,11 @@ func apexRegistry(t *testing.T, externalURL string) *registry.Registry {
 	store, err := sqlite.Open(sqlite.Memory)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	r, err := registry.New(store, registry.Options{
+	r, err := newWithDefaults(t, store, registry.Options{
 		Zone:        "agents.example.test",
 		Entity:      "example.test",
 		ExternalURL: externalURL,
-		DNSProvider: registry.NewMemoryDNSProvider("agents.example.test", "other.example.test", "example.test", "registry.example.test"),
+		DNSProvider: dnsmemory.New("agents.example.test", "other.example.test", "example.test", "registry.example.test"),
 		Now:         func() time.Time { return t0 },
 		Rand:        strings.NewReader(strings.Repeat("\xab", 1024)),
 	})

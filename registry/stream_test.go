@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
 	"github.com/dnsid-ai/server/registry"
 )
@@ -35,13 +36,9 @@ func openLog(t *testing.T) *tessera.Log {
 // under the ed25519-a key.
 func logRegistry(t *testing.T, l registry.TransparencyLog) (*registry.Registry, *recordingProvider, registry.Store, *registry.Agent) {
 	t.Helper()
-	provider := &recordingProvider{MemoryDNSProvider: registry.NewMemoryDNSProvider("agents.example.test")}
+	provider := &recordingProvider{Provider: dnsmemory.New("agents.example.test")}
 	store := memoryStore(t)
-	opts := registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: provider}
-	if l != nil {
-		opts.TransparencyLog = l
-	}
-	r := newRegistry(t, store, opts)
+	r := newRegistry(t, store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: provider, TransparencyLog: l})
 	key, _ := publicJWK(t)
 	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
@@ -60,9 +57,8 @@ func signedRecord(t *testing.T, r *registry.Registry, agent *registry.Agent) *dn
 	return rec
 }
 
-// TestLogRefForms: with a log the record's lr is the full reference to
-// the agent's stream; without one, or for an agent from before streams,
-// it is the method and the log's URL.
+// TestLogRefForms: the record's lr is the full reference to the agent's
+// stream.
 func TestLogRefForms(t *testing.T) {
 	t.Run("with a log", func(t *testing.T) {
 		r, _, _, agent := logRegistry(t, openLog(t))
@@ -72,16 +68,6 @@ func TestLogRefForms(t *testing.T) {
 		require.NoError(t, err, "lr %q", lr)
 		assert.Equal(t, c2sptlog.Reference{Scope: "public", LogPrefix: issuancePrefix, StreamID: agent.StreamID}, ref)
 		assert.Equal(t, lr, signedRecord(t, r, agent).LogRef)
-	})
-	t.Run("without a log", func(t *testing.T) {
-		r, _, _, agent := logRegistry(t, nil)
-		assert.Equal(t, "c2sp-tlog:"+issuancePrefix, r.Publication(agent).LogRef)
-		signedRecord(t, r, agent)
-	})
-	t.Run("an agent from before streams", func(t *testing.T) {
-		r, _, _, agent := logRegistry(t, openLog(t))
-		agent.StreamID = ""
-		assert.Equal(t, "c2sp-tlog:"+issuancePrefix, r.Publication(agent).LogRef, "the form it was published with")
 	})
 	t.Run("two agents have two streams", func(t *testing.T) {
 		r, _, _, first := logRegistry(t, openLog(t))

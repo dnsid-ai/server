@@ -49,12 +49,7 @@ func (r *Registry) Publication(agent *Agent) Publication {
 }
 
 // logRef is the agent's lr: the full reference to its stream in the
-// registry's log. With no log, nothing can be appended, and an agent
-// from before streams has none until its next move, so both keep the
-// earlier form: the method and the log's URL.
+// registry's log.
 func (r *Registry) logRef(agent *Agent) string {
-	if r.tlog == nil || agent.StreamID == "" {
-		return "c2sp-tlog:" + r.externalURL + LogPath
-	}
 	return r.streamReference(agent).String()
 }

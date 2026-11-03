@@ -13,46 +13,31 @@ import (
 // stub here and defines the method on server; it never overrides the stub,
 // because a misspelt method on server would compile and leave the stub
 // answering. The file is empty when the contract is complete.
-type unimplemented struct{}
-
-var notImplemented = generated.ErrorResponse{Error: "not_implemented", Message: "this route is not implemented yet"}
-
-// CancelAgent answers POST /api/v1/agent/{fqdn}/cancel with 501.
-func (unimplemented) CancelAgent(context.Context, generated.CancelAgentRequestObject) (generated.CancelAgentResponseObject, error) {
-	return generated.CancelAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
+type unimplemented struct {
+	notImplemented generated.ErrorResponse
 }
 
 // RejectAgent answers POST /api/v1/agent/{fqdn}/reject with 501.
-func (unimplemented) RejectAgent(context.Context, generated.RejectAgentRequestObject) (generated.RejectAgentResponseObject, error) {
-	return generated.RejectAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
-}
-
-// RetireAgent answers POST /api/v1/agent/{fqdn}/retire with 501.
-func (unimplemented) RetireAgent(context.Context, generated.RetireAgentRequestObject) (generated.RetireAgentResponseObject, error) {
-	return generated.RetireAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
-}
-
-// RevokeAgent answers POST /api/v1/agent/{fqdn}/revoke with 501.
-func (unimplemented) RevokeAgent(context.Context, generated.RevokeAgentRequestObject) (generated.RevokeAgentResponseObject, error) {
-	return generated.RevokeAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
+func (u unimplemented) RejectAgent(context.Context, generated.RejectAgentRequestObject) (generated.RejectAgentResponseObject, error) {
+	return generated.RejectAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: u.notImplemented}, nil
 }
 
 // PrepareKeyRotation answers POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare with 501.
-func (unimplemented) PrepareKeyRotation(context.Context, generated.PrepareKeyRotationRequestObject) (generated.PrepareKeyRotationResponseObject, error) {
-	return generated.PrepareKeyRotationdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
+func (u unimplemented) PrepareKeyRotation(context.Context, generated.PrepareKeyRotationRequestObject) (generated.PrepareKeyRotationResponseObject, error) {
+	return generated.PrepareKeyRotationdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: u.notImplemented}, nil
 }
 
 // ListAPIKeys answers GET /api/v1/api-keys with 501.
-func (unimplemented) ListAPIKeys(context.Context, generated.ListAPIKeysRequestObject) (generated.ListAPIKeysResponseObject, error) {
-	return generated.ListAPIKeysdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
+func (u unimplemented) ListAPIKeys(context.Context, generated.ListAPIKeysRequestObject) (generated.ListAPIKeysResponseObject, error) {
+	return generated.ListAPIKeysdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: u.notImplemented}, nil
 }
 
 // CreateAPIKey answers POST /api/v1/api-keys with 501.
-func (unimplemented) CreateAPIKey(context.Context, generated.CreateAPIKeyRequestObject) (generated.CreateAPIKeyResponseObject, error) {
-	return generated.CreateAPIKeydefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
+func (u unimplemented) CreateAPIKey(context.Context, generated.CreateAPIKeyRequestObject) (generated.CreateAPIKeyResponseObject, error) {
+	return generated.CreateAPIKeydefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: u.notImplemented}, nil
 }
 
 // RevokeAPIKey answers DELETE /api/v1/api-keys/{key_id} with 501.
-func (unimplemented) RevokeAPIKey(context.Context, generated.RevokeAPIKeyRequestObject) (generated.RevokeAPIKeyResponseObject, error) {
-	return generated.RevokeAPIKeydefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: notImplemented}, nil
+func (u unimplemented) RevokeAPIKey(context.Context, generated.RevokeAPIKeyRequestObject) (generated.RevokeAPIKeyResponseObject, error) {
+	return generated.RevokeAPIKeydefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: u.notImplemented}, nil
 }

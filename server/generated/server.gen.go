@@ -1632,16 +1632,16 @@ func (response SubmitPreparedEvent200JSONResponse) VisitSubmitPreparedEventRespo
 	return err
 }
 
-type SubmitPreparedEvent201JSONResponse SubmissionResult
+type SubmitPreparedEvent202JSONResponse SubmissionResult
 
-func (response SubmitPreparedEvent201JSONResponse) VisitSubmitPreparedEventResponse(w http.ResponseWriter) error {
+func (response SubmitPreparedEvent202JSONResponse) VisitSubmitPreparedEventResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(201)
+	w.WriteHeader(202)
 	_, err := buf.WriteTo(w)
 	return err
 }

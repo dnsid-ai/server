@@ -24,7 +24,7 @@ import (
 //
 // It panics when the embedded document does not parse, which only a broken
 // generated file can cause.
-func requestValidator() generated.MiddlewareFunc {
+func requestValidator(codes ErrorCodes) generated.MiddlewareFunc {
 	spec, err := generated.GetSpec()
 	if err != nil {
 		panic(fmt.Sprintf("server: embedded OpenAPI document: %v", err))
@@ -33,7 +33,7 @@ func requestValidator() generated.MiddlewareFunc {
 		Options: openapi3filter.Options{
 			AuthenticationFunc: openapi3filter.NoopAuthenticationFunc,
 		},
-		ErrorHandlerWithOpts: validationError,
+		ErrorHandlerWithOpts: codes.validationError,
 	})
 	return func(next http.Handler) http.Handler {
 		return assumeJSON(validate(next))
@@ -56,12 +56,24 @@ func assumeJSON(next http.Handler) http.Handler {
 // document, 404 for a route it does not know, which the mux never routes
 // here. The message is the first line of the validator's error; the
 // remaining lines repeat the schema and the value.
-func validationError(_ context.Context, err error, w http.ResponseWriter, _ *http.Request, opts nethttpmiddleware.ErrorHandlerOpts) {
+func (c ErrorCodes) validationError(_ context.Context, err error, w http.ResponseWriter, _ *http.Request, opts nethttpmiddleware.ErrorHandlerOpts) {
 	message, _, _ := strings.Cut(err.Error(), "\n")
-	code := "bad_request"
-	if opts.StatusCode != http.StatusBadRequest {
-		code = http.StatusText(opts.StatusCode)
-		code = strings.ToLower(strings.ReplaceAll(code, " ", "_"))
+	writeJSON(w, opts.StatusCode, c.body(validationKey(opts.StatusCode), message))
+}
+
+// validationKey is the key for a status the validator suggests. Its 500,
+// for an embedded document it cannot use, keeps the code it has always had.
+func validationKey(status int) errorKey {
+	switch status {
+	case http.StatusBadRequest:
+		return keyBadRequest
+	case http.StatusUnauthorized:
+		return keyUnauthorized
+	case http.StatusNotFound:
+		return keyNotFound
+	case http.StatusMethodNotAllowed:
+		return keyMethodNotAllowed
+	default:
+		return keyInternalServerError
 	}
-	writeJSON(w, opts.StatusCode, generated.ErrorResponse{Error: code, Message: message})
 }

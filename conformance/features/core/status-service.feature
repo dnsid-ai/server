@@ -31,3 +31,12 @@ Feature: status-service
     And it has activated that agent through its ISSUANCE entry
     When it fetches the status document its status names
     Then the registry answers 200 with a status document in state ACTIVE
+
+  @status-service-revoked
+  Scenario: a revoked agent's status document carries the reason
+    Given it has registered a managed agent with that key
+    And it has activated that agent through its ISSUANCE entry
+    And it has revoked that agent with the reason "key_compromise"
+    When it fetches the status document its status names
+    Then the registry answers 200 with a status document in state REVOKED for the reason keyCompromise
+    And the answer may be cached for 300 seconds

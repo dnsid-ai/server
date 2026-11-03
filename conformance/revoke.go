@@ -1,0 +1,300 @@
+package conformance
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"mime"
+	"net/http"
+	"net/url"
+	"strings"
+
+	dnsid "github.com/dnsid-ai/dnsid-go"
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
+)
+
+// The agent-revoke feature's steps: the runner revokes or cancels the
+// agent through the reference API and reads what the registry answers,
+// the agent's documents and its stream in the log.
+
+// The reference API's lifecycle routes for an agent.
+func revokePath(fqdn string) string { return "/api/v1/agent/" + url.PathEscape(fqdn) + "/revoke" }
+func cancelPath(fqdn string) string { return "/api/v1/agent/" + url.PathEscape(fqdn) + "/cancel" }
+
+// revoke posts the revoke route with the agent's id and the reason.
+func (w *world) revoke(ctx context.Context, reason string) error {
+	return w.revokeAs(ctx, reason, w.agent.id)
+}
+
+// revokeAs posts the revoke route naming id as the agent_id.
+func (w *world) revokeAs(ctx context.Context, reason, id string) error {
+	data, err := json.Marshal(map[string]string{"agent_id": id, "reason": reason})
+	if err != nil {
+		return fmt.Errorf("encoding the revoke: %w", err)
+	}
+	path := revokePath(w.agent.domain)
+	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, data)
+	return w.sent("POST "+path, status, header, raw, err)
+}
+
+// cancel posts the cancel route with no body.
+func (w *world) cancel(ctx context.Context) error {
+	path := cancelPath(w.agent.domain)
+	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, nil)
+	return w.sent("POST "+path, status, header, raw, err)
+}
+
+// hasRevoked is the Given that revokes the agent and keeps the answer.
+func (w *world) hasRevoked(ctx context.Context, reason string) error {
+	if err := w.revoke(ctx, reason); err != nil {
+		return err
+	}
+	return w.keepLifecycle()
+}
+
+// hasCancelled is the Given that cancels the agent and keeps the answer.
+func (w *world) hasCancelled(ctx context.Context) error {
+	if err := w.cancel(ctx); err != nil {
+		return err
+	}
+	return w.keepLifecycle()
+}
+
+// keepLifecycle checks a lifecycle route's 200 and keeps its body for a
+// later comparison.
+func (w *world) keepLifecycle() error {
+	if err := w.answers(http.StatusOK); err != nil {
+		return err
+	}
+	if w.bodyErr != nil {
+		return fmt.Errorf("%s body is not the expected JSON: %w", w.what, w.bodyErr)
+	}
+	w.lifecycle = w.body
+	return nil
+}
+
+// answersSameLifecycle checks the status and that the body is the one
+// the earlier revoke, cancel or retire answered, field for field.
+func (w *world) answersSameLifecycle(want int) error {
+	if w.lifecycle == nil {
+		return errors.New("the runner holds no earlier answer: the scenario revokes, cancels or retires the agent first")
+	}
+	if err := w.answers(want); err != nil {
+		return err
+	}
+	if w.bodyErr != nil {
+		return fmt.Errorf("%s body is not the expected JSON: %w", w.what, w.bodyErr)
+	}
+	before, _ := json.Marshal(w.lifecycle)
+	now, _ := json.Marshal(w.body)
+	if !bytes.Equal(before, now) {
+		return fmt.Errorf("%s returned %s, want the earlier answer %s", w.what, now, before)
+	}
+	return nil
+}
+
+// answersTombstone checks the operational key document of a revoked
+// agent: the status is want, the body is JSON saying the key is revoked
+// and naming the specification's reason.
+func (w *world) answersTombstone(want int, reason string) error {
+	if err := w.answers(want); err != nil {
+		return err
+	}
+	if ct, _, err := mime.ParseMediaType(w.header.Get("Content-Type")); err != nil || ct != "application/json" {
+		return fmt.Errorf("%s returned Content-Type %q, want application/json", w.what, w.header.Get("Content-Type"))
+	}
+	if w.bodyErr != nil {
+		return fmt.Errorf("%s returned a body that is not JSON: %w", w.what, w.bodyErr)
+	}
+	if got, _ := w.body["status"].(string); got != "revoked" {
+		return fmt.Errorf("%s returned status %q, want \"revoked\"", w.what, got)
+	}
+	if got, _ := w.body["reason"].(string); got != reason {
+		return fmt.Errorf("%s returned reason %q, want %q", w.what, got, reason)
+	}
+	return nil
+}
+
+// answersRevokedStatusDocument checks the status document as
+// statusDocument reads it, in state REVOKED with the reason given.
+func (w *world) answersRevokedStatusDocument(want int, reason string) error {
+	doc, err := w.statusDocument(want)
+	if err != nil {
+		return err
+	}
+	if doc.State != dnsid.AgentStateRevoked {
+		return fmt.Errorf("%s returned state %q, want %q", w.what, doc.State, dnsid.AgentStateRevoked)
+	}
+	if doc.RevocationReason != reason {
+		return fmt.Errorf("%s returned revocationReason %q, want %q", w.what, doc.RevocationReason, reason)
+	}
+	return nil
+}
+
+// cacheableFor checks that the last answer lets a shared cache keep it
+// for the given number of seconds.
+func (w *world) cacheableFor(seconds int) error {
+	got := w.header.Get("Cache-Control")
+	directives := strings.Split(strings.ReplaceAll(got, " ", ""), ",")
+	want := fmt.Sprintf("max-age=%d", seconds)
+	var public, age bool
+	for _, d := range directives {
+		public = public || d == "public"
+		age = age || d == want
+	}
+	if !public || !age {
+		return fmt.Errorf("%s returned Cache-Control %q, want public and %s", w.what, got, want)
+	}
+	return nil
+}
+
+// readStream verifies the agent's history in the stream its status names
+// through dnsid-go's client, which checks each entry's inclusion proof,
+// signatures and chain. A tile that cannot be fetched ends the step; a
+// history that does not verify is kept for the Then.
+func (w *world) readStream(ctx context.Context) error {
+	lr, err := w.publishedURL(ctx, "publication_config.log_ref")
+	if err != nil {
+		return err
+	}
+	if err := w.fetchPolicyAndCheckpointFor(ctx, lr); err != nil {
+		return err
+	}
+	source, _, err := w.scannerOver(ctx)
+	if err != nil {
+		return err
+	}
+	w.fqdn = w.agent.domain
+	proven, err := source.RebuildHistory(ctx, w.tlog, w.fqdn)
+	var fetchErr *c2sptlog.ResourceFetchError
+	switch {
+	case errors.As(err, &fetchErr):
+		return TargetFrom(ctx).fetchFailure(fetchErr)
+	case err != nil:
+		w.tlogRead, w.scanErr = true, err
+		return nil
+	}
+	w.tlogRead, w.history = true, proven
+	if len(proven) == 0 {
+		w.events = nil
+		return nil
+	}
+	client, err := c2sptlog.New(w.tlog.String(), c2sptlog.WithSource(source), c2sptlog.WithPolicy(w.verifyingPolicy()))
+	if err != nil {
+		return fmt.Errorf("the status's log_ref %q: %w", lr, err)
+	}
+	w.events, w.scanErr = client.RebuildHistory(ctx, w.fqdn)
+	return nil
+}
+
+// holdsRevocationEntry is the Then of revoke-log: a REVOCATION with the
+// reason, as holdsClosingEntry checks it.
+func (w *world) holdsRevocationEntry(reason string) error {
+	return w.holdsClosingEntry(dnsidlog.LogEventRevocation, reason)
+}
+
+// holdsRetirementEntry is the Then of retirement-entry: a RETIREMENT, as
+// holdsClosingEntry checks it.
+func (w *world) holdsRetirementEntry() error {
+	return w.holdsClosingEntry(dnsidlog.LogEventRetirement, "")
+}
+
+// holdsClosingEntry checks that the agent's verified history is its
+// ISSUANCE and then one entry of typ, with the reason when one is given,
+// which dnsid-go accepts only when it is signed by the entity key and
+// chained to the ISSUANCE, and that the entry's inclusion proof verifies.
+func (w *world) holdsClosingEntry(typ dnsidlog.LogEventType, reason string) error {
+	if err := w.verifiedHistory(); err != nil {
+		return err
+	}
+	if len(w.events) != 2 || w.events[0].Type != dnsidlog.LogEventIssuance || w.events[1].Type != typ {
+		return fmt.Errorf("the stream under %s holds %s for %s, want ISSUANCE then %s", w.tlog.LogPrefix, eventTypes(w.events), w.fqdn, typ)
+	}
+	if got := w.events[1].Reason; got != reason {
+		return fmt.Errorf("the %s entry for %s under %s gives the reason %q, want %q", typ, w.fqdn, w.tlog.LogPrefix, got, reason)
+	}
+	last := w.history[len(w.history)-1]
+	verified, err := w.verifyingPolicy().VerifyProof(w.tlog, last.Entry, last.Proof)
+	if err != nil {
+		return fmt.Errorf("the %s entry for %s at index %d has an inclusion proof the policy refuses: %w", typ, w.fqdn, last.Index, err)
+	}
+	if verified.Index != last.Index {
+		return fmt.Errorf("the %s entry for %s proves index %d, want %d", typ, w.fqdn, verified.Index, last.Index)
+	}
+	return nil
+}
+
+// streamHoldsNoEntry is the Then of revoke-before-issuance: the stream
+// the status names holds nothing for the agent.
+func (w *world) streamHoldsNoEntry(ctx context.Context) error {
+	if err := w.readStream(ctx); err != nil {
+		return err
+	}
+	if w.scanErr != nil {
+		return fmt.Errorf("the log under %s could not be read for %s: %w", w.tlog.LogPrefix, w.fqdn, w.scanErr)
+	}
+	if len(w.history) != 0 {
+		return fmt.Errorf("the log under %s holds %d entries naming %s, want none", w.tlog.LogPrefix, len(w.history), w.fqdn)
+	}
+	return nil
+}
+
+// streamHoldsOneRevocation is the Then of revoke-replay: the stream
+// still verifies and holds one REVOCATION for the agent.
+func (w *world) streamHoldsOneRevocation(ctx context.Context) error {
+	return w.streamHoldsOne(ctx, dnsidlog.LogEventRevocation)
+}
+
+// streamHoldsOneRetirement is the Then of retire-idempotent: the stream
+// still verifies and holds one RETIREMENT for the agent.
+func (w *world) streamHoldsOneRetirement(ctx context.Context) error {
+	return w.streamHoldsOne(ctx, dnsidlog.LogEventRetirement)
+}
+
+// streamHoldsOne reads the stream the status names and checks that it
+// verifies and holds one entry of typ for the agent.
+func (w *world) streamHoldsOne(ctx context.Context, typ dnsidlog.LogEventType) error {
+	if err := w.readStream(ctx); err != nil {
+		return err
+	}
+	if err := w.verifiedHistory(); err != nil {
+		return err
+	}
+	n := 0
+	for _, e := range w.events {
+		if e.Type == typ {
+			n++
+		}
+	}
+	if n != 1 || len(w.history) != len(w.events) {
+		return fmt.Errorf("the stream under %s holds %s in %d entries for %s, want one %s", w.tlog.LogPrefix, eventTypes(w.events), len(w.history), w.fqdn, typ)
+	}
+	return nil
+}
+
+// verifiedHistory reports why the stream read did not verify, if it
+// did not.
+func (w *world) verifiedHistory() error {
+	if !w.tlogRead {
+		return errors.New("the runner has not read the stream: the scenario reads it first")
+	}
+	if w.scanErr != nil {
+		return fmt.Errorf("the stream under %s does not verify for %s: %w", w.tlog.LogPrefix, w.fqdn, w.scanErr)
+	}
+	return nil
+}
+
+// eventTypes names the events' types in order, for messages.
+func eventTypes(events []dnsidlog.LogEvent) string {
+	if len(events) == 0 {
+		return "no entry"
+	}
+	types := make([]string, len(events))
+	for i, e := range events {
+		types[i] = string(e.Type)
+	}
+	return strings.Join(types, ", ")
+}

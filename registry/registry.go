@@ -2,10 +2,11 @@
 // transitions between its spec states, the errors a refused transition
 // reports, the Registry that drives them, the event each transition
 // emits to an optional EventSink, the Store interface that keeps agents,
-// which the sqlite package implements, and the DNSProvider interface the
-// registry publishes through, with its memory implementation. The states and the revocation reason codes come from
+// the DNSProvider interface the registry publishes through and the
+// EntitySigner that signs its records, whose plugins are under
+// components. The states and the revocation reason codes come from
 // dnsid-go, so this package and every relying party share one
-// vocabulary. It imports nothing else of this module.
+// vocabulary.
 package registry
 
 import (
@@ -14,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/url"
 	"strings"
 	"sync"
@@ -37,16 +39,13 @@ type Options struct {
 	// log, such as https://registry.example.com; every agent's name also
 	// resolves to its host. Empty means https://<zone>.
 	ExternalURL string
-	// Signer holds the entity key. Nil means a key generated for this
-	// process alone.
+	// Signer holds the entity key. Required.
 	Signer EntitySigner
-	// DNSProvider says which zones exist and publishes the records. Nil
-	// means a memory provider holding only Zone.
+	// DNSProvider says which zones exist and publishes the records.
+	// Required.
 	DNSProvider DNSProvider
-	// TransparencyLog is the transparency log the ISSUANCE entry is
-	// appended to and every record's lr names. Nil means none: activation
-	// is refused with ErrNoTransparencyLog and the records name the log's
-	// URL without a stream.
+	// TransparencyLog is the transparency log every lifecycle entry is
+	// appended to and every record's lr names. Required.
 	TransparencyLog TransparencyLog
 	// Journal keeps each log entry from before the store marks it until it
 	// is finished. Nil means a MemoryJournal, lost at exit.
@@ -78,22 +77,29 @@ type Registry struct {
 	address     address
 	zones       *zoneCache
 	events      EventSink
+	logger      *slog.Logger
 	now         func() time.Time
 	rand        io.Reader
 	journal     Journal
 	// running holds each agent whose log entry a call is journaling or
-	// resuming, so two never run for one agent.
+	// resuming, so two never run for one agent; release closes its channel.
 	runningMu sync.Mutex
-	running   map[string]struct{}
-	// resumePassRunning is set while ResumePending runs, so passes never overlap.
-	resumePassRunning atomic.Bool
-	resumeTimeout     time.Duration
+	running   map[string]chan struct{}
+	// resumePendingRunning is set while ResumePending runs, so runs never overlap.
+	resumePendingRunning atomic.Bool
+	resumeTimeout        time.Duration
+	// logSize is the highest log size a Size, Find or Append has shown,
+	// where a new entry's lookup may start without asking the log.
+	logSize atomic.Uint64
+	// acknowledged carries the agents whose entry a submit acknowledged,
+	// for Run to append.
+	acknowledged chan string
 }
 
 // New returns a Registry over store for the zone and entity in opts. It
-// returns an error when the zone is missing, either name is not a valid
-// DNS name, the external URL is not an https origin, or the signer
-// serves no key.
+// returns an error when the zone, the signer, the DNS provider or the
+// transparency log is missing, either name is not a valid DNS name, the
+// external URL is not an https origin, or the signer serves no key.
 func New(store Store, opts Options) (*Registry, error) {
 	if store == nil {
 		return nil, errors.New("registry: a store is required")
@@ -117,9 +123,13 @@ func New(store Store, opts Options) (*Registry, error) {
 	}
 	signer := opts.Signer
 	if signer == nil {
-		if signer, err = NewMemorySigner(); err != nil {
-			return nil, err
-		}
+		return nil, errors.New("registry: a signer is required")
+	}
+	if opts.DNSProvider == nil {
+		return nil, errors.New("registry: a DNS provider is required")
+	}
+	if opts.TransparencyLog == nil {
+		return nil, errors.New("registry: a transparency log is required")
 	}
 	if signer.PublicJWK().IsZero() {
 		return nil, errors.New("registry: entity key: the signer serves no key")
@@ -138,12 +148,15 @@ func New(store Store, opts Options) (*Registry, error) {
 		tlog:        opts.TransparencyLog,
 		address:     addr,
 		events:      opts.Events,
+		logger:      slog.Default(),
 		now:         opts.Now,
 		rand:        opts.Rand,
 		journal:     opts.Journal,
-		running:     map[string]struct{}{},
+		running:     map[string]chan struct{}{},
+		// tessera's batch size, so one batch of acknowledgements fits.
+		acknowledged: make(chan string, 256),
 	}
-	r.resumeTimeout = resumeTimeout
+	r.resumeTimeout = ResumeTimeout
 	if r.journal == nil {
 		r.journal = NewMemoryJournal()
 	}
@@ -152,9 +165,6 @@ func New(store Store, opts Options) (*Registry, error) {
 	}
 	if r.rand == nil {
 		r.rand = rand.Reader
-	}
-	if r.dns == nil {
-		r.dns = NewMemoryDNSProvider(zone)
 	}
 	if opts.ZoneCacheTTL < 0 {
 		return nil, fmt.Errorf("registry: zone cache TTL %s is negative", opts.ZoneCacheTTL)
@@ -180,8 +190,7 @@ func (r *Registry) ExternalURL() string { return r.externalURL }
 // document serves, with kid and alg.
 func (r *Registry) EntityKey() PublicJWK { return r.signer.PublicJWK() }
 
-// TransparencyLog is the transparency log, or nil when the registry has
-// none.
+// TransparencyLog is the transparency log.
 func (r *Registry) TransparencyLog() TransparencyLog { return r.tlog }
 
 // SigningKID is the kid of the entity key, the key that signs every

@@ -166,7 +166,7 @@ func TestStatusServiceRefusals(t *testing.T) {
 	})
 
 	t.Run("store failure", func(t *testing.T) {
-		broken, err := registry.New(failingStore{err: errors.New("store down")}, registry.Options{Zone: "agents.example.test"})
+		broken, err := newWithDefaults(t, failingStore{err: errors.New("store down")}, registry.Options{Zone: "agents.example.test"})
 		require.NoError(t, err)
 		// An IP literal skips the host lookup, so the failure is the
 		// handler's own.

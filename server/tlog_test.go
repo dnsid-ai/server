@@ -151,7 +151,7 @@ func TestTLogReadSurface(t *testing.T) {
 		body, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
 		e := errorBody(t, body)
-		assert.Equal(t, codeNotFound, e.Error)
+		assert.Equal(t, "not_found", e.Error)
 		assert.Equal(t, "no such document on "+fqdn, e.Message)
 	})
 }
@@ -165,7 +165,7 @@ func TestTLogUnavailable(t *testing.T) {
 			resp, body := read(t, h, http.MethodGet, path)
 			require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 			assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
-			assert.Equal(t, codeTLogUnavailable, errorBody(t, body).Error)
+			assert.Equal(t, "tlog_unavailable", errorBody(t, body).Error)
 		})
 	}
 }

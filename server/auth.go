@@ -2,10 +2,9 @@ package server
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
-
-	"github.com/dnsid-ai/server/server/generated"
 )
 
 // Role is what a Principal may do. There is one tenant, so a role is the
@@ -49,6 +48,11 @@ type Anonymous struct{}
 // is refused the way every plugin's unknown key is.
 type AnonymousConfig struct{}
 
+// ApplyLogger warns on logger that every request is accepted.
+func (Anonymous) ApplyLogger(logger *slog.Logger) {
+	logger.Warn("auth is anonymous: every request under /api/v1 is accepted without a credential")
+}
+
 // Authenticate implements Authenticator.
 func (Anonymous) Authenticate(*http.Request) (*Principal, error) {
 	return &Principal{Name: "anonymous"}, nil
@@ -84,7 +88,7 @@ func PrincipalFrom(ctx context.Context) (p Principal, ok bool) {
 // including the ones an option mounts, and so that it runs before the
 // request validator: a request that is both unauthenticated and malformed
 // gets 401, not a description of what the document expects.
-func requireAuth(auth Authenticator, next http.Handler) http.Handler {
+func requireAuth(auth Authenticator, codes ErrorCodes, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !underAPI(r.URL.Path) {
 			next.ServeHTTP(w, r)
@@ -92,15 +96,13 @@ func requireAuth(auth Authenticator, next http.Handler) http.Handler {
 		}
 		p, err := auth.Authenticate(r)
 		if err != nil {
-			responseError(w, r, err)
+			codes.responseError(w, r, err)
 			return
 		}
 		if p == nil {
 			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeJSON(w, http.StatusUnauthorized, generated.ErrorResponse{
-				Error:   "unauthorized",
-				Message: "the request carries no credential this server accepts",
-			})
+			writeJSON(w, http.StatusUnauthorized, codes.body(keyUnauthorized,
+				"the request carries no credential this server accepts"))
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, *p)))

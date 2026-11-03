@@ -16,9 +16,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
+	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
-	"github.com/dnsid-ai/server/sqlite"
 	"github.com/dnsid-ai/server/testkeys"
 )
 
@@ -27,13 +28,13 @@ const recordFQDN = "abababababababab.agents.example.test"
 // updateCounter is the memory provider counting its updates, so a test
 // can see the signature route republish.
 type updateCounter struct {
-	*registry.MemoryDNSProvider
+	*dnsmemory.Provider
 	updates int
 }
 
 func (p *updateCounter) Update(ctx context.Context, zone, fqdn string, records []registry.Record) error {
 	p.updates++
-	return p.MemoryDNSProvider.Update(ctx, zone, fqdn, records)
+	return p.Provider.Update(ctx, zone, fqdn, records)
 }
 
 // recordServer is a server over a registry with the fixture entity key,
@@ -45,8 +46,8 @@ func recordServer(t *testing.T) (http.Handler, *registry.Registry, *sqlite.Store
 	store, err := sqlite.Open(sqlite.Memory)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	provider := &updateCounter{MemoryDNSProvider: registry.NewMemoryDNSProvider("agents.example.test")}
-	r, err := registry.New(store, registry.Options{
+	provider := &updateCounter{Provider: dnsmemory.New("agents.example.test")}
+	r, err := newWithDefaults(t, store, registry.Options{
 		Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test",
 		Signer: fixtureSigner(t), Rand: strings.NewReader(strings.Repeat("\xab", 1024)),
 		DNSProvider: provider,
@@ -155,20 +156,20 @@ func TestRecordRoutesRefuse(t *testing.T) {
 		status            int
 		code              string
 	}{
-		"record for an unknown name":          {"nobody.agents.example.test", "record", `{"signingKid":"` + kid + `"}`, "", http.StatusNotFound, codeNotFound},
-		"record for a non-name":               {"not%20a%20name", "record", `{"signingKid":"` + kid + `"}`, "", http.StatusNotFound, codeNotFound},
-		"signature for an unknown name":       {"nobody.agents.example.test", "signature", `{"signature":""}`, "", http.StatusNotFound, codeNotFound},
+		"record for an unknown name":          {"nobody.agents.example.test", "record", `{"signingKid":"` + kid + `"}`, "", http.StatusNotFound, "not_found"},
+		"record for a non-name":               {"not%20a%20name", "record", `{"signingKid":"` + kid + `"}`, "", http.StatusNotFound, "not_found"},
+		"signature for an unknown name":       {"nobody.agents.example.test", "signature", `{"signature":""}`, "", http.StatusNotFound, "not_found"},
 		"record without a body":               {recordFQDN, "record", ``, "", http.StatusBadRequest, "bad_request"},
 		"record with no signingKid":           {recordFQDN, "record", `{}`, "", http.StatusBadRequest, "bad_request"},
 		"record with a kid of the wrong type": {recordFQDN, "record", `{"signingKid":1}`, "", http.StatusBadRequest, "bad_request"},
 		"signature without a body":            {recordFQDN, "signature", ``, "", http.StatusBadRequest, "bad_request"},
 		"signature with no signature":         {recordFQDN, "signature", `{}`, "", http.StatusBadRequest, "bad_request"},
-		"record with an empty kid":            {recordFQDN, "record", `{"signingKid":""}`, "", http.StatusUnprocessableEntity, codeSigningKidEmpty},
-		"record naming the operational key":   {recordFQDN, "record", `{"signingKid":"` + testkeys.Thumbprint(t, "ed25519-b") + `"}`, "", http.StatusUnprocessableEntity, codeSigningKidMismatch},
-		"record for a retired agent":          {recordFQDN, "record", `{"signingKid":"` + kid + `"}`, dnsidlog.AgentStateRetired, http.StatusConflict, codeWrongState},
-		"record for a revoked agent":          {recordFQDN, "record", `{"signingKid":"` + kid + `"}`, dnsidlog.AgentStateRevoked, http.StatusConflict, codeWrongState},
-		"signature for a retired agent":       {recordFQDN, "signature", `{"signature":""}`, dnsidlog.AgentStateRetired, http.StatusConflict, codeWrongState},
-		"signature for a revoked agent":       {recordFQDN, "signature", `{"signature":""}`, dnsidlog.AgentStateRevoked, http.StatusConflict, codeWrongState},
+		"record with an empty kid":            {recordFQDN, "record", `{"signingKid":""}`, "", http.StatusUnprocessableEntity, "signing_kid_empty"},
+		"record naming the operational key":   {recordFQDN, "record", `{"signingKid":"` + testkeys.Thumbprint(t, "ed25519-b") + `"}`, "", http.StatusUnprocessableEntity, "signing_kid_mismatch"},
+		"record for a retired agent":          {recordFQDN, "record", `{"signingKid":"` + kid + `"}`, dnsidlog.AgentStateRetired, http.StatusConflict, "wrong_state"},
+		"record for a revoked agent":          {recordFQDN, "record", `{"signingKid":"` + kid + `"}`, dnsidlog.AgentStateRevoked, http.StatusConflict, "wrong_state"},
+		"signature for a retired agent":       {recordFQDN, "signature", `{"signature":""}`, dnsidlog.AgentStateRetired, http.StatusConflict, "wrong_state"},
+		"signature for a revoked agent":       {recordFQDN, "signature", `{"signature":""}`, dnsidlog.AgentStateRevoked, http.StatusConflict, "wrong_state"},
 		"record for an active agent":          {recordFQDN, "record", `{"signingKid":"` + kid + `"}`, dnsidlog.AgentStateActive, http.StatusOK, ""},
 		"signature for an active agent":       {recordFQDN, "signature", `{"signature":""}`, dnsidlog.AgentStateActive, http.StatusAccepted, ""},
 	}

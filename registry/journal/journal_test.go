@@ -2,6 +2,7 @@ package journal_test
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 
@@ -10,7 +11,6 @@ import (
 
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/registry/journal"
-	"github.com/dnsid-ai/server/storetest"
 )
 
 func open(t *testing.T, path string) *journal.Journal {
@@ -22,7 +22,7 @@ func open(t *testing.T, path string) *journal.Journal {
 }
 
 func TestJournal(t *testing.T) {
-	storetest.RunJournal(t, func() registry.Journal {
+	runJournal(t, func() registry.Journal {
 		return open(t, filepath.Join(t.TempDir(), journal.File))
 	})
 }
@@ -31,10 +31,10 @@ func TestJournalSurvivesReopen(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), journal.File)
 	first := open(t, path)
-	require.NoError(t, first.Put(ctx, storetest.PendingEntry("a.example.test")))
-	require.NoError(t, first.RecordAttempt(ctx, "a.example.test", assert.AnError))
-	require.NoError(t, first.Put(ctx, storetest.PendingEntry("b.example.test")))
-	require.NoError(t, first.Complete(ctx, "b.example.test", 6))
+	require.NoError(t, first.Put(ctx, pendingEntry("a.example.test", 0)))
+	require.NoError(t, first.RecordAttempt(ctx, "a.example.test", 0, assert.AnError))
+	require.NoError(t, first.Put(ctx, pendingEntry("b.example.test", 0)))
+	require.NoError(t, first.Complete(ctx, "b.example.test", 0, 6))
 	require.NoError(t, first.Close())
 
 	second := open(t, path)
@@ -42,9 +42,11 @@ func TestJournalSurvivesReopen(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, uint64(6), highest, "the highest index survives a reopen")
-	got, err := second.Get(ctx, "a.example.test")
+	queue, err := second.Pending(ctx, "a.example.test")
 	require.NoError(t, err)
-	assert.Equal(t, storetest.PendingEntry("a.example.test").Entry, got.Entry)
+	require.Len(t, queue, 1)
+	got := queue[0]
+	assert.Equal(t, pendingEntry("a.example.test", 0).Entry, got.Entry)
 	assert.Equal(t, uint64(7), got.FromSize)
 	assert.Equal(t, 1, got.Attempts)
 	assert.Equal(t, assert.AnError.Error(), got.LastError)
@@ -52,6 +54,22 @@ func TestJournalSurvivesReopen(t *testing.T) {
 
 // TestJournalIsExclusive: a second open of the same file fails while the
 // first holds it, naming the file, and succeeds once it is closed.
+// TestJournalRefusesOtherSchema: a journal at a schema version not this
+// server's, such as one an earlier build wrote, fails Open.
+func TestJournalRefusesOtherSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), journal.File)
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	_, err = db.Exec(`PRAGMA user_version = 2`)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	_, err = journal.Open(path)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, path)
+	assert.ErrorContains(t, err, "schema version 2")
+}
+
 func TestJournalIsExclusive(t *testing.T) {
 	path := filepath.Join(t.TempDir(), journal.File)
 	first, err := journal.Open(path)
@@ -67,20 +85,16 @@ func TestJournalIsExclusive(t *testing.T) {
 	require.NoError(t, second.Close())
 }
 
-// TestJournalKeepsLockAfterCancel: calls whose context ended still run,
-// so no query is interrupted and the lock is never dropped with its
-// connection.
+// TestJournalKeepsLockAfterCancel: a call whose context ended before it
+// ran fails, and the journal still writes and refuses a second open.
 func TestJournalKeepsLockAfterCancel(t *testing.T) {
 	path := filepath.Join(t.TempDir(), journal.File)
 	j := open(t, path)
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
-	require.NoError(t, j.Put(ended, storetest.PendingEntry("a.example.test")))
-	_, err := j.Get(ended, "a.example.test")
-	require.NoError(t, err)
-	_, err = j.List(ended)
-	require.NoError(t, err)
+	assert.ErrorIs(t, j.Put(ended, pendingEntry("a.example.test", 0)), context.Canceled)
 
-	_, err = journal.Open(path)
-	assert.ErrorContains(t, err, "is in use by another server process", "the first journal still holds the lock")
+	require.NoError(t, j.Put(context.Background(), pendingEntry("a.example.test", 0)))
+	_, err := journal.Open(path)
+	assert.ErrorContains(t, err, "is in use by another server process", "the journal still holds the lock")
 }

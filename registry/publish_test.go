@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/testkeys"
 )
@@ -21,9 +22,11 @@ import (
 // can tell a republish from a first publish, and refusing every write
 // when refuse is set.
 type recordingProvider struct {
-	*registry.MemoryDNSProvider
+	*dnsmemory.Provider
 	publishes, updates, removes int
 	refuse                      error
+	// removeDelay is how long Remove takes, unless ctx ends first.
+	removeDelay time.Duration
 }
 
 func (p *recordingProvider) Publish(ctx context.Context, zone, fqdn string, records []registry.Record) error {
@@ -31,7 +34,7 @@ func (p *recordingProvider) Publish(ctx context.Context, zone, fqdn string, reco
 		return p.refuse
 	}
 	p.publishes++
-	return p.MemoryDNSProvider.Publish(ctx, zone, fqdn, records)
+	return p.Provider.Publish(ctx, zone, fqdn, records)
 }
 
 func (p *recordingProvider) Update(ctx context.Context, zone, fqdn string, records []registry.Record) error {
@@ -39,15 +42,20 @@ func (p *recordingProvider) Update(ctx context.Context, zone, fqdn string, recor
 		return p.refuse
 	}
 	p.updates++
-	return p.MemoryDNSProvider.Update(ctx, zone, fqdn, records)
+	return p.Provider.Update(ctx, zone, fqdn, records)
 }
 
 func (p *recordingProvider) Remove(ctx context.Context, zone, fqdn string) error {
 	if p.refuse != nil {
 		return p.refuse
 	}
+	select {
+	case <-time.After(p.removeDelay):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	p.removes++
-	return p.MemoryDNSProvider.Remove(ctx, zone, fqdn)
+	return p.Provider.Remove(ctx, zone, fqdn)
 }
 
 // publishingRegistry is a registry over a memory store with the fixture
@@ -55,7 +63,7 @@ func (p *recordingProvider) Remove(ctx context.Context, zone, fqdn string) error
 // the default zone and other.example.test.
 func publishingRegistry(t *testing.T, externalURL string) (*registry.Registry, *recordingProvider, registry.Store) {
 	t.Helper()
-	provider := &recordingProvider{MemoryDNSProvider: registry.NewMemoryDNSProvider("agents.example.test", "other.example.test")}
+	provider := &recordingProvider{Provider: dnsmemory.New("agents.example.test", "other.example.test")}
 	store := memoryStore(t)
 	r := newRegistry(t, store, registry.Options{
 		Zone: "agents.example.test", Entity: "example.test", ExternalURL: externalURL,
@@ -83,7 +91,7 @@ func TestCreatePublishes(t *testing.T) {
 	rec, err := dnsid.ParseTXTRecord(txt[0].Value)
 	require.NoError(t, err)
 	require.NoError(t, rec.Validate(recordFQDN))
-	assert.Equal(t, recordCanonical, string(rec.CanonicalContent()))
+	assert.Equal(t, recordCanonical(agent), string(rec.CanonicalContent()))
 	sig, err := base64.RawURLEncoding.DecodeString(rec.Signature)
 	require.NoError(t, err)
 	assert.True(t, ed25519.Verify(testkeys.Public(t, "ed25519-a"), rec.CanonicalContent(), sig), "the published value verifies against the entity key")
@@ -107,7 +115,7 @@ func TestCreatePublishes(t *testing.T) {
 		assert.Len(t, provider.Lookup("bob.other.example.test"), 1)
 		// The records are the agent's in its zone: withdrawing them there
 		// is what empties the names.
-		require.NoError(t, provider.MemoryDNSProvider.Remove(context.Background(), "other.example.test", "bob.other.example.test"))
+		require.NoError(t, provider.Provider.Remove(context.Background(), "other.example.test", "bob.other.example.test"))
 		assert.Empty(t, provider.Lookup("_dnsid.bob.other.example.test"))
 		assert.Empty(t, provider.Lookup("bob.other.example.test"))
 	})

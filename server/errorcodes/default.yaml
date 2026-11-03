@@ -1,0 +1,28 @@
+# The default error code profile: the error code the server answers for
+# each key. docs/configuration.md lists the keys and their statuses.
+self_managed_disabled: self_managed_disabled
+invalid_domain: invalid_domain
+domain_outside_zone: domain_outside_zone
+domain_reserved: domain_reserved
+apex_needs_address: apex_needs_address
+invalid_public_key: invalid_public_key
+invalid_capabilities_url: invalid_capabilities_url
+agent_exists: agent_exists
+not_found: not_found
+method_not_allowed: method_not_allowed
+bad_request: bad_request
+invalid_cursor: invalid_cursor
+signing_kid_empty: signing_kid_empty
+signing_kid_mismatch: signing_kid_mismatch
+wrong_state: wrong_state
+wrong_agent: wrong_agent
+preparation_not_found: preparation_not_found
+invalid_entry: invalid_entry
+preparation_mismatch: preparation_mismatch
+signature_invalid: signature_invalid
+entry_busy: submission_busy
+tlog_unavailable: tlog_unavailable
+unauthorized: unauthorized
+internal: internal
+internal_server_error: internal_server_error
+not_implemented: not_implemented

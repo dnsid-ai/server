@@ -8,6 +8,24 @@ import (
 	"time"
 )
 
+// Defines values for AgentDetailChainRecordStatus.
+const (
+	AgentDetailChainRecordStatusAccepted   AgentDetailChainRecordStatus = "accepted"
+	AgentDetailChainRecordStatusSubmitting AgentDetailChainRecordStatus = "submitting"
+)
+
+// Valid indicates whether the value is a known member of the AgentDetailChainRecordStatus enum.
+func (e AgentDetailChainRecordStatus) Valid() bool {
+	switch e {
+	case AgentDetailChainRecordStatusAccepted:
+		return true
+	case AgentDetailChainRecordStatusSubmitting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HealthResponseStatus.
 const (
 	HealthResponseStatusDraining  HealthResponseStatus = "draining"
@@ -264,9 +282,9 @@ type Agent struct {
 
 // AgentDetail defines model for AgentDetail.
 type AgentDetail struct {
-	// ChainRecordStatus Absent.
-	ChainRecordStatus *string   `json:"chain_record_status,omitempty"`
-	CreatedAt         time.Time `json:"created_at"`
+	// ChainRecordStatus Where the agent's ISSUANCE entry is, so a client can poll by FQDN without resubmitting; submitting while the registry's pending-entry journal holds it, accepted once it is in the log, and absent before it is submitted.
+	ChainRecordStatus *AgentDetailChainRecordStatus `json:"chain_record_status,omitempty"`
+	CreatedAt         time.Time                     `json:"created_at"`
 
 	// DnsPublished Whether the registry has published the agent's record and JWKS
 	// into the managed zone. False for a self-managed agent.
@@ -312,6 +330,9 @@ type AgentDetail struct {
 	TransactionId *string   `json:"transaction_id,omitempty"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
+
+// AgentDetailChainRecordStatus Where the agent's ISSUANCE entry is, so a client can poll by FQDN without resubmitting; submitting while the registry's pending-entry journal holds it, accepted once it is in the log, and absent before it is submitted.
+type AgentDetailChainRecordStatus string
 
 // AgentError defines model for AgentError.
 type AgentError struct {
@@ -576,11 +597,11 @@ type SubmissionResult struct {
 	// ErrorCode Why the entry was rejected, when it was.
 	ErrorCode *string `json:"error_code,omitempty"`
 
-	// Index The entry's index in the log; set once accepted.
+	// Index The entry's index in the log; present when `state` is `accepted`.
 	Index *uint64 `json:"index,omitempty"`
 	KeyId *string `json:"key_id,omitempty"`
 
-	// Lr The log reference the entry was appended to.
+	// Lr The entry's final event reference; present when `state` is `accepted`.
 	Lr    *string         `json:"lr,omitempty"`
 	State SubmissionState `json:"state"`
 }

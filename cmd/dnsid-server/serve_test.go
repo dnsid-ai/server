@@ -13,19 +13,22 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
-	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
+	signermemory "github.com/dnsid-ai/server/components/signer/memory"
+	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/config"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/registry/journal"
 	"github.com/dnsid-ai/server/server/generated"
-	"github.com/dnsid-ai/server/sqlite"
 	"github.com/dnsid-ai/server/testkeys"
 )
 
@@ -148,7 +151,7 @@ func TestServeRejectsUnknownSigner(t *testing.T) {
 	file.Signer = config.Plugin{Name: "kms"}
 	err := serve(context.Background(), file, true)
 	require.Error(t, err)
-	assert.Equal(t, `unknown signer.name "kms" (known: file, memory)`, err.Error())
+	assert.Equal(t, `unknown signer.name "kms" (known: file)`, err.Error())
 }
 
 func TestServeRejectsUnknownSignerField(t *testing.T) {
@@ -240,12 +243,12 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Equal(t, generated.RegistryStatusVERIFICATION, detail.Status)
 	require.NotNil(t, detail.ProtocolStatus)
 	assert.Equal(t, generated.ProtocolStatusPROVISIONING, detail.ProtocolStatus.State)
-	assert.Contains(t, logs.String(), "WARNING")
-	assert.Contains(t, logs.String(), "anonymous")
+	assert.Contains(t, logs.String(), "WARN auth is anonymous")
 	assert.Contains(t, logs.String(), "zone=test entity=registry.test external_url=https://test")
 	assert.Contains(t, logs.String(), "signer=memory")
+	assert.Contains(t, logs.String(), "WARN signer is memory")
 	assert.Contains(t, logs.String(), "dns=memory")
-	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=test/tlog tlog_scope=public resume_interval=1m0s events=log)")
+	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=test/tlog tlog_scope=public resume_interval=1m0s events=log error_codes=default\n")
 	assert.Contains(t, logs.String(), "event CREATED agent="+created.Domain+" from=PENDING to=PROVISIONING at=", "the log plugin writes the registration's event")
 	dir := logDirFromLogs(t, logs)
 	assert.NoDirExists(t, dir, "the local profile's log is removed at exit")
@@ -303,7 +306,7 @@ func serveOnce(t *testing.T, addr, path string, fn func()) {
 // TestEntityKeySurvivesRestart is the done-when check of step 4.1 at the
 // command: a file selecting the file signer serves the same entity key
 // after a restart on the same data directory, from a key file with mode
-// 0600; the memory signer gives a different key each start.
+// 0600; a file cannot select the memory signer.
 func TestEntityKeySurvivesRestart(t *testing.T) {
 	data := t.TempDir()
 	addr := freeAddr(t)
@@ -329,13 +332,12 @@ func TestEntityKeySurvivesRestart(t *testing.T) {
 		assert.FileExists(t, keyPath)
 	})
 
-	t.Run("memory signer", func(t *testing.T) {
-		path := writeConfig(t, "data: "+t.TempDir()+"\nzone: agents.example.test\nsigner:\n  name: memory\n")
-		var first, second string
-		serveOnce(t, addr, path, func() { first = entityKeyKID(t, addr, "agents.example.test") })
-		serveOnce(t, addr, path, func() { second = entityKeyKID(t, addr, "agents.example.test") })
-		assert.NotEqual(t, first, second, "a memory key is fresh each start")
-		assert.NoFileExists(t, filepath.Join(data, "memory"))
+	t.Run("a file cannot select the memory signer", func(t *testing.T) {
+		file, err := config.Load(writeConfig(t, "data: "+t.TempDir()+"\nzone: agents.example.test\nsigner:\n  name: memory\n"))
+		require.NoError(t, err)
+		err = serve(context.Background(), file, false)
+		require.Error(t, err)
+		assert.Equal(t, `unknown signer.name "memory" (known: file)`, err.Error())
 	})
 }
 
@@ -402,7 +404,7 @@ func TestServeWithAnonymousFile(t *testing.T) {
 	assert.Equal(t, http.StatusCreated, createStatus)
 	assert.True(t, strings.HasSuffix(created.Domain, ".agents.example.test"), "domain %q is not under the file's zone", created.Domain)
 	assert.Equal(t, "example.test", created.PublicationConfig.GovernanceId)
-	assert.Contains(t, logs.String(), "WARNING")
+	assert.Contains(t, logs.String(), "WARN auth is anonymous")
 	assert.Contains(t, logs.String(), "zone=agents.example.test entity=example.test")
 }
 
@@ -542,7 +544,7 @@ dns:
 	assert.Equal(t, "domain_outside_zone", outside.Error)
 	assert.Contains(t, outside.Message, "agent.example.test")
 	assert.Contains(t, logs.String(), "dns=memory")
-	assert.Contains(t, logs.String(), "WARNING: dns is memory")
+	assert.Contains(t, logs.String(), "WARN dns is memory")
 }
 
 // postAPI registers an agent under domain with a fresh key and returns the
@@ -821,6 +823,7 @@ func TestLogKeysSurviveRestart(t *testing.T) {
 func TestServeRejectsUnknownLog(t *testing.T) {
 	file := localProfile()
 	file.DataDir = t.TempDir()
+	file.Signer = config.Plugin{} // the memory signer is the local profile's alone
 	file.TLog = config.Plugin{Name: "s3"}
 	err := serve(context.Background(), file, false)
 	require.Error(t, err)
@@ -830,6 +833,7 @@ func TestServeRejectsUnknownLog(t *testing.T) {
 func TestServeRejectsUnknownLogField(t *testing.T) {
 	file := localProfile()
 	file.DataDir = t.TempDir()
+	file.Signer = config.Plugin{} // the memory signer is the local profile's alone
 	file.TLog = config.Plugin{Name: "tessera", Config: map[string]any{"path": "x"}}
 	err := serve(context.Background(), file, false)
 	require.Error(t, err)
@@ -857,7 +861,7 @@ func TestServeEvents(t *testing.T) {
 			status, _ := createAgent(t, addr)
 			require.Equal(t, http.StatusCreated, status)
 		})
-		assert.Contains(t, logs.String(), " events=none)")
+		assert.Contains(t, logs.String(), " events=none error_codes=default\n")
 		assert.NotContains(t, logs.String(), "event CREATED")
 	})
 	t.Run("unknown name", func(t *testing.T) {
@@ -889,6 +893,7 @@ func TestServeOpensJournal(t *testing.T) {
 		defer held.Close()
 		file := localProfile()
 		file.DataDir = data
+		file.Signer = config.Plugin{} // the memory signer is the local profile's alone
 		err = serve(context.Background(), file, false)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "is in use by another server process")
@@ -907,27 +912,6 @@ func TestServeOpensJournal(t *testing.T) {
 	assert.Contains(t, logs.String(), " resume_interval=1m0s ", "a minute by default")
 }
 
-// TestResumePassWarns: an entry the pass cannot finish is one warning line
-// in key=value form.
-func TestResumePassWarns(t *testing.T) {
-	logs := captureLog(t)
-	ctx := context.Background()
-	st, err := sqlite.Open(sqlite.Memory)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = st.Close() })
-	pending := registry.NewMemoryJournal()
-	reg, err := registry.New(st, registry.Options{Zone: "agents.example.test", Journal: pending})
-	require.NoError(t, err)
-	key, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-a"))
-	require.NoError(t, err)
-	agent, err := reg.Create(ctx, registry.CreateRequest{OperationalKey: key})
-	require.NoError(t, err)
-	require.NoError(t, pending.Put(ctx, &registry.PendingEntry{FQDN: agent.FQDN, Type: dnsidlog.LogEventRetirement, Entry: []byte("entry"), MarkedAt: time.Now().Add(-time.Hour)}))
-
-	resumePass(ctx, reg)
-	assert.Contains(t, logs.String(), "WARNING: pending log entry fqdn="+agent.FQDN+" type=RETIREMENT age=1h0m0s attempts=1 last_error=\"registry: no finish for a RETIREMENT entry\"")
-}
-
 // TestServeRefusesLogOlderThanJournal: a journal that finished an entry
 // over a log that does not reach it stops the start before the listener
 // opens, naming both numbers.
@@ -935,15 +919,141 @@ func TestServeRefusesLogOlderThanJournal(t *testing.T) {
 	data := t.TempDir()
 	j, err := journal.Open(filepath.Join(data, journal.File))
 	require.NoError(t, err)
-	require.NoError(t, j.Complete(context.Background(), "agent.agents.example.test", 2))
+	require.NoError(t, j.Complete(context.Background(), "agent.agents.example.test", 0, 2))
 	require.NoError(t, j.Close())
 
 	addr := freeAddr(t)
 	file := localProfile()
 	file.DataDir, file.Listen = data, addr
+	file.Signer = config.Plugin{} // the memory signer is the local profile's alone
 	err = serve(context.Background(), file, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "highest_index=2 log_size=0")
 	_, dialErr := net.Dial("tcp", addr)
 	assert.Error(t, dialErr, "the listener never opened")
+}
+
+func TestServeRejectsUnknownErrorCodeKey(t *testing.T) {
+	file := localProfile()
+	file.ErrorCodes = writeConfig(t, "entry_busy: BUSY\nsubmission_busy: X\n")
+	err := serve(context.Background(), file, true)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `unknown key "submission_busy"`)
+}
+
+// TestServeWithErrorCodesFile: a file named relative to the data directory
+// that leaves keys out starts with one warning naming them, and answers its
+// own code for the keys it names.
+func TestServeWithErrorCodesFile(t *testing.T) {
+	addr := freeAddr(t)
+	data := t.TempDir()
+	codes := filepath.Join(data, "error-codes.yaml")
+	require.NoError(t, os.WriteFile(codes, []byte("not_implemented: NOT_YET\n"), 0o600))
+	path := writeConfig(t, "listen: "+addr+"\ndata: "+data+"\nzone: agents.example.test\nauth:\n  name: anonymous\nerror_codes: error-codes.yaml\n")
+	var status int
+	var body generated.ErrorResponse
+	logs := serveFile(t, path, func(*syncBuffer) {
+		waitHealthy(t, addr)
+		status, body = getAPI(t, addr, "/api/v1/api-keys")
+	})
+	assert.Equal(t, http.StatusNotImplemented, status)
+	assert.Equal(t, "NOT_YET", body.Error)
+	assert.Contains(t, logs.String(), "WARN error_codes "+codes+" leaves out self_managed_disabled, invalid_domain,")
+	assert.Contains(t, logs.String(), "error_codes="+codes+"\n")
+}
+
+func TestErrorCodesPath(t *testing.T) {
+	for setting, want := range map[string]string{
+		"default":               "default",
+		"legacy":                "legacy",
+		"error-codes.yaml":      "/data/error-codes.yaml",
+		"codes/legacy.yaml":     "/data/codes/legacy.yaml",
+		"/etc/dnsid/codes.yaml": "/etc/dnsid/codes.yaml",
+	} {
+		assert.Equal(t, want, errorCodesPath(setting, "/data"), setting)
+	}
+}
+
+// blockedLog is an empty log whose Append blocks until its context ends,
+// and which records whether it closed after that Append returned.
+type blockedLog struct {
+	openedLog
+	started             chan struct{}
+	returned, afterward atomic.Bool
+}
+
+func (*blockedLog) Prefix() string                       { return "https://registry.example.test/tlog" }
+func (*blockedLog) Scope() string                        { return "public" }
+func (*blockedLog) Size(context.Context) (uint64, error) { return 0, nil }
+func (*blockedLog) Find(context.Context, string, uint64) ([]registry.LoggedEntry, error) {
+	return nil, nil
+}
+
+func (l *blockedLog) Append(ctx context.Context, _ []byte) (uint64, error) {
+	l.started <- struct{}{}
+	<-ctx.Done()
+	l.returned.Store(true)
+	return 0, ctx.Err()
+}
+
+func (l *blockedLog) Close(context.Context) error {
+	l.afterward.Store(l.returned.Load())
+	return nil
+}
+
+// TestShutdownWaitsForBackgroundAppend: shutdown ends an acknowledged
+// entry's append in progress and waits for it before it closes the log.
+func TestShutdownWaitsForBackgroundAppend(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlite.Open(sqlite.Memory)
+	require.NoError(t, err)
+	signer, err := signermemory.New()
+	require.NoError(t, err)
+	l := &blockedLog{started: make(chan struct{}, 1)}
+	reg, err := registry.New(st, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test",
+		Signer: signer, DNSProvider: dnsmemory.New("agents.example.test"), TransparencyLog: l})
+	require.NoError(t, err)
+	key, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-a"))
+	require.NoError(t, err)
+	agent, err := reg.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	require.NoError(t, err)
+	prepared, _, err := reg.PrepareIssuance(ctx, agent.FQDN)
+	require.NoError(t, err)
+
+	run := &running{store: st, tlog: &profileLog{openedLog: l}}
+	loopCtx, stop := context.WithCancel(ctx)
+	run.stopResumePending, run.resumePendingDone = stop, make(chan struct{})
+	go func() {
+		defer close(run.resumePendingDone)
+		reg.Run(loopCtx, time.Hour)
+	}()
+	result, err := reg.Activate(ctx, agent.FQDN, countersigned(t, prepared))
+	require.NoError(t, err)
+	require.Equal(t, registry.IssuanceSubmitting, result.State)
+	<-l.started
+
+	require.NoError(t, run.shutdown())
+	assert.True(t, l.afterward.Load(), "the log closed after the append returned")
+}
+
+// countersigned adds the ed25519-a key's countersignature to prepared.
+func countersigned(t *testing.T, prepared []byte) []byte {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "operational.json")
+	require.NoError(t, os.WriteFile(path, testkeys.JWK(t, "ed25519-a-private"), 0o600))
+	keys, err := dnsid.NewLocalKeyProvider(path)
+	require.NoError(t, err)
+	var lr struct {
+		LR string `json:"lr"`
+	}
+	require.NoError(t, json.Unmarshal(prepared, &lr))
+	client, err := c2sptlog.New(lr.LR)
+	require.NoError(t, err)
+	event, err := client.ParsePreparedEvent(prepared)
+	require.NoError(t, err)
+	event, err = client.SignPreparedEvent(context.Background(), event, c2sptlog.SignerOperationalCountersignature, keys)
+	require.NoError(t, err)
+	entry, err := client.PreparedEntryBytes(context.Background(), event)
+	require.NoError(t, err)
+	return entry
 }

@@ -32,7 +32,8 @@ The top level is closed. A field that is not in the following table fails the st
 | `entity` | the zone | The accountable entity, the `gi` of every record this registry publishes and the host of the entity key. |
 | `external_url` | `https://<zone>` | The origin address written into the `_dnsid` records for the HTTP endpoints directed at this server: every agent's status document (`su`) and the log (`lr`), such as `https://registry.example.com`. Every agent's name is also pointed at its host by the address record the registry publishes. An absolute `https` URL with a host and nothing else; `http` is refused, since the draft requires `su` over HTTPS and a relying party rejects a record without it. The loader takes any string, the server checks the form at start. See [The record's hosts](#the-records-hosts). |
 | `zone_cache_ttl` | `1m` | How long the registry keeps the DNS provider's answer about whether a zone exists, positive or negative, as a duration such as `30s`. See [Managed zones](#managed-zones). |
-| `resume_interval` | `1m` | The time between two passes over the pending-entry journal, which finish the log entries a request left in flight, as a duration such as `30s`; a negative one fails the start. See [The `tlog` block](#the-tlog-block). |
+| `resume_interval` | `1m` | The time between two runs of the resume pending process, which retries the log entries the pending-entry journal holds and writes the warning lines, as a duration such as `30s`; a negative one fails the start. Each acknowledged submit is appended at once, not on this interval. See [The `tlog` block](#the-tlog-block). |
+| `error_codes` | `default` | The error code profile: `default`, `legacy`, or the path of a YAML file mapping keys to error codes, relative to `data` unless absolute. See [Error codes](#error-codes). |
 | `store` | the sqlite plugin | The registry's store. See [Blocks](#blocks). |
 | `auth` | none: every `/api/v1` request is refused | The server's authenticator, which establishes who a `/api/v1` request comes from. See [Blocks](#blocks). |
 | `signer` | the file plugin | The entity key, which signs every record. See [Blocks](#blocks). |
@@ -69,6 +70,61 @@ Every record's `lr` names this server's transparency log by its scope and its UR
 An agent's records are published into its zone through the DNS provider when it is registered, republished on every later transition and withdrawn when it is retired or revoked. Each happens inside the same store transaction as the transition, so the state the registry stores and the records in DNS change together or not at all. A registration whose records the provider refuses did not happen. The status route's `dns_published` follows from the state: true in PROVISIONING and ACTIVE, false otherwise.
 
 Two records go under the name: the signed `_dnsid` TXT record at `_dnsid.<fqdn>`, and the address record at `<fqdn>` itself, an `A` or `AAAA` when the external URL's host is an IP literal and a `CNAME` when it is a name, both with a TTL of five minutes. The address record is what makes a name under a zone the registry has just started holding resolve to the front end that serves the agent's documents, with nothing added by hand. Its target is the host of `external_url`: the one front end that reaches the API is where the agents' names go too, since the server serves each agent's operational key document on the agent's own name. An operator who needs an `A` record rather than a `CNAME`, as a name at a zone apex does, gives `external_url` an IP literal, `https://192.0.2.10`, which dnsid-go accepts in `su`. For an agent at a zone apex the `A` or `AAAA` sits beside the zone's SOA and NS, where a `CNAME` cannot, so an external URL whose host is a name refuses the apex (see [Managed zones](#managed-zones)).
+
+## Error codes
+
+Every refusal the server answers has an error code, the `error` member of the body, which a client matches on; the `message` beside it is for a person. Each kind of refusal has a stable key, and an error code profile maps every key to the error code the server answers. The `error_codes` field names the profile: a built-in one, or the path of a YAML file. The codes the [API surface](surface.md) and the conformance suites name are the `default` profile's, so a server running another profile fails the scenarios that check a respelt code, on purpose.
+
+Two profiles are built in:
+
+- `default`: this server's own codes, in lower case. A file with no `error_codes` field runs it, as does the no-file profile.
+- `legacy`: the `default` codes with the three this server sends that dnsid-go v0.40.0 classifies a submission by in dnsid-go's spelling. Under `default`, dnsid-go reads a 409 `submission_busy` as a rejected submission and gives up; under `legacy`, it reads `TLOG_SUBMISSION_BUSY` as a pending one and retries the same bytes. The other two codes it classifies the same way under both, by status under `default` and by name under `legacy`. The busy key answers on the revoke, cancel and retire routes as well as the events route, so those routes follow.
+
+To switch a server to `legacy`, add one line to its file:
+
+```yaml
+error_codes: legacy
+```
+
+A file of your own is a YAML map from key to error code:
+
+```yaml
+entry_busy: SUBMISSION_BUSY
+tlog_unavailable: LOG_UNAVAILABLE
+```
+
+A name other than `default` or `legacy` is a path, read at start. A relative path is read under `data`, so `error_codes: error-codes.yaml` reads `/data/error-codes.yaml` by default; an absolute path is read as written, such as a file mounted read-only beside the configuration file. The start fails when the file names a key that is not in the following table, or maps a key to an empty code. It also fails when two keys map to the same code, a key the file leaves out included, since a client could not tell those two refusals apart. A key the file leaves out takes the `default` profile's code, and the start line is preceded by one warning naming every such key. The start line names the profile as `error_codes=`.
+
+| Key | `default` | `legacy` | Status | When |
+|---|---|---|---|---|
+| `self_managed_disabled` | `self_managed_disabled` | the same | 403 | A registration that is not managed. |
+| `invalid_domain` | `invalid_domain` | the same | 400 | A registration whose domain is not a DNS name. |
+| `domain_outside_zone` | `domain_outside_zone` | the same | 400 | A registration whose domain no held zone covers. |
+| `domain_reserved` | `domain_reserved` | the same | 400 | A registration for the entity or the external URL's host. |
+| `apex_needs_address` | `apex_needs_address` | the same | 400 | A zone apex registration while the external URL's host is a name. |
+| `invalid_public_key` | `invalid_public_key` | the same | 400 | A registration with no key or one that is not an operational key. |
+| `invalid_capabilities_url` | `invalid_capabilities_url` | the same | 400 | A `capabilities_url` the record's `cu` tag cannot carry. |
+| `agent_exists` | `agent_exists` | the same | 409 | A registration of a name already taken. |
+| `not_found` | `not_found` | the same | 404 | An agent, document, tile or route that does not exist. |
+| `method_not_allowed` | `method_not_allowed` | the same | 405 | A method other than GET on a document or the log's read routes. |
+| `bad_request` | `bad_request` | the same | 400 | A request the document or the route refuses, such as an entry over the size limit or an unknown revocation reason. |
+| `invalid_cursor` | `invalid_cursor` | the same | 400 | An agent list cursor this server did not issue. |
+| `signing_kid_empty` | `signing_kid_empty` | the same | 422 | A record request with no `signingKid`. |
+| `signing_kid_mismatch` | `signing_kid_mismatch` | the same | 422 | A record request naming a key other than the entity key. |
+| `wrong_state` | `wrong_state` | the same | 409 | A request the agent's state does not allow. |
+| `wrong_agent` | `wrong_agent` | the same | 409 | A revoke or retire whose `agent_id` is not the agent the path names. |
+| `preparation_not_found` | `preparation_not_found` | the same | 404 | An entry submitted with no preparation to check it against. |
+| `invalid_entry` | `invalid_entry` | `TLOG_INVALID_ENTRY` | 422 | A submitted body that is not a log entry the route takes. |
+| `preparation_mismatch` | `preparation_mismatch` | `TLOG_PREPARATION_MISMATCH` | 422 | An entry whose bytes differ from its preparation. |
+| `signature_invalid` | `signature_invalid` | the same | 422 | An entry without a valid operational countersignature. |
+| `entry_busy` | `submission_busy` | `TLOG_SUBMISSION_BUSY` | 409 | A submit, revoke, cancel or retire while another log entry for the agent is being submitted. |
+| `tlog_unavailable` | `tlog_unavailable` | the same | 503 | No transparency log, or one that did not answer. |
+| `unauthorized` | `unauthorized` | the same | 401 | A `/api/v1` request with no credential the authenticator accepts. |
+| `internal` | `internal` | the same | 500 | A fault in a handler. |
+| `internal_server_error` | `internal_server_error` | the same | 500 | A request the validator could not check. |
+| `not_implemented` | `not_implemented` | the same | 501 | A route no step has landed yet. |
+
+`internal_server_error` and `internal` are both 500: the first is the request validator's, for a request it could not check against the embedded document, and the second a handler's fault.
 
 ## Blocks
 
@@ -109,11 +165,10 @@ The `anonymous` plugin accepts every request as the principal named `anonymous`,
 | Plugin | `config` keys | Default |
 |---|---|---|
 | `file` | `path`: the key file | `entity.jwk` under `data` |
-| `memory` | none | |
 
 The signer holds the entity key: the Ed25519 key that signs every record this registry publishes and whose public half is the entity key document. A file with no `signer` block runs the `file` plugin. It reads the private key from its file at start and, when there is no file, generates one and writes it there with mode `0600`. The file is a private JWK (`kty` OKP, `crv` Ed25519, `x`, `d`, and the `kid` and `alg` the document serves), so the same key signs across restarts. A file that is not such a key fails the start rather than being replaced. Back the file up with the store: a registry that loses its entity key starts with a new one, and every record signed with the old key stops verifying until it is signed again. A key that leaks lets anyone sign records in the entity's name.
 
-The `memory` plugin generates a key at start and keeps it in the process alone, so every start has a different key. It is what the no-file profile runs, since that profile writes nothing to disk.
+The no-file profile instead generates a key at start and keeps it in the process alone, since that profile writes nothing to disk, and `serve` logs a warning that the key is lost at exit. A configuration file cannot select this signer: every restart would change the key, and no record signed before the restart would verify again.
 
 ### The `dns` block
 
@@ -150,7 +205,7 @@ The plugin is named for the library that writes the log, as `sqlite` is. Tessera
 
 Each key file holds one note signing key on one line, `PRIVATE+KEY+<name>+<hash>+<key>`, which is the format tessera and dnsid-go read. The log key is named for the origin and signs every checkpoint. The witness key is named `witness.<origin>` and cosigns the checkpoint each time it is served, adding the time of the read that a relying party's freshness rule checks. The server generates each file with mode `0600` when it is missing and reads it back on later starts. A file that is not a note signing key fails the start and is left in place. A key named for another origin does the same, and the error names both origins.
 
-The top-level `resume_interval` is the time between two passes over the pending-entry journal. The journal is the file `journal.db` under `data`, on the same SQLite driver as the store, and holds each log entry from before the registry marks it in the store until it is finished, with its exact bytes and the log's size before the append. When an append, a lookup or the finish after it fails, the entry stays there. The server resumes it on the client's retry, on start and on every pass: it looks for the bytes in the log and finishes with the index it finds, or appends them when they are absent. One pass runs at a time. Each attempt waits at most five seconds for the log to answer a lookup, to publish a checkpoint that covers the entry it found, or to accept an append. A storage write that never returns, such as one on a stalled disk, cannot be cancelled, and an entry stuck that way keeps the pass waiting. The server holds an exclusive lock on `journal.db` while it runs, so a second server started on the same volume fails at start with an error naming the file. Each pass writes one line per entry it could not finish, in the form `WARNING: pending log entry fqdn=<name> type=<entry type> age=<since journaled> attempts=<failures> last_error="<message>"`. An entry that stays there is the signal to look at the log and the DNS provider. A data volume that fills up or hangs shows up on the first submit after it, not before: disk health is the platform's to watch. The no-file profile keeps the journal in memory, as it does the log. The journal is not a plugin, and no block names it, which is why its interval is a top-level setting rather than a key of the `tlog` block, whose shape is a plugin's `name` and `config`.
+The top-level `resume_interval` is the time between two runs of the resume pending process. The journal is the file `journal.db` under `data`, on the same SQLite driver as the store, and holds each log entry from the journal write until the store holds both its move and the head that says it is in the log, an ordered queue per agent, with its exact bytes and the log position its lookup starts from: the log's size before a submit's append, and for a revoke or retire the highest size the server has seen the log reach, so a revoke or retire never waits on the log for it. The server appends each entry a submit acknowledged as soon as the submit returns, in the background. When a store move, an append, a lookup or the finish after it fails, the entry stays there. The resume pending process resumes it on start and on every run, which is the retry and the warning lines alone: it makes any store move the entries call for, then looks for the bytes in the log and finishes with the index it finds, or appends them when they are absent. An entry the store contradicts, such as one for an agent the store no longer holds, stays and is warned about on every run. Runs never overlap. Each attempt waits at most five seconds for the log to answer a lookup, to publish a checkpoint that covers the entry it found, or to accept an append. A storage write that never returns, such as one on a stalled disk, cannot be cancelled, and an entry stuck that way keeps the resume pending process waiting. So does a DNS provider call that never returns, since the five seconds bound the log and not a store move. The server holds an exclusive lock on `journal.db` while it runs, so a second server started on the same volume fails at start with an error naming the file. Each run writes one line per entry it could not finish, in the form `WARN pending log entry fqdn=<name> seq=<sequence> type=<entry type> age=<since journaled> attempts=<failures> last_error="<message>"`. An entry that stays there is the signal to look at the log and the DNS provider. A data volume that fills up or hangs shows up on the first submit after it, not before: disk health is the platform's to watch. The no-file profile keeps the journal in memory, as it does the log. The journal is not a plugin, and no block names it, which is why its interval is a top-level setting rather than a key of the `tlog` block, whose shape is a plugin's `name` and `config`.
 
 The journal also keeps the highest log index of any entry the server finished. At start, before it listens, the server compares the log's size with that index. When the log does not reach it, the log was restored from an older backup than the store and the journal, and the start fails with `highest_index=<n> log_size=<m>` in the error. A new server with no finished entry starts as usual.
 
@@ -173,11 +228,11 @@ tlog:
 
 Every transition of an agent has an event, registration included: `CREATED` for the registration, `READY` for activation, `REVOKED` and `RETIRED`. The registry hands each one to the plugin this block selects after the transition commits, so an event always describes a change that happened. The server stores no events, and no route serves them (ADR 0006). The transparency log keeps the signed history a relying party reads.
 
-The `log` plugin writes one line per event to the server's log, beside the start line. A file with no `events` block, and the no-file profile, run it. The line carries the type, the agent, the two spec states, the time, and the revocation reason and the log entry type when the transition has them:
+The `log` plugin writes one line per event to the server's log, beside the start line. A file with no `events` block, and the no-file profile, run it. After its level, the line carries the type, the agent, the two spec states, the time, and the revocation reason and the log entry type when the transition has them:
 
 ```
-event CREATED agent=alice.agents.example.com from=PENDING to=PROVISIONING at=2026-10-27T10:00:00Z
-event READY agent=alice.agents.example.com from=PROVISIONING to=ACTIVE at=2026-10-27T10:05:00Z log_entry=ISSUANCE
+INFO event CREATED agent=alice.agents.example.com from=PENDING to=PROVISIONING at=2026-10-27T10:00:00Z
+INFO event READY agent=alice.agents.example.com from=PROVISIONING to=ACTIVE at=2026-10-27T10:05:00Z log_entry=ISSUANCE
 ```
 
 The `none` plugin drops every event. An event is lost if the server stops between the commit and the call to the plugin. A plugin that must see every transition reads the transparency log as well. Two transitions of one agent close together can reach the plugin in either order; each line's `from`, `to` and `at` give the order.
@@ -189,7 +244,7 @@ events:
 
 ### Serve the zones locally
 
-`compose.yaml` at the repository root runs the server beside CoreDNS, for a developer's machine and the conformance workflow. The server runs [`dev/config.yaml`](../dev/config.yaml): the zone `test` with `https://127.0.0.1:8080` as the external URL, so each agent's name gets an `A` record for this machine, and the `zonefile` plugin writing under the `/data` volume. CoreDNS mounts the same volume read-only and runs [`dev/Corefile`](../dev/Corefile), which loads every `db.*` file under `/data/zones` and picks up a new or changed one within two seconds. It forwards every other name, so one resolver serves the whole machine. `make up` builds the image and starts both; `make down` stops them and keeps the volume, and `docker compose down -v` starts over. `make up CONFORMANCE=1` also runs the conformance suite against the stack, with the apex scenario on the second zone the profile holds, `apex.example.test`, and `TUI=1` beside it steps through the run; the apex is registered once per volume, so a second run needs `docker compose down -v` first.
+`compose.yaml` at the repository root runs the server beside CoreDNS, for a developer's machine and the conformance workflow. The server runs [`dev/config.yaml`](../dev/config.yaml): the zone `test` with `https://127.0.0.1:8080` as the external URL, so each agent's name gets an `A` record for this machine, and the `zonefile` plugin writing under the `/data` volume. CoreDNS mounts the same volume read-only and runs [`dev/Corefile`](../dev/Corefile), which loads every `db.*` file under `/data/zones` and picks up a new or changed one within two seconds. It forwards every other name, so one resolver serves the whole machine. `make up` builds the image and starts both; `make down` stops them and keeps the volume, and `docker compose down -v` starts over. A server started on a volume that an earlier build wrote, when the store still had migration steps, fails with the store's schema error; to clear the volume, run `docker compose down -v`. `make up CONFORMANCE=1` also runs the conformance suite against the stack, with the apex scenario on the second zone the profile holds, `apex.example.test`, and `TUI=1` beside it steps through the run; the apex is registered once per volume, so a second run needs `docker compose down -v` first.
 
 ```sh
 make up

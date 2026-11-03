@@ -168,7 +168,7 @@ func (f failingStore) InTransaction(context.Context, func(registry.Store) error)
 // a host that cannot be an agent's skips the lookup and still reaches
 // the API.
 func TestHostRoutingStoreFailure(t *testing.T) {
-	r, err := registry.New(failingStore{err: errors.New("store down")}, registry.Options{Zone: "agents.example.test"})
+	r, err := newWithDefaults(t, failingStore{err: errors.New("store down")}, registry.Options{Zone: "agents.example.test"})
 	require.NoError(t, err)
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
 

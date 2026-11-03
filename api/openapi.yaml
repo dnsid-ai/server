@@ -277,7 +277,13 @@ paths:
     post:
       operationId: revokeAgent
       summary: Revoke an agent
-      description: Allowed from any non-terminal state. The status document carries the reason code.
+      description: |
+        Allowed from any non-terminal state. The status document carries the
+        specification's reason code: owner_request is cessationOfOperation and
+        key_compromise is keyCompromise. An agent whose ISSUANCE entry is in the
+        transparency log gets a REVOCATION entry after the state changes; while
+        it is pending, status_note says so. The same reason again answers the
+        same; another is 409 wrong_state.
       tags: [agents]
       parameters:
         - $ref: "#/components/parameters/fqdn"
@@ -289,7 +295,7 @@ paths:
               $ref: "#/components/schemas/RevokeRequest"
       responses:
         "200":
-          description: The agent is REVOKED.
+          description: The agent is REVOKED, or CANCELLED when its ISSUANCE was never in the log.
           content:
             application/json:
               schema:
@@ -311,13 +317,18 @@ paths:
     post:
       operationId: cancelAgent
       summary: Cancel a registration in progress
-      description: Allowed from PENDING and PROVISIONING.
+      description: |
+        A revoke with owner_request of an agent whose ISSUANCE entry is not in
+        the transparency log, answered CANCELLED; cancelling again answers the
+        same. An agent whose identity was issued is 409 wrong_state and is
+        revoked or retired instead, so a cancel never puts an issuance or a
+        revocation in the log, which a revoke racing a pending ISSUANCE can.
       tags: [agents]
       parameters:
         - $ref: "#/components/parameters/fqdn"
       responses:
         "200":
-          description: The registration is CANCELLED.
+          description: The agent is REVOKED, and its status CANCELLED.
           content:
             application/json:
               schema:
@@ -337,7 +348,12 @@ paths:
     post:
       operationId: retireAgent
       summary: Retire an ACTIVE agent
-      description: Retirement keeps the operational key published as history; it is not a revocation.
+      description: |
+        Retirement ends an ACTIVE agent in good standing; it is not a
+        revocation. The records are withdrawn and the operational key stays
+        published as history. A RETIREMENT entry is appended to the
+        transparency log after the state changes; while it is pending,
+        status_note says so. Retiring again answers the same.
       tags: [agents]
       parameters:
         - $ref: "#/components/parameters/fqdn"
@@ -507,13 +523,13 @@ paths:
               $ref: "#/components/schemas/PreparedEntry"
       responses:
         "200":
-          description: The entry was in the log already; the result is the same as the submit that appended it.
+          description: The entry is in the log; the body carries its index and final event reference.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/SubmissionResult"
-        "201":
-          description: This request appended the entry to the log.
+        "202":
+          description: The registry holds the entry in its pending-entry journal and appends it on its own; poll the status route's `chain_record_status`, then send the same bytes again for the index.
           content:
             application/json:
               schema:
@@ -535,7 +551,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
-          description: The log did not take the entry. With submission_indeterminate the registry keeps the entry and resumes it; with tlog_unavailable nothing was submitted. Retry with the exact bytes.
+          description: The log did not answer before the entry was journaled, tlog_unavailable, and nothing was submitted, so retry with the exact bytes.
           content:
             application/json:
               schema:
@@ -977,7 +993,8 @@ components:
           nullable: true
         chain_record_status:
           type: string
-          description: Absent.
+          enum: [submitting, accepted]
+          description: Where the agent's ISSUANCE entry is, so a client can poll by FQDN without resubmitting; submitting while the registry's pending-entry journal holds it, accepted once it is in the log, and absent before it is submitted.
         transaction_id:
           type: string
           description: Absent.
@@ -1171,12 +1188,12 @@ components:
         index:
           type: integer
           format: uint64
-          description: The entry's index in the log; set once accepted.
+          description: The entry's index in the log; present when `state` is `accepted`.
         key_id:
           type: string
         lr:
           type: string
-          description: The log reference the entry was appended to.
+          description: The entry's final event reference; present when `state` is `accepted`.
         error_code:
           type: string
           description: Why the entry was rejected, when it was.

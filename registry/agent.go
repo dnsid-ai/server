@@ -84,14 +84,17 @@ type Agent struct {
 	OperationalKey OperationalKey
 
 	// StreamID names the agent's lifecycle stream in the log: the part
-	// after # in its record's lr. The registry sets it at create, or on
-	// the next move of an agent from before streams, and the caller
-	// never does.
+	// after # in its record's lr. The registry sets it at create, and
+	// the caller never does.
 	StreamID string
 
 	// Issuance is the agent's ISSUANCE preparation and what became of it,
 	// nil until PrepareIssuance makes one.
 	Issuance *Issuance
+
+	// Head is the last entry of the agent's stream the registry finished,
+	// nil until its ISSUANCE is in the log. The next entry chains from it.
+	Head *ChainHead
 }
 
 // NewAgent returns an agent at fqdn in PENDING, created and last

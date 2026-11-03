@@ -68,7 +68,7 @@ const (
 	provisioning  = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},"dns_published":true,` +
 		`"publication_config":{"publish_profile":"dnsid-draft-01","ku_url":"` + jwksURL + `","ek_url":"` + entityKeyURL + `","governance_id":"` + stubEntity + `","status_url":"` + statusURL + `","log_ref":"` + logRef + `"},` +
 		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
-	ready = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"READY","protocolStatus":{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"},"dns_published":true,` +
+	ready = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"READY","protocolStatus":{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"},"dns_published":true,"chain_record_status":"accepted",` +
 		`"publication_config":{"publish_profile":"dnsid-draft-01","ku_url":"` + jwksURL + `","ek_url":"` + entityKeyURL + `","governance_id":"` + stubEntity + `","status_url":"` + statusURL + `","log_ref":"` + logRef + `"},` +
 		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:01:00Z"}`
 	activeDocument = `{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"}`
@@ -125,7 +125,9 @@ type stubRegistrar struct {
 	replayStatus    int           // the status of a prepare replay, 200 when zero
 	acceptTampered  bool          // accept a submission whose bytes differ from the preparation
 	acceptAnything  bool          // accept a submission with no preparation to check it against
-	replayDiffers   bool          // answer a replay with another result
+	invalidEntry    string        // the 422 body for a submission that is no entry, invalidEntry when empty
+	replayDiffers   bool          // answer each replay with another result
+	replays         uint64        // how many replays the events route answered
 	replayAppends   bool          // append the entry again on a replay
 	issuance        *stubIssuance // the agent's preparation, nil until the prepare route made one
 	activated       bool          // whether the events route accepted the entry
@@ -913,8 +915,9 @@ func issuanceEntry(t *testing.T, lr, domain, governance string, operational jwk.
 // registerIssuance mounts the log write routes on the API mux: prepare
 // answers the entry the stub builds, the same bytes on every later call,
 // and events checks a submission against
-// the preparation as a registry does, appends it to the stub's log and
-// flips the agent to active. The fields pick the failing shapes.
+// the preparation as a registry does, appends it to the stub's log, flips
+// the agent to active and answers 202 submitting, then 200 accepted to
+// the same bytes. The fields pick the failing shapes.
 func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write func(http.ResponseWriter, answer)) {
 	t.Helper()
 	lr := logRef
@@ -956,16 +959,19 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 			write(w, answer{http.StatusBadRequest, badRequest})
 			return
 		}
+		sum := sha256.Sum256(entry)
 		result := func(status int, index uint64) {
-			sum := sha256.Sum256(entry)
 			write(w, answer{status, `{"state":"accepted","entry_hash":"` + hex.EncodeToString(sum[:]) + `","index":` + strconv.FormatUint(index, 10) + `,"lr":"` + lr + `@` + strconv.FormatUint(index, 10) + `"}`})
+		}
+		submitting := func() {
+			write(w, answer{http.StatusAccepted, `{"state":"submitting","entry_hash":"` + hex.EncodeToString(sum[:]) + `"}`})
 		}
 		if s.issuance == nil {
 			if s.acceptAnything {
 				s.issuance = &stubIssuance{}
 				s.issuance.entry, s.issuance.index, s.activated = entry, uint64(len(s.tlog.entries)), true
 				s.tlog.entries = append(s.tlog.entries, entry)
-				result(http.StatusCreated, s.issuance.index)
+				submitting()
 				return
 			}
 			write(w, answer{http.StatusNotFound, preparationNotFound})
@@ -976,7 +982,8 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 			case !bytes.Equal(entry, s.issuance.entry):
 				write(w, answer{http.StatusUnprocessableEntity, preparationMismatch})
 			case s.replayDiffers:
-				result(http.StatusOK, 9)
+				s.replays++
+				result(http.StatusOK, 8+s.replays)
 			case s.replayAppends:
 				s.tlog.entries = append(s.tlog.entries, entry)
 				result(http.StatusOK, s.issuance.index)
@@ -992,7 +999,7 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 		}
 		submitted, err := client.ParsePreparedEvent(entry)
 		if err != nil {
-			write(w, answer{http.StatusUnprocessableEntity, invalidEntry})
+			write(w, answer{http.StatusUnprocessableEntity, cmp.Or(s.invalidEntry, invalidEntry)})
 			return
 		}
 		prepared, err := client.ParsePreparedEvent(s.issuance.prepared)
@@ -1010,6 +1017,6 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 		}
 		s.issuance.entry, s.issuance.index, s.activated = entry, uint64(len(s.tlog.entries)), true
 		s.tlog.entries = append(s.tlog.entries, entry)
-		result(http.StatusCreated, s.issuance.index)
+		submitting()
 	})
 }

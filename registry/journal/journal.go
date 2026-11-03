@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"time"
 
@@ -22,25 +23,24 @@ import (
 // File is the journal's file name under the data directory.
 const File = "journal.db"
 
-// migrations is the schema as a sequence of steps, applied past the
-// database's user_version; a step is appended, never edited. The primary
-// key on fqdn is what keeps one unfinished entry per stream.
-var migrations = []string{
-	`CREATE TABLE pending_entries (
-		fqdn       TEXT PRIMARY KEY NOT NULL,
-		type       TEXT NOT NULL,
-		entry      BLOB NOT NULL,
-		from_size  INTEGER NOT NULL,
-		marked_at  TEXT NOT NULL,
-		attempts   INTEGER NOT NULL DEFAULT 0,
-		last_error TEXT NOT NULL DEFAULT ''
-	)`,
-	// The highest index a finished entry recorded.
-	`CREATE TABLE meta (
-		key   TEXT PRIMARY KEY NOT NULL,
-		value INTEGER NOT NULL
-	)`,
-}
+// schema is the journal's one schema, user_version 1. The primary key
+// (fqdn, seq) keeps each agent's queue in order; meta holds the highest
+// finished index.
+const schema = `CREATE TABLE pending_entries (
+	fqdn       TEXT NOT NULL,
+	seq        INTEGER NOT NULL,
+	type       TEXT NOT NULL,
+	entry      BLOB NOT NULL,
+	from_size  INTEGER NOT NULL,
+	marked_at  TEXT NOT NULL,
+	attempts   INTEGER NOT NULL,
+	last_error TEXT NOT NULL,
+	PRIMARY KEY (fqdn, seq)
+);
+CREATE TABLE meta (
+	key   TEXT PRIMARY KEY NOT NULL,
+	value INTEGER NOT NULL
+)`
 
 // The one meta row: the highest finished index.
 const highestIndexKey = "highest_index"
@@ -48,13 +48,14 @@ const highestIndexKey = "highest_index"
 // Journal is a registry.Journal on one SQLite database, on a single
 // connection as the store is.
 type Journal struct {
-	db *sql.DB
+	db     *sql.DB
+	logger *slog.Logger
 }
 
 var _ registry.Journal = (*Journal)(nil)
 
 // Open opens the journal at path, creating it when absent, takes an
-// exclusive lock on it until Close, and brings its schema up to date. A
+// exclusive lock on it until Close, and creates its schema when new. A
 // file another process holds open is an error naming it, so a second
 // server on the same volume fails to start.
 func Open(path string) (*Journal, error) {
@@ -77,12 +78,16 @@ func Open(path string) (*Journal, error) {
 		}
 		return nil, fmt.Errorf("journal: open %s: %w", path, err)
 	}
-	if err := migrate(context.Background(), db); err != nil {
+	if err := checkSchema(context.Background(), db); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("journal: migrate %s: %w", path, err)
+		return nil, fmt.Errorf("journal: schema of %s: %w", path, err)
 	}
-	return &Journal{db: db}, nil
+	return &Journal{db: db, logger: slog.Default()}, nil
 }
+
+// ApplyLogger sets the journal's logger, slog.Default until it is called.
+// Call it before the journal is used.
+func (j *Journal) ApplyLogger(logger *slog.Logger) { j.logger = logger }
 
 // Close releases the database.
 func (j *Journal) Close() error {
@@ -99,23 +104,19 @@ func lock(ctx context.Context, db *sql.DB) error {
 	return err
 }
 
-func migrate(ctx context.Context, db *sql.DB) error {
+// checkSchema creates the schema on a new journal and refuses one at any
+// version but this server's.
+func checkSchema(ctx context.Context, db *sql.DB) (err error) {
 	var version int
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version > len(migrations) {
-		return fmt.Errorf("schema version %d is newer than this server's %d", version, len(migrations))
+	if version == 1 {
+		return nil
 	}
-	for i := version; i < len(migrations); i++ {
-		if err := applyMigration(ctx, db, i); err != nil {
-			return fmt.Errorf("step %d: %w", i+1, err)
-		}
+	if version != 0 {
+		return fmt.Errorf("schema version %d, this server's is 1; a journal from before the first release cannot be opened, remove it", version)
 	}
-	return nil
-}
-
-func applyMigration(ctx context.Context, db *sql.DB, i int) (err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -125,85 +126,73 @@ func applyMigration(ctx context.Context, db *sql.DB, i int) (err error) {
 			_ = tx.Rollback()
 		}
 	}()
-	if _, err = tx.ExecContext(ctx, migrations[i]); err != nil {
+	if _, err = tx.ExecContext(ctx, schema); err != nil {
 		return err
 	}
-	// PRAGMA takes no placeholder; the value is an int of ours.
-	if _, err = tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
+	if _, err = tx.ExecContext(ctx, `PRAGMA user_version = 1`); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-const columns = `fqdn, type, entry, from_size, marked_at, attempts, last_error`
+const columns = `fqdn, seq, type, entry, from_size, marked_at, attempts, last_error`
 
 // Put implements registry.Journal.
 func (j *Journal) Put(ctx context.Context, e *registry.PendingEntry) error {
-	ctx = uncancelled(ctx)
-	if e.FromSize > math.MaxInt64 {
-		return fmt.Errorf("journal: log size %d does not fit", e.FromSize)
+	if e.FromSize > math.MaxInt64 || e.Sequence > math.MaxInt64 {
+		return fmt.Errorf("journal: log size %d or sequence %d does not fit", e.FromSize, e.Sequence)
 	}
 	res, err := j.db.ExecContext(ctx,
-		`INSERT OR IGNORE INTO pending_entries (`+columns+`) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		e.FQDN, string(e.Type), e.Entry, int64(e.FromSize), e.MarkedAt.UTC().Format(time.RFC3339Nano), e.Attempts, e.LastError)
+		`INSERT OR IGNORE INTO pending_entries (`+columns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.FQDN, int64(e.Sequence), string(e.Type), e.Entry, int64(e.FromSize), e.MarkedAt.UTC().Format(time.RFC3339Nano), e.Attempts, e.LastError)
 	if err != nil {
 		return fmt.Errorf("journal: put %s: %w", e.FQDN, err)
 	}
 	return oneRow(res, registry.ErrPendingEntryExists)
 }
 
-// Get implements registry.Journal.
-func (j *Journal) Get(ctx context.Context, fqdn string) (*registry.PendingEntry, error) {
-	ctx = uncancelled(ctx)
-	e, err := scan(j.db.QueryRowContext(ctx, `SELECT `+columns+` FROM pending_entries WHERE fqdn = ?`, fqdn))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, registry.ErrNoPendingEntry
-	}
+// Pending implements registry.Journal.
+func (j *Journal) Pending(ctx context.Context, fqdn string) ([]*registry.PendingEntry, error) {
+	queue, err := j.query(ctx, `SELECT `+columns+` FROM pending_entries WHERE fqdn = ? ORDER BY seq`, fqdn)
 	if err != nil {
-		return nil, fmt.Errorf("journal: get %s: %w", fqdn, err)
+		return nil, fmt.Errorf("journal: pending %s: %w", fqdn, err)
 	}
-	return e, nil
+	return queue, nil
 }
 
 // List implements registry.Journal.
 func (j *Journal) List(ctx context.Context) ([]*registry.PendingEntry, error) {
-	ctx = uncancelled(ctx)
-	rows, err := j.db.QueryContext(ctx, `SELECT `+columns+` FROM pending_entries ORDER BY fqdn`)
+	list, err := j.query(ctx, `SELECT `+columns+` FROM pending_entries ORDER BY fqdn, seq`)
 	if err != nil {
-		return nil, fmt.Errorf("journal: list: %w", err)
-	}
-	defer rows.Close()
-	var list []*registry.PendingEntry
-	for rows.Next() {
-		e, err := scan(rows)
-		if err != nil {
-			return nil, fmt.Errorf("journal: list: %w", err)
-		}
-		list = append(list, e)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("journal: list: %w", err)
 	}
 	return list, nil
 }
 
-// Delete implements registry.Journal.
-func (j *Journal) Delete(ctx context.Context, fqdn string) error {
-	ctx = uncancelled(ctx)
-	if _, err := j.db.ExecContext(ctx, `DELETE FROM pending_entries WHERE fqdn = ?`, fqdn); err != nil {
-		return fmt.Errorf("journal: delete %s: %w", fqdn, err)
+func (j *Journal) query(ctx context.Context, query string, args ...any) ([]*registry.PendingEntry, error) {
+	rows, err := j.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	defer rows.Close()
+	list := []*registry.PendingEntry{}
+	for rows.Next() {
+		e, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, e)
+	}
+	return list, rows.Err()
 }
 
 // RecordAttempt implements registry.Journal.
-func (j *Journal) RecordAttempt(ctx context.Context, fqdn string, cause error) error {
-	ctx = uncancelled(ctx)
+func (j *Journal) RecordAttempt(ctx context.Context, fqdn string, seq uint64, cause error) error {
 	message := "unknown error"
 	if cause != nil {
 		message = cause.Error()
 	}
-	res, err := j.db.ExecContext(ctx, `UPDATE pending_entries SET attempts = attempts + 1, last_error = ? WHERE fqdn = ?`, message, fqdn)
+	res, err := j.db.ExecContext(ctx, `UPDATE pending_entries SET attempts = attempts + 1, last_error = ? WHERE fqdn = ? AND seq = ?`, message, fqdn, int64(seq))
 	if err != nil {
 		return fmt.Errorf("journal: record an attempt for %s: %w", fqdn, err)
 	}
@@ -212,10 +201,9 @@ func (j *Journal) RecordAttempt(ctx context.Context, fqdn string, cause error) e
 
 // Complete implements registry.Journal: the delete and the highest index
 // change in one transaction.
-func (j *Journal) Complete(ctx context.Context, fqdn string, index uint64) (err error) {
-	ctx = uncancelled(ctx)
-	if index > math.MaxInt64 {
-		return fmt.Errorf("journal: log index %d does not fit", index)
+func (j *Journal) Complete(ctx context.Context, fqdn string, seq, index uint64) (err error) {
+	if index > math.MaxInt64 || seq > math.MaxInt64 {
+		return fmt.Errorf("journal: log index %d or sequence %d does not fit", index, seq)
 	}
 	tx, err := j.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -226,7 +214,7 @@ func (j *Journal) Complete(ctx context.Context, fqdn string, index uint64) (err 
 			_ = tx.Rollback()
 		}
 	}()
-	if _, err = tx.ExecContext(ctx, `DELETE FROM pending_entries WHERE fqdn = ?`, fqdn); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM pending_entries WHERE fqdn = ? AND seq = ?`, fqdn, int64(seq)); err != nil {
 		return fmt.Errorf("journal: complete %s: %w", fqdn, err)
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES (?, ?)
@@ -241,7 +229,6 @@ func (j *Journal) Complete(ctx context.Context, fqdn string, index uint64) (err 
 
 // HighestIndex implements registry.Journal.
 func (j *Journal) HighestIndex(ctx context.Context) (uint64, bool, error) {
-	ctx = uncancelled(ctx)
 	var index int64
 	err := j.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, highestIndexKey).Scan(&index)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -251,13 +238,6 @@ func (j *Journal) HighestIndex(ctx context.Context) (uint64, bool, error) {
 		return 0, false, fmt.Errorf("journal: highest index: %w", err)
 	}
 	return uint64(index), true, nil
-}
-
-// uncancelled is ctx without its cancellation. A cancelled query
-// interrupts SQLite, and the driver then discards the connection and
-// the exclusive lock it holds, so a journal write always runs to its end.
-func uncancelled(ctx context.Context) context.Context {
-	return context.WithoutCancel(ctx)
 }
 
 func oneRow(res sql.Result, missing error) error {
@@ -279,16 +259,17 @@ func scan(s scanner) (*registry.PendingEntry, error) {
 	var (
 		e        registry.PendingEntry
 		typ      string
+		seq      int64
 		fromSize int64
 		markedAt string
 	)
-	if err := s.Scan(&e.FQDN, &typ, &e.Entry, &fromSize, &markedAt, &e.Attempts, &e.LastError); err != nil {
+	if err := s.Scan(&e.FQDN, &seq, &typ, &e.Entry, &fromSize, &markedAt, &e.Attempts, &e.LastError); err != nil {
 		return nil, err
 	}
 	at, err := time.Parse(time.RFC3339Nano, markedAt)
 	if err != nil {
 		return nil, fmt.Errorf("marked_at of %s: %w", e.FQDN, err)
 	}
-	e.Type, e.FromSize, e.MarkedAt = dnsidlog.LogEventType(typ), uint64(fromSize), at
+	e.Sequence, e.Type, e.FromSize, e.MarkedAt = uint64(seq), dnsidlog.LogEventType(typ), uint64(fromSize), at
 	return &e, nil
 }
