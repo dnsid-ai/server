@@ -82,20 +82,6 @@ func (p *fakeProvider) Publish(_ context.Context, zone, fqdn string, records []R
 	if zone != p.zone {
 		return ErrZoneNotHeld
 	}
-	if _, ok := p.agents[fqdn]; ok {
-		return ErrRecordsExist
-	}
-	p.agents[fqdn] = records
-	return nil
-}
-
-func (p *fakeProvider) Update(_ context.Context, zone, fqdn string, records []Record) error {
-	if zone != p.zone {
-		return ErrZoneNotHeld
-	}
-	if _, ok := p.agents[fqdn]; !ok {
-		return ErrNoRecords
-	}
 	p.agents[fqdn] = records
 	return nil
 }
@@ -103,9 +89,6 @@ func (p *fakeProvider) Update(_ context.Context, zone, fqdn string, records []Re
 func (p *fakeProvider) Remove(_ context.Context, zone, fqdn string) error {
 	if zone != p.zone {
 		return ErrZoneNotHeld
-	}
-	if _, ok := p.agents[fqdn]; !ok {
-		return ErrNoRecords
 	}
 	delete(p.agents, fqdn)
 	return nil
@@ -149,8 +132,8 @@ func (s *fixtureSigner) Sign(message []byte) ([]byte, error) {
 // refusing every write when refuse is set.
 type countingProvider struct {
 	*fakeProvider
-	publishes, updates, removes int
-	refuse                      error
+	publishes, removes int
+	refuse             error
 }
 
 func (p *countingProvider) Publish(ctx context.Context, zone, fqdn string, records []Record) error {
@@ -159,14 +142,6 @@ func (p *countingProvider) Publish(ctx context.Context, zone, fqdn string, recor
 	}
 	p.publishes++
 	return p.fakeProvider.Publish(ctx, zone, fqdn, records)
-}
-
-func (p *countingProvider) Update(ctx context.Context, zone, fqdn string, records []Record) error {
-	if p.refuse != nil {
-		return p.refuse
-	}
-	p.updates++
-	return p.fakeProvider.Update(ctx, zone, fqdn, records)
 }
 
 func (p *countingProvider) Remove(ctx context.Context, zone, fqdn string) error {
@@ -210,7 +185,7 @@ func TestTransitionPublishesByState(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, dnsidlog.AgentStateActive, agent.State)
 	assert.Equal(t, dnsidlog.AgentStateActive, store.agents[fqdn].State)
-	assert.Equal(t, 1, provider.updates, "the provider saw an update")
+	assert.Equal(t, 2, provider.publishes, "the provider saw a second publish")
 	assert.Equal(t, before, provider.Lookup("_dnsid."+fqdn), "the record does not carry the state, so the value is the same")
 	assert.Len(t, provider.Lookup(fqdn), 1)
 
@@ -229,7 +204,7 @@ func TestTransitionPublishesByState(t *testing.T) {
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
 		assert.Equal(t, "keyCompromise", store.agents[fqdn].RevocationReason)
 		assert.Equal(t, 1, provider.removes)
-		assert.Equal(t, 0, provider.updates)
+		assert.Equal(t, 1, provider.publishes)
 		assert.Empty(t, provider.Lookup("_dnsid."+fqdn))
 		assert.Empty(t, provider.Lookup(fqdn))
 	})
@@ -251,7 +226,7 @@ func TestTransitionRefused(t *testing.T) {
 	_, err = r.transition(context.Background(), "not a name", activate)
 	assert.ErrorIs(t, err, ErrInvalidDomain)
 
-	assert.Equal(t, 0, provider.updates)
+	assert.Equal(t, 1, provider.publishes)
 	assert.Equal(t, 0, provider.removes)
 	assert.Len(t, provider.Lookup("_dnsid."+fqdn), 1)
 }
@@ -292,5 +267,5 @@ func TestTransitionBetweenUnpublishedStates(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
 	assert.Equal(t, 0, provider.removes, "nothing was published, so nothing is withdrawn")
-	assert.Equal(t, 0, provider.updates)
+	assert.Equal(t, 1, provider.publishes)
 }

@@ -23,8 +23,8 @@ import (
 // when refuse is set.
 type recordingProvider struct {
 	*dnsmemory.Provider
-	publishes, updates, removes int
-	refuse                      error
+	publishes, removes int
+	refuse             error
 	// removeDelay is how long Remove takes, unless ctx ends first.
 	removeDelay time.Duration
 }
@@ -35,14 +35,6 @@ func (p *recordingProvider) Publish(ctx context.Context, zone, fqdn string, reco
 	}
 	p.publishes++
 	return p.Provider.Publish(ctx, zone, fqdn, records)
-}
-
-func (p *recordingProvider) Update(ctx context.Context, zone, fqdn string, records []registry.Record) error {
-	if p.refuse != nil {
-		return p.refuse
-	}
-	p.updates++
-	return p.Provider.Update(ctx, zone, fqdn, records)
 }
 
 func (p *recordingProvider) Remove(ctx context.Context, zone, fqdn string) error {
@@ -83,7 +75,6 @@ func TestCreatePublishes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, recordFQDN, agent.FQDN)
 	assert.Equal(t, 1, provider.publishes)
-	assert.Equal(t, 0, provider.updates)
 
 	txt := provider.Lookup("_dnsid." + recordFQDN)
 	require.Len(t, txt, 1)
@@ -232,8 +223,7 @@ func TestRepublish(t *testing.T) {
 	want, err := r.Records(agent)
 	require.NoError(t, err)
 	assert.Equal(t, want, records)
-	assert.Equal(t, 1, provider.publishes)
-	assert.Equal(t, 1, provider.updates)
+	assert.Equal(t, 2, provider.publishes)
 	assert.Equal(t, "registry.example.test.", provider.Lookup(recordFQDN)[0].Value)
 
 	_, err = r.Republish(context.Background(), "nobody.agents.example.test")
@@ -251,7 +241,7 @@ func TestRepublish(t *testing.T) {
 	require.NoError(t, store.UpdateAgent(context.Background(), agent))
 	_, err = r.Republish(context.Background(), recordFQDN)
 	assert.ErrorIs(t, err, registry.ErrNotPublished)
-	assert.Equal(t, 1, provider.updates, "a withdrawn agent is not republished")
+	assert.Equal(t, 2, provider.publishes, "a withdrawn agent is not republished")
 }
 
 // TestPublished checks which states have records in DNS.

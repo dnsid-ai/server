@@ -18,10 +18,10 @@ func Normalize(name string) string {
 	return strings.ToLower(strings.TrimSuffix(name, "."))
 }
 
-// Check normalises the arguments of Publish and Update and refuses what
-// no provider could store: a context that has ended, an agent that is
-// neither the zone nor under it, no records, or a record whose owner is
-// not the agent's name or under it. It returns copies of the records
+// Check normalises the arguments of Publish and refuses what no provider
+// could store: a context that has ended, an agent that is neither the
+// zone nor under it, no records, or a record whose owner is not the
+// agent's name or under it. It returns copies of the records
 // with their names normalised and their types upper-cased.
 func Check(ctx context.Context, zone, fqdn string, records []registry.Record) (string, string, []registry.Record, error) {
 	if err := ctx.Err(); err != nil {

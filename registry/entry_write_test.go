@@ -861,7 +861,7 @@ func TestRevokeRecovers(t *testing.T) {
 		result, err := s.r.Activate(ctx, recordFQDN, s.entry)
 		require.NoError(t, err)
 		require.Equal(t, registry.IssuanceSubmitting, result.State)
-		updates := s.provider.updates
+		publishes := s.provider.publishes
 		s.provider.refuse = errors.New("provider down")
 		_, _, err = s.r.Revoke(ctx, recordFQDN, "keyCompromise")
 		require.ErrorIs(t, err, s.provider.refuse)
@@ -873,7 +873,7 @@ func TestRevokeRecovers(t *testing.T) {
 		assert.Equal(t, dnsidlog.AgentStateProvisioning, agent.State, "the ISSUANCE does not activate an agent with a REVOCATION behind it")
 		assert.Equal(t, registry.IssuanceAccepted, agent.Issuance.State)
 		assert.Equal(t, uint64(1), agent.Head.Sequence)
-		assert.Equal(t, updates, s.provider.updates, "nothing republished")
+		assert.Equal(t, publishes, s.provider.publishes, "nothing republished")
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j))
 
 		s.provider.refuse = nil

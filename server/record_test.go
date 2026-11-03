@@ -25,16 +25,16 @@ import (
 
 const recordFQDN = "abababababababab.agents.example.test"
 
-// updateCounter is the memory provider counting its updates, so a test
-// can see the signature route republish.
+// updateCounter is the memory provider counting its publishes, so a
+// test can see the signature route republish.
 type updateCounter struct {
 	*dnsmemory.Provider
-	updates int
+	publishes int
 }
 
-func (p *updateCounter) Update(ctx context.Context, zone, fqdn string, records []registry.Record) error {
-	p.updates++
-	return p.Provider.Update(ctx, zone, fqdn, records)
+func (p *updateCounter) Publish(ctx context.Context, zone, fqdn string, records []registry.Record) error {
+	p.publishes++
+	return p.Provider.Publish(ctx, zone, fqdn, records)
 }
 
 // recordServer is a server over a registry with the fixture entity key,
@@ -118,7 +118,7 @@ func TestSubmitSignature(t *testing.T) {
 	require.NotNil(t, body.Message)
 	assert.Contains(t, *body.Message, "published")
 	assert.Nil(t, body.ZoneFile, "a managed agent gets no zone file")
-	assert.Equal(t, 1, provider.updates, "the route republished")
+	assert.Equal(t, 2, provider.publishes, "the route republished")
 	require.Len(t, body.Records, 2)
 	assert.Equal(t, generated.DNSRecord{Name: recordFQDN + ".", Type: "CNAME", Ttl: registry.RecordTTL, Value: "registry.example.test."}, body.Records[1], "the name resolves to the external URL's host")
 	record := body.Records[0]
@@ -141,7 +141,7 @@ func TestSubmitSignature(t *testing.T) {
 	var second generated.SignatureResponse
 	require.NoError(t, json.NewDecoder(again.Body).Decode(&second))
 	assert.Equal(t, body.Records, second.Records, "the route is idempotent")
-	assert.Equal(t, 2, provider.updates, "and republished again")
+	assert.Equal(t, 3, provider.publishes, "and republished again")
 }
 
 // TestRecordRoutesRefuse checks each refusal of the two routes in the

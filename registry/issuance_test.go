@@ -214,8 +214,7 @@ func TestActivate(t *testing.T) {
 	assert.Equal(t, dnsidlog.AgentStateActive, stored.State)
 	assert.True(t, stored.LastTransitionAt.Equal(t0))
 	assert.Equal(t, result, stored.Issuance, "the stored preparation is the result")
-	assert.Equal(t, 1, provider.updates, "the records were republished")
-	assert.Equal(t, 1, provider.publishes)
+	assert.Equal(t, 2, provider.publishes, "the records were republished")
 
 	bundle, err := l.ReadEntryBundle(ctx, 0, 1)
 	require.NoError(t, err)
@@ -225,7 +224,7 @@ func TestActivate(t *testing.T) {
 		again, err := r.Activate(ctx, recordFQDN, entry)
 		require.NoError(t, err)
 		assert.Equal(t, result, again)
-		assert.Equal(t, 1, provider.updates, "nothing happened again")
+		assert.Equal(t, 2, provider.publishes, "nothing happened again")
 		_, err = l.ReadEntryBundle(ctx, 0, 2)
 		assert.Error(t, err, "the log still holds one entry")
 	})
@@ -363,7 +362,7 @@ func TestActivateRefuses(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, registry.IssuanceAccepted, result.State)
 		assert.Equal(t, uint64(0), result.Index)
-		assert.Equal(t, 1, provider.updates)
+		assert.Equal(t, 2, provider.publishes)
 		assertLogSize(t, l, 1)
 	})
 }
