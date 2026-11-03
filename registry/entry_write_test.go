@@ -625,7 +625,8 @@ func (b *syncBuffer) String() string {
 
 // TestResumeIsBounded: passes never overlap, and a wedged log ends one
 // resume at the timeout, in a pass or a request, with the attempt counted;
-// the first submit's wait for the log's size ends with its request.
+// the first submit's wait for the log's size ends with its request, and a
+// revoke never waits for it.
 func TestResumeIsBounded(t *testing.T) {
 	ctx := context.Background()
 
@@ -686,6 +687,23 @@ func TestResumeIsBounded(t *testing.T) {
 		assert.Empty(t, list, "nothing was journaled")
 		_, issuance := agentState(t, store)
 		assert.Equal(t, registry.IssuancePrepared, issuance)
+	})
+	t.Run("a revoke never asks a wedged log its size", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t)}
+		j := registry.NewMemoryJournal()
+		s := newRevoking(t, l, j)
+		s.activate(t)
+		registry.SetResumeTimeout(s.r, 50*time.Millisecond)
+		l.wedged = true
+		reqCtx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		agent, pending, err := s.r.Revoke(reqCtx, recordFQDN, "keyCompromise")
+		require.NoError(t, err)
+		assert.True(t, pending)
+		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
+		queue := queueOf(t, j)
+		require.Len(t, queue, 1)
+		assert.Equal(t, uint64(1), queue[0].FromSize, "the lookup starts past the ISSUANCE the registry appended")
 	})
 }
 

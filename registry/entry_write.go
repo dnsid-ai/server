@@ -276,6 +276,7 @@ func (r *Registry) walk(ctx context.Context, agent *Agent, e *PendingEntry, behi
 		if index, err = r.tlog.Append(ctx, e.Entry); err != nil {
 			return agent, err
 		}
+		r.sawLogSize(index + 1)
 	}
 	link.Index = index
 	return r.finish(ctx, e, link, !closes(behind))
@@ -324,6 +325,9 @@ func (r *Registry) lookUp(ctx context.Context, e *PendingEntry) (uint64, bool, e
 	logged, err := r.tlog.Find(ctx, e.FQDN, e.FromSize)
 	if err != nil {
 		return 0, false, err
+	}
+	if len(logged) > 0 {
+		r.sawLogSize(logged[len(logged)-1].Index + 1)
 	}
 	for _, l := range logged {
 		if bytes.Equal(l.Entry, e.Entry) {
@@ -437,8 +441,20 @@ func (r *Registry) CheckLog(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("registry: reading the log's size: %w", err)
 	}
+	r.sawLogSize(size)
 	if highest >= size {
 		return &LogBehindError{Highest: highest, Size: size}
 	}
 	return nil
+}
+
+// sawLogSize raises the remembered log size to n. The log only grows, so
+// a lower n is stale and changes nothing.
+func (r *Registry) sawLogSize(n uint64) {
+	for {
+		seen := r.logSize.Load()
+		if n <= seen || r.logSize.CompareAndSwap(seen, n) {
+			return
+		}
+	}
 }

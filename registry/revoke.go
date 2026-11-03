@@ -101,8 +101,8 @@ func (r *Registry) appendEntry(ctx context.Context, agent *Agent, queue []*Pendi
 	if agent.Head == nil && len(queue) == 0 {
 		return nil, false, fmt.Errorf("%w: %s", ErrNoChainHead, name)
 	}
-	// The entry cannot be in the log before its predecessor, so the lookup
-	// may start there when the log does not answer.
+	// The entry cannot be in the log before its predecessor or below a size
+	// the log has shown, so the lookup starts at the higher without a call.
 	var tail ChainHead
 	var bound uint64
 	if len(queue) > 0 {
@@ -119,10 +119,7 @@ func (r *Registry) appendEntry(ctx context.Context, agent *Agent, queue []*Pendi
 	if err != nil {
 		return nil, false, err
 	}
-	from, err := r.tlog.Size(ctx)
-	if err != nil {
-		from = bound
-	}
+	from := max(bound, r.logSize.Load())
 	if err := r.journalEntry(ctx, name, tail.Sequence+1, event.Type, entry, from); err != nil {
 		return nil, false, err
 	}

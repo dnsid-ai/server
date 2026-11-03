@@ -236,6 +236,7 @@ func (r *Registry) activate(ctx context.Context, name string, entry []byte, clai
 	if err != nil {
 		return nil, fmt.Errorf("%w: reading the log's size: %w", ErrLogUnavailable, err)
 	}
+	r.sawLogSize(from)
 	if err := r.journalEntry(ctx, name, 0, dnsidlog.LogEventIssuance, entry, from); err != nil {
 		return nil, err
 	}
