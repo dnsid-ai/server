@@ -279,7 +279,11 @@ func (r *Registry) walk(ctx context.Context, agent *Agent, e *PendingEntry, behi
 		r.sawLogSize(index + 1)
 	}
 	link.Index = index
-	return r.finish(ctx, e, link, !closes(behind))
+	finished, err := r.finish(ctx, e, link, !closes(behind))
+	if err != nil {
+		return agent, err
+	}
+	return finished, nil
 }
 
 // closes reports whether queue holds a REVOCATION or RETIREMENT, which

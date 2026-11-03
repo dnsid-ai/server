@@ -128,26 +128,27 @@ var (
 	errStoreDown   = errors.New("the store is down")
 )
 
-// faultyStore wraps a store: UpdateAgent fails with errStoreDown while
-// fails is above zero, counting down, in a transaction or out of one.
+// faultyStore wraps a store: once passes UpdateAgent calls have gone
+// through, it fails with errStoreDown while fails is above zero, both
+// counting down, in a transaction or out of one.
 type faultyStore struct {
 	registry.Store
-	fails *atomic.Int32
+	passes, fails *atomic.Int32
 }
 
 func newFaultyStore(t *testing.T) *faultyStore {
-	return &faultyStore{Store: memoryStore(t), fails: new(atomic.Int32)}
+	return &faultyStore{Store: memoryStore(t), passes: new(atomic.Int32), fails: new(atomic.Int32)}
 }
 
 func (s *faultyStore) UpdateAgent(ctx context.Context, a *registry.Agent) error {
-	if countDown(s.fails) {
+	if !countDown(s.passes) && countDown(s.fails) {
 		return errStoreDown
 	}
 	return s.Store.UpdateAgent(ctx, a)
 }
 
 func (s *faultyStore) InTransaction(ctx context.Context, fn func(tx registry.Store) error) error {
-	return s.Store.InTransaction(ctx, func(tx registry.Store) error { return fn(&faultyStore{Store: tx, fails: s.fails}) })
+	return s.Store.InTransaction(ctx, func(tx registry.Store) error { return fn(&faultyStore{Store: tx, passes: s.passes, fails: s.fails}) })
 }
 
 // countDown takes one from n and reports true while n was above zero.
@@ -819,6 +820,28 @@ func TestRevokeRecovers(t *testing.T) {
 		assert.Empty(t, left)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, s.agent(t).State)
 		assert.Equal(t, 1, s.provider.removes)
+		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1, "not appended again")
+	})
+	t.Run("the move takes and the finish fails", func(t *testing.T) {
+		store := newFaultyStore(t)
+		l, j := openLog(t), registry.NewMemoryJournal()
+		s := newRevokingOn(t, store, l, j)
+		s.activate(t)
+		store.passes.Store(1)
+		store.fails.Store(1)
+		agent, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		require.NoError(t, err)
+		require.NotNil(t, agent, "the agent as moved")
+		assert.True(t, pending)
+		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
+		assert.Equal(t, uint64(0), agent.Head.Sequence, "the head is not advanced")
+		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1)
+		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j), "the row stays")
+
+		left, err := s.r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, left)
+		assert.Equal(t, uint64(1), s.agent(t).Head.Sequence)
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1, "not appended again")
 	})
 	t.Run("revoke after the 202 with the move refused", func(t *testing.T) {
