@@ -36,7 +36,7 @@ Where the registry keeps each log entry it has taken and not finished: an ordere
 
 ## Resume pending process
 
-The registry's periodic cleanup, which `Run` drives at start and every `resume_interval`: it walks each agent's queue in the pending-entry journal, whether or not an earlier attempt failed, making the store moves the queue calls for and then appending in order, and writes a warning line for each entry it could not finish. Runs never overlap. _Avoid_: resume pass, journal pass, periodic pass, sweep, reconciler.
+The registry's periodic cleanup, which `Run` drives at start and every `resume_interval`: it walks each agent's queue in the pending-entry journal, whether or not an earlier attempt failed, making the store moves the queue calls for and then, whether or not a move failed, appending in order, and writes a warning line for each entry it could not finish. Runs never overlap. _Avoid_: resume pass, journal pass, periodic pass, sweep, reconciler.
 
 ## Chain head
 

@@ -68,7 +68,7 @@ func (r *Registry) revoke(ctx context.Context, fqdn, reason string, cancel bool)
 			if agent.RevocationReason != reason {
 				return nil, false, fmt.Errorf("%w: %s is revoked for %s", ErrRevokedForAnotherReason, agent.FQDN, agent.RevocationReason)
 			}
-			return r.walk(ctx, agent, queue)
+			return r.resume(ctx, agent.FQDN)
 		}
 		if !slices.Contains(transitions[agent.State], dnsidlog.AgentStateRevoked) {
 			return nil, false, refused
@@ -87,17 +87,16 @@ func (r *Registry) revoke(ctx context.Context, fqdn, reason string, cancel bool)
 			return moved, false, err
 		}
 		event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: agent.FQDN, Timestamp: now, Reason: reason}
-		return r.appendEntry(ctx, agent, queue, event, func(a *Agent) error { return a.Revoke(reason, now) })
+		return r.appendEntry(ctx, agent, queue, event)
 	})
 }
 
-// appendEntry signs event, timestamped by the caller at the move's time,
-// chained to the tail of the agent's queue or to its head, journals it at
-// the next sequence, makes the move, and then walks the queue through the
-// one resume path. A failed move answers its error and keeps the row for
-// the resume pending process. pending is true when the queue is not empty
-// afterwards.
-func (r *Registry) appendEntry(ctx context.Context, agent *Agent, queue []*PendingEntry, event dnsidlog.LogEvent, move func(*Agent) error) (*Agent, bool, error) {
+// appendEntry signs event, timestamped by the caller, chained to the tail
+// of the agent's queue or to its head, journals it at the next sequence,
+// and settles the queue through resume, which makes the move the entry
+// implies from the row. A failed move answers its error and keeps the row
+// for a retry or the resume pending process.
+func (r *Registry) appendEntry(ctx context.Context, agent *Agent, queue []*PendingEntry, event dnsidlog.LogEvent) (*Agent, bool, error) {
 	name := agent.FQDN
 	if agent.Head == nil && len(queue) == 0 {
 		return nil, false, fmt.Errorf("%w: %s", ErrNoChainHead, name)
@@ -127,25 +126,5 @@ func (r *Registry) appendEntry(ctx context.Context, agent *Agent, queue []*Pendi
 	if err := r.journalEntry(ctx, name, tail.Sequence+1, event.Type, entry, from); err != nil {
 		return nil, false, err
 	}
-	moved, err := r.transition(ctx, name, move)
-	if err != nil {
-		r.logger.Warn("store move failed; the resume pending process retries it", "fqdn", name, "type", event.Type, "error", err)
-		return nil, false, err
-	}
-	return r.walk(ctx, moved, []*PendingEntry{nil})
-}
-
-// walk runs the one resume path for an agent with a queue and answers it
-// as stored afterwards, pending true while entries are left. An agent
-// with an empty queue is answered as it is.
-func (r *Registry) walk(ctx context.Context, agent *Agent, queue []*PendingEntry) (*Agent, bool, error) {
-	if len(queue) == 0 {
-		return agent, false, nil
-	}
-	_ = r.resumeBounded(ctx, agent.FQDN)
-	if finished, err := r.store.GetAgent(ctx, agent.FQDN); err == nil {
-		agent = finished
-	}
-	left, err := r.journal.Pending(ctx, agent.FQDN)
-	return agent, err != nil || len(left) > 0, nil
+	return r.resume(ctx, name)
 }

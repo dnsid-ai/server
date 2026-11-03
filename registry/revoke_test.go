@@ -274,7 +274,8 @@ func TestRevokeRefuses(t *testing.T) {
 		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
 		assert.Len(t, s.sink.types(), 2, "no REVOKED event")
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j), "the row stays")
-		assertLogSize(t, l, 1)
+		assertLogSize(t, l, 2)
+		assert.Equal(t, uint64(1), s.agent(t).Head.Sequence, "the log leads the store")
 
 		s.provider.refuse = nil
 		left, err := s.r.ResumePending(ctx)

@@ -19,13 +19,13 @@ import (
 func (r *Registry) Retire(ctx context.Context, fqdn string) (*Agent, bool, error) {
 	return r.withProjectedAgent(ctx, fqdn, func(agent *Agent, queue []*PendingEntry) (*Agent, bool, error) {
 		if agent.State == dnsidlog.AgentStateRetired {
-			return r.walk(ctx, agent, queue)
+			return r.resume(ctx, agent.FQDN)
 		}
 		if agent.State != dnsidlog.AgentStateActive {
 			return nil, false, &TransitionError{From: agent.State, To: dnsidlog.AgentStateRetired}
 		}
 		now := r.now().UTC().Truncate(time.Second)
 		event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRetirement, Domain: agent.FQDN, Timestamp: now}
-		return r.appendEntry(ctx, agent, queue, event, func(a *Agent) error { return a.Transition(dnsidlog.AgentStateRetired, now) })
+		return r.appendEntry(ctx, agent, queue, event)
 	})
 }

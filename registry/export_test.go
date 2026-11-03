@@ -16,13 +16,13 @@ func DropAcknowledged(r *Registry) { r.acknowledged = make(chan string) }
 func Acknowledged(r *Registry) <-chan string { return r.acknowledged }
 
 // ResumeAcknowledged is what Run does with one acknowledged name.
-func ResumeAcknowledged(ctx context.Context, r *Registry, fqdn string) error {
+func ResumeAcknowledged(ctx context.Context, r *Registry, fqdn string) (pending bool, err error) {
 	return r.resumeAcknowledged(ctx, fqdn)
 }
 
 // ResumeNext takes the next acknowledged name and does what Run does with
 // it.
-func ResumeNext(ctx context.Context, r *Registry) error {
+func ResumeNext(ctx context.Context, r *Registry) (pending bool, err error) {
 	return r.resumeAcknowledged(ctx, <-r.acknowledged)
 }
 

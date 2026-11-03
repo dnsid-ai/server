@@ -279,16 +279,16 @@ func (r *Registry) submitted(ctx context.Context, agent *Agent, entry []byte) (r
 	return nil, false, nil
 }
 
-// resumeAcknowledged walks the agent's queue through the one resume path.
-// It returns nil when the queue is finished or empty, ErrEntryBusy while
-// another call holds the agent, and resume's errors otherwise, with the
-// rows kept.
-func (r *Registry) resumeAcknowledged(ctx context.Context, fqdn string) error {
+// resumeAcknowledged settles the agent's queue through resume. It
+// returns whether rows are left, ErrEntryBusy while another call holds
+// the agent, and resume's error.
+func (r *Registry) resumeAcknowledged(ctx context.Context, fqdn string) (bool, error) {
 	if !r.claim(fqdn) {
-		return fmt.Errorf("%w: %s", ErrEntryBusy, fqdn)
+		return false, fmt.Errorf("%w: %s", ErrEntryBusy, fqdn)
 	}
 	defer r.release(fqdn)
-	return r.resumeBounded(ctx, fqdn)
+	_, pending, err := r.resume(ctx, fqdn)
+	return pending, err
 }
 
 // checkCountersigned checks a submitted entry against the agent's

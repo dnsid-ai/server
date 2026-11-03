@@ -256,7 +256,9 @@ func TestActivateRecovers(t *testing.T) {
 		_, err := r.Activate(ctx, recordFQDN, entry)
 		require.NoError(t, err)
 		store.fails.Store(1)
-		assert.ErrorIs(t, registry.ResumeNext(ctx, r), registry.ErrEntryIndeterminate)
+		pending, err := registry.ResumeNext(ctx, r)
+		require.NoError(t, err)
+		assert.True(t, pending, "the finish fails")
 		assertLogSize(t, l, 1)
 		require.Len(t, queueOf(t, j), 1, "the row stays")
 		assert.Equal(t, errStoreDown.Error(), queueOf(t, j)[0].LastError)
@@ -276,7 +278,7 @@ func TestActivateRecovers(t *testing.T) {
 		j := registry.NewMemoryJournal()
 		r, _, store, entry := recovering(t, l, j)
 		_, err := activate(ctx, r, recordFQDN, entry)
-		require.ErrorIs(t, err, registry.ErrEntryIndeterminate, "the background resume fails")
+		require.ErrorIs(t, err, errStillPending, "the background resume fails")
 		state, issuance := agentState(t, store)
 		assert.Equal(t, dnsidlog.AgentStateProvisioning, state)
 		assert.Equal(t, registry.IssuancePrepared, issuance)
@@ -293,7 +295,7 @@ func TestActivateRecovers(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), afterErr: assert.AnError}
 		r, _, store, entry := recovering(t, l, nil)
 		_, err := activate(ctx, r, recordFQDN, entry)
-		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+		require.ErrorIs(t, err, errStillPending)
 
 		finishedByPass(t, r, entry)
 		assert.Equal(t, int32(1), l.appends.Load(), "nothing is appended again")
@@ -308,14 +310,18 @@ func TestActivateRecovers(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, registry.IssuanceSubmitting, result.State)
 		done := make(chan error)
-		go func() { done <- registry.ResumeNext(ctx, r) }()
+		go func() {
+			_, err := registry.ResumeNext(ctx, r)
+			done <- err
+		}()
 		<-l.started
 		again, err := r.Activate(ctx, recordFQDN, entry)
 		require.NoError(t, err, "a duplicate during the append is not busy")
 		assert.Equal(t, registry.IssuanceSubmitting, again.State)
 		_, err = r.Activate(ctx, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrPreparationMismatch, "other bytes meanwhile")
-		assert.ErrorIs(t, registry.ResumeAcknowledged(ctx, r, recordFQDN), registry.ErrEntryBusy)
+		_, err = registry.ResumeAcknowledged(ctx, r, recordFQDN)
+		assert.ErrorIs(t, err, registry.ErrEntryBusy)
 		left, err := r.ResumePending(ctx)
 		require.NoError(t, err)
 		assert.Len(t, left, 1, "the pass skips the agent the resume holds")
@@ -383,7 +389,7 @@ func TestActivateRecovers(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), appendErr: assert.AnError}
 		r, _, _, entry := recovering(t, l, nil)
 		_, err := activate(ctx, r, recordFQDN, entry)
-		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+		require.ErrorIs(t, err, errStillPending)
 		_, err = r.Activate(ctx, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrPreparationMismatch)
 	})
@@ -392,10 +398,12 @@ func TestActivateRecovers(t *testing.T) {
 		j := registry.NewMemoryJournal()
 		r, _, store, entry := recovering(t, l, j)
 		_, err := activate(ctx, r, recordFQDN, entry)
-		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+		require.ErrorIs(t, err, errStillPending)
 
 		l.lookupErr = assert.AnError
-		assert.ErrorIs(t, registry.ResumeAcknowledged(ctx, r, recordFQDN), registry.ErrEntryIndeterminate)
+		pending, err := registry.ResumeAcknowledged(ctx, r, recordFQDN)
+		require.NoError(t, err)
+		assert.True(t, pending)
 		queue := queueOf(t, j)
 		require.Len(t, queue, 1)
 		assert.Equal(t, 2, queue[0].Attempts)
@@ -435,7 +443,7 @@ func TestResumeOnStart(t *testing.T) {
 			}
 			before, provider, store, entry := recovering(t, faulty, firstJournal)
 			_, err := activate(ctx, before, recordFQDN, entry)
-			require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+			require.ErrorIs(t, err, errStillPending)
 			require.NoError(t, first.Close(ctx))
 			require.NoError(t, firstJournal.Close())
 
@@ -464,7 +472,7 @@ func TestResumeOnTicker(t *testing.T) {
 	j := registry.NewMemoryJournal()
 	r, _, store, entry := recovering(t, l, j)
 	_, err := activate(ctx, r, recordFQDN, entry)
-	require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+	require.ErrorIs(t, err, errStillPending)
 
 	left, err := r.ResumePending(ctx)
 	require.NoError(t, err)
@@ -570,7 +578,7 @@ func TestResumeIsBounded(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), appendErr: assert.AnError}
 		r, _, store, entry := recovering(t, l, nil)
 		_, err := activate(ctx, r, recordFQDN, entry)
-		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+		require.ErrorIs(t, err, errStillPending)
 
 		l.started, l.release = make(chan struct{}, 1), make(chan struct{})
 		done := make(chan error)
@@ -595,7 +603,7 @@ func TestResumeIsBounded(t *testing.T) {
 		r, _, _, entry := recovering(t, l, j)
 		registry.SetResumeTimeout(r, 50*time.Millisecond)
 		_, err := activate(ctx, r, recordFQDN, entry)
-		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+		require.ErrorIs(t, err, errStillPending)
 
 		l.wedged = true
 		start := time.Now()
@@ -606,8 +614,7 @@ func TestResumeIsBounded(t *testing.T) {
 		assert.Contains(t, left[0].LastError, context.DeadlineExceeded.Error())
 
 		_, err = activate(ctx, r, recordFQDN, entry)
-		assert.ErrorIs(t, err, registry.ErrEntryIndeterminate, "a retry is bounded too")
-		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.ErrorIs(t, err, errStillPending, "a retry is bounded too")
 		assert.Less(t, time.Since(start), 2*time.Second)
 	})
 	t.Run("the first submit's wait ends with its request", func(t *testing.T) {
@@ -618,7 +625,6 @@ func TestResumeIsBounded(t *testing.T) {
 		defer cancel()
 		_, err := activate(reqCtx, r, recordFQDN, entry)
 		assert.ErrorIs(t, err, registry.ErrLogUnavailable, "nothing was journaled, so nothing will be resumed")
-		assert.NotErrorIs(t, err, registry.ErrEntryIndeterminate)
 		assert.ErrorIs(t, err, context.DeadlineExceeded)
 		list, err := j.List(ctx)
 		require.NoError(t, err)
@@ -681,7 +687,8 @@ func TestRevokeRecovers(t *testing.T) {
 		require.ErrorIs(t, err, errStoreDown)
 		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j), "the row stays")
-		assertLogSize(t, l, 1)
+		assertLogSize(t, l, 2)
+		assert.Equal(t, uint64(1), s.agent(t).Head.Sequence, "the log leads the store")
 		return store, s, l, j
 	}
 	t.Run("the move fails", func(t *testing.T) {
@@ -709,6 +716,56 @@ func TestRevokeRecovers(t *testing.T) {
 		assert.Equal(t, uint64(1), agent.Head.Sequence)
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1)
 		assert.Empty(t, queueOf(t, j))
+	})
+	t.Run("the move fails twice", func(t *testing.T) {
+		l, j := openLog(t), registry.NewMemoryJournal()
+		s := newRevoking(t, l, j)
+		s.activate(t)
+		s.provider.refuse = errors.New("provider down")
+		_, _, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		require.ErrorIs(t, err, s.provider.refuse)
+		_, _, err = s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		require.ErrorIs(t, err, s.provider.refuse, "the retry answers the refusal, not 200")
+		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
+		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j), "the row stays")
+		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1, "the log walk went on")
+
+		s.provider.refuse = nil
+		left, err := s.r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, left)
+		assert.Equal(t, dnsidlog.AgentStateRevoked, s.agent(t).State)
+		assert.Equal(t, 1, s.provider.removes)
+		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1, "not appended again")
+	})
+	t.Run("revoke after the 202 with the move refused", func(t *testing.T) {
+		l, j := openLog(t), registry.NewMemoryJournal()
+		s := newRevoking(t, l, j)
+		result, err := s.r.Activate(ctx, recordFQDN, s.entry)
+		require.NoError(t, err)
+		require.Equal(t, registry.IssuanceSubmitting, result.State)
+		updates := s.provider.updates
+		s.provider.refuse = errors.New("provider down")
+		_, _, err = s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		require.ErrorIs(t, err, s.provider.refuse)
+		logged, err := l.Find(ctx, recordFQDN, 0)
+		require.NoError(t, err)
+		require.Len(t, logged, 2, "both entries reach the log")
+		assert.Equal(t, s.entry, logged[0].Entry, "the ISSUANCE first")
+		agent := s.agent(t)
+		assert.Equal(t, dnsidlog.AgentStateProvisioning, agent.State, "the ISSUANCE does not activate an agent with a REVOCATION behind it")
+		assert.Equal(t, registry.IssuanceAccepted, agent.Issuance.State)
+		assert.Equal(t, uint64(1), agent.Head.Sequence)
+		assert.Equal(t, updates, s.provider.updates, "nothing republished")
+		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j))
+
+		s.provider.refuse = nil
+		left, err := s.r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, left)
+		assert.Equal(t, dnsidlog.AgentStateRevoked, s.agent(t).State)
+		assert.Equal(t, 1, s.provider.removes)
+		assert.Equal(t, []registry.EventType{registry.EventCreated, registry.EventRevoked}, s.sink.types(), "never ACTIVE")
 	})
 	// afterSubmit revokes an agent whose ISSUANCE is journaled and not in
 	// the log, over a log that fails until the test lets it.
@@ -799,11 +856,13 @@ func TestRevokeRecovers(t *testing.T) {
 		_, err := s.r.Activate(ctx, recordFQDN, s.entry)
 		require.NoError(t, err)
 		j.completeFails.Store(2)
-		assert.ErrorIs(t, registry.ResumeNext(ctx, s.r), registry.ErrEntryIndeterminate)
+		pending, err := registry.ResumeNext(ctx, s.r)
+		require.NoError(t, err)
+		assert.True(t, pending)
 		require.NotNil(t, s.agent(t).Head, "the head is the ISSUANCE")
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance}, queueTypes(t, j), "its row is still queued")
 
-		_, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		_, pending, err = s.r.Revoke(ctx, recordFQDN, "keyCompromise")
 		require.NoError(t, err)
 		assert.True(t, pending)
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance, dnsidlog.LogEventRevocation}, queueTypes(t, j))
@@ -971,6 +1030,25 @@ func TestRetireRecovers(t *testing.T) {
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRetirement}, queueTypes(t, j), "the row stays")
 		return s, l, j
 	}
+	t.Run("the move fails twice", func(t *testing.T) {
+		l, j := openLog(t), registry.NewMemoryJournal()
+		s := newRevoking(t, l, j)
+		s.activate(t)
+		s.provider.refuse = errors.New("provider down")
+		_, _, err := s.r.Retire(ctx, recordFQDN)
+		require.ErrorIs(t, err, s.provider.refuse)
+		_, _, err = s.r.Retire(ctx, recordFQDN)
+		require.ErrorIs(t, err, s.provider.refuse, "the retry answers the refusal, not 200")
+		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
+		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRetirement}, queueTypes(t, j), "the row stays")
+
+		s.provider.refuse = nil
+		left, err := s.r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, left)
+		assert.Equal(t, dnsidlog.AgentStateRetired, s.agent(t).State)
+		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRetirement), 1, "appended once")
+	})
 	t.Run("the move fails", func(t *testing.T) {
 		s, l, j := moveFails(t)
 		left, err := s.r.ResumePending(ctx)
@@ -1032,7 +1110,7 @@ func TestRetireRecovers(t *testing.T) {
 		j := registry.NewMemoryJournal()
 		s := newRevoking(t, l, j)
 		_, err := activate(ctx, s.r, recordFQDN, s.entry)
-		require.ErrorIs(t, err, registry.ErrEntryIndeterminate)
+		require.ErrorIs(t, err, errStillPending)
 		_, _, err = s.r.Retire(ctx, recordFQDN)
 		var refused *registry.TransitionError
 		require.ErrorAs(t, err, &refused)

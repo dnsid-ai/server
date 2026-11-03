@@ -4,6 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"testing"
+	"time"
+
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // memoryLog is a TransparencyLog over a slice.
@@ -32,3 +38,35 @@ func (l *memoryLog) Find(_ context.Context, fqdn string, from uint64) ([]LoggedE
 func (l *memoryLog) Checkpoint(context.Context) ([]byte, error) { return nil, nil }
 func (l *memoryLog) PolicyDocument() []byte                     { return nil }
 func (l *memoryLog) Close(context.Context) error                { return nil }
+
+// TestResumeStopsAtContradiction: a REVOCATION queued for a RETIRED agent
+// is a move the table refuses, so the walk never appends it, and the row
+// stays with the refusal on every run.
+func TestResumeStopsAtContradiction(t *testing.T) {
+	const fqdn = "alice.agents.example.test"
+	ctx := context.Background()
+	r, _, store := transitionRegistry(t)
+	l := &memoryLog{}
+	r.tlog = l
+	a := store.agents[fqdn]
+	issuance, err := r.prepareIssuance(ctx, a)
+	require.NoError(t, err)
+	head, _, err := r.link(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
+	require.NoError(t, err)
+	event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: fqdn, Timestamp: t0.Truncate(time.Second), Reason: "keyCompromise"}
+	revocation, err := r.signSuccessor(a, head, event)
+	require.NoError(t, err)
+	a.State, a.Head = dnsidlog.AgentStateRetired, &head
+	require.NoError(t, r.journal.Put(ctx, &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventRevocation, Entry: revocation, MarkedAt: t0}))
+
+	for range 2 {
+		_, pending, err := r.resume(ctx, fqdn)
+		require.NoError(t, err, "a contradiction is not the request's move failing")
+		assert.True(t, pending)
+		queue, err := r.journal.Pending(ctx, fqdn)
+		require.NoError(t, err)
+		require.Len(t, queue, 1, "the row stays")
+		assert.Contains(t, queue[0].LastError, "transition RETIRED to REVOKED refused")
+	}
+	assert.Empty(t, l.entries, "nothing appended")
+}

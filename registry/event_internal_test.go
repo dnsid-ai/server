@@ -139,7 +139,7 @@ func TestFinishWithoutMoveEmitsNothing(t *testing.T) {
 
 	sink := &recordingSink{}
 	r.events = sink
-	finished, err := r.finish(context.Background(), e, link)
+	finished, err := r.finish(context.Background(), e, link, true)
 	require.NoError(t, err)
 	assert.Equal(t, link, *finished.Head)
 	assert.Empty(t, sink.events)
