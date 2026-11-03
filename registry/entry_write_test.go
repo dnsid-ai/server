@@ -339,7 +339,8 @@ func TestActivateRecovers(t *testing.T) {
 		waitCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
 		defer cancel()
 		_, err = registry.ResumeAcknowledged(waitCtx, r, recordFQDN)
-		assert.ErrorIs(t, err, registry.ErrEntryBusy, "the background append waits for the claim until its context ends")
+		assert.ErrorIs(t, err, registry.ErrEntryBusy)
+		assert.ErrorIs(t, err, context.DeadlineExceeded, "the background append waits for the claim until its context ends")
 		acknowledged := make(chan error)
 		go func() {
 			pending, err := registry.ResumeAcknowledged(ctx, r, recordFQDN)
