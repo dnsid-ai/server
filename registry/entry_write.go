@@ -119,36 +119,76 @@ func entryEvent(entry []byte) (dnsidlog.LogEvent, error) {
 	return event, nil
 }
 
-// applyMoves makes the store moves agent's queue calls for, in order,
-// touching the store only: a REVOCATION's revoke and a RETIREMENT's
-// retire, at the entry's reason and time; an ISSUANCE moves nothing. An
-// agent already in an entry's state is left alone. It returns the agent
-// as stored, and with the failing entry the transition's error, or
-// errContradicted for a move the table refuses.
-func (r *Registry) applyMoves(ctx context.Context, agent *Agent, queue []*PendingEntry) (*Agent, *PendingEntry, error) {
+// queuedMove is the store move e implies, at the entry's own reason and
+// time: a REVOCATION's revoke and a RETIREMENT's retire. An ISSUANCE moves
+// nothing until its finish, so its move is nil.
+func queuedMove(e *PendingEntry) (func(*Agent) error, error) {
+	state, ok := impliedStates[e.Type]
+	if !ok {
+		return nil, fmt.Errorf("registry: no finish for a %s entry", e.Type)
+	}
+	if e.Type == dnsidlog.LogEventIssuance {
+		return nil, nil
+	}
+	event, err := entryEvent(e.Entry)
+	if err != nil {
+		return nil, err
+	}
+	if e.Type == dnsidlog.LogEventRevocation {
+		return func(a *Agent) error { return a.Revoke(event.Reason, event.Timestamp) }, nil
+	}
+	return func(a *Agent) error { return a.Transition(state, event.Timestamp) }, nil
+}
+
+// contradicted wraps a move the transition table refuses as errContradicted.
+func contradicted(agent *Agent, e *PendingEntry, err error) error {
+	var refused *TransitionError
+	if errors.As(err, &refused) {
+		return fmt.Errorf("%w: %s of %s at seq %d: %w", errContradicted, e.Type, agent.FQDN, e.Sequence, err)
+	}
+	return err
+}
+
+// project returns a copy of agent moved as its queue says, writing
+// nothing: the state a request decides from. An agent already in an
+// entry's state is left alone. It returns errContradicted wrapped for a
+// move the table refuses.
+func project(agent *Agent, queue []*PendingEntry) (*Agent, error) {
+	// The moves set only the state, its time and the reason, so a shallow
+	// copy keeps them off the stored agent.
+	projected := *agent
 	for _, e := range queue {
-		state, ok := impliedStates[e.Type]
-		if !ok {
-			return agent, e, fmt.Errorf("registry: no finish for a %s entry", e.Type)
+		move, err := queuedMove(e)
+		if err != nil {
+			return nil, err
 		}
-		if e.Type == dnsidlog.LogEventIssuance || agent.State == state {
+		if move == nil || projected.State == impliedStates[e.Type] {
 			continue
 		}
-		event, err := entryEvent(e.Entry)
+		if err := move(&projected); err != nil {
+			return nil, contradicted(agent, e, err)
+		}
+	}
+	return &projected, nil
+}
+
+// applyMoves makes in the store the moves project computes, in order, each
+// through transition so DNS is withdrawn with it. It needs no log, so a
+// revoke takes effect while the log fails. It returns the agent as
+// stored, and with the failing entry the transition's error, or
+// errContradicted wrapped for a move the table refuses.
+func (r *Registry) applyMoves(ctx context.Context, agent *Agent, queue []*PendingEntry) (*Agent, *PendingEntry, error) {
+	for _, e := range queue {
+		move, err := queuedMove(e)
 		if err != nil {
 			return agent, e, err
 		}
-		move := func(a *Agent) error { return a.Transition(state, event.Timestamp) }
-		if e.Type == dnsidlog.LogEventRevocation {
-			move = func(a *Agent) error { return a.Revoke(event.Reason, event.Timestamp) }
+		if move == nil || agent.State == impliedStates[e.Type] {
+			continue
 		}
 		moved, err := r.transition(ctx, agent.FQDN, move)
-		var refused *TransitionError
-		if errors.As(err, &refused) {
-			return agent, e, fmt.Errorf("%w: %s of %s at seq %d: %w", errContradicted, e.Type, agent.FQDN, e.Sequence, err)
-		}
 		if err != nil {
-			return agent, e, err
+			return agent, e, contradicted(agent, e, err)
 		}
 		agent = moved
 	}

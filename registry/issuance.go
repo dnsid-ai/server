@@ -188,18 +188,11 @@ func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (*Is
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
 	}
-	if !r.claim(name) {
-		agent, err := r.store.GetAgent(ctx, name)
-		if err != nil {
-			return nil, err
-		}
-		result, ok, err := r.submitted(ctx, agent, entry)
-		if err == nil && !ok {
-			err = fmt.Errorf("%w: %s", ErrEntryBusy, name)
-		}
+	claimed := r.claim(name)
+	result, err := r.activate(ctx, name, entry, claimed)
+	if !claimed {
 		return result, err
 	}
-	result, err := r.acknowledge(ctx, name, entry)
 	r.release(name)
 	if err == nil && result.State == IssuanceSubmitting {
 		select {
@@ -211,16 +204,20 @@ func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (*Is
 	return result, err
 }
 
-// acknowledge is Activate under the claim: it answers bytes already
-// submitted, and journals a first submission at sequence 0. Nothing is
-// written to the store, so nothing can fail after the journal write.
-func (r *Registry) acknowledge(ctx context.Context, name string, entry []byte) (*Issuance, error) {
+// activate answers bytes already submitted. Without the claim anything
+// else is busy; with it, a first submission is checked and journaled at
+// sequence 0. Nothing is written to the store, so nothing can fail after
+// the journal write.
+func (r *Registry) activate(ctx context.Context, name string, entry []byte, claimed bool) (*Issuance, error) {
 	agent, err := r.store.GetAgent(ctx, name)
 	if err != nil {
 		return nil, err
 	}
 	if result, ok, err := r.submitted(ctx, agent, entry); ok || err != nil {
 		return result, err
+	}
+	if !claimed {
+		return nil, fmt.Errorf("%w: %s", ErrEntryBusy, name)
 	}
 	if agent.Issuance == nil {
 		return nil, fmt.Errorf("%w for %s", ErrIssuanceNotPrepared, agent.FQDN)

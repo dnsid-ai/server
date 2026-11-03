@@ -56,7 +56,7 @@ func (r *Registry) revoke(ctx context.Context, fqdn, reason string, cancel bool)
 	if !dnsidlog.ValidRevocationReason(reason) {
 		return nil, false, ErrInvalidRevocationReason
 	}
-	return r.withAgent(ctx, fqdn, func(agent *Agent, queue []*PendingEntry) (*Agent, bool, error) {
+	return r.withProjectedAgent(ctx, fqdn, func(agent *Agent, queue []*PendingEntry) (*Agent, bool, error) {
 		refused := &TransitionError{From: agent.State, To: dnsidlog.AgentStateRevoked}
 		if cancel && len(queue) > 0 {
 			return nil, false, fmt.Errorf("%w: %w", ErrIssuanceInProgress, refused)

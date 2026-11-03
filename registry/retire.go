@@ -17,7 +17,7 @@ import (
 // ErrLogUnavailable when a missing chain head cannot be read from the
 // log, or the store's or provider's error.
 func (r *Registry) Retire(ctx context.Context, fqdn string) (*Agent, bool, error) {
-	return r.withAgent(ctx, fqdn, func(agent *Agent, queue []*PendingEntry) (*Agent, bool, error) {
+	return r.withProjectedAgent(ctx, fqdn, func(agent *Agent, queue []*PendingEntry) (*Agent, bool, error) {
 		if agent.State == dnsidlog.AgentStateRetired {
 			return r.walk(ctx, agent, queue)
 		}

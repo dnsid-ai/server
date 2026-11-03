@@ -7,12 +7,13 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 )
 
-// withAgent claims the agent at fqdn, waiting for a call that holds it,
-// such as the background append of its ISSUANCE; reads its queue, makes
-// the store moves the queue calls for, rebuilds a missing chain head from
-// the log, and then runs fn with the agent and its queue. No request
-// waits on the log before fn decides.
-func (r *Registry) withAgent(ctx context.Context, fqdn string, fn func(agent *Agent, queue []*PendingEntry) (*Agent, bool, error)) (*Agent, bool, error) {
+// withProjectedAgent claims the agent at fqdn, waiting for a call that
+// holds it, such as the background append of its ISSUANCE; reads it and
+// its queue, rebuilds a missing chain head from the log, and runs fn with
+// the agent projected through its queue and the queue. It writes nothing
+// for the queue: resume makes those moves. No request waits on the log
+// before fn decides.
+func (r *Registry) withProjectedAgent(ctx context.Context, fqdn string, fn func(agent *Agent, queue []*PendingEntry) (*Agent, bool, error)) (*Agent, bool, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {
 		return nil, false, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
@@ -30,13 +31,14 @@ func (r *Registry) withAgent(ctx context.Context, fqdn string, fn func(agent *Ag
 	if err != nil {
 		return nil, false, err
 	}
-	if agent, _, err = r.applyMoves(ctx, agent, queue); err != nil {
-		return nil, false, err
-	}
 	if agent.Head == nil && agent.Issuance != nil && agent.Issuance.State == IssuanceAccepted {
 		if agent, err = r.restoreHead(ctx, agent); err != nil {
 			return nil, false, err
 		}
 	}
-	return fn(agent, queue)
+	projected, err := project(agent, queue)
+	if err != nil {
+		return nil, false, err
+	}
+	return fn(projected, queue)
 }
