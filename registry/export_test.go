@@ -25,3 +25,7 @@ func ResumeAcknowledged(ctx context.Context, r *Registry, fqdn string) error {
 func ResumeNext(ctx context.Context, r *Registry) error {
 	return r.resumeAcknowledged(ctx, <-r.acknowledged)
 }
+
+// IssuanceHead is the head an ISSUANCE read back from the log leaves,
+// built from the keys the entry names.
+func IssuanceHead(fqdn string, l LoggedEntry) (*ChainHead, error) { return issuanceHead(fqdn, l) }

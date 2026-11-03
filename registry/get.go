@@ -18,3 +18,18 @@ func (r *Registry) Get(ctx context.Context, fqdn string) (*Agent, error) {
 	}
 	return r.store.GetAgent(ctx, name)
 }
+
+// Status returns the agent named fqdn with its pending entries in
+// sequence order, for the status route. Get reads no journal, so the
+// document routes never do. It returns Get's errors and the journal's.
+func (r *Registry) Status(ctx context.Context, fqdn string) (*Agent, []*PendingEntry, error) {
+	agent, err := r.Get(ctx, fqdn)
+	if err != nil {
+		return nil, nil, err
+	}
+	queue, err := r.journal.Pending(ctx, agent.FQDN)
+	if err != nil {
+		return nil, nil, err
+	}
+	return agent, queue, nil
+}

@@ -3,6 +3,7 @@ package registry
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,12 +11,12 @@ import (
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 )
 
 // ErrEntryIndeterminate reports a log write whose outcome is not known
 // yet: the lookup, the append or the finish failed, and the entry stays
-// in the journal for a retry or the resume pending process to finish. The
-// caller retries with the same bytes.
+// in the journal for the resume pending process to finish.
 var ErrEntryIndeterminate = errors.New("registry: the log entry's submission is in progress and its outcome is not known")
 
 // ErrLogUnavailable reports a write the log did not take before
@@ -37,25 +38,10 @@ var ErrResumeRunning = errors.New("registry: the resume pending process is alrea
 // resume pending process.
 const ResumeTimeout = 5 * time.Second
 
-// errEntryDropped is resume's answer when the pending entry was an orphan
-// and its row is gone.
-var errEntryDropped = errors.New("registry: the pending log entry was dropped")
-
-// errEntryAbsent is resume's answer under keepIfAbsent when the log
-// proves the entry absent; the row stays.
-var errEntryAbsent = errors.New("registry: the pending log entry is not in the log")
-
-// ifAbsent is what resume does with a pending entry the lookup proves is
-// not in the log.
-type ifAbsent int
-
-const (
-	// appendIfAbsent appends it: every write but a revoke's.
-	appendIfAbsent ifAbsent = iota
-	// keepIfAbsent appends nothing and keeps the row, which the revoke's
-	// move makes an orphan: a revoke clearing a pending ISSUANCE.
-	keepIfAbsent
-)
+// errContradicted reports a pending entry the store contradicts: the agent
+// is gone, its head is on another chain, or the entry's move is one the
+// transition table refuses. The row stays and is warned about.
+var errContradicted = errors.New("registry: the store contradicts the pending log entry")
 
 // claim adds fqdn to the running set and reports whether it was absent.
 // A caller that gets true calls release when its write is done.
@@ -100,180 +86,169 @@ func (r *Registry) release(fqdn string) {
 	delete(r.running, fqdn)
 }
 
-// journalEntry records entry as the agent's pending entry before the
-// store marks it. from is the log's Size, read before any store
-// transaction. The caller holds fqdn in the running set. It returns
-// ErrPendingEntryExists when the agent already has a row.
-func (r *Registry) journalEntry(ctx context.Context, fqdn string, typ dnsidlog.LogEventType, entry []byte, from uint64) error {
-	err := r.journal.Put(ctx, &PendingEntry{FQDN: fqdn, Type: typ, Entry: bytes.Clone(entry), FromSize: from, MarkedAt: r.now()})
-	if err != nil && !errors.Is(err, ErrPendingEntryExists) {
+// journalEntry puts entry in the agent's queue at seq. from is the log's
+// Size, read before. The caller holds fqdn in the running set.
+func (r *Registry) journalEntry(ctx context.Context, fqdn string, seq uint64, typ dnsidlog.LogEventType, entry []byte, from uint64) error {
+	err := r.journal.Put(ctx, &PendingEntry{FQDN: fqdn, Sequence: seq, Type: typ, Entry: bytes.Clone(entry), FromSize: from, MarkedAt: r.now()})
+	if err != nil {
 		return fmt.Errorf("registry: journaling the %s entry of %s: %w", typ, fqdn, err)
 	}
-	return err
+	return nil
 }
 
-// entryProgress is where the store says a pending entry is.
-type entryProgress int
-
-const (
-	entryOrphan   entryProgress = iota // never marked: nothing was appended
-	entryMarked                        // marked, not finished
-	entryFinished                      // finished, with the entry's index
-)
-
-// progress reads the agent as stored against its pending entry. An entry
-// type with no finish yet is an error, so its row stays for an operator.
-func progress(agent *Agent, e *PendingEntry) (entryProgress, uint64, error) {
-	switch e.Type {
-	case dnsidlog.LogEventIssuance:
-		issuance := agent.Issuance
-		if issuance == nil || issuance.EntryHash != hashHex(e.Entry) {
-			return entryOrphan, 0, nil
-		}
-		switch issuance.State {
-		case IssuanceAccepted:
-			return entryFinished, issuance.Index, nil
-		case IssuanceSubmitting:
-			// An agent that left PROVISIONING meanwhile, by a revoke,
-			// must never gain an ISSUANCE entry after the fact.
-			if agent.State != dnsidlog.AgentStateProvisioning {
-				return entryOrphan, 0, nil
-			}
-			return entryMarked, 0, nil
-		}
-		return entryOrphan, 0, nil
-	case dnsidlog.LogEventRevocation, dnsidlog.LogEventRetirement:
-		return successorProgress(agent, e, closingStates[e.Type])
-	default:
-		return 0, 0, fmt.Errorf("registry: no finish for a %s entry", e.Type)
+// entryEvent parses an entry as the registry built it.
+func entryEvent(entry []byte) (dnsidlog.LogEvent, error) {
+	var named struct {
+		LR string `json:"lr"`
 	}
-}
-
-// successorProgress is progress for an entry the registry chained to the
-// agent's head after moving it to state: finished when the head is the
-// entry, marked when the head is the entry's predecessor, and an orphan
-// otherwise, or when the agent is not in state.
-func successorProgress(agent *Agent, e *PendingEntry, state dnsidlog.AgentState) (entryProgress, uint64, error) {
-	if agent.State != state || agent.Head == nil {
-		return entryOrphan, 0, nil
+	if err := json.Unmarshal(entry, &named); err != nil {
+		return dnsidlog.LogEvent{}, fmt.Errorf("registry: the entry is not JSON: %w", err)
 	}
-	id, seq, prev, err := entryChain(e.Entry)
+	client, err := c2sptlog.New(named.LR)
 	if err != nil {
-		return entryOrphan, 0, nil
+		return dnsidlog.LogEvent{}, fmt.Errorf("registry: the entry's lr: %w", err)
 	}
-	switch {
-	case agent.Head.EventID == id:
-		return entryFinished, agent.Head.Index, nil
-	case agent.Head.EventID == prev && agent.Head.Sequence+1 == seq:
-		return entryMarked, 0, nil
+	prepared, err := client.ParsePreparedEvent(entry)
+	if err != nil {
+		return dnsidlog.LogEvent{}, fmt.Errorf("registry: the entry does not parse: %w", err)
 	}
-	return entryOrphan, 0, nil
+	event, err := prepared.Event()
+	if err != nil {
+		return dnsidlog.LogEvent{}, fmt.Errorf("registry: the entry's event: %w", err)
+	}
+	return event, nil
 }
 
-// closingStates is the state each entry that ends a stream follows.
-var closingStates = map[dnsidlog.LogEventType]dnsidlog.AgentState{
-	dnsidlog.LogEventRevocation: dnsidlog.AgentStateRevoked,
-	dnsidlog.LogEventRetirement: dnsidlog.AgentStateRetired,
+// applyMoves makes the store moves agent's queue calls for, in order,
+// touching the store only: a REVOCATION's revoke and a RETIREMENT's
+// retire, at the entry's reason and time; an ISSUANCE moves nothing. An
+// agent already in an entry's state is left alone. It returns the agent
+// as stored, and with the failing entry the transition's error, or
+// errContradicted for a move the table refuses.
+func (r *Registry) applyMoves(ctx context.Context, agent *Agent, queue []*PendingEntry) (*Agent, *PendingEntry, error) {
+	for _, e := range queue {
+		state, ok := impliedStates[e.Type]
+		if !ok {
+			return agent, e, fmt.Errorf("registry: no finish for a %s entry", e.Type)
+		}
+		if e.Type == dnsidlog.LogEventIssuance || agent.State == state {
+			continue
+		}
+		event, err := entryEvent(e.Entry)
+		if err != nil {
+			return agent, e, err
+		}
+		move := func(a *Agent) error { return a.Transition(state, event.Timestamp) }
+		if e.Type == dnsidlog.LogEventRevocation {
+			move = func(a *Agent) error { return a.Revoke(event.Reason, event.Timestamp) }
+		}
+		moved, err := r.transition(ctx, agent.FQDN, move)
+		var refused *TransitionError
+		if errors.As(err, &refused) {
+			return agent, e, fmt.Errorf("%w: %s of %s at seq %d: %w", errContradicted, e.Type, agent.FQDN, e.Sequence, err)
+		}
+		if err != nil {
+			return agent, e, err
+		}
+		agent = moved
+	}
+	return agent, nil, nil
 }
 
-// finishMove is the move that records the entry at index on the agent
-// and advances its head to the entry: for ISSUANCE, the preparation
-// accepted with its reference and the agent ACTIVE; for REVOCATION and
-// RETIREMENT, the head alone, since the agent is REVOKED or RETIRED
-// already.
-func (r *Registry) finishMove(e *PendingEntry, index uint64) func(*Agent) error {
-	hash := hashHex(e.Entry)
-	return func(a *Agent) error {
-		id, seq, prev, err := entryChain(e.Entry)
+// resume walks the agent's queue under the claim the caller holds. It
+// first makes the store moves the queue calls for, then takes each entry
+// in order against the agent's head: one the head already is gets its
+// row completed, the next one is looked up from FromSize by its exact
+// bytes, or appended, and finished, and any other is contradicted. The
+// walk stops at the first entry that does not finish. resume is the only
+// caller of Append. It returns the entry that failed with its error:
+// ErrEntryIndeterminate wrapped for the log or the finish,
+// errContradicted wrapped, or the store's error.
+func (r *Registry) resume(ctx context.Context, fqdn string) (*PendingEntry, error) {
+	queue, err := r.journal.Pending(ctx, fqdn)
+	if err != nil || len(queue) == 0 {
+		return nil, err
+	}
+	agent, err := r.store.GetAgent(ctx, fqdn)
+	if errors.Is(err, ErrAgentNotFound) {
+		return queue[0], fmt.Errorf("%w: the store holds no agent %s", errContradicted, fqdn)
+	}
+	if err != nil {
+		return queue[0], err
+	}
+	agent, failed, err := r.applyMoves(ctx, agent, queue)
+	if err != nil {
+		return failed, err
+	}
+	for _, e := range queue {
+		link, prev, err := r.link(agent, e)
+		if err != nil {
+			return e, err
+		}
+		head := agent.Head
+		switch {
+		case head != nil && head.EventID == link.EventID && head.Sequence == link.Sequence:
+			if err := r.journal.Complete(ctx, fqdn, e.Sequence, head.Index); err != nil {
+				return e, err
+			}
+			continue
+		case head == nil && e.Type == dnsidlog.LogEventIssuance && link.Sequence == 0,
+			head != nil && head.EventID == prev && head.Sequence+1 == link.Sequence:
+		default:
+			return e, fmt.Errorf("%w: the %s entry of %s at seq %d does not follow the head", errContradicted, e.Type, fqdn, e.Sequence)
+		}
+		index, found, err := r.lookUp(ctx, e)
+		if err != nil {
+			return e, err
+		}
+		if !found {
+			if index, err = r.tlog.Append(ctx, e.Entry); err != nil {
+				return e, indeterminate(e, "appending", err)
+			}
+		}
+		link.Index = index
+		if agent, err = r.finish(ctx, e, link); err != nil {
+			return e, err
+		}
+	}
+	return nil, nil
+}
+
+// finish advances the agent's head to link, e's at its index, and
+// completes e's row. An ISSUANCE also records its index and reference on
+// the preparation as accepted and moves a PROVISIONING agent to ACTIVE;
+// an agent revoked meanwhile stays REVOKED. A finish that fails is
+// ErrEntryIndeterminate wrapped, and the row stays.
+func (r *Registry) finish(ctx context.Context, e *PendingEntry, link ChainHead) (*Agent, error) {
+	agent, err := r.transition(ctx, e.FQDN, func(a *Agent) error {
+		_, _, prev, err := entryChain(e.Entry)
 		if err != nil {
 			return err
 		}
-		switch e.Type {
-		case dnsidlog.LogEventIssuance:
-			if a.Issuance == nil || a.Issuance.State != IssuanceSubmitting || a.Issuance.EntryHash != hash {
+		if e.Type == dnsidlog.LogEventIssuance {
+			if a.Head != nil || a.Issuance == nil || a.Issuance.State != IssuancePrepared {
 				return fmt.Errorf("registry: the ISSUANCE preparation of %s changed while its entry was appended", a.FQDN)
 			}
-			a.Issuance.State, a.Issuance.Index = IssuanceAccepted, index
-			a.Issuance.LogRef = string(r.streamReference(a).FinalEventRef(index))
-			if err := a.Transition(dnsidlog.AgentStateActive, r.now()); err != nil {
-				return err
+			a.Issuance.State, a.Issuance.EntryHash, a.Issuance.Index = IssuanceAccepted, hashHex(e.Entry), link.Index
+			a.Issuance.LogRef = string(r.streamReference(a).FinalEventRef(link.Index))
+			if a.State == dnsidlog.AgentStateProvisioning {
+				if err := a.Transition(dnsidlog.AgentStateActive, r.now()); err != nil {
+					return err
+				}
 			}
-			a.Head = &ChainHead{Sequence: 0, EventID: id, StateHash: r.agentStateHash(a), Index: index}
-			return nil
-		case dnsidlog.LogEventRevocation, dnsidlog.LogEventRetirement:
-			if a.State != closingStates[e.Type] || a.Head == nil || a.Head.EventID != prev || a.Head.Sequence+1 != seq {
-				return fmt.Errorf("registry: the stream of %s moved while its %s entry was appended", a.FQDN, e.Type)
-			}
-			a.Head = &ChainHead{Sequence: seq, EventID: id, StateHash: r.agentStateHash(a), Index: index}
-			return nil
-		default:
-			return fmt.Errorf("registry: no finish for a %s entry", e.Type)
+		} else if a.Head == nil || a.Head.EventID != prev || a.Head.Sequence+1 != link.Sequence {
+			return fmt.Errorf("registry: the stream of %s moved while its %s entry was appended", a.FQDN, e.Type)
 		}
-	}
-}
-
-// resume finishes one pending entry: from the store, from the log, or by
-// appending it. In order: an entry the store shows finished, or never
-// marked, loses its row; one whose exact bytes the log holds at or after
-// FromSize is finished with that index; any other is appended and
-// finished, or with keepIfAbsent left as it is. appended says this call
-// appended it. The caller holds fqdn in the running set, and resume is
-// the only caller of Append. The lookup takes the agent's entries from
-// Find and matches the exact bytes. It returns ErrNoPendingEntry,
-// errEntryDropped, errEntryAbsent, ErrEntryIndeterminate wrapped when
-// the lookup, the append or the finish failed, or the store's error.
-func (r *Registry) resume(ctx context.Context, fqdn string, absent ifAbsent) (index uint64, appended bool, err error) {
-	e, err := r.journal.Get(ctx, fqdn)
+		a.Head = &link
+		return nil
+	})
 	if err != nil {
-		return 0, false, err
+		return nil, indeterminate(e, "finishing", err)
 	}
-	agent, err := r.store.GetAgent(ctx, fqdn)
-	state, index := entryOrphan, uint64(0)
-	switch {
-	case errors.Is(err, ErrAgentNotFound):
-	case err != nil:
-		return 0, false, err
-	default:
-		if state, index, err = progress(agent, e); err != nil {
-			return 0, false, err
-		}
+	if err := r.journal.Complete(ctx, e.FQDN, e.Sequence, link.Index); err != nil {
+		return nil, indeterminate(e, "completing", err)
 	}
-	switch state {
-	case entryFinished:
-		return index, false, r.journal.Complete(ctx, fqdn, index)
-	case entryOrphan:
-		if err := r.journal.Delete(ctx, fqdn); err != nil {
-			return 0, false, err
-		}
-		return 0, false, errEntryDropped
-	}
-
-	index, found, err := r.lookUp(ctx, e)
-	if err != nil {
-		return 0, false, err
-	}
-	if !found {
-		if absent == keepIfAbsent {
-			return 0, false, errEntryAbsent
-		}
-		if index, err = r.tlog.Append(ctx, e.Entry); err != nil {
-			return 0, false, indeterminate(e, "appending", err)
-		}
-		appended = true
-	}
-	return index, appended, r.finish(ctx, e, index)
-}
-
-// finish records e at index on the agent and completes its row. A finish
-// that fails is ErrEntryIndeterminate wrapped, and the row stays.
-func (r *Registry) finish(ctx context.Context, e *PendingEntry, index uint64) error {
-	if _, err := r.transition(ctx, e.FQDN, r.finishMove(e, index)); err != nil {
-		return indeterminate(e, "finishing", err)
-	}
-	// A row left behind is finished by the resume pending process, so the
-	// answer stands whatever the journal says.
-	_ = r.journal.Complete(ctx, e.FQDN, index)
-	return nil
+	return agent, nil
 }
 
 // lookUp reports where the log holds e's exact bytes, among the agent's
@@ -310,25 +285,30 @@ func (e *indeterminateError) Error() string {
 func (e *indeterminateError) Unwrap() []error { return []error{ErrEntryIndeterminate, e.cause} }
 
 // resumeBounded is resume under the registry's resume timeout. It counts
-// an ErrEntryIndeterminate against the row under ctx; when ctx has ended
-// too, the attempt is not counted.
-func (r *Registry) resumeBounded(ctx context.Context, fqdn string, absent ifAbsent) (uint64, bool, error) {
+// a failure against the entry that failed, under ctx, keeping the cause
+// of an ErrEntryIndeterminate; when ctx has ended too, the attempt is not
+// counted.
+func (r *Registry) resumeBounded(ctx context.Context, fqdn string) error {
 	bounded, cancel := context.WithTimeout(ctx, r.resumeTimeout)
 	defer cancel()
-	index, appended, err := r.resume(bounded, fqdn, absent)
-	var failed *indeterminateError
-	if errors.As(err, &failed) {
-		_ = r.journal.RecordAttempt(ctx, fqdn, failed.cause)
+	failed, err := r.resume(bounded, fqdn)
+	if failed != nil {
+		cause := err
+		var log *indeterminateError
+		if errors.As(err, &log) {
+			cause = log.cause
+		}
+		_ = r.journal.RecordAttempt(ctx, fqdn, failed.Sequence, cause)
 	}
-	return index, appended, err
+	return err
 }
 
-// ResumePending resumes every entry in the journal, each under the resume
-// timeout, skipping an agent another call holds, and returns the rows still
-// there afterwards, re-read so their attempts and last error are current:
-// the entries it could not finish. A failure for one agent never stops
-// the run; the error is the journal's, or ErrResumeRunning when the
-// previous run has not finished, in which case nothing starts.
+// ResumePending walks each agent's queue once, under the resume timeout,
+// skipping an agent another call holds, and returns the rows still there
+// afterwards, re-read so their attempts and last error are current: the
+// entries it could not finish. A failure for one agent never stops the
+// run; the error is the journal's, or ErrResumeRunning when the previous
+// run has not finished, in which case nothing starts.
 func (r *Registry) ResumePending(ctx context.Context) ([]*PendingEntry, error) {
 	if !r.resumePendingRunning.CompareAndSwap(false, true) {
 		return nil, ErrResumeRunning
@@ -339,22 +319,19 @@ func (r *Registry) ResumePending(ctx context.Context) ([]*PendingEntry, error) {
 		return nil, fmt.Errorf("registry: listing pending log entries: %w", err)
 	}
 	var left []*PendingEntry
-	for _, e := range pending {
+	for i, e := range pending {
+		if i > 0 && pending[i-1].FQDN == e.FQDN {
+			continue
+		}
 		if r.claim(e.FQDN) {
-			_, _, err := r.resumeBounded(ctx, e.FQDN, appendIfAbsent)
+			_ = r.resumeBounded(ctx, e.FQDN)
 			r.release(e.FQDN)
-			if err != nil && !errors.Is(err, ErrEntryIndeterminate) && !errors.Is(err, errEntryDropped) && !errors.Is(err, ErrNoPendingEntry) {
-				_ = r.journal.RecordAttempt(ctx, e.FQDN, err)
-			}
 		}
-		row, err := r.journal.Get(ctx, e.FQDN)
-		switch {
-		case errors.Is(err, ErrNoPendingEntry):
-		case err != nil:
-			return left, fmt.Errorf("registry: reading the pending log entry of %s: %w", e.FQDN, err)
-		default:
-			left = append(left, row)
+		queue, err := r.journal.Pending(ctx, e.FQDN)
+		if err != nil {
+			return left, fmt.Errorf("registry: reading the pending log entries of %s: %w", e.FQDN, err)
 		}
+		left = append(left, queue...)
 	}
 	return left, nil
 }
@@ -396,7 +373,7 @@ func (r *Registry) warnPending(left []*PendingEntry, err error) {
 	}
 	now := r.now()
 	for _, e := range left {
-		r.logger.Warn("pending log entry", "fqdn", e.FQDN, "type", e.Type, "age", now.Sub(e.MarkedAt).Truncate(time.Second), "attempts", e.Attempts, "last_error", e.LastError)
+		r.logger.Warn("pending log entry", "fqdn", e.FQDN, "seq", e.Sequence, "type", e.Type, "age", now.Sub(e.MarkedAt).Truncate(time.Second), "attempts", e.Attempts, "last_error", e.LastError)
 	}
 }
 

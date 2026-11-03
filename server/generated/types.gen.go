@@ -282,7 +282,7 @@ type Agent struct {
 
 // AgentDetail defines model for AgentDetail.
 type AgentDetail struct {
-	// ChainRecordStatus Where the agent's ISSUANCE entry is, so a client can poll by FQDN without resubmitting; absent before it is submitted, and for an agent cancelled before it landed.
+	// ChainRecordStatus Where the agent's ISSUANCE entry is, so a client can poll by FQDN without resubmitting; submitting while the registry's pending-entry journal holds it, accepted once it is in the log, and absent before it is submitted.
 	ChainRecordStatus *AgentDetailChainRecordStatus `json:"chain_record_status,omitempty"`
 	CreatedAt         time.Time                     `json:"created_at"`
 
@@ -331,7 +331,7 @@ type AgentDetail struct {
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 
-// AgentDetailChainRecordStatus Where the agent's ISSUANCE entry is, so a client can poll by FQDN without resubmitting; absent before it is submitted, and for an agent cancelled before it landed.
+// AgentDetailChainRecordStatus Where the agent's ISSUANCE entry is, so a client can poll by FQDN without resubmitting; submitting while the registry's pending-entry journal holds it, accepted once it is in the log, and absent before it is submitted.
 type AgentDetailChainRecordStatus string
 
 // AgentError defines model for AgentError.

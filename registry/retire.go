@@ -2,32 +2,30 @@ package registry
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
-// Retire moves an ACTIVE agent to RETIRED and appends a RETIREMENT after
-// the move, pending true while that entry is still journaled; retiring a
-// RETIRED agent changes nothing. It returns ErrInvalidDomain,
+// Retire moves an ACTIVE agent to RETIRED and queues a RETIREMENT behind
+// its head or its pending entries; retiring a RETIRED agent changes
+// nothing. pending is true while the agent has entries in the journal. A
+// move the store refuses answers its error, and its row stays for a retry
+// or the resume pending process. It returns ErrInvalidDomain,
 // ErrAgentNotFound, ErrNoChainHead, a *TransitionError, ErrEntryBusy when
 // ctx ends while it waits for another call on the agent,
-// ErrEntryIndeterminate, ErrLogUnavailable, or the store's or provider's
-// error.
+// ErrLogUnavailable when a missing chain head cannot be read from the
+// log, or the store's or provider's error.
 func (r *Registry) Retire(ctx context.Context, fqdn string) (*Agent, bool, error) {
-	return r.withAgent(ctx, fqdn, dnsidlog.LogEventRetirement, func(agent *Agent, pending bool) (*Agent, bool, error) {
+	return r.withAgent(ctx, fqdn, func(agent *Agent, queue []*PendingEntry) (*Agent, bool, error) {
 		if agent.State == dnsidlog.AgentStateRetired {
-			return agent, pending, nil
+			return r.walk(ctx, agent, queue)
 		}
 		if agent.State != dnsidlog.AgentStateActive {
 			return nil, false, &TransitionError{From: agent.State, To: dnsidlog.AgentStateRetired}
 		}
-		if agent.Head == nil {
-			return nil, false, fmt.Errorf("%w: %s", ErrNoChainHead, agent.FQDN)
-		}
 		now := r.now().UTC().Truncate(time.Second)
 		event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRetirement, Domain: agent.FQDN, Timestamp: now}
-		return r.appendAfter(ctx, agent, event, func(a *Agent) error { return a.Transition(dnsidlog.AgentStateRetired, now) })
+		return r.appendEntry(ctx, agent, queue, event, func(a *Agent) error { return a.Transition(dnsidlog.AgentStateRetired, now) })
 	})
 }

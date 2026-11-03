@@ -579,6 +579,19 @@ func (w *world) refuses(want int, code string) error {
 	return nil
 }
 
+// refusesNaming checks the refusal as refuses does and that its message
+// contains one of two phrases.
+func (w *world) refusesNaming(want int, code, one, other string) error {
+	if err := w.refuses(want, code); err != nil {
+		return err
+	}
+	message, _ := w.body["message"].(string)
+	if !strings.Contains(message, one) && !strings.Contains(message, other) {
+		return fmt.Errorf("%s returned the message %q, want one naming %q or %q", w.what, message, one, other)
+	}
+	return nil
+}
+
 // field walks a dotted path such as protocolStatus.state through the body.
 func (w *world) field(path string) (any, bool) {
 	var cur any = w.body

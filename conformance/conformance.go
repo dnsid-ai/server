@@ -139,6 +139,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^the registry answers (\d+) with the records published for that agent$`, w.answersPublishedRecords)
 	sc.Then(`^the registry answers (\d+) with the same records as before$`, w.answersSameRecords)
 	sc.Then(`^the registry refuses with (\d+)(?: "([^"]+)")?$`, w.refuses)
+	sc.Then(`^the registry refuses with (\d+) "([^"]+)" and a message naming "([^"]+)" or "([^"]+)"$`, w.refusesNaming)
 	sc.Then(`^the checkpoint verifies under the policy$`, w.checkpointVerifies)
 	sc.Then(`^they reproduce the checkpoint's root$`, w.tilesReproduceRoot)
 	sc.Then(`^the answer allows GET alone$`, w.allowsGETAlone)

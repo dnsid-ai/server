@@ -575,6 +575,11 @@ func testAgentIssuance(t *testing.T, s registry.Store) {
 	mustGet(t, s, want.FQDN).Head.Index = 0
 	assert.Equal(t, uint64(9), mustGet(t, s, want.FQDN).Head.Index, "the store hands out a copy of the head")
 
+	cancelled := mustGet(t, s, want.FQDN)
+	cancelled.Issuance.State = registry.IssuanceCancelled
+	require.NoError(t, s.UpdateAgent(context.Background(), cancelled))
+	assert.Equal(t, registry.IssuanceCancelled, mustGet(t, s, want.FQDN).Issuance.State, "a cancelled preparation reads back cancelled")
+
 	changed.Issuance, changed.StreamID, changed.Head = nil, "", nil
 	require.NoError(t, s.UpdateAgent(context.Background(), changed))
 	got = mustGet(t, s, want.FQDN)

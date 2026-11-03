@@ -919,7 +919,7 @@ func TestServeRefusesLogOlderThanJournal(t *testing.T) {
 	data := t.TempDir()
 	j, err := journal.Open(filepath.Join(data, journal.File))
 	require.NoError(t, err)
-	require.NoError(t, j.Complete(context.Background(), "agent.agents.example.test", 2))
+	require.NoError(t, j.Complete(context.Background(), "agent.agents.example.test", 0, 2))
 	require.NoError(t, j.Close())
 
 	addr := freeAddr(t)

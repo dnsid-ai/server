@@ -310,16 +310,6 @@ func TestActivateRefuses(t *testing.T) {
 		_, err := activate(ctx, r, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrIssuanceNotPrepared)
 	})
-	t.Run("submitting with no pending entry", func(t *testing.T) {
-		r, store, prepared, lr := prepare(t, openLog(t))
-		entry := countersign(t, lr, prepared, operationalProvider(t))
-		agent, err := store.GetAgent(ctx, recordFQDN)
-		require.NoError(t, err)
-		agent.Issuance.State, agent.Issuance.EntryHash = registry.IssuanceSubmitting, sha256Hex(entry)
-		require.NoError(t, store.UpdateAgent(ctx, agent))
-		_, err = activate(ctx, r, recordFQDN, entry)
-		assert.ErrorIs(t, err, registry.ErrEntryIndeterminate, "nothing is journaled, so nothing is appended")
-	})
 	t.Run("agent left PROVISIONING", func(t *testing.T) {
 		r, store, prepared, lr := prepare(t, openLog(t))
 		entry := countersign(t, lr, prepared, operationalProvider(t))
@@ -350,7 +340,7 @@ func TestActivateRefuses(t *testing.T) {
 		stored, err := store.GetAgent(ctx, recordFQDN)
 		require.NoError(t, err)
 		assert.Equal(t, dnsidlog.AgentStateProvisioning, stored.State, "the move rolled back")
-		assert.Equal(t, registry.IssuanceSubmitting, stored.Issuance.State, "the entry is in the log, so the preparation stays in flight")
+		assert.Equal(t, registry.IssuancePrepared, stored.Issuance.State, "prepared until the finish")
 
 		again, err := r.Activate(ctx, recordFQDN, entry)
 		require.NoError(t, err)

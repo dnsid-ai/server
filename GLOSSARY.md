@@ -32,11 +32,11 @@ The `sqlite` store opened at `:memory:`: the local profile's store, the same cod
 
 ## Pending-entry journal
 
-Where the registry keeps each log entry it has decided to append and has not finished: the exact bytes, the agent, the entry type and the log's size before the append, one row per agent at most. A retry, a restart and the resume pending process resume a row by looking for the bytes in the log and finishing, or appending them when they are absent. The file `journal.db` beside the store, or memory in the no-file profile; it is not a replaceable part, and the `Store` knows nothing of it. _Avoid_: outbox, queue.
+Where the registry keeps each log entry it has taken and not finished: an ordered queue per agent, each entry chained to the one before it or to the agent's chain head, with its exact bytes, its sequence, its type and the log's size before the append. Once the journal holds an entry it counts as submitted, and the server alone finishes it (ADR 0008): the resume pending process makes the store move the entry implies, then looks for the bytes in the log and finishes, or appends them when they are absent. An entry is removed only when it is finished. The file `journal.db` beside the store, or memory in the no-file profile; it is not a replaceable part, and the `Store` knows nothing of it. _Avoid_: outbox, queue.
 
 ## Resume pending process
 
-The registry's periodic cleanup, which `Run` drives at start and every `resume_interval`: it resumes each row of the pending-entry journal, whether or not an earlier attempt failed, and writes a warning line for each entry it could not finish. Runs never overlap. _Avoid_: resume pass, journal pass, periodic pass, sweep, reconciler.
+The registry's periodic cleanup, which `Run` drives at start and every `resume_interval`: it walks each agent's queue in the pending-entry journal, whether or not an earlier attempt failed, making the store moves the queue calls for and then appending in order, and writes a warning line for each entry it could not finish. Runs never overlap. _Avoid_: resume pass, journal pass, periodic pass, sweep, reconciler.
 
 ## Chain head
 

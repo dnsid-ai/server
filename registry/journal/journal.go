@@ -23,17 +23,19 @@ import (
 // File is the journal's file name under the data directory.
 const File = "journal.db"
 
-// schema is the journal's one schema, user_version 1. The primary key on
-// fqdn keeps one unfinished entry per stream; meta holds the highest
+// schema is the journal's one schema, user_version 1. The primary key
+// (fqdn, seq) keeps each agent's queue in order; meta holds the highest
 // finished index.
 const schema = `CREATE TABLE pending_entries (
-	fqdn       TEXT PRIMARY KEY NOT NULL,
+	fqdn       TEXT NOT NULL,
+	seq        INTEGER NOT NULL,
 	type       TEXT NOT NULL,
 	entry      BLOB NOT NULL,
 	from_size  INTEGER NOT NULL,
 	marked_at  TEXT NOT NULL,
 	attempts   INTEGER NOT NULL,
-	last_error TEXT NOT NULL
+	last_error TEXT NOT NULL,
+	PRIMARY KEY (fqdn, seq)
 );
 CREATE TABLE meta (
 	key   TEXT PRIMARY KEY NOT NULL,
@@ -133,70 +135,64 @@ func checkSchema(ctx context.Context, db *sql.DB) (err error) {
 	return tx.Commit()
 }
 
-const columns = `fqdn, type, entry, from_size, marked_at, attempts, last_error`
+const columns = `fqdn, seq, type, entry, from_size, marked_at, attempts, last_error`
 
 // Put implements registry.Journal.
 func (j *Journal) Put(ctx context.Context, e *registry.PendingEntry) error {
-	if e.FromSize > math.MaxInt64 {
-		return fmt.Errorf("journal: log size %d does not fit", e.FromSize)
+	if e.FromSize > math.MaxInt64 || e.Sequence > math.MaxInt64 {
+		return fmt.Errorf("journal: log size %d or sequence %d does not fit", e.FromSize, e.Sequence)
 	}
 	res, err := j.db.ExecContext(ctx,
-		`INSERT OR IGNORE INTO pending_entries (`+columns+`) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		e.FQDN, string(e.Type), e.Entry, int64(e.FromSize), e.MarkedAt.UTC().Format(time.RFC3339Nano), e.Attempts, e.LastError)
+		`INSERT OR IGNORE INTO pending_entries (`+columns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.FQDN, int64(e.Sequence), string(e.Type), e.Entry, int64(e.FromSize), e.MarkedAt.UTC().Format(time.RFC3339Nano), e.Attempts, e.LastError)
 	if err != nil {
 		return fmt.Errorf("journal: put %s: %w", e.FQDN, err)
 	}
 	return oneRow(res, registry.ErrPendingEntryExists)
 }
 
-// Get implements registry.Journal.
-func (j *Journal) Get(ctx context.Context, fqdn string) (*registry.PendingEntry, error) {
-	e, err := scan(j.db.QueryRowContext(ctx, `SELECT `+columns+` FROM pending_entries WHERE fqdn = ?`, fqdn))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, registry.ErrNoPendingEntry
-	}
+// Pending implements registry.Journal.
+func (j *Journal) Pending(ctx context.Context, fqdn string) ([]*registry.PendingEntry, error) {
+	queue, err := j.query(ctx, `SELECT `+columns+` FROM pending_entries WHERE fqdn = ? ORDER BY seq`, fqdn)
 	if err != nil {
-		return nil, fmt.Errorf("journal: get %s: %w", fqdn, err)
+		return nil, fmt.Errorf("journal: pending %s: %w", fqdn, err)
 	}
-	return e, nil
+	return queue, nil
 }
 
 // List implements registry.Journal.
 func (j *Journal) List(ctx context.Context) ([]*registry.PendingEntry, error) {
-	rows, err := j.db.QueryContext(ctx, `SELECT `+columns+` FROM pending_entries ORDER BY fqdn`)
+	list, err := j.query(ctx, `SELECT `+columns+` FROM pending_entries ORDER BY fqdn, seq`)
 	if err != nil {
-		return nil, fmt.Errorf("journal: list: %w", err)
-	}
-	defer rows.Close()
-	var list []*registry.PendingEntry
-	for rows.Next() {
-		e, err := scan(rows)
-		if err != nil {
-			return nil, fmt.Errorf("journal: list: %w", err)
-		}
-		list = append(list, e)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("journal: list: %w", err)
 	}
 	return list, nil
 }
 
-// Delete implements registry.Journal.
-func (j *Journal) Delete(ctx context.Context, fqdn string) error {
-	if _, err := j.db.ExecContext(ctx, `DELETE FROM pending_entries WHERE fqdn = ?`, fqdn); err != nil {
-		return fmt.Errorf("journal: delete %s: %w", fqdn, err)
+func (j *Journal) query(ctx context.Context, query string, args ...any) ([]*registry.PendingEntry, error) {
+	rows, err := j.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	defer rows.Close()
+	list := []*registry.PendingEntry{}
+	for rows.Next() {
+		e, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, e)
+	}
+	return list, rows.Err()
 }
 
 // RecordAttempt implements registry.Journal.
-func (j *Journal) RecordAttempt(ctx context.Context, fqdn string, cause error) error {
+func (j *Journal) RecordAttempt(ctx context.Context, fqdn string, seq uint64, cause error) error {
 	message := "unknown error"
 	if cause != nil {
 		message = cause.Error()
 	}
-	res, err := j.db.ExecContext(ctx, `UPDATE pending_entries SET attempts = attempts + 1, last_error = ? WHERE fqdn = ?`, message, fqdn)
+	res, err := j.db.ExecContext(ctx, `UPDATE pending_entries SET attempts = attempts + 1, last_error = ? WHERE fqdn = ? AND seq = ?`, message, fqdn, int64(seq))
 	if err != nil {
 		return fmt.Errorf("journal: record an attempt for %s: %w", fqdn, err)
 	}
@@ -205,9 +201,9 @@ func (j *Journal) RecordAttempt(ctx context.Context, fqdn string, cause error) e
 
 // Complete implements registry.Journal: the delete and the highest index
 // change in one transaction.
-func (j *Journal) Complete(ctx context.Context, fqdn string, index uint64) (err error) {
-	if index > math.MaxInt64 {
-		return fmt.Errorf("journal: log index %d does not fit", index)
+func (j *Journal) Complete(ctx context.Context, fqdn string, seq, index uint64) (err error) {
+	if index > math.MaxInt64 || seq > math.MaxInt64 {
+		return fmt.Errorf("journal: log index %d or sequence %d does not fit", index, seq)
 	}
 	tx, err := j.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -218,7 +214,7 @@ func (j *Journal) Complete(ctx context.Context, fqdn string, index uint64) (err 
 			_ = tx.Rollback()
 		}
 	}()
-	if _, err = tx.ExecContext(ctx, `DELETE FROM pending_entries WHERE fqdn = ?`, fqdn); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM pending_entries WHERE fqdn = ? AND seq = ?`, fqdn, int64(seq)); err != nil {
 		return fmt.Errorf("journal: complete %s: %w", fqdn, err)
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES (?, ?)
@@ -263,16 +259,17 @@ func scan(s scanner) (*registry.PendingEntry, error) {
 	var (
 		e        registry.PendingEntry
 		typ      string
+		seq      int64
 		fromSize int64
 		markedAt string
 	)
-	if err := s.Scan(&e.FQDN, &typ, &e.Entry, &fromSize, &markedAt, &e.Attempts, &e.LastError); err != nil {
+	if err := s.Scan(&e.FQDN, &seq, &typ, &e.Entry, &fromSize, &markedAt, &e.Attempts, &e.LastError); err != nil {
 		return nil, err
 	}
 	at, err := time.Parse(time.RFC3339Nano, markedAt)
 	if err != nil {
 		return nil, fmt.Errorf("marked_at of %s: %w", e.FQDN, err)
 	}
-	e.Type, e.FromSize, e.MarkedAt = dnsidlog.LogEventType(typ), uint64(fromSize), at
+	e.Sequence, e.Type, e.FromSize, e.MarkedAt = uint64(seq), dnsidlog.LogEventType(typ), uint64(fromSize), at
 	return &e, nil
 }

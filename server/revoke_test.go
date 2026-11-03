@@ -234,7 +234,7 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 			assertRetrySame(t, busy(t, legacyCodes(t)), http.StatusConflict, "TLOG_SUBMISSION_BUSY", dnsid.SubmissionStatePending)
 		})
 	})
-	t.Run("pending ISSUANCE the log cannot clear", func(t *testing.T) {
+	t.Run("pending ISSUANCE the log cannot append", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
 		h, _, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
@@ -242,9 +242,13 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		require.Equal(t, http.StatusAccepted, resp.StatusCode, "journaled and never appended")
 		l.findErr = assert.AnError
 		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
-		assert.Equal(t, http.StatusServiceUnavailable, status)
-		assert.Equal(t, "submission_indeterminate", errorCode(t, body))
-		assert.Equal(t, generated.RegistryStatusVERIFICATION, agentStatus(t, h).Status, "nothing changed")
+		require.Equalf(t, http.StatusOK, status, "a revoke never waits on the log; body: %s", body)
+		var got generated.LifecycleResponse
+		require.NoError(t, json.Unmarshal(body, &got))
+		assert.Equal(t, generated.RegistryStatusREVOKED, got.Status, "not CANCELLED: the ISSUANCE is queued")
+		require.NotNil(t, got.StatusNote)
+		assert.Equal(t, issuanceRevocationPendingNote, *got.StatusNote)
+		assert.Equal(t, generated.RegistryStatusREVOKED, agentStatus(t, h).Status)
 	})
 	t.Run("log does not answer", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t)}
@@ -252,9 +256,8 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		activateAgent(t, h, r)
 		l.sizeErr = assert.AnError
 		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
-		assert.Equal(t, http.StatusServiceUnavailable, status)
-		assert.Equal(t, "tlog_unavailable", errorCode(t, body))
-		assert.Equal(t, generated.RegistryStatusREADY, agentStatus(t, h).Status, "nothing changed")
+		require.Equalf(t, http.StatusOK, status, "body: %s", body)
+		assert.Equal(t, generated.RegistryStatusREVOKED, agentStatus(t, h).Status)
 	})
 }
 

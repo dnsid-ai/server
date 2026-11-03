@@ -120,11 +120,28 @@ func TestLogEventSink(t *testing.T) {
 // head of an agent already REVOKED and emits no event, nor does a move
 // that changes nothing; TestRevoke sees the ISSUANCE finish emit READY.
 func TestFinishWithoutMoveEmitsNothing(t *testing.T) {
-	r, _, e := closedWithEntry(t, dnsidlog.LogEventRevocation)
+	const fqdn = "alice.agents.example.test"
+	r, _, store := transitionRegistry(t)
+	r.tlog = &memoryLog{}
+	a := store.agents[fqdn]
+	issuance, err := r.prepareIssuance(context.Background(), a)
+	require.NoError(t, err)
+	head, _, err := r.link(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
+	require.NoError(t, err)
+	event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: fqdn, Timestamp: t0.Truncate(time.Second), Reason: "keyCompromise"}
+	entry, err := r.signSuccessor(a, head, event)
+	require.NoError(t, err)
+	a.State, a.RevocationReason, a.Head = dnsidlog.AgentStateRevoked, "keyCompromise", &head
+	e := &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventRevocation, Entry: entry}
+	link, _, err := r.link(a, e)
+	require.NoError(t, err)
+	link.Index = 5
+
 	sink := &recordingSink{}
 	r.events = sink
-	_, err := r.transition(context.Background(), e.FQDN, r.finishMove(e, 5))
+	finished, err := r.finish(context.Background(), e, link)
 	require.NoError(t, err)
+	assert.Equal(t, link, *finished.Head)
 	assert.Empty(t, sink.events)
 
 	_, err = r.transition(context.Background(), e.FQDN, func(a *Agent) error { return nil })

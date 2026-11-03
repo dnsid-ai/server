@@ -380,9 +380,8 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 		}
 	})
 
-	t.Run("events while the agent is held, during the append, and with the row lost", func(t *testing.T) {
-		ctx := context.Background()
-		run := func(t *testing.T, codes ErrorCodes) (busy, indeterminate *dnsid.RegistryAPIError) {
+	t.Run("events while the agent is held and during the append", func(t *testing.T) {
+		run := func(t *testing.T, codes ErrorCodes) *dnsid.RegistryAPIError {
 			l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 1), release: make(chan struct{})}
 			h, r, _ := issuanceServerWith(t, l, codes)
 			resp, prepared := postEntry(t, h, issuanceFQDN, "issuance/prepare", "", nil)
@@ -396,7 +395,7 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 				first <- resp.StatusCode
 			}()
 			<-l.sizeStarted
-			busy = submitRefused(t, h, entry)
+			busy := submitRefused(t, h, entry)
 			close(l.sizeRelease)
 			require.Equal(t, http.StatusAccepted, <-first)
 
@@ -408,28 +407,15 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 			waitAccepted(t, h)
 			resp, body = postEntry(t, h, issuanceFQDN, "events", "", entry)
 			assert.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-
-			h, _, store := issuanceServerWith(t, openTLog(t), codes)
-			_, prepared = postEntry(t, h, issuanceFQDN, "issuance/prepare", "", nil)
-			entry = countersign(t, entryLR(t, prepared), prepared)
-			agent, err := store.GetAgent(ctx, issuanceFQDN)
-			require.NoError(t, err)
-			sum := sha256.Sum256(entry)
-			agent.Issuance.State, agent.Issuance.EntryHash = registry.IssuanceSubmitting, hex.EncodeToString(sum[:])
-			require.NoError(t, store.UpdateAgent(ctx, agent))
-			return busy, submitRefused(t, h, entry)
+			return busy
 		}
 
-		busy, indeterminate := run(t, ErrorCodes{})
+		busy := run(t, ErrorCodes{})
 		assert.Equal(t, http.StatusConflict, busy.StatusCode)
-		assert.Equal(t, "submission_busy", busy.Code, "unmarked bytes while the agent is held")
-		assert.Equal(t, http.StatusServiceUnavailable, indeterminate.StatusCode)
-		assert.Equal(t, "submission_indeterminate", indeterminate.Code, "a marked entry with no row")
+		assert.Equal(t, "submission_busy", busy.Code, "bytes not yet journaled while the agent is held")
 
 		t.Run("legacy", func(t *testing.T) {
-			busy, indeterminate := run(t, legacyCodes(t))
-			assertRetrySame(t, busy, http.StatusConflict, "TLOG_SUBMISSION_BUSY", dnsid.SubmissionStatePending)
-			assertRetrySame(t, indeterminate, http.StatusServiceUnavailable, "TLOG_SUBMISSION_INDETERMINATE", dnsid.SubmissionStateIndeterminate)
+			assertRetrySame(t, run(t, legacyCodes(t)), http.StatusConflict, "TLOG_SUBMISSION_BUSY", dnsid.SubmissionStatePending)
 		})
 	})
 
