@@ -280,12 +280,12 @@ func submitted(agent *Agent, queue []*PendingEntry, entry []byte) (result *Issua
 	return nil, false, nil
 }
 
-// resumeAcknowledged settles the agent's queue through resume. It
-// returns whether rows are left, ErrEntryBusy while another call holds
-// the agent, and resume's error.
+// resumeAcknowledged settles the agent's queue through resume, waiting
+// for a call that holds the agent. It returns whether rows are left,
+// ErrEntryBusy when ctx ends while it waits, and resume's error.
 func (r *Registry) resumeAcknowledged(ctx context.Context, fqdn string) (bool, error) {
-	if !r.claim(fqdn) {
-		return false, fmt.Errorf("%w: %s", ErrEntryBusy, fqdn)
+	if err := r.claimWait(ctx, fqdn); err != nil {
+		return false, err
 	}
 	defer r.release(fqdn)
 	_, pending, err := r.resume(ctx, fqdn)
