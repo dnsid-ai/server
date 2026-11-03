@@ -20,14 +20,19 @@ func (r *Registry) Get(ctx context.Context, fqdn string) (*Agent, error) {
 }
 
 // Status returns the agent named fqdn with its pending entries in
-// sequence order, for the status route. Get reads no journal, so the
-// document routes never do. It returns Get's errors and the journal's.
+// sequence order, for the status route. The queue is read first, since a
+// row leaves only after the store holds its finish, and Get reads no
+// journal. It returns Get's errors and the journal's.
 func (r *Registry) Status(ctx context.Context, fqdn string) (*Agent, []*PendingEntry, error) {
-	agent, err := r.Get(ctx, fqdn)
+	name, err := dnsid.NormalizeFQDN(fqdn)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
+	}
+	queue, err := r.journal.Pending(ctx, name)
 	if err != nil {
 		return nil, nil, err
 	}
-	queue, err := r.journal.Pending(ctx, agent.FQDN)
+	agent, err := r.store.GetAgent(ctx, name)
 	if err != nil {
 		return nil, nil, err
 	}

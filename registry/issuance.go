@@ -209,11 +209,15 @@ func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (*Is
 // sequence 0. Nothing is written to the store, so nothing can fail after
 // the journal write.
 func (r *Registry) activate(ctx context.Context, name string, entry []byte, claimed bool) (*Issuance, error) {
+	queue, err := r.journal.Pending(ctx, name)
+	if err != nil {
+		return nil, err
+	}
 	agent, err := r.store.GetAgent(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	if result, ok, err := r.submitted(ctx, agent, entry); ok || err != nil {
+	if result, ok, err := submitted(agent, queue, entry); ok || err != nil {
 		return result, err
 	}
 	if !claimed {
@@ -247,10 +251,10 @@ func submitting(prepared *Issuance, entry []byte) *Issuance {
 
 // submitted answers entry when the agent's preparation was submitted
 // already, with ok true: from the store once accepted, and from the
-// agent's queue while its ISSUANCE is journaled. It needs no claim, so a
-// duplicate is answered while another call appends. ok is false for a
-// preparation not submitted yet, or none.
-func (r *Registry) submitted(ctx context.Context, agent *Agent, entry []byte) (result *Issuance, ok bool, err error) {
+// agent's queue while its ISSUANCE is journaled. The queue is read before
+// the agent, since a row leaves only after the store holds its finish. ok
+// is false for a preparation not submitted yet, or none.
+func submitted(agent *Agent, queue []*PendingEntry, entry []byte) (result *Issuance, ok bool, err error) {
 	issuance := agent.Issuance
 	switch {
 	case issuance == nil:
@@ -262,10 +266,6 @@ func (r *Registry) submitted(ctx context.Context, agent *Agent, entry []byte) (r
 		return issuance.clone(), true, nil
 	case issuance.State == IssuanceCancelled:
 		return nil, true, &TransitionError{From: agent.State, To: dnsidlog.AgentStateActive}
-	}
-	queue, err := r.journal.Pending(ctx, agent.FQDN)
-	if err != nil {
-		return nil, true, err
 	}
 	for _, e := range queue {
 		if e.Type != dnsidlog.LogEventIssuance {

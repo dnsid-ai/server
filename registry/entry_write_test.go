@@ -108,6 +108,20 @@ func (j *faultyJournal) Complete(ctx context.Context, fqdn string, seq, index ui
 	return j.Journal.Complete(ctx, fqdn, seq, index)
 }
 
+// racingJournal runs beforePending once, the next time Pending is called
+// after it is set, before the read.
+type racingJournal struct {
+	registry.Journal
+	beforePending atomic.Pointer[func()]
+}
+
+func (j *racingJournal) Pending(ctx context.Context, fqdn string) ([]*registry.PendingEntry, error) {
+	if f := j.beforePending.Swap(nil); f != nil {
+		(*f)()
+	}
+	return j.Journal.Pending(ctx, fqdn)
+}
+
 var (
 	errJournalDown = errors.New("the journal is down")
 	errStoreDown   = errors.New("the store is down")
@@ -329,6 +343,47 @@ func TestActivateRecovers(t *testing.T) {
 		require.NoError(t, <-done)
 		assertLogSize(t, l, 1)
 	})
+
+	// The finish lands between a reader's two reads: the queue is read
+	// first, so the row's removal cannot hide an entry the store has not
+	// accepted yet.
+	for _, read := range []struct {
+		name string
+		read func(t *testing.T, r *registry.Registry, entry []byte)
+	}{
+		{"a duplicate as the entry finishes", func(t *testing.T, r *registry.Registry, entry []byte) {
+			result, err := r.Activate(ctx, recordFQDN, entry)
+			require.NoError(t, err, "not busy")
+			assert.Equal(t, registry.IssuanceAccepted, result.State)
+		}},
+		{"a status read as the entry finishes", func(t *testing.T, r *registry.Registry, _ []byte) {
+			agent, queue, err := r.Status(ctx, recordFQDN)
+			require.NoError(t, err)
+			assert.Equal(t, registry.IssuanceAccepted, agent.Issuance.State)
+			assert.Empty(t, queue)
+		}},
+	} {
+		t.Run(read.name, func(t *testing.T) {
+			l := &faultyLog{Log: openLog(t), started: make(chan struct{}, 1), release: make(chan struct{})}
+			j := &racingJournal{Journal: registry.NewMemoryJournal()}
+			r, _, _, entry := recovering(t, l, j)
+			_, err := r.Activate(ctx, recordFQDN, entry)
+			require.NoError(t, err)
+			done := make(chan error)
+			go func() {
+				_, err := registry.ResumeNext(ctx, r)
+				done <- err
+			}()
+			<-l.started
+			finish := func() {
+				close(l.release)
+				require.NoError(t, <-done)
+			}
+			j.beforePending.Store(&finish)
+			read.read(t, r, entry)
+			assert.Empty(t, queueOf(t, j), "the resume finished meanwhile")
+		})
+	}
 	t.Run("a second first submit before the journal write", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), sizeStarted: make(chan struct{}, 1), sizeRelease: make(chan struct{})}
 		r, _, _, entry := recovering(t, l, nil)
