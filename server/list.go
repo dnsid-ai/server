@@ -37,13 +37,13 @@ func (s *server) ListAgents(ctx context.Context, req generated.ListAgentsRequest
 			))}, nil
 		}
 	}
-	agents, err := s.deps.Registry.List(ctx, after, limit+1)
+	agents, issuing, err := s.deps.Registry.List(ctx, after, limit+1)
 	if err != nil {
 		return nil, err
 	}
 	page := generated.AgentListResponse{Agents: make([]generated.Agent, 0, min(len(agents), limit))}
 	for _, agent := range agents[:min(len(agents), limit)] {
-		page.Agents = append(page.Agents, listItem(agent))
+		page.Agents = append(page.Agents, listItem(agent, issuing[agent.FQDN]))
 	}
 	if len(agents) > limit {
 		cursor := encodeCursor(agents[limit-1].FQDN)
@@ -53,14 +53,15 @@ func (s *server) ListAgents(ctx context.Context, req generated.ListAgentsRequest
 }
 
 // listItem is the agent in the contract's Agent shape: the fields the
-// status route reports that the SDK's AgentListItem carries.
-func listItem(agent *registry.Agent) generated.Agent {
+// status route reports that the SDK's AgentListItem carries. issuing is
+// whether its ISSUANCE is in the journal.
+func listItem(agent *registry.Agent, issuing bool) generated.Agent {
 	return generated.Agent{
 		Id:            agent.FQDN,
 		Domain:        agent.FQDN,
 		DomainDisplay: displayName(agent.FQDN),
 		Environment:   "",
-		Status:        agentRegistryStatus(agent, false),
+		Status:        agentRegistryStatus(agent, issuing),
 		CreatedAt:     agent.CreatedAt,
 		UpdatedAt:     agent.LastTransitionAt,
 	}
