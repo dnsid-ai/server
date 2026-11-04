@@ -57,17 +57,12 @@ func hashHex(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// PreparedIssuance returns the agent's ISSUANCE entry as Create prepared
-// and signed it, rebuilt from the agent and timestamped at its
-// registration, for the agent to countersign, whatever has happened to it
-// since; it writes nothing. It returns ErrInvalidDomain or
-// ErrAgentNotFound.
+// PreparedIssuance builds and entity-signs the agent's ISSUANCE entry,
+// timestamped at its registration, for the agent to countersign; the same
+// agent always gets the same bytes, and it writes nothing. It returns
+// Get's errors and the signer's.
 func (r *Registry) PreparedIssuance(ctx context.Context, fqdn string) ([]byte, error) {
-	name, err := dnsid.NormalizeFQDN(fqdn)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
-	}
-	agent, err := r.store.GetAgent(ctx, name)
+	agent, err := r.Get(ctx, fqdn)
 	if err != nil {
 		return nil, err
 	}
@@ -113,19 +108,13 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent, at time.Ti
 	return raw, nil
 }
 
-// Activate takes the agent's countersigned ISSUANCE entry and journals
-// it; from then on it counts as submitted, and Run appends it after the
-// call returns. The resume after the journal write publishes the agent's
-// records, before the entry is in the log, and the finish moves the agent
-// to ACTIVE, unless a REVOCATION or RETIREMENT is queued behind it (ADR
-// 0001, ADR 0008). The countersignature is the proof that the agent holds
-// the key it registered. entry is checked by itself, not against a stored
-// copy: its fields must be this agent's and both signatures must verify,
-// so an entry with another timestamp signed again by the entity is taken.
-// It returns SubmissionSubmitting with the entry's hash until the entry
-// is in the log, and then SubmissionAccepted with its index and final
-// reference; the same bytes sent again answer whichever holds. It returns
-// ErrInvalidDomain, ErrAgentNotFound, ErrEntryBusy while another call
+// Activate checks the agent's countersigned ISSUANCE entry, its fields
+// and both signatures, and journals it; from then on it counts as
+// submitted, and Run appends it and moves the agent to ACTIVE (ADR 0001,
+// ADR 0008). It returns SubmissionSubmitting with the entry's hash until
+// the entry is in the log, then SubmissionAccepted with its index and
+// final reference; the same bytes sent again answer whichever holds. It
+// returns ErrInvalidDomain, ErrAgentNotFound, ErrEntryBusy while another call
 // holds the agent before its entry is journaled, ErrLogUnavailable when
 // the log did not answer before anything was journaled or, once the entry
 // is accepted, while it is read back, a *TransitionError for an agent

@@ -2,7 +2,11 @@ package registry
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"time"
+
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
 // SetResumeTimeout shortens r's resume timeout for a test.
@@ -26,9 +30,31 @@ func ResumeNext(ctx context.Context, r *Registry) (pending bool, err error) {
 	return r.resumeAcknowledged(ctx, <-r.acknowledged)
 }
 
-// IssuanceHead is the head an ISSUANCE read back from the log leaves,
-// built from the keys the entry names.
-func IssuanceHead(fqdn string, l LoggedEntry) (*ChainHead, error) { return issuanceHead(fqdn, l) }
+// IssuanceHead is the chain head an ISSUANCE read back from the log
+// leaves: sequence zero, its event ID, and the ACTIVE state's hash over
+// the keys it names.
+func IssuanceHead(fqdn string, l LoggedEntry) (*ChainHead, error) {
+	id, _, _, err := entryChain(l.Entry)
+	if err != nil {
+		return nil, err
+	}
+	var keys struct {
+		EK json.RawMessage `json:"ek"`
+		KU json.RawMessage `json:"ku"`
+	}
+	if err := json.Unmarshal(l.Entry, &keys); err != nil {
+		return nil, fmt.Errorf("registry: reading the keys of the ISSUANCE of %s: %w", fqdn, err)
+	}
+	ek, err := ParseOperationalKey(keys.EK)
+	if err != nil {
+		return nil, fmt.Errorf("registry: the entity key of the ISSUANCE of %s: %w", fqdn, err)
+	}
+	ku, err := ParseOperationalKey(keys.KU)
+	if err != nil {
+		return nil, fmt.Errorf("registry: the operational key of the ISSUANCE of %s: %w", fqdn, err)
+	}
+	return &ChainHead{Sequence: 0, EventID: id, StateHash: stateHash(fqdn, string(dnsidlog.AgentStateActive), ek.thumbprint(), ku.thumbprint()), Index: l.Index}, nil
+}
 
 // PrepareIssuance is the ISSUANCE entry Create checks it can sign: the
 // agent's, timestamped at.

@@ -127,28 +127,3 @@ func (r *Registry) signSuccessor(agent *Agent, tail ChainHead, event dnsidlog.Lo
 	}
 	return raw, nil
 }
-
-// issuanceHead is the chain head an ISSUANCE entry leaves: sequence zero,
-// its event ID, and the hash of the ACTIVE state over the keys it names.
-func issuanceHead(fqdn string, l LoggedEntry) (*ChainHead, error) {
-	id, _, _, err := entryChain(l.Entry)
-	if err != nil {
-		return nil, err
-	}
-	var keys struct {
-		EK json.RawMessage `json:"ek"`
-		KU json.RawMessage `json:"ku"`
-	}
-	if err := json.Unmarshal(l.Entry, &keys); err != nil {
-		return nil, fmt.Errorf("registry: reading the keys of the ISSUANCE of %s: %w", fqdn, err)
-	}
-	ek, err := ParseOperationalKey(keys.EK)
-	if err != nil {
-		return nil, fmt.Errorf("registry: the entity key of the ISSUANCE of %s: %w", fqdn, err)
-	}
-	ku, err := ParseOperationalKey(keys.KU)
-	if err != nil {
-		return nil, fmt.Errorf("registry: the operational key of the ISSUANCE of %s: %w", fqdn, err)
-	}
-	return &ChainHead{Sequence: 0, EventID: id, StateHash: stateHash(fqdn, string(dnsidlog.AgentStateActive), ek.thumbprint(), ku.thumbprint()), Index: l.Index}, nil
-}
