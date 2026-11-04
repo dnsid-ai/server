@@ -518,7 +518,7 @@ func TestGetAgentStatusChainHead(t *testing.T) {
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
 		detail := agentStatus(t, h)
 		assert.Nil(t, detail.ChainHead)
-		assert.Equal(t, "cancelled", record(detail))
+		assert.Nil(t, detail.ChainRecordStatus, "a cancel writes no entry")
 	})
 }
 

@@ -71,7 +71,7 @@ Feature: agent-revoke
       | protocolStatus.state            | REVOKED              |
       | protocolStatus.revocationReason | cessationOfOperation |
       | chain_head                      | <absent>             |
-      | chain_record_status             | cancelled            |
+      | chain_record_status             | <absent>             |
     And the stream its status names holds no entry for that agent
 
   @jwks-tombstone

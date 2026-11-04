@@ -217,7 +217,7 @@ var (
 )
 
 // chainRecordStatus is where the agent's log entries stand, and false
-// before its ISSUANCE is submitted.
+// while it has none.
 func chainRecordStatus(status *registry.AgentStatus) (generated.AgentDetailChainRecordStatus, bool) {
 	switch {
 	case status.Pending != "":
@@ -226,8 +226,6 @@ func chainRecordStatus(status *registry.AgentStatus) (generated.AgentDetailChain
 	case status.Head != nil:
 		record, ok := settledRecord[status.Head.Type]
 		return record, ok
-	case status.Cancelled():
-		return generated.AgentDetailChainRecordStatusCancelled, true
 	}
 	return "", false
 }

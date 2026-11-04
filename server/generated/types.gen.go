@@ -11,7 +11,6 @@ import (
 // Defines values for AgentDetailChainRecordStatus.
 const (
 	AgentDetailChainRecordStatusActive            AgentDetailChainRecordStatus = "active"
-	AgentDetailChainRecordStatusCancelled         AgentDetailChainRecordStatus = "cancelled"
 	AgentDetailChainRecordStatusIssuancePending   AgentDetailChainRecordStatus = "issuance_pending"
 	AgentDetailChainRecordStatusRetired           AgentDetailChainRecordStatus = "retired"
 	AgentDetailChainRecordStatusRetirementPending AgentDetailChainRecordStatus = "retirement_pending"
@@ -23,8 +22,6 @@ const (
 func (e AgentDetailChainRecordStatus) Valid() bool {
 	switch e {
 	case AgentDetailChainRecordStatusActive:
-		return true
-	case AgentDetailChainRecordStatusCancelled:
 		return true
 	case AgentDetailChainRecordStatusIssuancePending:
 		return true
@@ -328,9 +325,8 @@ type AgentDetail struct {
 	// `revocation_pending` or `retirement_pending` while the registry
 	// holds that entry and has not finished it, named for the last one
 	// when several wait; `active`, `revoked` or `retired` once
-	// `chain_head` is the agent's last entry; `cancelled` for an agent
-	// revoked before its ISSUANCE was submitted, which has no entry;
-	// absent before the ISSUANCE is submitted. A client polls it until
+	// `chain_head` is the agent's last entry; absent while the agent
+	// has no entry, before its ISSUANCE is submitted or after a cancel. A client polls it until
 	// its entry has landed, without sending the entry again.
 	ChainRecordStatus *AgentDetailChainRecordStatus `json:"chain_record_status,omitempty"`
 	CreatedAt         time.Time                     `json:"created_at"`
@@ -384,9 +380,8 @@ type AgentDetail struct {
 // `revocation_pending` or `retirement_pending` while the registry
 // holds that entry and has not finished it, named for the last one
 // when several wait; `active`, `revoked` or `retired` once
-// `chain_head` is the agent's last entry; `cancelled` for an agent
-// revoked before its ISSUANCE was submitted, which has no entry;
-// absent before the ISSUANCE is submitted. A client polls it until
+// `chain_head` is the agent's last entry; absent while the agent
+// has no entry, before its ISSUANCE is submitted or after a cancel. A client polls it until
 // its entry has landed, without sending the entry again.
 type AgentDetailChainRecordStatus string
 

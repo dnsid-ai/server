@@ -412,8 +412,6 @@ func stub(t *testing.T, healthy bool) string {
 			}
 			body["chain_head"] = map[string]any{"type": head, "index": index, "lr": logRef + "@" + strconv.Itoa(index)}
 			body["chain_record_status"] = record
-		} else if revoked != "" {
-			body["chain_record_status"] = "cancelled"
 		}
 		body["status"], body["protocolStatus"] = status, protocol
 		_ = json.NewEncoder(w).Encode(body)
