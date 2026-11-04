@@ -204,7 +204,7 @@ func recoveringOn(t *testing.T, store registry.Store, l registry.TransparencyLog
 	provider := &recordingProvider{Provider: dnsmemory.New("agents.example.test")}
 	r := newRegistry(t, store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: provider, TransparencyLog: l, Journal: j})
 	key, _ := publicJWK(t)
-	_, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	_, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
 	prepared, err := r.PreparedIssuance(context.Background(), recordFQDN)
 	require.NoError(t, err)
@@ -637,7 +637,7 @@ func TestRunWarns(t *testing.T) {
 	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test"), Journal: pending})
 	logs := applyTextLogger(r)
 	key, _ := publicJWK(t)
-	agent, _, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	agent, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
 	require.NoError(t, pending.Put(ctx, &registry.PendingEntry{FQDN: agent.FQDN, Type: dnsidlog.LogEventKeyRotation, Entry: []byte("entry"), MarkedAt: t0.Add(-time.Hour)}))
 

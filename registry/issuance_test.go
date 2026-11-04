@@ -80,10 +80,10 @@ func entryLR(t *testing.T, entry []byte) string {
 	return envelope.LR
 }
 
-// TestCreatePreparesIssuance: Create answers an entity-signed ISSUANCE
-// for the agent's stream, timestamped at the registration, that dnsid-go
-// parses and that wants the operational countersignature;
-// PreparedIssuance rebuilds the same bytes later and writes nothing.
+// TestCreatePreparesIssuance: after Create, PreparedIssuance answers an
+// entity-signed ISSUANCE for the agent's stream, timestamped at the
+// registration, that dnsid-go parses and that wants the operational
+// countersignature; it answers the same bytes later and writes nothing.
 func TestCreatePreparesIssuance(t *testing.T) {
 	ctx := context.Background()
 	clock := t0
@@ -91,7 +91,9 @@ func TestCreatePreparesIssuance(t *testing.T) {
 	r := newRegistry(t, store, registry.Options{Entity: "example.test", ExternalURL: issuanceURL,
 		DNSProvider: dnsmemory.New("agents.example.test"), TransparencyLog: openLog(t), Now: func() time.Time { return clock }})
 	key, _ := publicJWK(t)
-	agent, prepared, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	agent, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	require.NoError(t, err)
+	prepared, err := r.PreparedIssuance(ctx, agent.FQDN)
 	require.NoError(t, err)
 
 	lr := entryLR(t, prepared)
@@ -139,10 +141,10 @@ func TestCreatePreparesIssuance(t *testing.T) {
 	})
 }
 
-// TestPreparedIssuanceRebuilt: the entry PreparedIssuance rebuilds from a
-// stored agent is byte-identical to the one Create answered, with a
-// registration time that has nanoseconds, in a memory and a file store,
-// the file store reopened in between.
+// TestPreparedIssuanceRebuilt: the entry PreparedIssuance builds from a
+// stored agent is byte-identical to the one built from the agent Create
+// held, at the registration time with its nanoseconds, in a memory and a
+// file store, the file store reopened in between.
 func TestPreparedIssuanceRebuilt(t *testing.T) {
 	ctx := context.Background()
 	at := t0.Add(time.Second - time.Nanosecond)
@@ -161,7 +163,9 @@ func TestPreparedIssuanceRebuilt(t *testing.T) {
 				TransparencyLog: openLog(t), Now: func() time.Time { return at }}
 			r := newRegistry(t, store, opts)
 			key, _ := publicJWK(t)
-			agent, created, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
+			agent, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
+			require.NoError(t, err)
+			created, err := registry.PrepareIssuance(ctx, r, agent, at)
 			require.NoError(t, err)
 			if reopen {
 				require.NoError(t, store.Close())
@@ -387,7 +391,7 @@ func TestCreateRefusesEntityKey(t *testing.T) {
 	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", Signer: fixtureSigner(t)})
 	key, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-a"))
 	require.NoError(t, err)
-	_, _, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	assert.ErrorIs(t, err, registry.ErrInvalidOperationalKey)
 	assert.ErrorContains(t, err, "entity key")
 }

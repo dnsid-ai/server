@@ -22,8 +22,8 @@ import (
 var errNoRegistry = errors.New("server: no registry configured")
 
 // CreateAgent answers POST /api/v1/agent: it registers a managed agent
-// under the managed zone in PROVISIONING (ADR 0001); step 5.3's ISSUANCE
-// entry makes it ACTIVE. A self-managed registration is refused with
+// under the managed zone in PROVISIONING (ADR 0001) and answers the
+// ISSUANCE entry PreparedIssuance builds, which makes it ACTIVE. A self-managed registration is refused with
 // self_managed_disabled until
 // slice 13 lands the option. The body has passed the document's checks;
 // what the document cannot say, that a managed agent needs a key and that
@@ -50,7 +50,7 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 	if err != nil {
 		return s.refuseCreate(http.StatusBadRequest, keyInvalidPublicKey, err.Error()), nil
 	}
-	agent, entry, err := s.deps.Registry.Create(ctx, registry.CreateRequest{
+	agent, err := s.deps.Registry.Create(ctx, registry.CreateRequest{
 		Domain:          deref(body.Domain),
 		Name:            deref(body.Name),
 		CapabilitiesURL: deref(body.CapabilitiesUrl),
@@ -72,6 +72,10 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 	case errors.Is(err, registry.ErrInvalidCapabilitiesURL):
 		return s.refuseCreate(http.StatusBadRequest, keyInvalidCapabilities, err.Error()), nil
 	default:
+		return nil, err
+	}
+	entry, err := s.deps.Registry.PreparedIssuance(ctx, agent.FQDN)
+	if err != nil {
 		return nil, err
 	}
 

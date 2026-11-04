@@ -1027,7 +1027,9 @@ func TestShutdownWaitsForBackgroundAppend(t *testing.T) {
 	require.NoError(t, err)
 	key, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-a"))
 	require.NoError(t, err)
-	agent, prepared, err := reg.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	agent, err := reg.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	require.NoError(t, err)
+	prepared, err := reg.PreparedIssuance(ctx, agent.FQDN)
 	require.NoError(t, err)
 
 	run := &running{store: st, tlog: &profileLog{openedLog: l}}

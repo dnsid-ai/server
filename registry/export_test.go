@@ -29,3 +29,9 @@ func ResumeNext(ctx context.Context, r *Registry) (pending bool, err error) {
 // IssuanceHead is the head an ISSUANCE read back from the log leaves,
 // built from the keys the entry names.
 func IssuanceHead(fqdn string, l LoggedEntry) (*ChainHead, error) { return issuanceHead(fqdn, l) }
+
+// PrepareIssuance is the ISSUANCE entry Create checks it can sign: the
+// agent's, timestamped at.
+func PrepareIssuance(ctx context.Context, r *Registry, agent *Agent, at time.Time) ([]byte, error) {
+	return r.prepareIssuance(ctx, agent, at)
+}

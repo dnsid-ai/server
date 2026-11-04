@@ -17,7 +17,7 @@ func TestGet(t *testing.T) {
 	store := memoryStore(t)
 	r := newRegistry(t, store, registry.Options{})
 	key, _ := publicJWK(t)
-	created, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: "alice.agents.example.test", Name: "Alice", OperationalKey: key})
+	created, err := r.Create(context.Background(), registry.CreateRequest{Domain: "alice.agents.example.test", Name: "Alice", OperationalKey: key})
 	require.NoError(t, err)
 
 	agent, err := r.Get(context.Background(), "Alice.Agents.Example.Test.")

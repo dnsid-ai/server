@@ -61,40 +61,38 @@ type CreateRequest struct {
 const labelBytes = 8
 
 // Create registers a managed agent (ADR 0001): it validates the request,
-// builds and entity-signs the agent's ISSUANCE entry timestamped at the
-// registration, and stores the agent in PROVISIONING with its key, its
-// zone and a fresh stream, then emits the CREATED event. It
-// writes nothing to DNS: the records are published by the resume after
-// its ISSUANCE is journaled. It returns the agent as stored and the
-// entry, which is not stored: PreparedIssuance rebuilds the same bytes
-// from the agent. The agent stays PROVISIONING until the ISSUANCE
-// entry it countersigns (Activate) makes it ACTIVE; nothing else moves it
-// there. It returns ErrAgentExists when the name is taken,
+// checks that the agent's ISSUANCE entry can be entity-signed, stores the
+// agent in PROVISIONING with its key, its zone and a fresh stream, and
+// emits the CREATED event. It writes nothing to DNS: the records are
+// published by the resume after its ISSUANCE is journaled. The entry is
+// not stored; PreparedIssuance builds it from the agent. The agent stays
+// PROVISIONING until the ISSUANCE entry it countersigns (Activate) makes
+// it ACTIVE; nothing else moves it there. It returns ErrAgentExists when the name is taken,
 // ErrInvalidDomain, ErrDomainReserved, ErrDomainOutsideZone or
 // ErrApexNeedsAddress for the domain, ErrInvalidCapabilitiesURL for the
 // URL, ErrInvalidOperationalKey when the request carries no key or the
 // entity key, which no ISSUANCE entry can carry twice, the signer's
 // error, wrapped, when the entry cannot be signed, or the store's error.
-func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, []byte, error) {
+func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error) {
 	fqdn, zone, err := r.domain(ctx, req.Domain)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if err := checkCapabilitiesURL(req.CapabilitiesURL); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if req.OperationalKey.IsZero() {
-		return nil, nil, fmt.Errorf("%w: no key", ErrInvalidOperationalKey)
+		return nil, fmt.Errorf("%w: no key", ErrInvalidOperationalKey)
 	}
 	if req.OperationalKey.Public().Equal(r.signer.PublicJWK().Public()) {
-		return nil, nil, fmt.Errorf("%w: the key is this registry's entity key", ErrInvalidOperationalKey)
+		return nil, fmt.Errorf("%w: the key is this registry's entity key", ErrInvalidOperationalKey)
 	}
 
 	now := r.now()
 	agent := NewAgent(fqdn, now)
 	agent.Zone = zone
 	if agent.StreamID, err = c2sptlog.GenerateStreamID(); err != nil {
-		return nil, nil, fmt.Errorf("registry: %w", err)
+		return nil, fmt.Errorf("registry: %w", err)
 	}
 	agent.Name = req.Name
 	agent.CapabilitiesURL = req.CapabilitiesURL
@@ -102,17 +100,16 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, []byt
 	// PENDING to PROVISIONING is the table's first move; the agent is
 	// stored already there, since nothing happens to it in between.
 	if err := agent.Transition(dnsidlog.AgentStateProvisioning, now); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	prepared, err := r.prepareIssuance(ctx, agent, now)
-	if err != nil {
-		return nil, nil, err
+	if _, err := r.prepareIssuance(ctx, agent, now); err != nil {
+		return nil, err
 	}
 	if err := r.store.CreateAgent(ctx, agent); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	r.emit(ctx, eventFor(agent, dnsidlog.AgentStatePending))
-	return agent, prepared, nil
+	return agent, nil
 }
 
 // domain returns the agent's FQDN and its zone: the requested domain,
