@@ -49,8 +49,14 @@ func otherKey(t *testing.T) registry.OperationalKey {
 // the signing key is known.
 func fixtureSigner(t *testing.T) *signerfile.Signer {
 	t.Helper()
+	return fileSigner(t, "ed25519-a-private")
+}
+
+// fileSigner is a file signer over the named private fixture.
+func fileSigner(t *testing.T, name string) *signerfile.Signer {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "entity.jwk")
-	require.NoError(t, os.WriteFile(path, testkeys.JWK(t, "ed25519-a-private"), 0o600))
+	require.NoError(t, os.WriteFile(path, testkeys.JWK(t, name), 0o600))
 	s, err := signerfile.Open(path)
 	require.NoError(t, err)
 	return s

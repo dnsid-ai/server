@@ -62,16 +62,16 @@ const labelBytes = 8
 
 // Create registers a managed agent (ADR 0001): it validates the request,
 // stores the agent in PROVISIONING with its key, its zone and a fresh
-// stream, and emits the CREATED event. It writes nothing to DNS: the records are
-// published by the resume after its ISSUANCE is journaled. The entry is
-// not stored; PreparedIssuance builds it from the agent. The agent stays
-// PROVISIONING until the ISSUANCE entry it countersigns (Activate) makes
-// it ACTIVE; nothing else moves it there. It returns ErrAgentExists when the name is taken,
-// ErrInvalidDomain, ErrDomainReserved, ErrDomainOutsideZone or
-// ErrApexNeedsAddress for the domain, ErrInvalidCapabilitiesURL for the
-// URL, ErrInvalidOperationalKey when the request carries no key or the
-// entity key, which no ISSUANCE entry can carry twice, or the store's
-// error.
+// stream, and emits the CREATED event. It writes nothing to DNS: the
+// records are published by the resume after its ISSUANCE is journaled.
+// The entry is not stored; PreparedIssuance builds it from the agent. The
+// agent stays PROVISIONING until the ISSUANCE entry it countersigns
+// (Activate) makes it ACTIVE; nothing else moves it there. It returns
+// ErrAgentExists when the name is taken, ErrInvalidDomain,
+// ErrDomainReserved, ErrDomainOutsideZone or ErrApexNeedsAddress for the
+// domain, ErrInvalidCapabilitiesURL for the URL, ErrInvalidOperationalKey
+// when the request carries no key or the entity key, which no ISSUANCE
+// entry can carry twice, or the store's error.
 func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error) {
 	fqdn, zone, err := r.domain(ctx, req.Domain)
 	if err != nil {

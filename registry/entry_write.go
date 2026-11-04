@@ -15,9 +15,9 @@ import (
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 )
 
-// ErrLogUnavailable reports a write the log did not take before
-// anything was journaled: nothing is resumed, so the caller submits
-// again.
+// ErrLogUnavailable reports a log that did not answer: before a first
+// submission was journaled, so nothing is resumed, or while an accepted
+// ISSUANCE was read back. Either way the caller sends the same bytes again.
 var ErrLogUnavailable = errors.New("registry: the transparency log did not answer")
 
 // ErrEntryBusy reports a write for an agent whose log entry another call

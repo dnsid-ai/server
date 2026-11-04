@@ -56,8 +56,8 @@ func IssuanceHead(fqdn string, l LoggedEntry) (*ChainHead, error) {
 	return &ChainHead{Sequence: 0, EventID: id, StateHash: stateHash(fqdn, string(dnsidlog.AgentStateActive), ek.thumbprint(), ku.thumbprint()), Index: l.Index}, nil
 }
 
-// PrepareIssuance is the ISSUANCE entry Create checks it can sign: the
-// agent's, timestamped at.
+// PrepareIssuance builds and entity-signs the agent's ISSUANCE timestamped
+// at, to the second, as PreparedIssuance does at CreatedAt.
 func PrepareIssuance(ctx context.Context, r *Registry, agent *Agent, at time.Time) ([]byte, error) {
 	return r.prepareIssuance(ctx, agent, at)
 }

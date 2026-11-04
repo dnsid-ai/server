@@ -20,7 +20,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
-	signermemory "github.com/dnsid-ai/server/components/signer/memory"
 	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/testkeys"
@@ -157,9 +156,7 @@ func TestPreparedIssuanceRebuilt(t *testing.T) {
 			store, err := sqlite.Open(path)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = store.Close() })
-			signer, err := signermemory.New()
-			require.NoError(t, err)
-			opts := registry.Options{Entity: "example.test", ExternalURL: issuanceURL, Signer: signer,
+			opts := registry.Options{Entity: "example.test", ExternalURL: issuanceURL, Signer: fileSigner(t, "ed25519-c-private"),
 				TransparencyLog: openLog(t), Now: func() time.Time { return at }}
 			r := newRegistry(t, store, opts)
 			key, _ := publicJWK(t)

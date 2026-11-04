@@ -167,10 +167,8 @@ func (s downSigner) Sign(msg []byte) ([]byte, error) {
 // prepare route answers the entry once the signer is back, and the same
 // registration again is agent_exists.
 func TestCreateAgentSignerDown(t *testing.T) {
-	key, err := signermemory.New()
-	require.NoError(t, err)
 	down := new(atomic.Bool)
-	r := newRegistryWithSigner(t, "agents.example.test", "example.test", "", downSigner{EntitySigner: key, down: down})
+	r := newRegistryWithSigner(t, "agents.example.test", "example.test", "", downSigner{EntitySigner: fileSigner(t, "ed25519-c-private"), down: down})
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
 	const fqdn = "alice.agents.example.test"
 	body := `{"domain":"` + fqdn + `","public_key":` + string(publicJWK(t)) + `}`

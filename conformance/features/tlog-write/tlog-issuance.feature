@@ -12,25 +12,25 @@ Feature: tlog-issuance
   countersign, submit.
 
   The registry checks a submitted entry itself, not against a stored
-  copy: its fields must be this agent's (its domain, the entity as gi,
-  the entity key, the registered operational key and the agent's
-  stream), its timestamp no later than the registry's clock, and both
-  signatures must verify. The prepare route rebuilds the entry the
-  registration carried, so a GET answers the same bytes however often
-  and changes nothing the submit checks; submitting the same entry
-  again answers the same result, and the log takes the entry once. The
-  submit does not wait for the log: the registry answers 202 with the
-  entry submitting, its hash and no index, and appends the entry on its
-  own. The agent polls its status until chain_record_status is
-  accepted, then sends the same bytes again for the 200 that carries
+  copy: it must be an entry of the agent's stream, its fields must be
+  this agent's (its domain, the entity as gi, the entity key and the
+  registered operational key), its timestamp no later than the
+  registry's clock, and both signatures must verify. The prepare route
+  rebuilds the entry the registration carried, so a GET answers the same
+  bytes however often and changes nothing the submit checks; submitting
+  the same entry again answers the same result, and the log takes the
+  entry once. The submit does not wait for the log: the registry answers
+  202 with the entry submitting, its hash and no index, and appends the
+  entry on its own. The agent polls its status until chain_record_status
+  is accepted, then sends the same bytes again for the 200 that carries
   the index and the final event reference. The routes are this server's
   reference contract, so the statuses and codes are its choices: 202
   submitting and 200 accepted; 422 signature_invalid for an entry whose
   signatures do not verify, such as one whose timestamp changed after
   the entity signed it, or one the agent built itself, which lacks the
-  entity's signature; 422 preparation_mismatch for an entry whose
-  fields name another agent, key or stream; 422 invalid_entry for a
-  body that is not a log entry at all. The codes are the server's
+  entity's signature; 422 preparation_mismatch for an entry whose fields
+  name another agent or key; 422 invalid_entry for a body that is not a
+  log entry of the agent's stream at all. The codes are the server's
   default profile; a server configured with another error_codes profile
   fails the scenarios whose codes it respells, on purpose.
 

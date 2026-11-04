@@ -112,7 +112,7 @@ func (s *server) refuseSubmit(err error, fqdn string) (generated.SubmitPreparedE
 			"a submission for this agent is in progress; retry with the same bytes"))}, nil
 	case errors.Is(err, registry.ErrLogUnavailable):
 		return generated.SubmitPreparedEvent503JSONResponse(s.codes.body(keyTLogUnavailable,
-			"the transparency log did not answer and nothing was submitted; retry with the same bytes")), nil
+			"the transparency log did not answer; retry with the same bytes")), nil
 	default:
 		return nil, err
 	}

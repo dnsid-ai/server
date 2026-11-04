@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -19,17 +20,17 @@ import (
 )
 
 // signedIssuance is the agent's ISSUANCE as prepareIssuance builds it,
-// timestamped at, signed by the registry's entity key and countersigned
-// with rfc8037-private, the key transitionRegistry registers: an entry
-// built somewhere other than Create.
-func signedIssuance(t *testing.T, r *Registry, agent *Agent, at time.Time) []byte {
+// timestamped at, signed by signer as the entity and countersigned with
+// rfc8037-private, the key transitionRegistry registers: an entry built
+// somewhere other than the registry.
+func signedIssuance(t *testing.T, r *Registry, signer EntitySigner, agent *Agent, at time.Time) []byte {
 	t.Helper()
 	ctx := context.Background()
 	client, err := c2sptlog.New(r.streamReference(agent).String())
 	require.NoError(t, err)
 	operational, err := jwk.ParseKey(agent.OperationalKey.raw)
 	require.NoError(t, err)
-	entity, err := newEntityKeyProvider(r.signer)
+	entity, err := newEntityKeyProvider(signer)
 	require.NoError(t, err)
 	prepared, err := client.PrepareEvent(dnsidlog.LogEvent{
 		Type:                        dnsidlog.LogEventIssuance,
@@ -79,7 +80,7 @@ func TestCheckCountersigned(t *testing.T) {
 	r.now = func() time.Time { return clock }
 
 	t.Run("a new timestamp signed by the entity", func(t *testing.T) {
-		entry := signedIssuance(t, r, agent, t0.Add(30*time.Minute))
+		entry := signedIssuance(t, r, r.signer, agent, t0.Add(30*time.Minute))
 		assert.NoError(t, r.checkCountersigned(ctx, agent, entry))
 		result, err := r.Activate(ctx, fqdn, entry)
 		require.NoError(t, err)
@@ -87,13 +88,21 @@ func TestCheckCountersigned(t *testing.T) {
 		assert.Equal(t, hashHex(entry), result.EntryHash)
 	})
 	t.Run("after the registry's clock", func(t *testing.T) {
-		err := r.checkCountersigned(ctx, agent, signedIssuance(t, r, agent, clock.Add(time.Second)))
+		err := r.checkCountersigned(ctx, agent, signedIssuance(t, r, r.signer, agent, clock.Add(time.Second)))
 		assert.ErrorIs(t, err, ErrInvalidEntry)
 		assert.ErrorContains(t, err, "after the registry's clock")
 	})
 	var otherKey map[string]any
 	require.NoError(t, json.Unmarshal(testkeys.JWK(t, "ed25519-b"), &otherKey))
-	entry := signedIssuance(t, r, agent, t0)
+	t.Run("another entity key, both signatures valid", func(t *testing.T) {
+		other := &fixtureSigner{priv: testkeys.Private(t, "ed25519-c-private")}
+		key, err := NewPublicJWK(other.priv.Public().(ed25519.PublicKey))
+		require.NoError(t, err)
+		other.key = key
+		err = r.checkCountersigned(ctx, agent, signedIssuance(t, r, other, agent, t0))
+		assert.ErrorIs(t, err, ErrPreparationMismatch)
+	})
+	entry := signedIssuance(t, r, r.signer, agent, t0)
 	for member, value := range map[string]any{
 		"fqdn": "bob.agents.example.test",
 		"gi":   "other.example.test",
