@@ -86,10 +86,10 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 }
 
 // GetAgentStatus answers GET /api/v1/agent/{fqdn}/status with the agent in
-// the contract's AgentDetail shape, with its chain head and pending
-// entries. A name the registry does not hold, or that is
-// not a name at all, is 404 not_found, since the route exists and the
-// agent does not.
+// the contract's AgentDetail shape, with its chain head and
+// chain_record_status. A name the registry does not hold, or that is not a
+// name at all, is 404 not_found, since the route exists and the agent does
+// not.
 func (s *server) GetAgentStatus(ctx context.Context, req generated.GetAgentStatusRequestObject) (generated.GetAgentStatusResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -233,7 +233,7 @@ func chainRecordStatus(status *registry.AgentStatus) (generated.AgentDetailChain
 // agentRegistryStatus is the agent's status in the reference API's names:
 // registryStatus of its state, except that a cancelled agent is CANCELLED.
 func agentRegistryStatus(status *registry.AgentStatus) generated.RegistryStatus {
-	if status.Cancelled() {
+	if status.Agent.Cancelled(status.Pending != "") {
 		return generated.RegistryStatusCANCELLED
 	}
 	return registryStatus(status.Agent.State)

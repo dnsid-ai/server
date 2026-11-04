@@ -42,11 +42,6 @@ type LogPosition struct {
 	LogRef string
 }
 
-// Cancelled reports Agent.Cancelled with the agent's queue.
-func (s *AgentStatus) Cancelled() bool {
-	return s.Agent.Cancelled(s.Pending != "")
-}
-
 // Status returns the agent named fqdn with where its stream stands, for
 // the status route. It returns Get's errors and the journal's.
 func (r *Registry) Status(ctx context.Context, fqdn string) (*AgentStatus, error) {
@@ -64,19 +59,28 @@ func (r *Registry) Status(ctx context.Context, fqdn string) (*AgentStatus, error
 	return r.agentStatus(agent, queue), nil
 }
 
-// agentStatus is the status of agent with queue, its rows in the journal.
-// A row its head already covers, finished but not yet removed while DNS
-// catches up, is not pending.
+// closingEntry is the entry that moves an agent into each closing state.
+var closingEntry = map[dnsidlog.AgentState]dnsidlog.LogEventType{
+	dnsidlog.AgentStateRevoked: dnsidlog.LogEventRevocation,
+	dnsidlog.AgentStateRetired: dnsidlog.LogEventRetirement,
+}
+
+// agentStatus is the status of agent with queue, its rows in sequence
+// order; a row the head covers, kept while DNS catches up, is not pending.
+// A closed agent whose head leaves it ACTIVE has its closing entry pending
+// even when queue missed the row, since that entry is journaled before the
+// move.
 func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus {
 	status := &AgentStatus{Agent: agent}
-	if h := agent.Head; h != nil {
+	h := agent.Head
+	if h != nil {
 		status.Head = &LogPosition{Type: h.Type, Index: h.Index, LogRef: string(r.streamReference(agent).FinalEventRef(h.Index))}
 	}
-	for _, e := range queue {
-		if agent.Head != nil && e.Sequence <= agent.Head.Sequence {
-			continue
-		}
-		status.Pending = e.Type
+	switch n := len(queue); {
+	case n > 0 && (h == nil || queue[n-1].Sequence > h.Sequence):
+		status.Pending = queue[n-1].Type
+	case h != nil && impliedStates[h.Type] == dnsidlog.AgentStateActive:
+		status.Pending = closingEntry[agent.State]
 	}
 	return status
 }

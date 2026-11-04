@@ -47,20 +47,21 @@ func (p preparedEntry) VisitPrepareIssuanceResponse(w http.ResponseWriter) error
 	return err
 }
 
-// SubmitPreparedEvent answers POST /api/v1/agent/{fqdn}/tlog/events: the
-// body is the prepared entry with the agent's countersignature added,
-// which the registry journals and appends on its own, moving the agent to
-// ACTIVE. It answers 202 submitting with the entry's hash until the entry
-// is in the log, and 200 accepted with its index and reference after; the
-// client reads the index from the status route's chain_head, or gets it
-// by sending the same bytes again. The
+// SubmitPreparedEvent answers POST /api/v1/agent/{fqdn}/tlog/events:
+// the body is the prepared entry with the agent's countersignature
+// added, which the registry journals and appends on its own, moving the
+// agent to ACTIVE. It answers 202 submitting with the entry's hash
+// until the entry is in the log, and 200 accepted with its index and
+// reference after; the client reads the index from the status route's
+// chain_head, or gets it by sending the same bytes again. The
 // deprecated Idempotency-Key is ignored. A body over the entry size is
 // 400; what the registry refuses is 404 not_found, 409 wrong_state, or
-// submission_busy while another call holds the agent before the entry is
-// journaled, 422 invalid_entry, preparation_mismatch or
+// submission_busy while another call holds the agent before the entry
+// is journaled, 422 invalid_entry, preparation_mismatch or
 // signature_invalid, and 503 tlog_unavailable when the log did not
 // answer, with nothing submitted or, for an accepted entry, while it is
-// read back. A KEY_ROTATION entry is invalid_entry until rotation lands.
+// read back. A KEY_ROTATION entry is invalid_entry until rotation
+// lands.
 func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPreparedEventRequestObject) (generated.SubmitPreparedEventResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry

@@ -325,17 +325,27 @@ func (w *world) answersAccepted(want int) error {
 	if result.LogRef == "" {
 		return fmt.Errorf("%s returned no lr", w.what)
 	}
-	ref, index, err := c2sptlog.ParseFinalEventRef(dnsidlog.LogRef(result.LogRef))
+	stream, err := c2sptlog.ParseReference(w.issuanceLR)
 	if err != nil {
-		return fmt.Errorf("%s returned lr %q, which is not a final event reference: %w", w.what, result.LogRef, err)
+		return fmt.Errorf("the runner holds no stream reference for the entry: %w", err)
 	}
-	if want, err := c2sptlog.ParseReference(w.issuanceLR); err == nil && ref != want {
-		return fmt.Errorf("%s returned lr %q, want a reference into the stream %q", w.what, result.LogRef, w.issuanceLR)
-	}
-	if index != *result.Index {
-		return fmt.Errorf("%s returned lr %q at index %d and index %d", w.what, result.LogRef, index, *result.Index)
+	if err := finalRef(w.what, "lr", result.LogRef, stream, *result.Index); err != nil {
+		return err
 	}
 	w.submission = &result
+	return nil
+}
+
+// finalRef checks that lr, the field what returned, is the final event
+// reference stream@index.
+func finalRef(what, field, lr string, stream c2sptlog.Reference, index uint64) error {
+	ref, at, err := c2sptlog.ParseFinalEventRef(dnsidlog.LogRef(lr))
+	if err != nil {
+		return fmt.Errorf("%s returned %s %q, which is not a final event reference: %w", what, field, lr, err)
+	}
+	if ref.String() != stream.String() || at != index {
+		return fmt.Errorf("%s returned %s %q, want %s@%d", what, field, lr, stream, index)
+	}
 	return nil
 }
 
@@ -401,27 +411,22 @@ func (w *world) readStatusUntilHead(ctx context.Context, typ string) error {
 	}
 }
 
-// statusHead is the chain_head of the status route.
-type statusHead struct {
-	Type  dnsidlog.LogEventType `json:"type"`
-	Index *uint64               `json:"index"`
-	LR    string                `json:"lr"`
-}
-
-// headIsLastEntry is the Then that the status's chain_head is the last
-// entry the stream holds for the agent, by type, index and final event
-// reference. For the ISSUANCE the runner submitted it also checks the
-// bytes and keeps the position as the accepted result a resubmit repeats.
+// headIsLastEntry is the Then that the status the poll kept names in
+// chain_head the last entry the stream holds for the agent, by type, index
+// and final event reference. For the ISSUANCE the runner submitted it also
+// checks the bytes and keeps the position as the accepted result a
+// resubmit repeats.
 func (w *world) headIsLastEntry(ctx context.Context) error {
-	if err := w.readOwnStatus(ctx); err != nil {
-		return err
-	}
 	if err := w.answers(http.StatusOK); err != nil {
 		return err
 	}
 	what := w.what
 	var status struct {
-		Head *statusHead `json:"chain_head"`
+		Head *struct {
+			Type  dnsidlog.LogEventType `json:"type"`
+			Index *uint64               `json:"index"`
+			LR    string                `json:"lr"`
+		} `json:"chain_head"`
 	}
 	if err := json.Unmarshal(w.raw, &status); err != nil || status.Head == nil || status.Head.Index == nil {
 		return fmt.Errorf("%s returned no chain_head with an index", what)
@@ -440,12 +445,8 @@ func (w *world) headIsLastEntry(ctx context.Context) error {
 	if head.Type != event.Type || *head.Index != last.Index {
 		return fmt.Errorf("%s returned chain_head %s at index %d, want the stream's last entry, %s at index %d", what, head.Type, *head.Index, event.Type, last.Index)
 	}
-	ref, index, err := c2sptlog.ParseFinalEventRef(dnsidlog.LogRef(head.LR))
-	if err != nil {
-		return fmt.Errorf("%s returned chain_head.lr %q, which is not a final event reference: %w", what, head.LR, err)
-	}
-	if ref.String() != w.tlog.String() || index != last.Index {
-		return fmt.Errorf("%s returned chain_head.lr %q, want %s@%d", what, head.LR, w.tlog, last.Index)
+	if err := finalRef(what, "chain_head.lr", head.LR, w.tlog, last.Index); err != nil {
+		return err
 	}
 	if head.Type != dnsidlog.LogEventIssuance || w.entry == nil {
 		return nil

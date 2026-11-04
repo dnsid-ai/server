@@ -7,13 +7,10 @@ import (
 )
 
 // List returns the agents whose FQDN sorts after after, in FQDN order, at
-// most limit of them, each with its status as Status reports it; the
-// empty string starts at the first agent and a limit of zero or less
-// means every agent. The name is not normalised: it is a cursor's
-// content, and one the store does not hold starts at the next name. The
-// journal is read once, after the agents, and a REVOKED agent is read
-// again as Status does, the one case where the order decides its status.
-// It returns the journal's and the store's errors.
+// most limit of them, each with its status as Status reports it. The empty
+// string starts at the first agent and a limit of zero or less means every
+// agent; a name the store does not hold starts at the next one. It returns
+// the journal's and the store's errors.
 func (r *Registry) List(ctx context.Context, after string, limit int) ([]*AgentStatus, error) {
 	agents, err := r.store.ListAgents(ctx, after, limit)
 	if err != nil {
