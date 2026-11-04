@@ -2,10 +2,12 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -144,6 +146,50 @@ func TestCreateAgent(t *testing.T) {
 	prepared, err := r.PreparedIssuance(t.Context(), fqdn)
 	require.NoError(t, err)
 	assert.Equal(t, prepared, created.IssuanceEntry, "the answer carries the ISSUANCE entry's exact bytes")
+}
+
+// downSigner is a signer that fails while down is set, as an unreachable
+// key service does after the server started.
+type downSigner struct {
+	registry.EntitySigner
+	down *atomic.Bool
+}
+
+func (s downSigner) Sign(msg []byte) ([]byte, error) {
+	if s.down.Load() {
+		return nil, errors.New("key service unreachable")
+	}
+	return s.EntitySigner.Sign(msg)
+}
+
+// TestCreateAgentSignerDown: with the signer down, a registration is
+// stored and answers 500, since its ISSUANCE entry cannot be built; the
+// prepare route answers the entry once the signer is back, and the same
+// registration again is agent_exists.
+func TestCreateAgentSignerDown(t *testing.T) {
+	key, err := signermemory.New()
+	require.NoError(t, err)
+	down := new(atomic.Bool)
+	r := newRegistryWithSigner(t, "agents.example.test", "example.test", "", downSigner{EntitySigner: key, down: down})
+	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	const fqdn = "alice.agents.example.test"
+	body := `{"domain":"` + fqdn + `","public_key":` + string(publicJWK(t)) + `}`
+
+	down.Store(true)
+	resp := create(t, h, body)
+	resp.Body.Close()
+	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	detail, _ := decodeDetail(t, getStatus(t, h, fqdn))
+	assert.Equal(t, generated.RegistryStatusVERIFICATION, detail.Status, "the agent is stored")
+
+	down.Store(false)
+	resp, prepared := getPrepared(t, h, fqdn)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.NotEmpty(t, prepared)
+	resp = create(t, h, body)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusConflict, resp.StatusCode)
+	assert.Equal(t, "agent_exists", decodeError(t, resp).Error)
 }
 
 // TestCreateAgentPublicationWithExternalURL checks that publication_config
