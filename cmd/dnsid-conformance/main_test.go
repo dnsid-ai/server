@@ -402,8 +402,16 @@ func stub(t *testing.T, healthy bool) string {
 		if retired {
 			status, protocol["state"], body["dns_published"] = "RETIRED", "RETIRED", false
 		}
-		if activated {
-			body["chain_record_status"] = "accepted"
+		if entries := log.snapshot(); activated && len(entries) > 0 {
+			head, record, index := "ISSUANCE", "active", len(entries)-1
+			switch {
+			case retired:
+				head, record = "RETIREMENT", "retired"
+			case revoked != "":
+				head, record = "REVOCATION", "revoked"
+			}
+			body["chain_head"] = map[string]any{"type": head, "index": index, "lr": logRef + "@" + strconv.Itoa(index)}
+			body["chain_record_status"] = record
 		}
 		body["status"], body["protocolStatus"] = status, protocol
 		_ = json.NewEncoder(w).Encode(body)
@@ -946,7 +954,7 @@ func TestSpecSuite(t *testing.T) {
 		require.Equalf(t, 0, code, "stdout:\n%s", stdout)
 		assert.Contains(t, stdout, "\n7 passed, 0 failed, 0 skipped\n")
 		assert.Equal(t, 1, registrations)
-		assert.Equal(t, 2, submissions, "the hand-over submitted the agent's ISSUANCE entry, then again for its index")
+		assert.Equal(t, 1, submissions, "the hand-over submits the ISSUANCE entry once and reads its index from the status")
 	})
 
 	t.Run("a named agent registers nothing", func(t *testing.T) {

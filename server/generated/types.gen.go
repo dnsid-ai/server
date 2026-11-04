@@ -10,16 +10,28 @@ import (
 
 // Defines values for AgentDetailChainRecordStatus.
 const (
-	AgentDetailChainRecordStatusAccepted   AgentDetailChainRecordStatus = "accepted"
-	AgentDetailChainRecordStatusSubmitting AgentDetailChainRecordStatus = "submitting"
+	AgentDetailChainRecordStatusActive            AgentDetailChainRecordStatus = "active"
+	AgentDetailChainRecordStatusIssuancePending   AgentDetailChainRecordStatus = "issuance_pending"
+	AgentDetailChainRecordStatusRetired           AgentDetailChainRecordStatus = "retired"
+	AgentDetailChainRecordStatusRetirementPending AgentDetailChainRecordStatus = "retirement_pending"
+	AgentDetailChainRecordStatusRevocationPending AgentDetailChainRecordStatus = "revocation_pending"
+	AgentDetailChainRecordStatusRevoked           AgentDetailChainRecordStatus = "revoked"
 )
 
 // Valid indicates whether the value is a known member of the AgentDetailChainRecordStatus enum.
 func (e AgentDetailChainRecordStatus) Valid() bool {
 	switch e {
-	case AgentDetailChainRecordStatusAccepted:
+	case AgentDetailChainRecordStatusActive:
 		return true
-	case AgentDetailChainRecordStatusSubmitting:
+	case AgentDetailChainRecordStatusIssuancePending:
+		return true
+	case AgentDetailChainRecordStatusRetired:
+		return true
+	case AgentDetailChainRecordStatusRetirementPending:
+		return true
+	case AgentDetailChainRecordStatusRevocationPending:
+		return true
+	case AgentDetailChainRecordStatusRevoked:
 		return true
 	default:
 		return false
@@ -41,6 +53,30 @@ func (e HealthResponseStatus) Valid() bool {
 	case HealthResponseStatusOk:
 		return true
 	case HealthResponseStatusUnhealthy:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LogEventType.
+const (
+	LogEventTypeISSUANCE    LogEventType = "ISSUANCE"
+	LogEventTypeKEYROTATION LogEventType = "KEY_ROTATION"
+	LogEventTypeRETIREMENT  LogEventType = "RETIREMENT"
+	LogEventTypeREVOCATION  LogEventType = "REVOCATION"
+)
+
+// Valid indicates whether the value is a known member of the LogEventType enum.
+func (e LogEventType) Valid() bool {
+	switch e {
+	case LogEventTypeISSUANCE:
+		return true
+	case LogEventTypeKEYROTATION:
+		return true
+	case LogEventTypeRETIREMENT:
+		return true
+	case LogEventTypeREVOCATION:
 		return true
 	default:
 		return false
@@ -282,7 +318,17 @@ type Agent struct {
 
 // AgentDetail defines model for AgentDetail.
 type AgentDetail struct {
-	// ChainRecordStatus Where the agent's ISSUANCE entry is, so a client can poll by FQDN without resubmitting; submitting while the registry's pending-entry journal holds it, accepted once it is in the log, and absent before it is submitted.
+	// ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
+	ChainHead *ChainHead `json:"chain_head,omitempty"`
+
+	// ChainRecordStatus Where the agent's log entries stand: `issuance_pending`,
+	// `revocation_pending` or `retirement_pending` while the registry
+	// holds that entry and has not finished it, named for the last one
+	// when several wait; `active`, `revoked` or `retired` once
+	// `chain_head` is the agent's last entry; absent while the agent
+	// has no entry, before its ISSUANCE is submitted or after a
+	// cancel. A client can poll this field instead of resubmitting the
+	// entry.
 	ChainRecordStatus *AgentDetailChainRecordStatus `json:"chain_record_status,omitempty"`
 	CreatedAt         time.Time                     `json:"created_at"`
 
@@ -331,7 +377,14 @@ type AgentDetail struct {
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 
-// AgentDetailChainRecordStatus Where the agent's ISSUANCE entry is, so a client can poll by FQDN without resubmitting; submitting while the registry's pending-entry journal holds it, accepted once it is in the log, and absent before it is submitted.
+// AgentDetailChainRecordStatus Where the agent's log entries stand: `issuance_pending`,
+// `revocation_pending` or `retirement_pending` while the registry
+// holds that entry and has not finished it, named for the last one
+// when several wait; `active`, `revoked` or `retired` once
+// `chain_head` is the agent's last entry; absent while the agent
+// has no entry, before its ISSUANCE is submitted or after a
+// cancel. A client can poll this field instead of resubmitting the
+// entry.
 type AgentDetailChainRecordStatus string
 
 // AgentError defines model for AgentError.
@@ -359,6 +412,16 @@ type AgentProtocolStatus struct {
 
 	// State The specification's lifecycle state.
 	State ProtocolStatus `json:"state"`
+}
+
+// ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
+type ChainHead struct {
+	// Index The entry's index in the log.
+	Index uint64 `json:"index"`
+
+	// Lr The entry's final event reference, `<lr>@<index>`.
+	Lr   string       `json:"lr"`
+	Type LogEventType `json:"type"`
 }
 
 // CreateAgentRequest The SDK's registration request. This server reads `domain`, `managed`,
@@ -502,6 +565,9 @@ type LifecycleResponse struct {
 	Status     RegistryStatus `json:"status"`
 	StatusNote *string        `json:"status_note,omitempty"`
 }
+
+// LogEventType defines model for LogEventType.
+type LogEventType string
 
 // ManagedMode `dnsid` when the registry hosts the agent's documents and publishes
 // its record; `self` when the domain owner does.

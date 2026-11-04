@@ -440,25 +440,35 @@ func TestGetAgentStatus(t *testing.T) {
 	}
 }
 
-// TestGetAgentStatusChainRecordStatus: the status reports where the
-// ISSUANCE entry is, submitting from the journal write and accepted once
-// it is in the log, and nothing before the submit; an agent revoked
-// after the 202 reads REVOKED, never CANCELLED.
-func TestGetAgentStatusChainRecordStatus(t *testing.T) {
+// TestGetAgentStatusChainHead: the status reports the agent's chain head
+// with the index and lr a resubmit would answer, and chain_record_status
+// named for the last entry still pending, or for the head once none is.
+func TestGetAgentStatusChainHead(t *testing.T) {
 	h, r, _ := issuanceServer(t, openTLog(t))
 	prepared, lr := prepare(t, h)
-	assert.Nil(t, agentStatus(t, h).ChainRecordStatus, "prepared")
-	assert.False(t, agentStatus(t, h).DnsPublished, "prepared")
-	resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+	detail := agentStatus(t, h)
+	assert.Nil(t, detail.ChainHead, "prepared")
+	assert.Nil(t, detail.ChainRecordStatus, "prepared")
+	assert.False(t, detail.DnsPublished, "prepared")
+	entry := countersign(t, lr, prepared)
+	resp, _ := postEntry(t, h, issuanceFQDN, "events", "", entry)
 	require.Equal(t, http.StatusAccepted, resp.StatusCode)
-	require.NotNil(t, agentStatus(t, h).ChainRecordStatus)
-	assert.Equal(t, generated.AgentDetailChainRecordStatusSubmitting, *agentStatus(t, h).ChainRecordStatus)
-	assert.True(t, agentStatus(t, h).DnsPublished, "published from the journal write")
+	detail = agentStatus(t, h)
+	assert.Nil(t, detail.ChainHead)
+	assert.Equal(t, "issuance_pending", record(detail))
+	assert.True(t, detail.DnsPublished, "published from the journal write")
 	runRegistry(t, r)
 	waitAccepted(t, h)
-	require.NotNil(t, agentStatus(t, h).ChainRecordStatus)
-	assert.Equal(t, generated.AgentDetailChainRecordStatusAccepted, *agentStatus(t, h).ChainRecordStatus)
-	assert.True(t, agentStatus(t, h).DnsPublished)
+	detail = agentStatus(t, h)
+	assert.Equal(t, "active", record(detail))
+	assert.True(t, detail.DnsPublished)
+	resp, raw := postEntry(t, h, issuanceFQDN, "events", "", entry)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var accepted generated.SubmissionResult
+	require.NoError(t, json.Unmarshal(raw, &accepted))
+	require.NotNil(t, accepted.Index)
+	require.NotNil(t, accepted.Lr)
+	assert.Equal(t, generated.ChainHead{Type: generated.LogEventTypeISSUANCE, Index: *accepted.Index, Lr: *accepted.Lr}, *detail.ChainHead, "what a resubmit answers")
 
 	t.Run("revoked after the 202", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
@@ -473,9 +483,51 @@ func TestGetAgentStatusChainRecordStatus(t *testing.T) {
 		assert.Contains(t, string(body), `"status":"REVOKED"`)
 		detail := agentStatus(t, h)
 		assert.Equal(t, generated.RegistryStatusREVOKED, detail.Status)
-		require.NotNil(t, detail.ChainRecordStatus, "the revoke's walk appends the ISSUANCE first")
-		assert.Equal(t, generated.AgentDetailChainRecordStatusAccepted, *detail.ChainRecordStatus)
+		require.NotNil(t, detail.ChainHead, "the revoke's walk appends both entries")
+		assert.Equal(t, generated.LogEventTypeREVOCATION, detail.ChainHead.Type)
+		assert.Equal(t, "revoked", record(detail))
 	})
+	t.Run("revoked after the 202 while the log fails", func(t *testing.T) {
+		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
+		h, _, _ := issuanceServer(t, l)
+		prepared, lr := prepare(t, h)
+		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+		require.Equal(t, http.StatusAccepted, resp.StatusCode)
+		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		require.Equalf(t, http.StatusOK, status, "body: %s", body)
+		detail := agentStatus(t, h)
+		assert.Nil(t, detail.ChainHead)
+		assert.Equal(t, "revocation_pending", record(detail), "the last queued entry names it")
+	})
+	t.Run("revoked while the log fails", func(t *testing.T) {
+		l := &flakyLog{Log: openTLog(t)}
+		h, r, _ := issuanceServer(t, l)
+		activateAgent(t, h, r)
+		issued := agentStatus(t, h).ChainHead
+		require.NotNil(t, issued)
+		l.appendErr = assert.AnError
+		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		require.Equalf(t, http.StatusOK, status, "body: %s", body)
+		detail := agentStatus(t, h)
+		assert.Equal(t, issued, detail.ChainHead, "the head stays at the ISSUANCE")
+		assert.Equal(t, "revocation_pending", record(detail))
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		h, _, _ := issuanceServer(t, openTLog(t))
+		status, body := lifecycle(t, h, "cancel", "")
+		require.Equalf(t, http.StatusOK, status, "body: %s", body)
+		detail := agentStatus(t, h)
+		assert.Nil(t, detail.ChainHead)
+		assert.Nil(t, detail.ChainRecordStatus, "a cancel writes no entry")
+	})
+}
+
+// record is the status's chain_record_status, empty when absent.
+func record(detail generated.AgentDetail) string {
+	if detail.ChainRecordStatus == nil {
+		return ""
+	}
+	return string(*detail.ChainRecordStatus)
 }
 
 // TestGetAgentStatusAfterTransition drives the agent on through the store,
@@ -493,7 +545,7 @@ func TestGetAgentStatusAfterTransition(t *testing.T) {
 	agent, err := store.GetAgent(t.Context(), fqdn)
 	require.NoError(t, err)
 	require.NoError(t, agent.Transition(dnsidlog.AgentStateActive, t1))
-	agent.Head = &registry.ChainHead{EventID: "issued"}
+	agent.Head = &registry.ChainHead{Type: dnsidlog.LogEventIssuance, EventID: "issued"}
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 
 	t.Run("active", func(t *testing.T) {

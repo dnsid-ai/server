@@ -21,22 +21,68 @@ func (r *Registry) Get(ctx context.Context, fqdn string) (*Agent, error) {
 	return r.store.GetAgent(ctx, name)
 }
 
-// Status returns the agent named fqdn with its pending entries in
-// sequence order, for the status route. It returns Get's errors and the
-// journal's.
-func (r *Registry) Status(ctx context.Context, fqdn string) (*Agent, []*PendingEntry, error) {
+// AgentStatus is an agent with where its stream stands in the log: the
+// entry its chain head names, and the last entry the journal holds after
+// it.
+type AgentStatus struct {
+	Agent *Agent
+	// Head is the last entry the registry finished, nil before the
+	// agent's ISSUANCE is in the log.
+	Head *LogPosition
+	// Pending is the type of the last entry queued after the head, empty
+	// when there is none.
+	Pending dnsidlog.LogEventType
+}
+
+// LogPosition is a finished entry's place in the log.
+type LogPosition struct {
+	Type  dnsidlog.LogEventType
+	Index uint64
+	// LogRef is the final event reference, <lr>@<index>.
+	LogRef string
+}
+
+// Status returns the agent named fqdn with where its stream stands, for
+// the status route. It returns Get's errors and the journal's.
+func (r *Registry) Status(ctx context.Context, fqdn string) (*AgentStatus, error) {
 	agent, err := r.Get(ctx, fqdn)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	queue, err := r.journal.Pending(ctx, agent.FQDN)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if agent, err = r.headSince(ctx, agent, issuanceQueued(queue)); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return agent, queue, nil
+	return r.agentStatus(agent, queue), nil
+}
+
+// closingEntry is the entry that moves an agent into each closing state.
+var closingEntry = map[dnsidlog.AgentState]dnsidlog.LogEventType{
+	dnsidlog.AgentStateRevoked: dnsidlog.LogEventRevocation,
+	dnsidlog.AgentStateRetired: dnsidlog.LogEventRetirement,
+}
+
+// agentStatus is the status of agent with queue, its rows in sequence
+// order; a row the head covers, kept while DNS catches up, is not pending.
+// A closed agent whose head leaves it ACTIVE has its closing entry pending
+// even when queue missed the row, since that entry is journaled before the
+// move.
+func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus {
+	status := &AgentStatus{Agent: agent}
+	h := agent.Head
+	if h != nil {
+		status.Head = &LogPosition{Type: h.Type, Index: h.Index, LogRef: string(r.streamReference(agent).FinalEventRef(h.Index))}
+	}
+	switch n := len(queue); {
+	case n > 0 && (h == nil || queue[n-1].Sequence > h.Sequence):
+		status.Pending = queue[n-1].Type
+	case h != nil && impliedStates[h.Type] == dnsidlog.AgentStateActive:
+		status.Pending = closingEntry[agent.State]
+	}
+	return status
 }
 
 // headSince returns agent read again when it had no head and no queued

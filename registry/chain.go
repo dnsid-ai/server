@@ -12,9 +12,12 @@ import (
 )
 
 // ChainHead is the last entry of the agent's stream the registry
-// finished: what the next entry chains from. It is used only to build
-// that entry, never served as evidence of publication.
+// finished: what the next entry chains from. The status route reports its
+// type and index as where to look in the log, never as evidence of
+// publication.
 type ChainHead struct {
+	// Type is the entry's lifecycle event type.
+	Type dnsidlog.LogEventType `json:"type"`
 	// Sequence is the entry's seq: zero for the ISSUANCE.
 	Sequence uint64 `json:"seq"`
 	// EventID is the entry's logical event ID (log method Section 8.1).
@@ -91,7 +94,7 @@ func (r *Registry) link(agent *Agent, e *PendingEntry) (head ChainHead, prev str
 		return ChainHead{}, "", err
 	}
 	hash := stateHash(agent.FQDN, string(state), r.signer.PublicJWK().thumbprint(), agent.OperationalKey.thumbprint())
-	return ChainHead{Sequence: seq, EventID: id, StateHash: hash}, prev, nil
+	return ChainHead{Type: e.Type, Sequence: seq, EventID: id, StateHash: hash}, prev, nil
 }
 
 // signSuccessor builds event as the next entry of the agent's stream,

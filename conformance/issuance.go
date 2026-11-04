@@ -325,17 +325,27 @@ func (w *world) answersAccepted(want int) error {
 	if result.LogRef == "" {
 		return fmt.Errorf("%s returned no lr", w.what)
 	}
-	ref, index, err := c2sptlog.ParseFinalEventRef(dnsidlog.LogRef(result.LogRef))
+	stream, err := c2sptlog.ParseReference(w.issuanceLR)
 	if err != nil {
-		return fmt.Errorf("%s returned lr %q, which is not a final event reference: %w", w.what, result.LogRef, err)
+		return fmt.Errorf("the runner holds no stream reference for the entry: %w", err)
 	}
-	if want, err := c2sptlog.ParseReference(w.issuanceLR); err == nil && ref != want {
-		return fmt.Errorf("%s returned lr %q, want a reference into the stream %q", w.what, result.LogRef, w.issuanceLR)
-	}
-	if index != *result.Index {
-		return fmt.Errorf("%s returned lr %q at index %d and index %d", w.what, result.LogRef, index, *result.Index)
+	if err := finalRef(w.what, "lr", result.LogRef, stream, *result.Index); err != nil {
+		return err
 	}
 	w.submission = &result
+	return nil
+}
+
+// finalRef checks that lr, the field what returned, is the final event
+// reference stream@index.
+func finalRef(what, field, lr string, stream c2sptlog.Reference, index uint64) error {
+	ref, at, err := c2sptlog.ParseFinalEventRef(dnsidlog.LogRef(lr))
+	if err != nil {
+		return fmt.Errorf("%s returned %s %q, which is not a final event reference: %w", what, field, lr, err)
+	}
+	if ref.String() != stream.String() || at != index {
+		return fmt.Errorf("%s returned %s %q, want %s@%d", what, field, lr, stream, index)
+	}
 	return nil
 }
 
@@ -367,18 +377,18 @@ func (w *world) answersSubmitting(want int) error {
 	return nil
 }
 
-// acceptedWithin bounds readStatusUntilAccepted, and acceptedPoll is the
-// time between its reads.
+// headWithin bounds readStatusUntilHead, and headPoll is the time
+// between its reads.
 var (
-	acceptedWithin = 10 * time.Second
-	acceptedPoll   = 100 * time.Millisecond
+	headWithin = 10 * time.Second
+	headPoll   = 100 * time.Millisecond
 )
 
-// readStatusUntilAccepted reads the agent's status until its
-// chain_record_status is accepted, keeping the last answer for the next
-// step. A status that does not answer 200 ends it at once.
-func (w *world) readStatusUntilAccepted(ctx context.Context) error {
-	deadline := time.Now().Add(acceptedWithin)
+// readStatusUntilHead reads the agent's status until its chain_head is an
+// entry of type typ, keeping the last answer for the next step. A status
+// that does not answer 200 ends it at once.
+func (w *world) readStatusUntilHead(ctx context.Context, typ string) error {
+	deadline := time.Now().Add(headWithin)
 	for {
 		if err := w.readOwnStatus(ctx); err != nil {
 			return err
@@ -386,19 +396,67 @@ func (w *world) readStatusUntilAccepted(ctx context.Context) error {
 		if err := w.answers(http.StatusOK); err != nil {
 			return err
 		}
-		got, _ := w.field("chain_record_status")
-		if got == "accepted" {
+		got, _ := w.field("chain_head.type")
+		if got == typ {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s still returned chain_record_status %v after %s, want accepted", w.what, got, acceptedWithin)
+			return fmt.Errorf("%s still returned chain_head.type %v after %s, want %s", w.what, got, headWithin, typ)
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(acceptedPoll):
+		case <-time.After(headPoll):
 		}
 	}
+}
+
+// headIsLastEntry is the Then that the status the poll kept names in
+// chain_head the last entry the stream holds for the agent, by type, index
+// and final event reference. For the ISSUANCE the runner submitted it also
+// checks the bytes and keeps the position as the accepted result a
+// resubmit repeats.
+func (w *world) headIsLastEntry(ctx context.Context) error {
+	if err := w.answers(http.StatusOK); err != nil {
+		return err
+	}
+	what := w.what
+	var status struct {
+		Head *struct {
+			Type  dnsidlog.LogEventType `json:"type"`
+			Index *uint64               `json:"index"`
+			LR    string                `json:"lr"`
+		} `json:"chain_head"`
+	}
+	if err := json.Unmarshal(w.raw, &status); err != nil || status.Head == nil || status.Head.Index == nil {
+		return fmt.Errorf("%s returned no chain_head with an index", what)
+	}
+	head := status.Head
+	if err := w.readStream(ctx); err != nil {
+		return err
+	}
+	if err := w.verifiedHistory(); err != nil {
+		return err
+	}
+	if len(w.history) == 0 || len(w.history) != len(w.events) {
+		return fmt.Errorf("the stream under %s holds %s in %d entries for %s", w.tlog.LogPrefix, eventTypes(w.events), len(w.history), w.fqdn)
+	}
+	last, event := w.history[len(w.history)-1], w.events[len(w.events)-1]
+	if head.Type != event.Type || *head.Index != last.Index {
+		return fmt.Errorf("%s returned chain_head %s at index %d, want the stream's last entry, %s at index %d", what, head.Type, *head.Index, event.Type, last.Index)
+	}
+	if err := finalRef(what, "chain_head.lr", head.LR, w.tlog, last.Index); err != nil {
+		return err
+	}
+	if head.Type != dnsidlog.LogEventIssuance || w.entry == nil {
+		return nil
+	}
+	if !bytes.Equal(last.Entry, w.entry) {
+		return fmt.Errorf("the ISSUANCE at index %d under %s is not the entry the runner submitted", last.Index, w.tlog.LogPrefix)
+	}
+	sum := sha256.Sum256(w.entry)
+	w.submission = &dnsid.SubmissionResult{State: dnsid.SubmissionStateAccepted, EntryHash: hex.EncodeToString(sum[:]), Index: head.Index, LogRef: head.LR}
+	return nil
 }
 
 // answersSameResult checks the answer as answersAccepted does and that it
@@ -419,9 +477,9 @@ func (w *world) answersSameResult(want int) error {
 }
 
 // activated is the Given that takes the agent through its ISSUANCE
-// entry: take it from the registration, countersign, submit, poll the status until the entry is
-// accepted and submit again for the index, each answer checked, so a
-// scenario starts from an ACTIVE agent.
+// entry: take it from the registration, countersign, submit, then poll
+// the status until the ISSUANCE is the chain head and check it against
+// the stream, so a scenario starts from an ACTIVE agent.
 func (w *world) activated(ctx context.Context) error {
 	if err := w.holdsCarriedEntry(ctx); err != nil {
 		return err
@@ -432,11 +490,8 @@ func (w *world) activated(ctx context.Context) error {
 	if err := w.answersSubmitting(http.StatusAccepted); err != nil {
 		return err
 	}
-	if err := w.readStatusUntilAccepted(ctx); err != nil {
+	if err := w.readStatusUntilHead(ctx, string(dnsidlog.LogEventIssuance)); err != nil {
 		return err
 	}
-	if err := w.submitAgain(ctx); err != nil {
-		return err
-	}
-	return w.answersAccepted(http.StatusOK)
+	return w.headIsLastEntry(ctx)
 }

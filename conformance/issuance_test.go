@@ -82,14 +82,14 @@ func TestIssuanceFails(t *testing.T) {
 		"events wrong state":            {stubRegistrar{events: answer{http.StatusAccepted, `{"state":"pending","entry_hash":"x"}`}}, `returned state "pending", want "submitting"`, 0},
 		"events not json":               {stubRegistrar{events: answer{http.StatusAccepted, `accepted`}}, "body is not the expected JSON", 0},
 		"events answers 201 accepted":   {stubRegistrar{events: answer{http.StatusCreated, `{"state":"accepted","entry_hash":"x","index":0}`}}, "returned HTTP 201 with no error code in the body, want 202", 0},
-		"replay answers another result": {stubRegistrar{replayDiffers: true}, `" as before`, 6},
+		"replay answers another result": {stubRegistrar{replayDiffers: true}, `" as before`, 5},
 		"replay appends again":          {stubRegistrar{replayAppends: true}, "holds 2 ISSUANCE entries for " + stubFQDN + " in its stream, want exactly one", 5},
-		"status stays provisioning":     {stubRegistrar{active: answer{http.StatusOK, provisioning}}, "still returned chain_record_status <nil> after 200ms, want accepted", 4},
+		"status stays provisioning":     {stubRegistrar{active: answer{http.StatusOK, provisioning}}, "still returned chain_head.type <nil> after 200ms, want ISSUANCE", 4},
 		"tampered entry accepted":       {stubRegistrar{acceptTampered: true}, "returned HTTP 202, want 422", 5},
 		"not an entry under another code": {stubRegistrar{invalidEntry: `{"error":"TLOG_INVALID_ENTRY","message":"not an entry"}`},
 			`returned error code "TLOG_INVALID_ENTRY", want "invalid_entry"`, 6},
 	}
-	conformance.SetAcceptedWithin(t, 200*time.Millisecond)
+	conformance.SetHeadWithin(t, 200*time.Millisecond)
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			status, out := runTLogWrite(t, tc.stub.target(t), issuanceTags)

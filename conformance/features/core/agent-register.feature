@@ -71,7 +71,7 @@ Feature: agent-register
     Given it holds the ISSUANCE entry its registration carried
     When it countersigns the entry and submits it
     Then the registry answers 202 with the entry submitting
-    When it reads the status of that agent until chain_record_status is accepted
+    When it reads the status of that agent until its chain head is the ISSUANCE
     Then the registry answers 200 with:
       | domain        | <that zone> |
       | dns_published | true        |

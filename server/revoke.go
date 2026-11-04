@@ -80,14 +80,16 @@ func (s *server) CancelAgent(ctx context.Context, req generated.CancelAgentReque
 // pending agent with no chain head has its ISSUANCE queued ahead of the
 // REVOCATION.
 func lifecycleResponse(agent *registry.Agent, pending bool) generated.LifecycleResponse {
-	issuing := pending && agent.Head == nil
-	body := generated.LifecycleResponse{Id: agent.FQDN, Status: agentRegistryStatus(agent, issuing)}
+	body := generated.LifecycleResponse{Id: agent.FQDN, Status: registryStatus(agent.State)}
+	if agent.Cancelled(pending) {
+		body.Status = generated.RegistryStatusCANCELLED
+	}
 	if pending {
 		note := revocationPendingNote
 		switch {
 		case agent.State == dnsidlog.AgentStateRetired:
 			note = retirementPendingNote
-		case issuing:
+		case agent.Head == nil:
 			note = issuanceRevocationPendingNote
 		}
 		body.StatusNote = &note

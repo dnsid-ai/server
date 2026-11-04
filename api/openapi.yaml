@@ -523,7 +523,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SubmissionResult"
         "202":
-          description: The registry holds the entry in its pending-entry journal and appends it on its own; poll the status route's `chain_record_status`, then send the same bytes again for the index.
+          description: The registry holds the entry in its pending-entry journal and appends it on its own; poll the status route until its `chain_head` names the entry, with its index and final event reference; sending the same bytes again is never required.
           content:
             application/json:
               schema:
@@ -992,10 +992,20 @@ components:
           type: string
           format: date-time
           nullable: true
+        chain_head:
+          $ref: "#/components/schemas/ChainHead"
         chain_record_status:
           type: string
-          enum: [submitting, accepted]
-          description: Where the agent's ISSUANCE entry is, so a client can poll by FQDN without resubmitting; submitting while the registry's pending-entry journal holds it, accepted once it is in the log, and absent before it is submitted.
+          enum: [issuance_pending, active, revocation_pending, revoked, retirement_pending, retired]
+          description: |
+            Where the agent's log entries stand: `issuance_pending`,
+            `revocation_pending` or `retirement_pending` while the registry
+            holds that entry and has not finished it, named for the last one
+            when several wait; `active`, `revoked` or `retired` once
+            `chain_head` is the agent's last entry; absent while the agent
+            has no entry, before its ISSUANCE is submitted or after a
+            cancel. A client can poll this field instead of resubmitting the
+            entry.
         transaction_id:
           type: string
           description: Absent.
@@ -1163,6 +1173,25 @@ components:
     SubmissionState:
       type: string
       enum: [pending, prepared, submitting, accepted, rejected, indeterminate]
+
+    LogEventType:
+      type: string
+      enum: [ISSUANCE, KEY_ROTATION, REVOCATION, RETIREMENT]
+
+    ChainHead:
+      type: object
+      description: The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
+      properties:
+        type:
+          $ref: "#/components/schemas/LogEventType"
+        index:
+          type: integer
+          format: uint64
+          description: The entry's index in the log.
+        lr:
+          type: string
+          description: The entry's final event reference, `<lr>@<index>`.
+      required: [type, index, lr]
 
     PreparedEntry:
       type: string

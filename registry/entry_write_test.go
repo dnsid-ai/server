@@ -418,10 +418,10 @@ func TestActivateRecovers(t *testing.T) {
 			assert.Equal(t, registry.SubmissionAccepted, result.State)
 		}},
 		{"a status read as the entry finishes", func(t *testing.T, r *registry.Registry, _ []byte) {
-			agent, queue, err := r.Status(ctx, recordFQDN)
+			status, err := r.Status(ctx, recordFQDN)
 			require.NoError(t, err)
-			assert.NotNil(t, agent.Head, "the ISSUANCE is finished")
-			assert.Empty(t, queue)
+			assert.NotNil(t, status.Head, "the ISSUANCE is finished")
+			assert.Empty(t, status.Pending)
 		}},
 	} {
 		t.Run(read.name, func(t *testing.T) {

@@ -158,7 +158,7 @@ func TestRevoke(t *testing.T) {
 
 	stored := s.agent(t)
 	require.NotNil(t, stored.Head)
-	assert.Equal(t, registry.ChainHead{Sequence: 1, EventID: found[0].EventID(), StateHash: stored.Head.StateHash, Index: 1}, *stored.Head)
+	assert.Equal(t, registry.ChainHead{Type: dnsidlog.LogEventRevocation, Sequence: 1, EventID: found[0].EventID(), StateHash: stored.Head.StateHash, Index: 1}, *stored.Head)
 	assert.NotEqual(t, issued.StateHash, stored.Head.StateHash, "the state after is REVOKED")
 
 	t.Run("the same reason again", func(t *testing.T) {

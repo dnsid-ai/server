@@ -21,18 +21,20 @@ Feature: tlog-issuance
   the same entry again answers the same result, and the log takes the
   entry once. The submit does not wait for the log: the registry answers
   202 with the entry submitting, its hash and no index, and appends the
-  entry on its own. The agent polls its status until chain_record_status
-  is accepted, then sends the same bytes again for the 200 that carries
-  the index and the final event reference. The routes are this server's
-  reference contract, so the statuses and codes are its choices: 202
-  submitting and 200 accepted; 422 signature_invalid for an entry whose
-  signatures do not verify, such as one whose timestamp changed after
-  the entity signed it, or one the agent built itself, which lacks the
-  entity's signature; 422 preparation_mismatch for an entry whose fields
-  name another agent or key; 422 invalid_entry for a body that is not a
-  log entry of the agent's stream at all. The codes are the server's
-  default profile; a server configured with another error_codes profile
-  fails the scenarios whose codes it respells, on purpose.
+  entry on its own. The agent polls its status until its chain head is
+  the ISSUANCE and chain_record_status is active: the head carries the
+  entry's index and final event reference, so the agent never needs to
+  send the bytes again. Sending them again answers 200 with the same
+  index and reference. The routes are this server's reference contract,
+  so the statuses and codes are its choices: 202 submitting and 200
+  accepted; 422 signature_invalid for an entry whose signatures do not
+  verify, such as one whose timestamp changed after the entity signed
+  it, or one the agent built itself, which lacks the entity's signature;
+  422 preparation_mismatch for an entry whose fields name another agent
+  or key; 422 invalid_entry for a body that is not a log entry of the
+  agent's stream at all. The codes are the server's default profile; a
+  server configured with another error_codes profile fails the scenarios
+  whose codes it respells, on purpose.
 
   Background:
     Given the runner holds a fresh operational key
@@ -43,21 +45,23 @@ Feature: tlog-issuance
     Given it holds the ISSUANCE entry its registration carried
     When it countersigns the entry and submits it
     Then the registry answers 202 with the entry submitting
-    When it reads the status of that agent until chain_record_status is accepted
+    When it reads the status of that agent until its chain head is the ISSUANCE
     Then the registry answers 200 with:
       | status               | READY    |
       | protocolStatus.state | ACTIVE   |
       | dns_published        | true     |
-      | chain_record_status  | accepted |
+      | chain_record_status  | active   |
+    And its chain head is the last entry the stream holds for it
 
   @tlog-issuance-acknowledged
-  Scenario: the submit is acknowledged before its index, which the same bytes answer later
+  Scenario: the submit is acknowledged before its index, which the status reports later
     Given it holds the ISSUANCE entry its registration carried
     When it countersigns the entry and submits it
     Then the registry answers 202 with the entry submitting
-    When it reads the status of that agent until chain_record_status is accepted
-    And it submits the same entry again
-    Then the registry answers 200 with the entry accepted
+    When it reads the status of that agent until its chain head is the ISSUANCE
+    Then its chain head is the last entry the stream holds for it
+    When it submits the same entry again
+    Then the registry answers 200 with the same result as before
     And the stream its status names holds exactly one ISSUANCE entry for that agent
 
   @tlog-issuance-prepare
