@@ -321,13 +321,14 @@ type AgentDetail struct {
 	// ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
 	ChainHead *ChainHead `json:"chain_head,omitempty"`
 
-	// ChainRecordStatus Where the agent's log entries stand. `issuance_pending`,
+	// ChainRecordStatus Where the agent's log entries stand: `issuance_pending`,
 	// `revocation_pending` or `retirement_pending` while the registry
 	// holds that entry and has not finished it, named for the last one
 	// when several wait; `active`, `revoked` or `retired` once
 	// `chain_head` is the agent's last entry; absent while the agent
-	// has no entry, before its ISSUANCE is submitted or after a cancel. A client polls it until
-	// its entry has landed, without sending the entry again.
+	// has no entry, before its ISSUANCE is submitted or after a
+	// cancel. A client can poll this field instead of resubmitting the
+	// entry.
 	ChainRecordStatus *AgentDetailChainRecordStatus `json:"chain_record_status,omitempty"`
 	CreatedAt         time.Time                     `json:"created_at"`
 
@@ -376,13 +377,14 @@ type AgentDetail struct {
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 
-// AgentDetailChainRecordStatus Where the agent's log entries stand. `issuance_pending`,
+// AgentDetailChainRecordStatus Where the agent's log entries stand: `issuance_pending`,
 // `revocation_pending` or `retirement_pending` while the registry
 // holds that entry and has not finished it, named for the last one
 // when several wait; `active`, `revoked` or `retired` once
 // `chain_head` is the agent's last entry; absent while the agent
-// has no entry, before its ISSUANCE is submitted or after a cancel. A client polls it until
-// its entry has landed, without sending the entry again.
+// has no entry, before its ISSUANCE is submitted or after a
+// cancel. A client can poll this field instead of resubmitting the
+// entry.
 type AgentDetailChainRecordStatus string
 
 // AgentError defines model for AgentError.
