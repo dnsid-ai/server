@@ -174,9 +174,10 @@ func activate(ctx context.Context, r *registry.Registry, fqdn string, entry []by
 
 // TestActivate is the done-when check on the registry side: the submit
 // is acknowledged as submitting with the agent still PROVISIONING and its
-// name handed to Run; resuming it appends it to a real log, the
-// agent moves to ACTIVE with its records republished, and the same bytes
-// then answer the accepted preparation without touching the log again.
+// name handed to Run; resuming it publishes the agent's records and
+// appends the entry to a real log, the agent moves to ACTIVE, and the
+// same bytes then answer the accepted preparation without touching the
+// log again.
 func TestActivate(t *testing.T) {
 	l := openLog(t)
 	r, provider, store, _ := issuanceRegistry(t, l)

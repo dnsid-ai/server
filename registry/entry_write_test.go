@@ -814,9 +814,9 @@ func TestCheckLog(t *testing.T) {
 // TestRevokeRecovers: a revoke journals its REVOCATION before the move,
 // so a move that fails answers its error and keeps the row for a retry or
 // the pass; a revoke after the submit's 202 moves at once and queues its
-// REVOCATION behind the ISSUANCE, whatever the log does; and a
-// REVOCATION whose append failed is appended once by the pass or a
-// replay.
+// REVOCATION behind the ISSUANCE, whatever the log does; a REVOCATION
+// whose append failed is appended once by the pass or a replay; and DNS
+// follows the store, a refused withdrawal keeping the rows until it takes.
 func TestRevokeRecovers(t *testing.T) {
 	ctx := context.Background()
 	moveFails := func(t *testing.T) (*faultyStore, *revoking, registry.TransparencyLog, registry.Journal) {
@@ -1204,8 +1204,9 @@ func TestClosingEntryKeptAcrossEnds(t *testing.T) {
 }
 
 // TestRetireRecovers: a retire whose move fails answers its error and
-// keeps the row for a retry or the pass, and a RETIREMENT whose append
-// failed is appended once by the pass.
+// keeps the row for a retry or the pass, a RETIREMENT whose append failed
+// is appended once by the pass, and a refused withdrawal keeps the row
+// until it takes.
 func TestRetireRecovers(t *testing.T) {
 	ctx := context.Background()
 	moveFails := func(t *testing.T) (*revoking, registry.TransparencyLog, registry.Journal) {

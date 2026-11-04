@@ -235,7 +235,8 @@ func TestCancel(t *testing.T) {
 }
 
 // TestRevokeRefuses: each refusal leaves the agent, the journal and the
-// log as they were.
+// log as they were; a withdrawal DNS refuses is no refusal, and the pass
+// withdraws.
 func TestRevokeRefuses(t *testing.T) {
 	ctx := context.Background()
 	t.Run("unknown reason", func(t *testing.T) {

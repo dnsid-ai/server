@@ -12,10 +12,10 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
-// Published reports whether DNS should hold the records of an agent in
-// state: PROVISIONING and ACTIVE are published, every other state is not.
-// The state says what DNS should hold, and the resume pending process
-// makes it so (sync), so nothing else is stored.
+// Published reports whether the records of an agent in state belong in
+// DNS: PROVISIONING and ACTIVE are published, every other state is not.
+// The resume pending process writes DNS to match (sync), so nothing else
+// is stored.
 func Published(state dnsidlog.AgentState) bool {
 	return state == dnsidlog.AgentStateProvisioning || state == dnsidlog.AgentStateActive
 }

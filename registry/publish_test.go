@@ -19,9 +19,8 @@ import (
 	"github.com/dnsid-ai/server/testkeys"
 )
 
-// recordingProvider is the memory provider counting its calls, so a test
-// can tell a republish from a first publish, and refusing every write
-// when refuse is set.
+// recordingProvider is the memory provider counting the calls that took,
+// and refusing every write while refuse is set.
 type recordingProvider struct {
 	*dnsmemory.Provider
 	publishes, removes int

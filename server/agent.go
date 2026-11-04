@@ -156,9 +156,9 @@ func (s *server) agentDetail(ctx context.Context, agent *registry.Agent, queue [
 	return detail
 }
 
-// dnsPublished is whether DNS should hold the agent's records, which the
-// resume pending process makes so: true when ACTIVE, and when PROVISIONING
-// with its ISSUANCE queued. It is best effort; a client can query DNS.
+// dnsPublished reports whether the agent's state and queue call for its
+// records in DNS: true when ACTIVE, and when PROVISIONING with its
+// ISSUANCE queued. It is best effort; a client can query DNS.
 func dnsPublished(agent *registry.Agent, queue []*registry.PendingEntry) bool {
 	switch agent.State {
 	case dnsidlog.AgentStateActive:

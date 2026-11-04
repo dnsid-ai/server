@@ -93,7 +93,8 @@ func TestRetire(t *testing.T) {
 }
 
 // TestRetireRefuses: each refusal leaves the agent, the journal and the
-// log as they were.
+// log as they were; a withdrawal DNS refuses is no refusal, and the pass
+// withdraws.
 func TestRetireRefuses(t *testing.T) {
 	ctx := context.Background()
 	t.Run("provisioning", func(t *testing.T) {
