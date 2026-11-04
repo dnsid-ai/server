@@ -15,12 +15,11 @@ Feature: tlog-issuance
   reads it back, so a GET answers the bytes the registration carried,
   however often, and changes nothing the submit checks; submitting the
   same entry again answers the same result, and the log takes the entry
-  once. The submit does not wait for
-  the log: the registry answers 202 with the entry submitting, its hash
-  and no index, and appends the entry on its own. The agent polls its
-  status until chain_record_status is accepted, then sends the same bytes
-  again for the 200 that carries the index and the final event
-  reference. The routes are this server's reference contract, so the
+  once. The submit does not wait for the log: the registry answers 202
+  with the entry submitting, its hash and no index, and appends the entry
+  on its own. The agent polls its status until chain_record_status is
+  accepted, then sends the same bytes again for the 200 that carries the
+  index and the final event reference. The routes are this server's reference contract, so the
   statuses and codes are its choices: 202 submitting and 200 accepted;
   422 signature_invalid for an entry the agent built itself, stamped at
   its created_at, which matches the preparation in every byte the

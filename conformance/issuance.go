@@ -19,8 +19,8 @@ import (
 )
 
 // The tlog-write suite's steps: the runner plays the agent through its
-// ISSUANCE entry the way dnsid-go's client does, take the entry, parse,
-// countersign, submit, and reads what the registry answers.
+// ISSUANCE entry, takes it from the registration, parses, countersigns
+// and submits it, and reads what the registry answers.
 
 // The reference API's log write routes for an agent.
 func issuancePreparePath(fqdn string) string {
