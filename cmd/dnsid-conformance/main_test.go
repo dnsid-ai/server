@@ -194,6 +194,8 @@ func stub(t *testing.T, healthy bool) string {
 		_, _ = fmt.Fprintf(w, `{"error":%q,"message":"stub"}`, code)
 	}
 	entity := keyProvider(t, "rfc8037-private")
+	// createdAt is the last registration's time, which its entry carries.
+	createdAt := time.Now().UTC().Truncate(time.Second)
 	// issue builds the stub's ISSUANCE entry for the served key, signed by
 	// the entity key, and countersigned by the given provider when one is
 	// given.
@@ -211,7 +213,7 @@ func stub(t *testing.T, healthy bool) string {
 			return nil, err
 		}
 		prepared, err := client.PrepareEvent(dnsidlog.LogEvent{
-			Type: dnsidlog.LogEventIssuance, Domain: fqdn, Timestamp: time.Now().UTC().Truncate(time.Second), GovernanceID: zone,
+			Type: dnsidlog.LogEventIssuance, Domain: fqdn, Timestamp: createdAt, GovernanceID: zone,
 			InitialOperationalPublicKey: operational, InitialEntityPublicKey: entity.JWK(),
 		})
 		if err != nil {
@@ -332,10 +334,16 @@ func stub(t *testing.T, healthy bool) string {
 			return
 		}
 		key = req.PublicKey
-		activated, prepared, accepted, revoked, retired, lifecycle = false, nil, nil, "", false, nil
+		activated, accepted, revoked, retired, lifecycle = false, nil, "", false, nil
 		log.reset()
+		createdAt = time.Now().UTC().Truncate(time.Second)
+		if prepared, err = issue(nil); !assert.NoError(t, err) {
+			refuse(w, http.StatusInternalServerError, "internal")
+			return
+		}
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":"` + fqdn + `","domain":"` + fqdn + `","status":"VERIFICATION","status_url":"u"}`))
+		_, _ = w.Write([]byte(`{"id":"` + fqdn + `","domain":"` + fqdn + `","status":"VERIFICATION","status_url":"u","issuance_entry":"` +
+			base64.StdEncoding.EncodeToString(prepared) + `"}`))
 	})
 	mux.HandleFunc("GET /api/v1/agent", func(w http.ResponseWriter, r *http.Request) {
 		names := []string{fqdn, "b." + zone}
@@ -380,7 +388,7 @@ func stub(t *testing.T, healthy bool) string {
 		if activated {
 			status, protocol["state"] = "READY", "ACTIVE"
 		}
-		body := map[string]any{"id": fqdn, "domain": fqdn, "dns_published": activated, "publication_config": map[string]any{"publish_profile": rec.Version,
+		body := map[string]any{"id": fqdn, "domain": fqdn, "dns_published": activated, "created_at": createdAt.Format(time.RFC3339), "publication_config": map[string]any{"publish_profile": rec.Version,
 			"ku_url": rec.KeyURI, "ek_url": rec.EntityKeyURI, "governance_id": rec.GovernanceID, "status_url": rec.StatusURI, "log_ref": rec.LogRef}}
 		if revoked != "" {
 			status, protocol["state"], protocol["revocationReason"] = "CANCELLED", "REVOKED", revoked
@@ -398,23 +406,15 @@ func stub(t *testing.T, healthy bool) string {
 		body["status"], body["protocolStatus"] = status, protocol
 		_ = json.NewEncoder(w).Encode(body)
 	})
-	mux.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/issuance/prepare", func(w http.ResponseWriter, r *http.Request) {
-		if r.PathValue("fqdn") != fqdn {
+	mux.HandleFunc("GET /api/v1/agent/{fqdn}/tlog/issuance/prepare", func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.PathValue("fqdn") != fqdn:
 			refuse(w, http.StatusNotFound, "not_found")
-			return
-		}
-		if prepared != nil {
+		case prepared == nil:
+			refuse(w, http.StatusNotFound, "preparation_not_found")
+		default:
 			_, _ = w.Write(prepared)
-			return
 		}
-		entry, err := issue(nil)
-		if !assert.NoError(t, err) {
-			refuse(w, http.StatusInternalServerError, "internal")
-			return
-		}
-		prepared = entry
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write(entry)
 	})
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/events", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != fqdn {
@@ -820,7 +820,7 @@ func TestReport(t *testing.T) {
 		assert.Contains(t, stdout, "    jwks-host: the zone apex                                PASS\n  agent-list\n    list-agents-bad-cursor                                  PASS\n    list-agents-bad-limit                                   PASS\n    list-agents                                             PASS\n    list-agents-page                                        PASS\n  agent-register\n    register                                                PASS\n")
 		assert.Contains(t, stdout, "    register-malformed: a private key                       PASS\n")
 		assert.Contains(t, stdout, "  server-health\n    health                                                  PASS\n    version                                                 PASS\n  status-service\n    status-service                                          PASS\n    status-service-unknown                                  PASS\n    status-service-active                                   PASS\n")
-		assert.Contains(t, stdout, "\ntlog-write\n  tlog-issuance\n    tlog-issuance                                           PASS\n    tlog-issuance-acknowledged                              PASS\n    tlog-issuance-prepare-replay                            PASS\n    tlog-issuance-replay                                    PASS\n    tlog-issuance-tampered                                  PASS\n    tlog-issuance-not-an-entry                              PASS\n    tlog-issuance-not-prepared                              PASS\n")
+		assert.Contains(t, stdout, "\ntlog-write\n  tlog-issuance\n    tlog-issuance                                           PASS\n    tlog-issuance-acknowledged                              PASS\n    tlog-issuance-prepare                                   PASS\n    tlog-issuance-replay                                    PASS\n    tlog-issuance-tampered                                  PASS\n    tlog-issuance-not-an-entry                              PASS\n    tlog-issuance-not-prepared                              PASS\n")
 		assert.Contains(t, stdout, "\n77 passed, 0 failed, 0 skipped\n")
 	})
 

@@ -49,7 +49,7 @@ func TestResumeStopsAtContradiction(t *testing.T) {
 	l := &memoryLog{}
 	r.tlog = l
 	a := store.agents[fqdn]
-	issuance, err := r.prepareIssuance(ctx, a)
+	issuance, err := r.prepareIssuance(ctx, a, r.now())
 	require.NoError(t, err)
 	head, _, err := r.link(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
 	require.NoError(t, err)
@@ -80,7 +80,7 @@ func TestResumeRefusesAnotherEntryAtTheHead(t *testing.T) {
 	l := &memoryLog{}
 	r.tlog = l
 	a := store.agents[fqdn]
-	issuance, err := r.prepareIssuance(ctx, a)
+	issuance, err := r.prepareIssuance(ctx, a, r.now())
 	require.NoError(t, err)
 	issued, _, err := r.link(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
 	require.NoError(t, err)

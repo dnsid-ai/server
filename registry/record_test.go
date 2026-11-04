@@ -152,16 +152,21 @@ type failingSigner struct {
 func (s failingSigner) Sign([]byte) ([]byte, error) { return s.sig, s.err }
 
 // TestSignedRecordSignerFailure checks the error paths of signing, and
-// that a registration under such a signer still stores the agent, since
-// registration signs and publishes nothing.
+// that a registration whose ISSUANCE entry the signer refuses stores
+// nothing. dnsid-go does not check a signature's length when it signs, so
+// a short one is stored and refused only at the submit.
 func TestSignedRecordSignerFailure(t *testing.T) {
 	key := fixtureSigner(t)
-	for name, signer := range map[string]failingSigner{
-		"an error":     {EntitySigner: key, err: errors.New("hsm is away")},
-		"a short sig":  {EntitySigner: key, sig: []byte("short")},
-		"no signature": {EntitySigner: key},
+	for name, tc := range map[string]struct {
+		signer  failingSigner
+		refused bool
+	}{
+		"an error":     {failingSigner{EntitySigner: key, err: errors.New("hsm is away")}, true},
+		"a short sig":  {failingSigner{EntitySigner: key, sig: []byte("short")}, false},
+		"no signature": {failingSigner{EntitySigner: key}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			signer := tc.signer
 			store := memoryStore(t)
 			r := newRegistry(t, store, registry.Options{
 				Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test", Signer: signer,
@@ -173,9 +178,17 @@ func TestSignedRecordSignerFailure(t *testing.T) {
 			}
 			opKey := otherKey(t)
 			_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: opKey})
-			require.NoError(t, err)
-			_, err = store.GetAgent(context.Background(), recordFQDN)
-			assert.NoError(t, err)
+			_, getErr := store.GetAgent(context.Background(), recordFQDN)
+			if !tc.refused {
+				require.NoError(t, err)
+				assert.NoError(t, getErr)
+				return
+			}
+			assert.ErrorContains(t, err, "signing the ISSUANCE entry of "+recordFQDN)
+			if signer.err != nil {
+				assert.ErrorIs(t, err, signer.err)
+			}
+			assert.ErrorIs(t, getErr, registry.ErrAgentNotFound, "a registration whose entry cannot be signed did not happen")
 		})
 	}
 }

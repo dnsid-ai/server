@@ -60,18 +60,20 @@ type CreateRequest struct {
 // the caller names no domain.
 const labelBytes = 8
 
-// Create registers a managed agent (ADR 0001): it validates the request
-// and stores the agent in PROVISIONING with its key, its zone and a fresh
-// stream, then emits the CREATED event. It writes nothing to DNS: the
-// records are published by the resume after its ISSUANCE is journaled.
-// It returns the agent as stored. The agent stays PROVISIONING until the
-// ISSUANCE entry it countersigns (Activate) makes it ACTIVE; nothing else
-// moves it there. It returns ErrAgentExists when the name is taken,
+// Create registers a managed agent (ADR 0001): it validates the request,
+// builds and entity-signs the agent's ISSUANCE entry timestamped at the
+// registration, and stores the agent in PROVISIONING with its key, its
+// zone, a fresh stream and that entry, then emits the CREATED event. It
+// writes nothing to DNS: the records are published by the resume after
+// its ISSUANCE is journaled. It returns the agent as stored, the entry in
+// Issuance.Prepared. The agent stays PROVISIONING until the ISSUANCE
+// entry it countersigns (Activate) makes it ACTIVE; nothing else moves it
+// there. It returns ErrAgentExists when the name is taken,
 // ErrInvalidDomain, ErrDomainReserved, ErrDomainOutsideZone or
 // ErrApexNeedsAddress for the domain, ErrInvalidCapabilitiesURL for the
 // URL, ErrInvalidOperationalKey when the request carries no key or the
-// entity key, which no ISSUANCE entry can carry twice, or the store's
-// error.
+// entity key, which no ISSUANCE entry can carry twice, the signer's
+// error, wrapped, when the entry cannot be signed, or the store's error.
 func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error) {
 	fqdn, zone, err := r.domain(ctx, req.Domain)
 	if err != nil {
@@ -101,6 +103,11 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error
 	if err := agent.Transition(dnsidlog.AgentStateProvisioning, now); err != nil {
 		return nil, err
 	}
+	prepared, err := r.prepareIssuance(ctx, agent, now)
+	if err != nil {
+		return nil, err
+	}
+	agent.Issuance = &Issuance{Prepared: prepared, State: IssuancePrepared}
 	if err := r.store.CreateAgent(ctx, agent); err != nil {
 		return nil, err
 	}

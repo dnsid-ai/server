@@ -66,7 +66,7 @@ func newRevokingOn(t *testing.T, store registry.Store, l registry.TransparencyLo
 	_, err := s.r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
 	if l != nil {
-		prepared, _, err := s.r.PrepareIssuance(context.Background(), recordFQDN)
+		prepared, err := s.r.PreparedIssuance(context.Background(), recordFQDN)
 		require.NoError(t, err)
 		s.entry = countersign(t, entryLR(t, prepared), prepared, operationalProvider(t))
 	}

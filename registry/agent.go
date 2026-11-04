@@ -89,7 +89,7 @@ type Agent struct {
 	StreamID string
 
 	// Issuance is the agent's ISSUANCE preparation and what became of it,
-	// nil until PrepareIssuance makes one.
+	// which Create makes with the agent.
 	Issuance *Issuance
 
 	// Head is the last entry of the agent's stream the registry finished,

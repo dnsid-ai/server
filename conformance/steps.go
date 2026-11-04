@@ -3,6 +3,7 @@ package conformance
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,6 +65,10 @@ type world struct {
 	// last submitted, and submission the result once accepted.
 	issuanceLR string
 	prepared   []byte
+	// carried is the ISSUANCE entry the last registration answered, or
+	// carriedErr why it carried none the runner can read.
+	carried    []byte
+	carriedErr error
 	entry      []byte
 	submission *dnsid.SubmissionResult
 	// listed is the list entry found for the agent, pageIDs the ids of
@@ -137,14 +142,32 @@ func (w *world) register(ctx context.Context) error {
 		return fmt.Errorf("encoding the registration: %w", err)
 	}
 	status, header, raw, err := TargetFrom(ctx).Post(ctx, registerPath, data)
-	if err := w.sent("POST "+registerPath, status, header, raw, err); err != nil {
+	if err := w.sent(registerWhat, status, header, raw, err); err != nil {
 		return err
 	}
 	if status == http.StatusCreated {
 		w.agent.id, _ = w.body["id"].(string)
 		w.agent.domain, _ = w.body["domain"].(string)
+		w.carried, w.carriedErr = carriedEntry(w.body)
 	}
 	return nil
+}
+
+// registerWhat names the registration in a step's error.
+const registerWhat = "POST " + registerPath
+
+// carriedEntry is the issuance_entry a registration answered: the exact
+// bytes of the prepared entry, base64 in the JSON body.
+func carriedEntry(body map[string]any) ([]byte, error) {
+	encoded, _ := body["issuance_entry"].(string)
+	if encoded == "" {
+		return nil, fmt.Errorf("%s returned no issuance_entry", registerWhat)
+	}
+	entry, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, fmt.Errorf("%s returned an issuance_entry that is not base64: %w", registerWhat, err)
+	}
+	return entry, nil
 }
 
 // registerPayload posts the file of that name under testdata/requests as
@@ -228,6 +251,7 @@ func (w *world) registerApex(ctx context.Context) error {
 	if status == http.StatusCreated {
 		w.agent.id, _ = w.body["id"].(string)
 		w.agent.domain, _ = w.body["domain"].(string)
+		w.carried, w.carriedErr = carriedEntry(w.body)
 	}
 	return nil
 }

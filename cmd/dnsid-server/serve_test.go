@@ -627,8 +627,9 @@ dns:
 }
 
 // issueAgent registers an agent at domain under the ed25519-a key, then
-// prepares, countersigns and submits its ISSUANCE and waits until the
-// entry is accepted, by which time the resume has published its records.
+// countersigns and submits the ISSUANCE its registration carried and
+// waits until the entry is accepted, by which time the resume has
+// published its records.
 func issueAgent(t *testing.T, addr, domain string) {
 	t.Helper()
 	post := func(path string, body []byte) (int, []byte) {
@@ -641,9 +642,9 @@ func issueAgent(t *testing.T, addr, domain string) {
 	}
 	status, raw := post("/api/v1/agent", []byte(`{"managed":true,"domain":"`+domain+`","public_key":`+string(testkeys.JWK(t, "ed25519-a"))+`}`))
 	require.Equalf(t, http.StatusCreated, status, "register: %s", raw)
-	status, prepared := post("/api/v1/agent/"+domain+"/tlog/issuance/prepare", nil)
-	require.Equalf(t, http.StatusCreated, status, "prepare: %s", prepared)
-	status, raw = post("/api/v1/agent/"+domain+"/tlog/events", countersigned(t, prepared))
+	var created generated.CreatedAgent
+	require.NoError(t, json.Unmarshal(raw, &created))
+	status, raw = post("/api/v1/agent/"+domain+"/tlog/events", countersigned(t, created.IssuanceEntry))
 	require.Equalf(t, http.StatusAccepted, status, "submit: %s", raw)
 	require.Eventually(t, func() bool {
 		_, detail := getStatus(t, addr, domain)
@@ -1028,8 +1029,7 @@ func TestShutdownWaitsForBackgroundAppend(t *testing.T) {
 	require.NoError(t, err)
 	agent, err := reg.Create(ctx, registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
-	prepared, _, err := reg.PrepareIssuance(ctx, agent.FQDN)
-	require.NoError(t, err)
+	prepared := agent.Issuance.Prepared
 
 	run := &running{store: st, tlog: &profileLog{openedLog: l}}
 	loopCtx, stop := context.WithCancel(ctx)

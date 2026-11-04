@@ -206,7 +206,7 @@ func recoveringOn(t *testing.T, store registry.Store, l registry.TransparencyLog
 	key, _ := publicJWK(t)
 	_, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
-	prepared, _, err := r.PrepareIssuance(context.Background(), recordFQDN)
+	prepared, err := r.PreparedIssuance(context.Background(), recordFQDN)
 	require.NoError(t, err)
 	return r, provider, store, countersign(t, entryLR(t, prepared), prepared, operationalProvider(t))
 }

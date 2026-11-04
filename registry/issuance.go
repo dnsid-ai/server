@@ -15,8 +15,8 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 )
 
-// ErrIssuanceNotPrepared reports a submit for an agent that has no
-// preparation to compare the entry with.
+// ErrIssuanceNotPrepared reports an agent stored with no preparation, so
+// there is none to answer or to compare a submitted entry with.
 var ErrIssuanceNotPrepared = errors.New("registry: no ISSUANCE entry is prepared")
 
 // ErrInvalidEntry reports a submitted entry the registry cannot take:
@@ -53,7 +53,7 @@ const (
 // Issuance is an agent's ISSUANCE preparation and what became of it: the
 // entry the registry prepared and signed with the entity key for the agent
 // to countersign, then the hash, index and reference of the entry once
-// submitted. An agent has at most one; it is nil until PrepareIssuance.
+// submitted. Create makes it; an agent has at most one.
 type Issuance struct {
 	// Prepared is the entry as prepared: the canonical envelope with the
 	// entity's signature and no countersignature.
@@ -86,53 +86,31 @@ func hashHex(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// PrepareIssuance builds the agent's ISSUANCE entry, signs it with the
-// entity key and keeps it on the agent for the agent to countersign. An
-// agent has one preparation: a later call returns the existing bytes
-// with existing true, whatever has happened to them since. The entry
-// names the agent's stream in its lr member. It returns the entry and
-// whether it already existed, or ErrInvalidDomain,
-// ErrAgentNotFound, or a *TransitionError for an agent not in
-// PROVISIONING, since the entry is what moves it to ACTIVE.
-func (r *Registry) PrepareIssuance(ctx context.Context, fqdn string) (entry []byte, existing bool, err error) {
+// PreparedIssuance returns the agent's ISSUANCE entry as Create prepared
+// and signed it, for the agent to countersign, whatever has happened to
+// it since; it writes nothing. It returns ErrInvalidDomain,
+// ErrAgentNotFound, or ErrIssuanceNotPrepared for an agent stored with
+// none.
+func (r *Registry) PreparedIssuance(ctx context.Context, fqdn string) ([]byte, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {
-		return nil, false, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
 	}
-	err = r.store.InTransaction(ctx, func(tx Store) error {
-		agent, err := tx.GetAgent(ctx, name)
-		if err != nil {
-			return err
-		}
-		if agent.Issuance != nil {
-			entry, existing = bytes.Clone(agent.Issuance.Prepared), true
-			return nil
-		}
-		if agent.State != dnsidlog.AgentStateProvisioning {
-			return &TransitionError{From: agent.State, To: dnsidlog.AgentStateActive}
-		}
-		prepared, err := r.prepareIssuance(ctx, agent)
-		if err != nil {
-			return err
-		}
-		agent.Issuance = &Issuance{Prepared: prepared, State: IssuancePrepared}
-		if err := tx.UpdateAgent(ctx, agent); err != nil {
-			return err
-		}
-		entry = bytes.Clone(prepared)
-		return nil
-	})
+	agent, err := r.store.GetAgent(ctx, name)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	return entry, existing, nil
+	if agent.Issuance == nil {
+		return nil, fmt.Errorf("%w for %s", ErrIssuanceNotPrepared, agent.FQDN)
+	}
+	return agent.Issuance.Prepared, nil
 }
 
 // prepareIssuance builds and entity-signs the agent's ISSUANCE entry: the
 // event dnsid-go defines for the agent's stream, with the entity as gi,
-// the agent's operational key and the entity key, timestamped now to the
-// second, and the entity's signature over its canonical bytes.
-func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent) ([]byte, error) {
+// the agent's operational key and the entity key, timestamped at, to
+// the second, and the entity's signature over its canonical bytes.
+func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent, at time.Time) ([]byte, error) {
 	client, err := c2sptlog.New(r.streamReference(agent).String())
 	if err != nil {
 		return nil, fmt.Errorf("registry: log reference of %s: %w", agent.FQDN, err)
@@ -148,7 +126,7 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent) ([]byte, e
 	event := dnsidlog.LogEvent{
 		Type:                        dnsidlog.LogEventIssuance,
 		Domain:                      agent.FQDN,
-		Timestamp:                   r.now().UTC().Truncate(time.Second),
+		Timestamp:                   at.UTC().Truncate(time.Second),
 		GovernanceID:                r.entity,
 		InitialOperationalPublicKey: operational,
 		InitialEntityPublicKey:      entity.key,
@@ -174,7 +152,7 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent) ([]byte, e
 // to ACTIVE, unless a REVOCATION or RETIREMENT is queued behind it (ADR
 // 0001, ADR 0008). The countersignature is the proof that the agent holds
 // the key it registered. entry must be the bytes
-// PrepareIssuance answered with the operational countersignature added
+// Create prepared with the operational countersignature added
 // and nothing else changed. It returns IssuanceSubmitting with the
 // entry's hash until the entry is in the log, and then the preparation as
 // IssuanceAccepted with its index and final reference; the same bytes

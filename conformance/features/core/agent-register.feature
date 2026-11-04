@@ -1,7 +1,8 @@
 Feature: agent-register
   A registry creates a managed agent from an operational key alone and
-  names it under its zone. The agent stays provisioning until the ISSUANCE
-  entry it countersigns makes it active. The status route shows which.
+  names it under its zone. The registration answers the agent's ISSUANCE
+  entry, and the agent stays provisioning until the entry, countersigned,
+  makes it active. The status route shows which.
   The entity the status names as the governance_id answers for every
   agent and serves the entity key document on its own host, so its name
   is never an agent's. A zone's own name is an agent's when the registry
@@ -27,10 +28,11 @@ Feature: agent-register
   Scenario: registering with a key and no domain creates a managed agent
     When it registers a managed agent with that key and no domain
     Then the registry answers 201 with:
-      | id         | <non-empty>  |
-      | domain     | <normalised> |
-      | status     | VERIFICATION |
-      | status_url | <non-empty>  |
+      | id             | <non-empty>  |
+      | domain         | <normalised> |
+      | status         | VERIFICATION |
+      | status_url     | <non-empty>  |
+      | issuance_entry | <non-empty>  |
 
   @status-provisioning
   Scenario: a registered agent is provisioning
@@ -66,8 +68,7 @@ Feature: agent-register
     Then the registry answers 200 with:
       | domain        | <that zone> |
       | dns_published | false       |
-    When it asks the registry to prepare its ISSUANCE entry
-    Then the registry answers 201 with a prepared entry bound to the record's log reference
+    Given it holds the ISSUANCE entry its registration carried
     When it countersigns the entry and submits it
     Then the registry answers 202 with the entry submitting
     When it reads the status of that agent until chain_record_status is accepted

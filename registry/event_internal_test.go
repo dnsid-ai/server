@@ -123,7 +123,7 @@ func TestFinishWithoutMoveEmitsNothing(t *testing.T) {
 	r, _, store := transitionRegistry(t)
 	r.tlog = &memoryLog{}
 	a := store.agents[fqdn]
-	issuance, err := r.prepareIssuance(context.Background(), a)
+	issuance, err := r.prepareIssuance(context.Background(), a, r.now())
 	require.NoError(t, err)
 	head, _, err := r.link(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
 	require.NoError(t, err)

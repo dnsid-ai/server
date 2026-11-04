@@ -48,9 +48,9 @@ type ServerInterface interface {
 	// SubmitPreparedEvent Submit a signed log entry
 	// (POST /api/v1/agent/{fqdn}/tlog/events)
 	SubmitPreparedEvent(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params SubmitPreparedEventParams)
-	// PrepareIssuance Prepare an ISSUANCE log entry
-	// (POST /api/v1/agent/{fqdn}/tlog/issuance/prepare)
-	PrepareIssuance(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params PrepareIssuanceParams)
+	// PrepareIssuance Read the prepared ISSUANCE log entry
+	// (GET /api/v1/agent/{fqdn}/tlog/issuance/prepare)
+	PrepareIssuance(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
 	// PrepareKeyRotation Prepare a KEY_ROTATION log entry
 	// (POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare)
 	PrepareKeyRotation(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params PrepareKeyRotationParams)
@@ -387,32 +387,8 @@ func (siw *ServerInterfaceWrapper) PrepareIssuance(w http.ResponseWriter, r *htt
 		return
 	}
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params PrepareIssuanceParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "Idempotency-Key" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
-		var IdempotencyKey IdempotencyKey
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
-			return
-		}
-
-		params.IdempotencyKey = &IdempotencyKey
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PrepareIssuance(w, r, fqdn, params)
+		siw.Handler.PrepareIssuance(w, r, fqdn)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -685,7 +661,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/cancel", wrapper.CancelAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/retire", wrapper.RetireAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/reject", wrapper.RejectAgent)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/tlog/issuance/prepare", wrapper.PrepareIssuance)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/agent/{fqdn}/tlog/issuance/prepare", wrapper.PrepareIssuance)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/tlog/key-rotation/prepare", wrapper.PrepareKeyRotation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/tlog/events", wrapper.SubmitPreparedEvent)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/api-keys", wrapper.ListAPIKeys)
@@ -1762,8 +1738,7 @@ func (response SubmitPreparedEventdefaultJSONResponse) VisitSubmitPreparedEventR
 }
 
 type PrepareIssuanceRequestObject struct {
-	Fqdn   Fqdn `json:"fqdn"`
-	Params PrepareIssuanceParams
+	Fqdn Fqdn `json:"fqdn"`
 }
 
 type PrepareIssuanceResponseObject interface {
@@ -1788,42 +1763,6 @@ func (response PrepareIssuance200JSONResponse) VisitPrepareIssuanceResponse(w ht
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
 	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type PrepareIssuance201ResponseHeaders struct {
-	CacheControl string
-}
-
-type PrepareIssuance201JSONResponse struct {
-	Body    PreparedEntry
-	Headers PrepareIssuance201ResponseHeaders
-}
-
-func (response PrepareIssuance201JSONResponse) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
-	w.WriteHeader(201)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type PrepareIssuance400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response PrepareIssuance400JSONResponse) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -1866,20 +1805,6 @@ func (response PrepareIssuance404JSONResponse) VisitPrepareIssuanceResponse(w ht
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type PrepareIssuance409JSONResponse struct{ WrongStateJSONResponse }
-
-func (response PrepareIssuance409JSONResponse) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -2336,8 +2261,8 @@ type StrictServerInterface interface {
 	// SubmitPreparedEvent Submit a signed log entry
 	// (POST /api/v1/agent/{fqdn}/tlog/events)
 	SubmitPreparedEvent(ctx context.Context, request SubmitPreparedEventRequestObject) (SubmitPreparedEventResponseObject, error)
-	// PrepareIssuance Prepare an ISSUANCE log entry
-	// (POST /api/v1/agent/{fqdn}/tlog/issuance/prepare)
+	// PrepareIssuance Read the prepared ISSUANCE log entry
+	// (GET /api/v1/agent/{fqdn}/tlog/issuance/prepare)
 	PrepareIssuance(ctx context.Context, request PrepareIssuanceRequestObject) (PrepareIssuanceResponseObject, error)
 	// PrepareKeyRotation Prepare a KEY_ROTATION log entry
 	// (POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare)
@@ -2700,11 +2625,10 @@ func (sh *strictHandler) SubmitPreparedEvent(w http.ResponseWriter, r *http.Requ
 }
 
 // PrepareIssuance operation middleware
-func (sh *strictHandler) PrepareIssuance(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params PrepareIssuanceParams) {
+func (sh *strictHandler) PrepareIssuance(w http.ResponseWriter, r *http.Request, fqdn Fqdn) {
 	var request PrepareIssuanceRequestObject
 
 	request.Fqdn = fqdn
-	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.PrepareIssuance(ctx, request.(PrepareIssuanceRequestObject))
