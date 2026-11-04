@@ -40,7 +40,7 @@ func logRegistry(t *testing.T, l registry.TransparencyLog) (*registry.Registry, 
 	store := memoryStore(t)
 	r := newRegistry(t, store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: provider, TransparencyLog: l})
 	key, _ := publicJWK(t)
-	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	agent, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
 	return r, provider, store, agent
 }
@@ -72,7 +72,7 @@ func TestLogRefForms(t *testing.T) {
 	t.Run("two agents have two streams", func(t *testing.T) {
 		r, _, _, first := logRegistry(t, openLog(t))
 		key, _ := publicJWK(t)
-		second, err := r.Create(context.Background(), registry.CreateRequest{Domain: "other.agents.example.test", OperationalKey: key})
+		second, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: "other.agents.example.test", OperationalKey: key})
 		require.NoError(t, err)
 		assert.NotEqual(t, first.StreamID, second.StreamID)
 	})

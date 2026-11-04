@@ -96,7 +96,7 @@ func issue(t *testing.T, r *registry.Registry, fqdn string) {
 // records wait for the ISSUANCE to be journaled.
 func TestCreatePublishesNothing(t *testing.T) {
 	r, provider, _ := publishingRegistry(t, "https://registry.example.test")
-	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: publishedKey(t)})
+	agent, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: publishedKey(t)})
 	require.NoError(t, err)
 	require.Equal(t, recordFQDN, agent.FQDN)
 	assert.Equal(t, 0, provider.publishes, "the provider was not asked")
@@ -111,7 +111,7 @@ func TestCreatePublishesNothing(t *testing.T) {
 func TestSubmitPublishes(t *testing.T) {
 	r, provider, _ := publishingRegistry(t, "https://registry.example.test")
 	key := publishedKey(t)
-	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	agent, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
 	issue(t, r, agent.FQDN)
 	assert.Equal(t, 1, provider.publishes)
@@ -139,7 +139,7 @@ func TestSubmitPublishes(t *testing.T) {
 	}, records, "Records is what was published, with absolute names")
 
 	t.Run("under a second held zone", func(t *testing.T) {
-		agent, err := r.Create(context.Background(), registry.CreateRequest{Domain: "bob.other.example.test", OperationalKey: key})
+		agent, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: "bob.other.example.test", OperationalKey: key})
 		require.NoError(t, err)
 		assert.Equal(t, "other.example.test", agent.Zone)
 		issue(t, r, agent.FQDN)
@@ -166,7 +166,7 @@ func TestCreateApex(t *testing.T) {
 	} {
 		t.Run(externalURL, func(t *testing.T) {
 			r, provider, store := publishingRegistry(t, externalURL)
-			agent, err := r.Create(context.Background(), registry.CreateRequest{Domain: "Other.Example.Test.", OperationalKey: key})
+			agent, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: "Other.Example.Test.", OperationalKey: key})
 			require.NoError(t, err)
 			assert.Equal(t, "other.example.test", agent.FQDN)
 			assert.Equal(t, agent.FQDN, agent.Zone, "an apex agent's zone is its own name")
@@ -189,7 +189,7 @@ func TestCreateApex(t *testing.T) {
 
 	t.Run("a name as the host", func(t *testing.T) {
 		r, provider, store := publishingRegistry(t, "https://ingress.example.test")
-		_, err := r.Create(context.Background(), registry.CreateRequest{Domain: "other.example.test", OperationalKey: key})
+		_, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: "other.example.test", OperationalKey: key})
 		assert.ErrorIs(t, err, registry.ErrApexNeedsAddress)
 		assert.ErrorContains(t, err, "ingress.example.test.")
 		assert.Empty(t, provider.Lookup("_dnsid.other.example.test"))
@@ -198,7 +198,7 @@ func TestCreateApex(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, all, "nothing was stored")
 
-		agent, err := r.Create(context.Background(), registry.CreateRequest{Domain: "bob.other.example.test", OperationalKey: key})
+		agent, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: "bob.other.example.test", OperationalKey: key})
 		require.NoError(t, err, "a name under the apex still takes the CNAME")
 		issue(t, r, agent.FQDN)
 		assert.Equal(t, "CNAME", provider.Lookup(agent.FQDN)[0].Type)
@@ -222,7 +222,7 @@ func TestAddressRecord(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, provider, _ := publishingRegistry(t, tc.externalURL)
-			_, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: publishedKey(t)})
+			_, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: publishedKey(t)})
 			require.NoError(t, err)
 			issue(t, r, recordFQDN)
 			assert.Len(t, provider.Lookup("_dnsid."+recordFQDN), 1)
@@ -253,13 +253,13 @@ func TestCreateRefusedCommitLeavesNothing(t *testing.T) {
 	provider := &recordingProvider{Provider: dnsmemory.New("agents.example.test")}
 	store := &failingCreate{Store: memoryStore(t), fail: errors.New("the disk is full")}
 	r := newRegistry(t, store, registry.Options{Zone: "agents.example.test", Signer: fixtureSigner(t), DNSProvider: provider})
-	_, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: publishedKey(t)})
+	_, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: publishedKey(t)})
 	require.ErrorIs(t, err, store.fail)
 	assert.Equal(t, 0, provider.publishes+provider.removes, "the provider was not asked")
 	assert.Empty(t, provider.Lookup("_dnsid."+recordFQDN))
 
 	store.fail = nil
-	_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: publishedKey(t)})
+	_, _, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: publishedKey(t)})
 	require.NoError(t, err, "the name is free for the next attempt")
 }
 

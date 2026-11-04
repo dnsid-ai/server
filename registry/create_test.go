@@ -128,7 +128,7 @@ func TestCreate(t *testing.T) {
 	r := newRegistry(t, store, registry.Options{})
 	key, pub := publicJWK(t)
 
-	agent, err := r.Create(context.Background(), registry.CreateRequest{
+	agent, _, err := r.Create(context.Background(), registry.CreateRequest{
 		Name:            "Alice's agent",
 		CapabilitiesURL: "https://alice.example.test/capabilities",
 		OperationalKey:  key,
@@ -148,7 +148,7 @@ func TestCreate(t *testing.T) {
 	assert.True(t, stored.OperationalKey.Equal(key), "the store holds the key as accepted")
 
 	// A second agent with the same randomness collides on the name.
-	_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	_, _, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	assert.ErrorIs(t, err, registry.ErrAgentExists)
 }
 
@@ -157,27 +157,27 @@ func TestCreateWithDomain(t *testing.T) {
 	r := newRegistry(t, store, registry.Options{})
 	key, _ := publicJWK(t)
 
-	agent, err := r.Create(context.Background(), registry.CreateRequest{Domain: "Alice.Agents.Example.Test.", OperationalKey: key})
+	agent, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: "Alice.Agents.Example.Test.", OperationalKey: key})
 	require.NoError(t, err)
 	assert.Equal(t, "alice.agents.example.test", agent.FQDN, "the requested domain is normalised")
 
-	agent, err = r.Create(context.Background(), registry.CreateRequest{Domain: "deep.er.agents.example.test", OperationalKey: key})
+	agent, _, err = r.Create(context.Background(), registry.CreateRequest{Domain: "deep.er.agents.example.test", OperationalKey: key})
 	require.NoError(t, err)
 	assert.Equal(t, "deep.er.agents.example.test", agent.FQDN, "a name more than one label below the zone is accepted")
 
-	_, err = r.Create(context.Background(), registry.CreateRequest{Domain: "alice.agents.example.test", OperationalKey: key})
+	_, _, err = r.Create(context.Background(), registry.CreateRequest{Domain: "alice.agents.example.test", OperationalKey: key})
 	assert.ErrorIs(t, err, registry.ErrAgentExists, "the same name again")
 
 	for _, domain := range []string{"alice.example.test", "alice.agents.example.test.evil.test", "agents.example.test.evil.test"} {
-		_, err = r.Create(context.Background(), registry.CreateRequest{Domain: domain, OperationalKey: key})
+		_, _, err = r.Create(context.Background(), registry.CreateRequest{Domain: domain, OperationalKey: key})
 		assert.ErrorIsf(t, err, registry.ErrDomainOutsideZone, "Create(%q)", domain)
 	}
 	// The zone's own name would be an agent at the apex, but here the zone
 	// is also the entity and the external URL's host, both reserved.
-	_, err = r.Create(context.Background(), registry.CreateRequest{Domain: "Agents.Example.Test.", OperationalKey: key})
+	_, _, err = r.Create(context.Background(), registry.CreateRequest{Domain: "Agents.Example.Test.", OperationalKey: key})
 	assert.ErrorIs(t, err, registry.ErrDomainReserved)
 	for _, domain := range []string{"not a name", "-bad.agents.example.test", strings.Repeat("a", 64) + ".agents.example.test"} {
-		_, err = r.Create(context.Background(), registry.CreateRequest{Domain: domain, OperationalKey: key})
+		_, _, err = r.Create(context.Background(), registry.CreateRequest{Domain: domain, OperationalKey: key})
 		assert.ErrorIsf(t, err, registry.ErrInvalidDomain, "Create(%q)", domain)
 	}
 
@@ -195,10 +195,10 @@ func TestCreateSetsZone(t *testing.T) {
 	r := newRegistry(t, store, registry.Options{Zone: "Agents.Example.Test."})
 	key, _ := publicJWK(t)
 
-	assigned, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	assigned, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
 	assert.Equal(t, "agents.example.test", assigned.Zone, "an assigned name is under the configured zone")
-	requested, err := r.Create(context.Background(), registry.CreateRequest{Domain: "deep.er.agents.example.test", OperationalKey: key})
+	requested, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: "deep.er.agents.example.test", OperationalKey: key})
 	require.NoError(t, err)
 	assert.Equal(t, "agents.example.test", requested.Zone, "the zone is the one held, not the name's parent")
 
@@ -248,7 +248,7 @@ func TestCreateRefusesBadKeys(t *testing.T) {
 		})
 	}
 	// The zero value, which is all a refused key leaves, is no key.
-	_, err = r.Create(context.Background(), registry.CreateRequest{})
+	_, _, err = r.Create(context.Background(), registry.CreateRequest{})
 	assert.ErrorIs(t, err, registry.ErrInvalidOperationalKey)
 	all, err := store.ListAgents(context.Background(), "", 0)
 	require.NoError(t, err)
@@ -272,7 +272,7 @@ func TestCreateChecksCapabilitiesURL(t *testing.T) {
 	} {
 		// Each under its own name: the fixed randomness assigns one name.
 		domain := strings.Repeat("a", i+1) + ".agents.example.test"
-		agent, err := r.Create(context.Background(), registry.CreateRequest{Domain: domain, OperationalKey: key, CapabilitiesURL: ok})
+		agent, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: domain, OperationalKey: key, CapabilitiesURL: ok})
 		if assert.NoErrorf(t, err, "CapabilitiesURL %q", ok) {
 			assert.Equal(t, ok, agent.CapabilitiesURL, "stored as sent")
 		}
@@ -291,7 +291,7 @@ func TestCreateChecksCapabilitiesURL(t *testing.T) {
 		"not a url":    "https://alice.example.test/%zz",
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key, CapabilitiesURL: bad})
+			_, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key, CapabilitiesURL: bad})
 			assert.ErrorIs(t, err, registry.ErrInvalidCapabilitiesURL)
 		})
 	}
@@ -344,7 +344,7 @@ func TestCreateAcceptsMinimalKey(t *testing.T) {
 	require.NoError(t, err)
 	pub := testkeys.Public(t, "ed25519-bare")
 	assert.NotEmpty(t, minimal.KID(), "a key sent without a kid is given one")
-	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: minimal})
+	agent, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: minimal})
 	require.NoError(t, err)
 	assert.Equal(t, pub, agent.OperationalKey.Public())
 	assert.Equal(t, minimal.KID(), agent.OperationalKey.KID())
@@ -356,7 +356,7 @@ func TestCreateHonoursContext(t *testing.T) {
 	key, _ := publicJWK(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	_, _, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
 	assert.ErrorIs(t, err, context.Canceled)
 	all, err := store.ListAgents(context.Background(), "", 0)
 	require.NoError(t, err)
@@ -371,9 +371,9 @@ func TestCreateUsesSystemDefaults(t *testing.T) {
 	require.NoError(t, err)
 	key, _ := publicJWK(t)
 	before := time.Now()
-	a, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	a, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
-	b, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	b, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
 	assert.NotEqual(t, a.FQDN, b.FQDN)
 	assert.True(t, strings.HasSuffix(a.FQDN, ".agents.example.test"))
@@ -388,7 +388,7 @@ func TestCreateAssignedNameTooLong(t *testing.T) {
 	long := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 40) + ".test"
 	r := newRegistry(t, memoryStore(t), registry.Options{Zone: long})
 	key, _ := publicJWK(t)
-	_, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	_, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.ErrorContains(t, err, "assigning a name")
 	assert.NotErrorIs(t, err, registry.ErrInvalidDomain)
 }
@@ -400,14 +400,14 @@ func TestCreateReadsRandomnessInFull(t *testing.T) {
 	r := newRegistry(t, memoryStore(t), registry.Options{Rand: iotest.OneByteReader(fixedRand(0xab))})
 	key, _ := publicJWK(t)
 
-	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	agent, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
 	assert.Equal(t, "abababababababab.agents.example.test", agent.FQDN)
 
 	// A reader that runs dry fails the registration rather than
 	// shortening the name.
 	r = newRegistry(t, memoryStore(t), registry.Options{Rand: strings.NewReader("short")})
-	_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	_, _, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 }
 
@@ -456,7 +456,7 @@ func TestCreateZoneWalk(t *testing.T) {
 		{"Other.Example.Test.", "other.example.test"},
 	}
 	for _, tc := range cases {
-		agent, err := r.Create(context.Background(), registry.CreateRequest{Domain: tc.domain, OperationalKey: key})
+		agent, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: tc.domain, OperationalKey: key})
 		require.NoErrorf(t, err, "Create(%q)", tc.domain)
 		assert.Equalf(t, tc.zone, agent.Zone, "zone of %q", tc.domain)
 		stored, err := store.GetAgent(context.Background(), agent.FQDN)
@@ -469,10 +469,10 @@ func TestCreateZoneWalk(t *testing.T) {
 	assert.Equal(t, apex.FQDN, apex.Zone, "an agent at the apex has its zone as its name, though the parent is held too")
 
 	for _, domain := range []string{"alice.example.test", "agent.test", "alice.agents.example.test.evil.test"} {
-		_, err := r.Create(context.Background(), registry.CreateRequest{Domain: domain, OperationalKey: key})
+		_, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: domain, OperationalKey: key})
 		assert.ErrorIsf(t, err, registry.ErrDomainOutsideZone, "Create(%q)", domain)
 	}
-	_, err = r.Create(context.Background(), registry.CreateRequest{Domain: "agents.example.test", OperationalKey: key})
+	_, _, err = r.Create(context.Background(), registry.CreateRequest{Domain: "agents.example.test", OperationalKey: key})
 	assert.ErrorIs(t, err, registry.ErrDomainReserved, "the default zone is the entity here")
 }
 
@@ -487,7 +487,7 @@ func TestCreateRefusesReservedNames(t *testing.T) {
 	key, _ := publicJWK(t)
 
 	for domain, why := range map[string]string{"example.test": "entity", "Registry.Example.Test.": "external URL"} {
-		_, err := r.Create(context.Background(), registry.CreateRequest{Domain: domain, OperationalKey: key})
+		_, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: domain, OperationalKey: key})
 		assert.ErrorIsf(t, err, registry.ErrDomainReserved, "Create(%q)", domain)
 		assert.ErrorContains(t, err, why)
 	}
@@ -495,13 +495,13 @@ func TestCreateRefusesReservedNames(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, all, "a reserved name stores nothing")
 
-	agent, err := r.Create(context.Background(), registry.CreateRequest{Domain: "agent.registry.example.test", OperationalKey: key})
+	agent, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: "agent.registry.example.test", OperationalKey: key})
 	require.NoError(t, err)
 	assert.Equal(t, "registry.example.test", agent.Zone, "a name under the reserved host is an agent")
 
 	t.Run("the external URL's host is an IP literal", func(t *testing.T) {
 		r := newRegistry(t, memoryStore(t), registry.Options{Entity: "example.test", ExternalURL: "https://192.0.2.1", DNSProvider: provider})
-		agent, err := r.Create(context.Background(), registry.CreateRequest{Domain: "registry.example.test", OperationalKey: key})
+		agent, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: "registry.example.test", OperationalKey: key})
 		require.NoError(t, err)
 		assert.Equal(t, agent.FQDN, agent.Zone, "nothing is reserved for an address")
 	})
@@ -516,11 +516,11 @@ func TestCreateZoneWalkReachesTheTopLevel(t *testing.T) {
 	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "test", DNSProvider: provider})
 	key, _ := publicJWK(t)
 
-	_, err := r.Create(context.Background(), registry.CreateRequest{Domain: "agent.example.co.uk", OperationalKey: key})
+	_, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: "agent.example.co.uk", OperationalKey: key})
 	assert.ErrorIs(t, err, registry.ErrDomainOutsideZone)
 	assert.Equal(t, []string{"agent.example.co.uk", "example.co.uk", "co.uk", "uk"}, provider.calls(), "the name itself first, then its parents down to the top-level label")
 
-	agent, err := r.Create(context.Background(), registry.CreateRequest{Domain: "agent.example.test", OperationalKey: key})
+	agent, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: "agent.example.test", OperationalKey: key})
 	require.NoError(t, err)
 	assert.Equal(t, "test", agent.Zone)
 }
@@ -533,16 +533,16 @@ func TestCreateCachesZoneAnswers(t *testing.T) {
 	r := newRegistry(t, memoryStore(t), registry.Options{DNSProvider: provider})
 	key, _ := publicJWK(t)
 
-	_, err := r.Create(context.Background(), registry.CreateRequest{Domain: "a.deep.other.example.test", OperationalKey: key})
+	_, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: "a.deep.other.example.test", OperationalKey: key})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a.deep.other.example.test", "deep.other.example.test", "other.example.test"}, provider.calls())
-	_, err = r.Create(context.Background(), registry.CreateRequest{Domain: "b.deep.other.example.test", OperationalKey: key})
+	_, _, err = r.Create(context.Background(), registry.CreateRequest{Domain: "b.deep.other.example.test", OperationalKey: key})
 	require.NoError(t, err)
 	assert.Len(t, provider.calls(), 4, "the name itself is new, its parents came from the cache")
 
-	_, err = r.Create(context.Background(), registry.CreateRequest{Domain: "agent.example.test", OperationalKey: key})
+	_, _, err = r.Create(context.Background(), registry.CreateRequest{Domain: "agent.example.test", OperationalKey: key})
 	assert.ErrorIs(t, err, registry.ErrDomainOutsideZone)
-	_, err = r.Create(context.Background(), registry.CreateRequest{Domain: "agent.example.test", OperationalKey: key})
+	_, _, err = r.Create(context.Background(), registry.CreateRequest{Domain: "agent.example.test", OperationalKey: key})
 	assert.ErrorIs(t, err, registry.ErrDomainOutsideZone)
 	assert.Equal(t, []string{"a.deep.other.example.test", "deep.other.example.test", "other.example.test", "b.deep.other.example.test", "agent.example.test", "example.test", "test"}, provider.calls(), "a negative answer is cached too")
 
@@ -552,7 +552,7 @@ func TestCreateCachesZoneAnswers(t *testing.T) {
 		provider := &countingProvider{Provider: dnsmemory.New("agents.example.test")}
 		r := newRegistry(t, memoryStore(t), registry.Options{DNSProvider: provider, ZoneCacheTTL: time.Nanosecond})
 		for range 2 {
-			_, err := r.Create(context.Background(), registry.CreateRequest{Domain: "agent.other.example.test", OperationalKey: key})
+			_, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: "agent.other.example.test", OperationalKey: key})
 			assert.ErrorIs(t, err, registry.ErrDomainOutsideZone)
 		}
 		assert.Len(t, provider.calls(), 8, "an expired entry is asked again")
@@ -573,7 +573,7 @@ func TestCreateReportsProviderFailure(t *testing.T) {
 	store := memoryStore(t)
 	r := newRegistry(t, store, registry.Options{DNSProvider: failingProvider{}})
 	key, _ := publicJWK(t)
-	_, err := r.Create(context.Background(), registry.CreateRequest{Domain: "alice.agents.example.test", OperationalKey: key})
+	_, _, err := r.Create(context.Background(), registry.CreateRequest{Domain: "alice.agents.example.test", OperationalKey: key})
 	require.ErrorContains(t, err, "provider down")
 	assert.NotErrorIs(t, err, registry.ErrDomainOutsideZone)
 	all, err := store.ListAgents(context.Background(), "", 0)

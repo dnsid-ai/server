@@ -113,9 +113,8 @@ A name other than `default` or `legacy` is a path, read at start. A relative pat
 | `signing_kid_mismatch` | `signing_kid_mismatch` | the same | 422 | A record request naming a key other than the entity key. |
 | `wrong_state` | `wrong_state` | the same | 409 | A request the agent's state does not allow. |
 | `wrong_agent` | `wrong_agent` | the same | 409 | A revoke or retire whose `agent_id` is not the agent the path names. |
-| `preparation_not_found` | `preparation_not_found` | the same | 404 | An agent stored with no ISSUANCE preparation: an entry submitted for it, or a read of its prepare route. |
 | `invalid_entry` | `invalid_entry` | `TLOG_INVALID_ENTRY` | 422 | A submitted body that is not a log entry the route takes. |
-| `preparation_mismatch` | `preparation_mismatch` | `TLOG_PREPARATION_MISMATCH` | 422 | An entry whose bytes differ from its preparation. |
+| `preparation_mismatch` | `preparation_mismatch` | `TLOG_PREPARATION_MISMATCH` | 422 | An entry whose domain, `gi`, `ek` or `ku` is not the agent's, the entity's, the entity key or the registered key, or other bytes than the entry already submitted. |
 | `signature_invalid` | `signature_invalid` | the same | 422 | An entry without a valid operational countersignature. |
 | `entry_busy` | `submission_busy` | `TLOG_SUBMISSION_BUSY` | 409 | A submit, revoke, cancel or retire while another log entry for the agent is being submitted. |
 | `tlog_unavailable` | `tlog_unavailable` | the same | 503 | No transparency log, or one that did not answer. |

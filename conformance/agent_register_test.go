@@ -122,7 +122,7 @@ type stubRegistrar struct {
 	events          answer        // the events route's answer, built from the submission when zero
 	otherLogRef     bool          // prepare an entry for a stream other than the published one
 	prepareFor      string        // prepare an entry for this name instead of the agent's
-	acceptTampered  bool          // accept a submission whose bytes differ from the preparation
+	acceptTampered  bool          // accept a submission whose signatures do not verify
 	invalidEntry    string        // the 422 body for a submission that is no entry, invalidEntry when empty
 	replayDiffers   bool          // answer each replay with another result
 	replays         uint64        // how many replays the events route answered
@@ -977,15 +977,6 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 		submitted, err := client.ParsePreparedEvent(entry)
 		if err != nil {
 			write(w, answer{http.StatusUnprocessableEntity, cmp.Or(s.invalidEntry, invalidEntry)})
-			return
-		}
-		prepared, err := client.ParsePreparedEvent(s.issuance.prepared)
-		if !assert.NoError(t, err) {
-			write(w, answer{http.StatusInternalServerError, `{"error":"internal","message":"stub"}`})
-			return
-		}
-		if !bytes.Equal(prepared.SignedBytes(), submitted.SignedBytes()) && !s.acceptTampered {
-			write(w, answer{http.StatusUnprocessableEntity, preparationMismatch})
 			return
 		}
 		if _, err := client.PreparedEntryBytes(r.Context(), submitted); err != nil && !s.acceptTampered {

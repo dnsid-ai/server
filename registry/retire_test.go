@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -178,44 +177,5 @@ func TestRetireRefuses(t *testing.T) {
 		require.NoError(t, <-ended, "the call waited for the append and went on")
 		assert.Equal(t, dnsidlog.AgentStateRetired, s.agent(t).State)
 		assertLogSize(t, l, 2)
-	})
-}
-
-// TestRetireRestoresHead: an ACTIVE agent with no chain head stored gets
-// the head back from the logged ISSUANCE and its RETIREMENT chains to it.
-// With a log without the entry, the retire is refused and nothing
-// changes.
-func TestRetireRestoresHead(t *testing.T) {
-	ctx := context.Background()
-	headless := func(t *testing.T, l registry.TransparencyLog) *revoking {
-		t.Helper()
-		s := newRevoking(t, l, nil)
-		s.activate(t)
-		agent := s.agent(t)
-		require.NotNil(t, agent.Head)
-		agent.Head = nil
-		require.NoError(t, s.store.UpdateAgent(ctx, agent))
-		return s
-	}
-	t.Run("rebuilt", func(t *testing.T) {
-		l := openLog(t)
-		s := headless(t, l)
-		agent, pending, err := s.r.Retire(ctx, recordFQDN)
-		require.NoError(t, err)
-		assert.False(t, pending)
-		assert.Equal(t, dnsidlog.AgentStateRetired, agent.State)
-		assert.Equal(t, uint64(1), agent.Head.Sequence)
-		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRetirement), 1)
-	})
-	t.Run("the log lacks the entry", func(t *testing.T) {
-		l := openLog(t)
-		s := headless(t, l)
-		agent := s.agent(t)
-		agent.Issuance.EntryHash = strings.Repeat("0", 64)
-		require.NoError(t, s.store.UpdateAgent(ctx, agent))
-		_, _, err := s.r.Retire(ctx, recordFQDN)
-		assert.ErrorIs(t, err, registry.ErrNoChainHead)
-		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
-		assertLogSize(t, l, 1)
 	})
 }

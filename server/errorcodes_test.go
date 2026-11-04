@@ -57,7 +57,6 @@ func TestDefaultProfile(t *testing.T) {
 		"signing_kid_mismatch":     "signing_kid_mismatch",
 		"wrong_state":              "wrong_state",
 		"wrong_agent":              "wrong_agent",
-		"preparation_not_found":    "preparation_not_found",
 		"invalid_entry":            "invalid_entry",
 		"preparation_mismatch":     "preparation_mismatch",
 		"signature_invalid":        "signature_invalid",

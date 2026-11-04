@@ -16,7 +16,6 @@ signing_kid_empty: signing_kid_empty
 signing_kid_mismatch: signing_kid_mismatch
 wrong_state: wrong_state
 wrong_agent: wrong_agent
-preparation_not_found: preparation_not_found
 invalid_entry: TLOG_INVALID_ENTRY
 preparation_mismatch: TLOG_PREPARATION_MISMATCH
 signature_invalid: signature_invalid

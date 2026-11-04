@@ -54,7 +54,7 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"agent keeps its creation time", testAgentCreatedAt},
 		{"agent keeps its zone", testAgentZone},
 		{"agent keeps its stream", testAgentStream},
-		{"agent keeps its issuance", testAgentIssuance},
+		{"agent keeps its chain head", testAgentHead},
 		{"transactions on one agent are serialised", testTransactionsSerialised},
 	}
 	for _, tc := range cases {
@@ -95,7 +95,6 @@ func equal(a, b *registry.Agent) bool {
 		a.OperationalKey.Equal(b.OperationalKey) &&
 		a.Zone == b.Zone &&
 		a.StreamID == b.StreamID &&
-		reflect.DeepEqual(a.Issuance, b.Issuance) &&
 		reflect.DeepEqual(a.Head, b.Head)
 }
 
@@ -449,11 +448,12 @@ func testAgentFields(t *testing.T, s registry.Store) {
 }
 
 // testAgentCreatedAt checks that the creation time is its own column: it
-// round-trips apart from the transition time and survives an update that
-// moves the agent on.
+// round-trips to the nanosecond apart from the transition time, since the
+// ISSUANCE entry is rebuilt from it, and survives an update that moves
+// the agent on.
 func testAgentCreatedAt(t *testing.T, s registry.Store) {
 	want := agent("a.example.test")
-	want.CreatedAt = t0.Add(-time.Hour)
+	want.CreatedAt = t0.Add(-time.Hour - time.Nanosecond)
 	require.NoError(t, s.CreateAgent(context.Background(), want))
 	wantEqual(t, mustGet(t, s, want.FQDN), want)
 
@@ -546,52 +546,24 @@ func testTransactionsSerialised(t *testing.T, s registry.Store) {
 	assert.Equal(t, dnsidlog.AgentStateActive, got.State)
 }
 
-// testAgentIssuance checks that the agent's ISSUANCE preparation and
-// chain head round-trip as values, that an update replaces them, that nil
-// clears them, and that what is stored is a copy the caller cannot reach
-// into.
-func testAgentIssuance(t *testing.T, s registry.Store) {
+// testAgentHead checks that the agent's chain head round-trips as a
+// value, that an update replaces it, that nil clears it, and that what is
+// stored is a copy the caller cannot reach into.
+func testAgentHead(t *testing.T, s registry.Store) {
 	want := agent("a.example.test")
-	want.StreamID = "c3RyZWFtLW9uZQ"
-	want.Issuance = &registry.Issuance{Prepared: []byte(`{"kind":"dnsid.lifecycle"}`), State: registry.IssuancePrepared}
 	require.NoError(t, s.CreateAgent(context.Background(), want))
-	got := mustGet(t, s, want.FQDN)
-	wantEqual(t, got, want)
-	assert.Equal(t, "c3RyZWFtLW9uZQ", got.StreamID)
-	require.NotNil(t, got.Issuance)
-	assert.Equal(t, registry.IssuancePrepared, got.Issuance.State)
-
-	got.Issuance.Prepared[0] = 'x'
-	assert.Equal(t, byte('{'), mustGet(t, s, want.FQDN).Issuance.Prepared[0], "the store hands out a copy")
+	assert.Nil(t, mustGet(t, s, want.FQDN).Head, "an agent stored without a head has none")
 
 	changed := mustGet(t, s, want.FQDN)
-	changed.Issuance = &registry.Issuance{Prepared: []byte(`{"kind":"dnsid.lifecycle"}`), State: registry.IssuanceAccepted, EntryHash: "cd34", Index: 7, LogRef: "c2sp-tlog:public:https://registry.example.test/log#c3RyZWFtLW9uZQ@7"}
-	require.NoError(t, s.UpdateAgent(context.Background(), changed))
-	wantEqual(t, mustGet(t, s, want.FQDN), changed)
-
 	changed.Head = &registry.ChainHead{Sequence: 1, EventID: "J-odfRVwktq5YRgXEesz663r5AYJbYgT6qhwmfnyjxQ", StateHash: "ookppISqCyyMne2rBNZ5doa2ULLu1zBG74iGCx7UAC8", Index: 9}
 	require.NoError(t, s.UpdateAgent(context.Background(), changed))
 	wantEqual(t, mustGet(t, s, want.FQDN), changed)
 	mustGet(t, s, want.FQDN).Head.Index = 0
 	assert.Equal(t, uint64(9), mustGet(t, s, want.FQDN).Head.Index, "the store hands out a copy of the head")
 
-	cancelled := mustGet(t, s, want.FQDN)
-	cancelled.Issuance.State = registry.IssuanceCancelled
-	require.NoError(t, s.UpdateAgent(context.Background(), cancelled))
-	assert.Equal(t, registry.IssuanceCancelled, mustGet(t, s, want.FQDN).Issuance.State, "a cancelled preparation reads back cancelled")
-
-	changed.Issuance, changed.StreamID, changed.Head = nil, "", nil
+	changed.Head = nil
 	require.NoError(t, s.UpdateAgent(context.Background(), changed))
-	got = mustGet(t, s, want.FQDN)
-	assert.Nil(t, got.Issuance, "nil clears the preparation")
-	assert.Nil(t, got.Head, "nil clears the head")
-	assert.Empty(t, got.StreamID)
-
-	mustCreate(t, s, "b.example.test")
-	all, err := s.ListAgents(context.Background(), "", 0)
-	require.NoError(t, err)
-	require.Len(t, all, 2)
-	assert.Nil(t, all[1].Issuance, "an agent stored without a preparation has none")
+	assert.Nil(t, mustGet(t, s, want.FQDN).Head, "nil clears the head")
 }
 
 // testAgentStream checks that the agent's stream round-trips, that an

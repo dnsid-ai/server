@@ -13,10 +13,9 @@ import (
 // move the store refuses answers its error, and its row stays for a retry
 // or the resume pending process; a withdrawal the DNS provider refuses is
 // no error, and pending is true until a later run takes it. It returns
-// ErrInvalidDomain, ErrAgentNotFound, ErrNoChainHead, a *TransitionError,
-// ErrEntryBusy when ctx ends while it waits for another call on the
-// agent, ErrLogUnavailable when a missing chain head cannot be read from
-// the log, or the store's error.
+// ErrInvalidDomain, ErrAgentNotFound, a *TransitionError, ErrEntryBusy
+// when ctx ends while it waits for another call on the agent, or the
+// store's error.
 func (r *Registry) Retire(ctx context.Context, fqdn string) (*Agent, bool, error) {
 	return r.withProjectedAgent(ctx, fqdn, func(agent *Agent, queue []*PendingEntry) (*Agent, bool, error) {
 		if agent.State == dnsidlog.AgentStateRetired {

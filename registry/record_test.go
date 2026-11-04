@@ -65,7 +65,7 @@ func recordRegistry(t *testing.T, signer registry.EntitySigner, capabilities str
 		Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test", Signer: signer,
 	})
 	key := otherKey(t)
-	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key, CapabilitiesURL: capabilities})
+	agent, _, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key, CapabilitiesURL: capabilities})
 	require.NoError(t, err)
 	require.Equal(t, recordFQDN, agent.FQDN)
 	return r, agent
@@ -171,7 +171,7 @@ func TestSignedRecordSignerFailure(t *testing.T) {
 			if signer.err != nil {
 				assert.ErrorIs(t, err, signer.err)
 			}
-			_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: otherKey(t)})
+			_, _, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: otherKey(t)})
 			assert.ErrorContains(t, err, "signing the ISSUANCE entry of "+recordFQDN)
 			if signer.err != nil {
 				assert.ErrorIs(t, err, signer.err)

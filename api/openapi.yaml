@@ -421,9 +421,9 @@ paths:
         prepared and signed when the agent registered, the bytes the
         registration answered as `issuance_entry`. The agent adds only its
         operational signature and submits the bytes unchanged to the events
-        route. The route creates nothing, so every call answers the same
-        bytes. An agent stored with no preparation is 404
-        `preparation_not_found`.
+        route. The registry rebuilds the entry from the agent rather than
+        storing it, so every call answers the same bytes and creates
+        nothing.
       tags: [log]
       security:
         - apiKeyAuth: []
@@ -497,9 +497,11 @@ paths:
       operationId: submitPreparedEvent
       summary: Submit a signed log entry
       description: |
-        The body is the exact bytes returned by a prepare route with only the
-        required operational signature added. A retry sends an identical
-        body.
+        The body is a signed log entry, usually the exact bytes returned by
+        a prepare route with only the required operational signature
+        added. The registry checks the entry itself: its fields must be the
+        agent's, its timestamp not after the registry's clock, and its
+        signatures must verify. A retry sends an identical body.
       tags: [log]
       security:
         - apiKeyAuth: []
@@ -537,13 +539,13 @@ paths:
         "409":
           $ref: "#/components/responses/WrongState"
         "422":
-          description: The entry does not match its preparation or is not a valid lifecycle entry.
+          description: The entry is not this agent's, its signatures do not verify, or it is not a valid lifecycle entry.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
-          description: The log did not answer before the entry was journaled, tlog_unavailable, and nothing was submitted, so retry with the exact bytes.
+          description: The log did not answer, tlog_unavailable, before the entry was journaled, so nothing was submitted, or while an accepted entry was read back; retry with the exact bytes.
           content:
             application/json:
               schema:
@@ -647,8 +649,8 @@ components:
       schema:
         type: string
       description: |
-        Deprecated and ignored. The registry keeps one preparation per
-        agent in its store, so a retry is answered from it without a key.
+        Deprecated and ignored. A retry with the same bytes is answered from
+        the journal or the log without a key.
         Accepted because the SDK sends one.
 
   headers:

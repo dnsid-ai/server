@@ -99,7 +99,7 @@ func decodeError(t *testing.T, resp *http.Response) generated.ErrorResponse {
 
 // TestCreateAgent is the done-when check of step 2.2 on the server side:
 // 201 with id, domain and status, the agent in the store in PROVISIONING
-// with its key and its ISSUANCE entry, which the answer carries, and the
+// with its key, the answer carrying its ISSUANCE entry, and the
 // URLs derived from the zone, the entity and the request.
 func TestCreateAgent(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "example.test")
@@ -141,8 +141,9 @@ func TestCreateAgent(t *testing.T) {
 	assert.JSONEq(t, string(key), string(storedKey))
 	assert.Equal(t, "Alice's agent", agent.Name)
 	assert.WithinDuration(t, t0, agent.CreatedAt, 0)
-	require.NotNil(t, agent.Issuance)
-	assert.Equal(t, agent.Issuance.Prepared, created.IssuanceEntry, "the answer carries the stored ISSUANCE entry's exact bytes")
+	prepared, err := r.PreparedIssuance(t.Context(), fqdn)
+	require.NoError(t, err)
+	assert.Equal(t, prepared, created.IssuanceEntry, "the answer carries the ISSUANCE entry's exact bytes")
 }
 
 // TestCreateAgentPublicationWithExternalURL checks that publication_config
@@ -449,7 +450,6 @@ func TestGetAgentStatusAfterTransition(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, agent.Transition(dnsidlog.AgentStateActive, t1))
 	agent.Head = &registry.ChainHead{EventID: "issued"}
-	agent.Issuance = &registry.Issuance{State: registry.IssuanceAccepted}
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 
 	t.Run("active", func(t *testing.T) {
