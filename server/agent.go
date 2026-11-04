@@ -82,6 +82,7 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 		Status:            agentRegistryStatus(agent),
 		StatusUrl:         requestOrigin(ctx) + statusPath(agent.FQDN),
 		PublicationConfig: s.publicationConfig(agent),
+		IssuanceEntry:     agent.Issuance.Prepared,
 	}
 	if agent.Name != "" {
 		created.Name = &agent.Name

@@ -58,7 +58,7 @@ func TestLink(t *testing.T) {
 	r, _, store := transitionRegistry(t)
 	r.tlog = &memoryLog{}
 	a := store.agents[fqdn]
-	issuance, err := r.prepareIssuance(context.Background(), a)
+	issuance, err := r.prepareIssuance(context.Background(), a, r.now())
 	require.NoError(t, err)
 	thumbs := func(state dnsidlog.AgentState) string {
 		return stateHash(fqdn, string(state), r.signer.PublicJWK().thumbprint(), a.OperationalKey.thumbprint())

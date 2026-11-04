@@ -107,7 +107,7 @@ func specStub(t *testing.T, stub *stubRegistrar) *stubRegistrar {
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(raw, &stub.got.PublicKey))
 	if stub.tlog == nil {
-		entry, err := issuanceEntry(t, logRef, stubFQDN, stubEntity, operational.JWK(), keyProvider(t, "ed25519-a-private"), operational)
+		entry, err := issuanceEntry(t, logRef, stubFQDN, stubEntity, stubCreatedAt, operational.JWK(), keyProvider(t, "ed25519-a-private"), operational)
 		require.NoError(t, err)
 		stub.tlog = &stubTLog{entries: [][]byte{entry}}
 	}

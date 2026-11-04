@@ -418,8 +418,13 @@ type CreatedAgent struct {
 	Domain string `json:"domain"`
 
 	// DomainDisplay The Unicode form of the domain.
-	DomainDisplay string  `json:"domain_display"`
-	Id            string  `json:"id"`
+	DomainDisplay string `json:"domain_display"`
+	Id            string `json:"id"`
+
+	// IssuanceEntry The agent's prepared ISSUANCE entry, base64: the exact bytes the
+	// prepare route answers, which the agent countersigns and submits
+	// to the events route.
+	IssuanceEntry []byte  `json:"issuance_entry"`
 	Name          *string `json:"name,omitempty"`
 
 	// OidcIssuerUrl The issuer that mints this agent's OIDC tokens.
@@ -650,15 +655,6 @@ type ListAgentsParams struct {
 
 // SubmitPreparedEventParams defines parameters for SubmitPreparedEvent.
 type SubmitPreparedEventParams struct {
-	// IdempotencyKey Deprecated and ignored. The registry keeps one preparation per
-	// agent in its store, so a retry is answered from it without a key.
-	// Accepted because the SDK sends one.
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
-}
-
-// PrepareIssuanceParams defines parameters for PrepareIssuance.
-type PrepareIssuanceParams struct {
 	// IdempotencyKey Deprecated and ignored. The registry keeps one preparation per
 	// agent in its store, so a retry is answered from it without a key.
 	// Accepted because the SDK sends one.

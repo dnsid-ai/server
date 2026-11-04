@@ -129,7 +129,7 @@ Feature: agent-revoke
 
   @cancel-after-submit
   Scenario: a registration whose ISSUANCE is submitted cannot be cancelled
-    Given it has asked the registry to prepare its ISSUANCE entry
+    Given it holds the ISSUANCE entry its registration carried
     When it countersigns the entry and submits it
     And it cancels that agent
     Then the registry refuses with 409 "wrong_state" and a message naming "issuance in progress" or "the identity is issued"

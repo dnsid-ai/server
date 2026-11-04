@@ -19,8 +19,8 @@ import (
 )
 
 // The tlog-write suite's steps: the runner plays the agent through its
-// ISSUANCE entry the way dnsid-go's client does, prepare, parse,
-// countersign, submit, and reads what the registry answers.
+// ISSUANCE entry, takes it from the registration, parses, countersigns
+// and submits it, and reads what the registry answers.
 
 // The reference API's log write routes for an agent.
 func issuancePreparePath(fqdn string) string {
@@ -31,133 +31,150 @@ func eventsPath(fqdn string) string {
 	return "/api/v1/agent/" + url.PathEscape(fqdn) + "/tlog/events"
 }
 
-// prepareIssuance reads the agent's status, for the log reference the
-// registry published, then asks the prepare route for the agent's
-// ISSUANCE entry. The sentence may end in "again"; the request is the
-// same.
-func (w *world) prepareIssuance(ctx context.Context, _ string) error {
+// registeredAt reads the agent's status, keeps its publication_config
+// and returns its created_at in UTC.
+func (w *world) registeredAt(ctx context.Context) (time.Time, error) {
 	if err := w.readOwnStatus(ctx); err != nil {
-		return err
+		return time.Time{}, err
 	}
 	if err := w.answers(http.StatusOK); err != nil {
-		return err
+		return time.Time{}, err
 	}
 	w.publication, _ = w.body["publication_config"].(map[string]any)
-	path := issuancePreparePath(w.agent.domain)
-	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, nil)
-	return w.sent("POST "+path, status, header, raw, err)
-}
-
-// hasPrepared is the Given that asks for the entry and keeps it.
-func (w *world) hasPrepared(ctx context.Context) error {
-	if err := w.prepareIssuance(ctx, ""); err != nil {
-		return err
+	raw, _ := w.body["created_at"].(string)
+	createdAt, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%s returned created_at %q, which is not an RFC 3339 time: %w", w.what, raw, err)
 	}
-	return w.answersPreparedEntry(http.StatusCreated)
+	return createdAt.UTC(), nil
 }
 
-// answersPreparedEntry checks the prepare route's answer as preparedEntry
-// reads it and keeps the bytes and the log reference for the
+// holdsCarriedEntry is the Given that takes the ISSUANCE entry the
+// registration answered, checks it as checkPrepared does and that its
+// timestamp is the agent's created_at to the second, and keeps it for the
 // countersignature.
-func (w *world) answersPreparedEntry(want int) error {
-	lr, err := w.preparedEntry(want)
+func (w *world) holdsCarriedEntry(ctx context.Context) error {
+	if w.carriedErr != nil {
+		return w.carriedErr
+	}
+	if w.carried == nil {
+		return errors.New("the runner holds no registration: the scenario registers an agent first")
+	}
+	createdAt, err := w.registeredAt(ctx)
 	if err != nil {
 		return err
 	}
-	w.prepared, w.issuanceLR = w.raw, lr
+	event, lr, err := w.checkPrepared(registerWhat, w.carried)
+	if err != nil {
+		return err
+	}
+	if want := createdAt.Truncate(time.Second); !event.Timestamp.Equal(want) {
+		return fmt.Errorf("%s returned an entry timestamped %s, want the registration time %s that the status names as created_at",
+			registerWhat, event.Timestamp.UTC().Format(time.RFC3339), want.Format(time.RFC3339))
+	}
+	w.prepared, w.issuanceLR = w.carried, lr
 	return nil
 }
 
-// answersSamePreparedEntry checks the answer as answersPreparedEntry does
-// and that it is byte for byte the entry prepared before.
+// readPrepared reads the prepare route, which answers the entry kept
+// since the registration.
+func (w *world) readPrepared(ctx context.Context) error {
+	path := issuancePreparePath(w.agent.domain)
+	status, header, raw, err := TargetFrom(ctx).Get(ctx, path)
+	return w.sent("GET "+path, status, header, raw, err)
+}
+
+// answersSamePreparedEntry checks the prepare route's answer as
+// checkPrepared does and that it is byte for byte the entry the
+// registration carried.
 func (w *world) answersSamePreparedEntry(want int) error {
 	before := w.prepared
 	if before == nil {
-		return errors.New("the runner holds no prepared entry: the scenario asks the registry to prepare one first")
+		return errors.New("the runner holds no prepared entry: the scenario takes the one its registration carried first")
 	}
-	if _, err := w.preparedEntry(want); err != nil {
+	if err := w.answers(want); err != nil {
+		return err
+	}
+	if _, _, err := w.checkPrepared(w.what, w.raw); err != nil {
 		return err
 	}
 	if !bytes.Equal(w.raw, before) {
-		return fmt.Errorf("%s returned a prepared entry that differs from the one prepared before", w.what)
+		return fmt.Errorf("%s returned a prepared entry that differs from the one the registration carried", w.what)
 	}
 	return nil
 }
 
-// preparedEntry checks the last answer the way dnsid-go's client reads a
-// preparation: the status is want, the entry's lr is a c2sp-tlog
-// reference, the one the status published, and the body parses under it
-// as an ISSUANCE for the agent that names the entity, carries the
-// registered operational key and the entity's signature, and wants the
-// operational countersignature. It returns the log reference.
-func (w *world) preparedEntry(want int) (string, error) {
-	if err := w.answers(want); err != nil {
-		return "", err
-	}
+// checkPrepared checks raw, which what returned, the way dnsid-go's
+// client reads a preparation: the entry's lr is a c2sp-tlog reference,
+// the one the status published, and the body parses under it as an
+// ISSUANCE for the agent that names the entity, carries the registered
+// operational key and the entity's signature, and wants the operational
+// countersignature. It returns the event and the log reference.
+func (w *world) checkPrepared(what string, raw []byte) (dnsidlog.LogEvent, string, error) {
 	var envelope struct {
 		LR string `json:"lr"`
 	}
-	if err := json.Unmarshal(w.raw, &envelope); err != nil {
-		return "", fmt.Errorf("%s returned a body dnsid-go does not accept as a prepared entry: %w", w.what, err)
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned a body dnsid-go does not accept as a prepared entry: %w", what, err)
 	}
 	lr := envelope.LR
 	if lr == "" {
-		return "", fmt.Errorf("%s returned a body dnsid-go does not accept as a prepared entry: it names no lr", w.what)
+		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned a body dnsid-go does not accept as a prepared entry: it names no lr", what)
 	}
 	if _, err := c2sptlog.ParseReference(lr); err != nil {
-		return "", fmt.Errorf("%s returned an entry naming lr %q, which is not a c2sp-tlog reference: %w", w.what, lr, err)
+		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry naming lr %q, which is not a c2sp-tlog reference: %w", what, lr, err)
 	}
 	if published, _ := w.publication["log_ref"].(string); published != "" && published != lr {
-		return "", fmt.Errorf("%s returned an entry naming lr %q, want the published publication_config.log_ref %q", w.what, lr, published)
+		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry naming lr %q, want the published publication_config.log_ref %q", what, lr, published)
 	}
 	client, err := c2sptlog.New(lr)
 	if err != nil {
-		return "", fmt.Errorf("%s returned an entry naming lr %q that dnsid-go refuses: %w", w.what, lr, err)
+		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry naming lr %q that dnsid-go refuses: %w", what, lr, err)
 	}
-	prepared, err := client.ParsePreparedEvent(w.raw)
+	prepared, err := client.ParsePreparedEvent(raw)
 	if err != nil {
-		return "", fmt.Errorf("%s returned a body dnsid-go does not accept as a prepared entry: %w", w.what, err)
+		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned a body dnsid-go does not accept as a prepared entry: %w", what, err)
 	}
 	event, err := prepared.Event()
 	if err != nil {
-		return "", fmt.Errorf("%s returned a prepared entry that is not a lifecycle event: %w", w.what, err)
+		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned a prepared entry that is not a lifecycle event: %w", what, err)
 	}
 	if event.Type != dnsidlog.LogEventIssuance {
-		return "", fmt.Errorf("%s returned a %s entry, want ISSUANCE", w.what, event.Type)
+		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned a %s entry, want ISSUANCE", what, event.Type)
 	}
 	if event.Domain != w.agent.domain {
-		return "", fmt.Errorf("%s returned an entry for %q, want the agent %q", w.what, event.Domain, w.agent.domain)
+		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry for %q, want the agent %q", what, event.Domain, w.agent.domain)
 	}
 	if event.GovernanceID == "" {
-		return "", fmt.Errorf("%s returned an entry that names no governanceId", w.what)
+		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry that names no governanceId", what)
 	}
 	if entity, _ := w.publication["governance_id"].(string); entity != "" && event.GovernanceID != entity {
-		return "", fmt.Errorf("%s returned an entry naming governanceId %q, want the published %q", w.what, event.GovernanceID, entity)
+		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry naming governanceId %q, want the published %q", what, event.GovernanceID, entity)
 	}
 	registered, err := w.agent.thumbprint()
 	if err != nil {
-		return "", err
+		return dnsidlog.LogEvent{}, "", err
 	}
 	if event.InitialOperationalThumbprint != registered {
-		return "", fmt.Errorf("%s returned an entry carrying an operational key with thumbprint %s, want the registered key's %s", w.what, event.InitialOperationalThumbprint, registered)
+		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry carrying an operational key with thumbprint %s, want the registered key's %s", what, event.InitialOperationalThumbprint, registered)
 	}
 	if event.InitialEntitySignature == "" {
-		return "", fmt.Errorf("%s returned an entry without the entity's signature", w.what)
+		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry without the entity's signature", what)
 	}
 	if event.InitialOperationalSignature != "" {
-		return "", fmt.Errorf("%s returned an entry that already carries an operational countersignature", w.what)
+		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry that already carries an operational countersignature", what)
 	}
 	if !slices.Contains(prepared.RequiredSignatures(), c2sptlog.SignerOperationalCountersignature) {
-		return "", fmt.Errorf("%s returned an entry that wants no operational countersignature", w.what)
+		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry that wants no operational countersignature", what)
 	}
-	return lr, nil
+	return event, lr, nil
 }
 
 // countersign adds the agent's countersignature to the prepared entry
 // the way dnsid-go's client does and returns the bytes to submit.
 func (w *world) countersign(ctx context.Context) ([]byte, error) {
 	if w.prepared == nil {
-		return nil, errors.New("the runner holds no prepared entry: the scenario asks the registry to prepare one first")
+		return nil, errors.New("the runner holds no prepared entry: the scenario takes the one its registration carried first")
 	}
 	client, err := c2sptlog.New(w.issuanceLR)
 	if err != nil {
@@ -232,12 +249,16 @@ func (w *world) submitAgain(ctx context.Context) error {
 	return w.submit(ctx, w.entry)
 }
 
-// submitSelfPrepared builds the agent's ISSUANCE entry itself, from the
-// log reference and the entity key its status names, countersigns it
-// and submits it, as an agent that skipped the prepare route would. The
-// entity's signature is missing, since the runner has no entity key, so
-// a registry that compared it with a preparation would refuse it too.
+// submitSelfPrepared builds the agent's ISSUANCE entry itself, timestamped
+// at its created_at, from the log reference and entity key its status
+// names, countersigns and submits it. Only the entity's signature is
+// missing, since the runner has no entity key, so a registry that checks
+// it refuses the entry.
 func (w *world) submitSelfPrepared(ctx context.Context) error {
+	createdAt, err := w.registeredAt(ctx)
+	if err != nil {
+		return err
+	}
 	if err := w.fetchEntityKey(ctx); err != nil {
 		return err
 	}
@@ -256,7 +277,7 @@ func (w *world) submitSelfPrepared(ctx context.Context) error {
 	prepared, err := client.PrepareEvent(dnsidlog.LogEvent{
 		Type:                        dnsidlog.LogEventIssuance,
 		Domain:                      w.agent.domain,
-		Timestamp:                   time.Now().UTC().Truncate(time.Second),
+		Timestamp:                   createdAt.Truncate(time.Second),
 		GovernanceID:                w.entity,
 		InitialOperationalPublicKey: w.agent.keys.JWK(),
 		InitialEntityPublicKey:      entityKey.Raw(),
@@ -398,11 +419,11 @@ func (w *world) answersSameResult(want int) error {
 }
 
 // activated is the Given that takes the agent through its ISSUANCE
-// entry: prepare, countersign, submit, poll the status until the entry is
+// entry: take it from the registration, countersign, submit, poll the status until the entry is
 // accepted and submit again for the index, each answer checked, so a
 // scenario starts from an ACTIVE agent.
 func (w *world) activated(ctx context.Context) error {
-	if err := w.hasPrepared(ctx); err != nil {
+	if err := w.holdsCarriedEntry(ctx); err != nil {
 		return err
 	}
 	if err := w.countersignAndSubmit(ctx); err != nil {

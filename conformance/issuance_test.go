@@ -1,6 +1,7 @@
 package conformance_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -20,11 +21,11 @@ func runTLogWrite(t *testing.T, target conformance.Target, tags string) (int, st
 }
 
 // issuanceTags selects every tlog-write scenario.
-const issuanceTags = "@tlog-issuance,@tlog-issuance-acknowledged,@tlog-issuance-prepare-replay,@tlog-issuance-replay,@tlog-issuance-tampered,@tlog-issuance-not-an-entry,@tlog-issuance-not-prepared"
+const issuanceTags = "@tlog-issuance,@tlog-issuance-acknowledged,@tlog-issuance-prepare,@tlog-issuance-replay,@tlog-issuance-tampered,@tlog-issuance-not-an-entry,@tlog-issuance-not-prepared"
 
 // TestIssuancePasses checks the passing shape of the seven tlog-write
-// scenarios and that the runner played the agent: it submitted the
-// prepared bytes with its countersignature and nothing else changed, and
+// scenarios and that the runner played the agent: it submitted the bytes
+// its registration carried with its countersignature and nothing else changed, and
 // the stub's log, a fresh stream per registration, took the entry once.
 func TestIssuancePasses(t *testing.T) {
 	stub := &stubRegistrar{}
@@ -66,23 +67,25 @@ func TestIssuanceFails(t *testing.T) {
 		detail string
 		passed int
 	}{
-		"prepare not implemented": {stubRegistrar{prepare: answer{http.StatusNotImplemented, `{"error":"not_implemented","message":"no"}`}}, "returned HTTP 501 not_implemented: no, want 201", 1},
-		"prepare answers 200":     {stubRegistrar{prepare: answer{http.StatusOK, `{}`}}, "returned HTTP 200 with no error code in the body, want 201", 1},
-		"prepare not an entry":    {stubRegistrar{prepare: answer{http.StatusCreated, `{"kind":"other"}`}}, "returned a body dnsid-go does not accept as a prepared entry", 1},
-		"prepare not json":        {stubRegistrar{prepare: answer{http.StatusCreated, `entry`}}, "returned a body dnsid-go does not accept as a prepared entry", 1},
+		"prepare not implemented":       {stubRegistrar{prepare: answer{http.StatusNotImplemented, `{"error":"not_implemented","message":"no"}`}}, "returned HTTP 501 not_implemented: no, want 200", 6},
+		"prepare answers 201":           {stubRegistrar{prepare: answer{http.StatusCreated, `{}`}}, "returned HTTP 201 with no error code in the body, want 200", 6},
+		"registration carries no entry": {stubRegistrar{noEntry: true}, "POST /api/v1/agent returned no issuance_entry", 1},
+		"entry not base64":              {stubRegistrar{carried: "%%%"}, "returned an issuance_entry that is not base64", 1},
+		"entry not an entry":            {stubRegistrar{carried: base64.StdEncoding.EncodeToString([]byte(`{"kind":"other"}`))}, "returned a body dnsid-go does not accept as a prepared entry", 1},
+		"entry not json":                {stubRegistrar{carried: base64.StdEncoding.EncodeToString([]byte(`entry`))}, "returned a body dnsid-go does not accept as a prepared entry", 1},
+		"entry not at the registration": {stubRegistrar{entryAt: stubCreatedAt.Add(time.Hour)},
+			"returned an entry timestamped 2026-10-14T13:00:00Z, want the registration time 2026-10-14T12:00:00Z", 0},
 		"log reference not as published": {stubRegistrar{otherLogRef: true},
-			`returned an entry naming lr "c2sp-tlog:public:https://other.test/log#` + stubStream + `", want the published publication_config.log_ref "` + logRef + `"`, 1},
-		"entry for another agent":       {stubRegistrar{prepareFor: "other." + stubZone}, `returned an entry for "other.` + stubZone + `", want the agent "` + stubFQDN + `"`, 1},
-		"replay answers 201":            {stubRegistrar{replayStatus: http.StatusCreated}, "returned HTTP 201 with no error code in the body, want 200", 6},
-		"events not implemented":        {stubRegistrar{events: answer{http.StatusNotImplemented, `{"error":"not_implemented","message":"no"}`}}, "returned HTTP 501 not_implemented: no, want 202", 1},
-		"events wrong state":            {stubRegistrar{events: answer{http.StatusAccepted, `{"state":"pending","entry_hash":"x"}`}}, `returned state "pending", want "submitting"`, 1},
-		"events not json":               {stubRegistrar{events: answer{http.StatusAccepted, `accepted`}}, "body is not the expected JSON", 1},
-		"events answers 201 accepted":   {stubRegistrar{events: answer{http.StatusCreated, `{"state":"accepted","entry_hash":"x","index":0}`}}, "returned HTTP 201 with no error code in the body, want 202", 1},
+			`returned an entry naming lr "c2sp-tlog:public:https://other.test/log#` + stubStream + `", want the published publication_config.log_ref "` + logRef + `"`, 0},
+		"entry for another agent":       {stubRegistrar{prepareFor: "other." + stubZone}, `returned an entry for "other.` + stubZone + `", want the agent "` + stubFQDN + `"`, 0},
+		"events not implemented":        {stubRegistrar{events: answer{http.StatusNotImplemented, `{"error":"not_implemented","message":"no"}`}}, "returned HTTP 501 not_implemented: no, want 202", 0},
+		"events wrong state":            {stubRegistrar{events: answer{http.StatusAccepted, `{"state":"pending","entry_hash":"x"}`}}, `returned state "pending", want "submitting"`, 0},
+		"events not json":               {stubRegistrar{events: answer{http.StatusAccepted, `accepted`}}, "body is not the expected JSON", 0},
+		"events answers 201 accepted":   {stubRegistrar{events: answer{http.StatusCreated, `{"state":"accepted","entry_hash":"x","index":0}`}}, "returned HTTP 201 with no error code in the body, want 202", 0},
 		"replay answers another result": {stubRegistrar{replayDiffers: true}, `" as before`, 6},
 		"replay appends again":          {stubRegistrar{replayAppends: true}, "holds 2 ISSUANCE entries for " + stubFQDN + " in its stream, want exactly one", 5},
 		"status stays provisioning":     {stubRegistrar{active: answer{http.StatusOK, provisioning}}, "still returned chain_record_status <nil> after 200ms, want accepted", 4},
-		"tampered entry accepted":       {stubRegistrar{acceptTampered: true}, "returned HTTP 202, want 422", 6},
-		"unprepared entry accepted":     {stubRegistrar{acceptAnything: true}, "returned HTTP 202, want 404", 6},
+		"tampered entry accepted":       {stubRegistrar{acceptTampered: true}, "returned HTTP 202, want 422", 5},
 		"not an entry under another code": {stubRegistrar{invalidEntry: `{"error":"TLOG_INVALID_ENTRY","message":"not an entry"}`},
 			`returned error code "TLOG_INVALID_ENTRY", want "invalid_entry"`, 6},
 	}
@@ -122,14 +125,14 @@ func TestLogIssuanceEntryFails(t *testing.T) {
 	operational, entity := keyProvider(t, "rfc8037-private"), keyProvider(t, "ed25519-a-private")
 	entry := func(t *testing.T, lr, domain, governance string) []byte {
 		t.Helper()
-		e, err := issuanceEntry(t, lr, domain, governance, operational.JWK(), entity, operational)
+		e, err := issuanceEntry(t, lr, domain, governance, stubCreatedAt, operational.JWK(), entity, operational)
 		require.NoError(t, err)
 		return e
 	}
 	good := entry(t, logRef, stubFQDN, stubEntity)
-	notCountersigned, err := issuanceEntry(t, logRef, stubFQDN, stubEntity, operational.JWK(), entity, nil)
+	notCountersigned, err := issuanceEntry(t, logRef, stubFQDN, stubEntity, stubCreatedAt, operational.JWK(), entity, nil)
 	require.NoError(t, err)
-	otherKey, err := issuanceEntry(t, logRef, stubFQDN, stubEntity, keyProvider(t, "ed25519-a-private").JWK(), keyProvider(t, "rfc8037-private"), keyProvider(t, "ed25519-a-private"))
+	otherKey, err := issuanceEntry(t, logRef, stubFQDN, stubEntity, stubCreatedAt, keyProvider(t, "ed25519-a-private").JWK(), keyProvider(t, "rfc8037-private"), keyProvider(t, "ed25519-a-private"))
 	require.NoError(t, err)
 	var rfc8037 map[string]any
 	require.NoError(t, json.Unmarshal(mustJSON(t, operational.JWK()), &rfc8037))

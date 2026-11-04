@@ -152,8 +152,8 @@ type failingSigner struct {
 func (s failingSigner) Sign([]byte) ([]byte, error) { return s.sig, s.err }
 
 // TestSignedRecordSignerFailure checks the error paths of signing, and
-// that a registration under such a signer still stores the agent, since
-// registration signs and publishes nothing.
+// that a registration whose ISSUANCE entry the signer refuses stores
+// nothing.
 func TestSignedRecordSignerFailure(t *testing.T) {
 	key := fixtureSigner(t)
 	for name, signer := range map[string]failingSigner{
@@ -171,11 +171,13 @@ func TestSignedRecordSignerFailure(t *testing.T) {
 			if signer.err != nil {
 				assert.ErrorIs(t, err, signer.err)
 			}
-			opKey := otherKey(t)
-			_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: opKey})
-			require.NoError(t, err)
+			_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: otherKey(t)})
+			assert.ErrorContains(t, err, "signing the ISSUANCE entry of "+recordFQDN)
+			if signer.err != nil {
+				assert.ErrorIs(t, err, signer.err)
+			}
 			_, err = store.GetAgent(context.Background(), recordFQDN)
-			assert.NoError(t, err)
+			assert.ErrorIs(t, err, registry.ErrAgentNotFound, "a registration whose entry cannot be signed did not happen")
 		})
 	}
 }

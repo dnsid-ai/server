@@ -15,57 +15,40 @@ import (
 // prefixes each entry with a uint16 length, so no entry can be longer.
 const maxEntryBytes = math.MaxUint16
 
-// PrepareIssuance answers POST /api/v1/agent/{fqdn}/tlog/issuance/prepare
-// with the agent's ISSUANCE entry as the registry prepared and signed it,
-// for the agent to countersign and submit unchanged: 201, or 200 for the
-// preparation already made. The entry names its stream in its own lr
-// member, and the deprecated Idempotency-Key is ignored. What the registry
-// refuses is 404 not_found and 409 wrong_state for an agent not in
-// PROVISIONING.
+// PrepareIssuance answers GET /api/v1/agent/{fqdn}/tlog/issuance/prepare
+// with the agent's ISSUANCE entry as the registry prepared and signed it
+// at the registration, for the agent to countersign and submit unchanged.
+// It creates nothing. What the registry refuses is 404 not_found, or
+// preparation_not_found for an agent stored with no preparation.
 func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssuanceRequestObject) (generated.PrepareIssuanceResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
 	}
-	entry, existing, err := s.deps.Registry.PrepareIssuance(ctx, req.Fqdn)
-	if err != nil {
-		return s.refusePrepare(err, req.Fqdn)
+	entry, err := s.deps.Registry.PreparedIssuance(ctx, req.Fqdn)
+	switch {
+	case err == nil:
+		return preparedEntry(entry), nil
+	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
+		return generated.PrepareIssuance404JSONResponse{NotFoundJSONResponse: s.noAgent(req.Fqdn)}, nil
+	case errors.Is(err, registry.ErrIssuanceNotPrepared):
+		return generated.PrepareIssuance404JSONResponse{NotFoundJSONResponse: generated.NotFoundJSONResponse(s.codes.body(keyPreparationNotFound,
+			"no ISSUANCE entry is prepared for this agent"))}, nil
+	default:
+		return nil, err
 	}
-	status := http.StatusCreated
-	if existing {
-		status = http.StatusOK
-	}
-	return preparedEntry{status: status, entry: entry}, nil
 }
 
-// preparedEntry is a prepare route's answer: the entry's exact bytes,
+// preparedEntry is the prepare route's answer: the entry's exact bytes,
 // which the generated response type would re-encode. It is never
-// cached, since a repeated call must reach the server.
-type preparedEntry struct {
-	status int
-	entry  []byte
-}
+// cached, since the route is authenticated.
+type preparedEntry []byte
 
 func (p preparedEntry) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(p.status)
-	_, err := w.Write(p.entry)
+	w.WriteHeader(http.StatusOK)
+	_, err := w.Write(p)
 	return err
-}
-
-// refusePrepare maps a refused preparation to the route's answers, or
-// returns the error for an unknown fault.
-func (s *server) refusePrepare(err error, fqdn string) (generated.PrepareIssuanceResponseObject, error) {
-	var transition *registry.TransitionError
-	switch {
-	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
-		return generated.PrepareIssuance404JSONResponse{NotFoundJSONResponse: s.noAgent(fqdn)}, nil
-	case errors.As(err, &transition):
-		return generated.PrepareIssuance409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyWrongState,
-			fmt.Sprintf("the agent is %s; an ISSUANCE entry is prepared for an agent in PROVISIONING", transition.From)))}, nil
-	default:
-		return nil, err
-	}
 }
 
 // SubmitPreparedEvent answers POST /api/v1/agent/{fqdn}/tlog/events: the
@@ -121,7 +104,7 @@ func (s *server) refuseSubmit(err error, fqdn string) (generated.SubmitPreparedE
 		return generated.SubmitPreparedEvent404JSONResponse{NotFoundJSONResponse: s.noAgent(fqdn)}, nil
 	case errors.Is(err, registry.ErrIssuanceNotPrepared):
 		return generated.SubmitPreparedEvent404JSONResponse{NotFoundJSONResponse: generated.NotFoundJSONResponse(s.codes.body(keyPreparationNotFound,
-			"no ISSUANCE entry is prepared for this agent; prepare one first"))}, nil
+			"no ISSUANCE entry is prepared for this agent"))}, nil
 	case errors.As(err, &transition):
 		return generated.SubmitPreparedEvent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyWrongState,
 			fmt.Sprintf("the agent is %s; an ISSUANCE entry activates an agent in PROVISIONING", transition.From)))}, nil

@@ -118,11 +118,14 @@ paths:
       operationId: createAgent
       summary: Register an agent
       description: |
-        Registers a managed agent under the managed zone and publishes its
-        record in PROVISIONING. The agent becomes ACTIVE when it countersigns
-        its ISSUANCE entry, which proves it holds the operational key it
-        registered. A self-managed registration (`managed: false`) is refused
-        with `self_managed_disabled` unless the operator has enabled it.
+        Registers a managed agent under the managed zone in PROVISIONING
+        and writes nothing to DNS. The answer carries the agent's ISSUANCE
+        entry, prepared, timestamped and signed at the registration. The
+        agent becomes ACTIVE when it countersigns that entry, which proves
+        it holds the operational key it registered; its records are
+        published after that submit. A self-managed registration
+        (`managed: false`) is refused with `self_managed_disabled` unless
+        the operator has enabled it.
 
         A refused request returns 400 with one of the codes `invalid_domain`,
         `domain_outside_zone`, `domain_reserved` (the entity or the external
@@ -410,32 +413,25 @@ paths:
           $ref: "#/components/responses/Error"
 
   /api/v1/agent/{fqdn}/tlog/issuance/prepare:
-    post:
+    get:
       operationId: prepareIssuance
-      summary: Prepare an ISSUANCE log entry
+      summary: Read the prepared ISSUANCE log entry
       description: |
-        Returns the canonical bytes of the entry for the agent to sign. The
-        agent adds only its operational signature and submits the bytes
-        unchanged to the events route. The registry keeps one preparation
-        per agent, so asking again returns the same bytes.
+        Returns the canonical bytes of the ISSUANCE entry the registry
+        prepared and signed when the agent registered, the bytes the
+        registration answered as `issuance_entry`. The agent adds only its
+        operational signature and submits the bytes unchanged to the events
+        route. The route creates nothing, so every call answers the same
+        bytes. An agent stored with no preparation is 404
+        `preparation_not_found`.
       tags: [log]
       security:
         - apiKeyAuth: []
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/fqdn"
-        - $ref: "#/components/parameters/idempotencyKey"
       responses:
         "200":
-          description: The byte-identical preparation already made for this agent.
-          headers:
-            Cache-Control:
-              $ref: "#/components/headers/Cache-Control-No-Store"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PreparedEntry"
-        "201":
           description: The canonical bytes of the prepared entry, exactly as the agent must sign them.
           headers:
             Cache-Control:
@@ -444,16 +440,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PreparedEntry"
-        "400":
-          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/WrongState"
         default:
           $ref: "#/components/responses/Error"
 
@@ -661,7 +653,7 @@ components:
 
   headers:
     Cache-Control-No-Store:
-      description: Always `no-store`, since a replay must reach the server.
+      description: Always `no-store`, since the routes that send it are authenticated.
       required: true
       schema:
         type: string
@@ -919,7 +911,14 @@ components:
         oidc_issuer_url:
           type: string
           description: The issuer that mints this agent's OIDC tokens.
-      required: [id, domain, domain_display, status, status_url, publication_config]
+        issuance_entry:
+          type: string
+          format: byte
+          description: |
+            The agent's prepared ISSUANCE entry, base64: the exact bytes the
+            prepare route answers, which the agent countersigns and submits
+            to the events route.
+      required: [id, domain, domain_display, status, status_url, publication_config, issuance_entry]
 
     Agent:
       type: object

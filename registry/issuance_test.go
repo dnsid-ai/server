@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -18,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/testkeys"
 )
@@ -76,17 +78,23 @@ func entryLR(t *testing.T, entry []byte) string {
 	return envelope.LR
 }
 
-// TestPrepareIssuance: the preparation is an entity-signed ISSUANCE for
-// the agent's stream that dnsid-go parses and that wants the operational
-// countersignature, kept on the agent; a later call returns the same
-// bytes; another state and an unknown name are refused.
-func TestPrepareIssuance(t *testing.T) {
-	r, _, store, agent := issuanceRegistry(t, openLog(t))
+// TestCreatePreparesIssuance: Create prepares an entity-signed ISSUANCE
+// for the agent's stream, timestamped at the registration, that dnsid-go
+// parses and that wants the operational countersignature, kept on the
+// agent; PreparedIssuance answers the same bytes later and writes nothing.
+func TestCreatePreparesIssuance(t *testing.T) {
 	ctx := context.Background()
-
-	prepared, existing, err := r.PrepareIssuance(ctx, recordFQDN)
+	clock := t0
+	store := memoryStore(t)
+	r := newRegistry(t, store, registry.Options{Entity: "example.test", ExternalURL: issuanceURL,
+		DNSProvider: dnsmemory.New("agents.example.test"), TransparencyLog: openLog(t), Now: func() time.Time { return clock }})
+	key, _ := publicJWK(t)
+	agent, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
-	assert.False(t, existing)
+	require.NotNil(t, agent.Issuance)
+	assert.Equal(t, registry.IssuancePrepared, agent.Issuance.State)
+	prepared := agent.Issuance.Prepared
+
 	lr := entryLR(t, prepared)
 	assert.Equal(t, r.Publication(agent).LogRef, lr, "the entry names the record's lr")
 	ref, err := c2sptlog.ParseReference(lr)
@@ -102,7 +110,7 @@ func TestPrepareIssuance(t *testing.T) {
 	assert.Equal(t, dnsidlog.LogEventIssuance, parsed.Type)
 	assert.Equal(t, recordFQDN, parsed.Domain)
 	assert.Equal(t, "example.test", parsed.GovernanceID)
-	assert.True(t, parsed.Timestamp.Equal(t0), "the timestamp is the clock's, to the second")
+	assert.True(t, parsed.Timestamp.Equal(t0), "the timestamp is the registration's, to the second")
 	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), parsed.InitialOperationalThumbprint)
 	assert.Equal(t, r.EntityKey().KID(), parsed.InitialEntityThumbprint, "the entity key is the registry's")
 	assert.Equal(t, r.EntityKey().KID(), parsed.InitialEntityKid)
@@ -115,30 +123,39 @@ func TestPrepareIssuance(t *testing.T) {
 	require.NotNil(t, stored.Issuance)
 	assert.Equal(t, registry.IssuancePrepared, stored.Issuance.State)
 	assert.Equal(t, prepared, stored.Issuance.Prepared)
-	assert.Equal(t, dnsidlog.AgentStateProvisioning, stored.State, "preparing moves nothing")
 
-	t.Run("replay", func(t *testing.T) {
-		again, existing, err := r.PrepareIssuance(ctx, "Abababababababab.Agents.Example.Test.")
+	t.Run("read later", func(t *testing.T) {
+		clock = t0.Add(time.Hour)
+		again, err := r.PreparedIssuance(ctx, "Abababababababab.Agents.Example.Test.")
 		require.NoError(t, err)
-		assert.True(t, existing)
 		assert.Equal(t, prepared, again)
+		after, err := store.GetAgent(ctx, recordFQDN)
+		require.NoError(t, err)
+		assert.Equal(t, stored, after, "reading writes nothing")
 	})
 	t.Run("unknown agent", func(t *testing.T) {
-		_, _, err := r.PrepareIssuance(ctx, "nobody.agents.example.test")
+		_, err := r.PreparedIssuance(ctx, "nobody.agents.example.test")
 		assert.ErrorIs(t, err, registry.ErrAgentNotFound)
 	})
 	t.Run("not a name", func(t *testing.T) {
-		_, _, err := r.PrepareIssuance(ctx, "not a name")
+		_, err := r.PreparedIssuance(ctx, "not a name")
 		assert.ErrorIs(t, err, registry.ErrInvalidDomain)
 	})
-	t.Run("an active agent with no preparation", func(t *testing.T) {
-		r, _, store, _ := issuanceRegistry(t, openLog(t))
-		putInState(t, store, dnsidlog.AgentStateActive)
-		_, _, err := r.PrepareIssuance(ctx, recordFQDN)
-		var refused *registry.TransitionError
-		require.ErrorAs(t, err, &refused)
-		assert.Equal(t, dnsidlog.AgentStateActive, refused.From)
+	t.Run("an agent stored with no preparation", func(t *testing.T) {
+		dropPreparation(t, store)
+		_, err := r.PreparedIssuance(ctx, recordFQDN)
+		assert.ErrorIs(t, err, registry.ErrIssuanceNotPrepared)
 	})
+}
+
+// dropPreparation clears the registered agent's preparation in the store
+// directly, past the registry.
+func dropPreparation(t *testing.T, store registry.Store) {
+	t.Helper()
+	agent, err := store.GetAgent(context.Background(), recordFQDN)
+	require.NoError(t, err)
+	agent.Issuance = nil
+	require.NoError(t, store.UpdateAgent(context.Background(), agent))
 }
 
 // putInState moves the registered agent to state in the store directly,
@@ -182,7 +199,7 @@ func TestActivate(t *testing.T) {
 	l := openLog(t)
 	r, provider, store, _ := issuanceRegistry(t, l)
 	ctx := context.Background()
-	prepared, _, err := r.PrepareIssuance(ctx, recordFQDN)
+	prepared, err := r.PreparedIssuance(ctx, recordFQDN)
 	require.NoError(t, err)
 	lr := entryLR(t, prepared)
 	entry := countersign(t, lr, prepared, operationalProvider(t))
@@ -240,10 +257,9 @@ func TestActivate(t *testing.T) {
 		_, err := activate(ctx, r, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrPreparationMismatch)
 	})
-	t.Run("a second preparation is the first", func(t *testing.T) {
-		again, existing, err := r.PrepareIssuance(ctx, recordFQDN)
+	t.Run("the preparation is unchanged", func(t *testing.T) {
+		again, err := r.PreparedIssuance(ctx, recordFQDN)
 		require.NoError(t, err)
-		assert.True(t, existing)
 		assert.Equal(t, prepared, again)
 	})
 }
@@ -255,7 +271,7 @@ func TestActivateRefuses(t *testing.T) {
 	prepare := func(t *testing.T, l registry.TransparencyLog) (*registry.Registry, registry.Store, []byte, string) {
 		t.Helper()
 		r, _, store, _ := issuanceRegistry(t, l)
-		prepared, _, err := r.PrepareIssuance(ctx, recordFQDN)
+		prepared, err := r.PreparedIssuance(ctx, recordFQDN)
 		require.NoError(t, err)
 		lr := entryLR(t, prepared)
 		return r, store, prepared, lr
@@ -324,7 +340,8 @@ func TestActivateRefuses(t *testing.T) {
 		stillProvisioning(t, store)
 	})
 	t.Run("no preparation", func(t *testing.T) {
-		r, _, _, _ := issuanceRegistry(t, openLog(t))
+		r, _, store, _ := issuanceRegistry(t, openLog(t))
+		dropPreparation(t, store)
 		_, err := activate(ctx, r, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrIssuanceNotPrepared)
 	})

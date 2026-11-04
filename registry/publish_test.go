@@ -84,7 +84,7 @@ func publishedKey(t *testing.T) registry.OperationalKey {
 func issue(t *testing.T, r *registry.Registry, fqdn string) {
 	t.Helper()
 	ctx := context.Background()
-	prepared, _, err := r.PrepareIssuance(ctx, fqdn)
+	prepared, err := r.PreparedIssuance(ctx, fqdn)
 	require.NoError(t, err)
 	_, err = r.Activate(ctx, fqdn, countersign(t, entryLR(t, prepared), prepared, keyProvider(t, "rfc8037-private")))
 	require.NoError(t, err)

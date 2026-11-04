@@ -99,8 +99,8 @@ func decodeError(t *testing.T, resp *http.Response) generated.ErrorResponse {
 
 // TestCreateAgent is the done-when check of step 2.2 on the server side:
 // 201 with id, domain and status, the agent in the store in PROVISIONING
-// with its key, and the URLs derived from the zone, the entity and the
-// request.
+// with its key and its ISSUANCE entry, which the answer carries, and the
+// URLs derived from the zone, the entity and the request.
 func TestCreateAgent(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "example.test")
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
@@ -141,6 +141,8 @@ func TestCreateAgent(t *testing.T) {
 	assert.JSONEq(t, string(key), string(storedKey))
 	assert.Equal(t, "Alice's agent", agent.Name)
 	assert.WithinDuration(t, t0, agent.CreatedAt, 0)
+	require.NotNil(t, agent.Issuance)
+	assert.Equal(t, agent.Issuance.Prepared, created.IssuanceEntry, "the answer carries the stored ISSUANCE entry's exact bytes")
 }
 
 // TestCreateAgentPublicationWithExternalURL checks that publication_config

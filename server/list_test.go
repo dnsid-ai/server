@@ -137,10 +137,11 @@ func TestListAgentsItem(t *testing.T) {
 	agent, err := store.GetAgent(t.Context(), fqdn)
 	require.NoError(t, err)
 	require.NoError(t, agent.Revoke("keyCompromise", t1))
+	agent.Issuance.State = registry.IssuanceCancelled
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 	page, _ = decodePage(t, list(t, h, nil))
 	require.Len(t, page.Agents, 1)
-	assert.Equal(t, generated.RegistryStatusCANCELLED, page.Agents[0].Status, "revoked with no ISSUANCE in the log")
+	assert.Equal(t, generated.RegistryStatusCANCELLED, page.Agents[0].Status, "cancelled before its ISSUANCE was submitted")
 	assert.WithinDuration(t, t0, page.Agents[0].CreatedAt, 0)
 	assert.WithinDuration(t, t1, page.Agents[0].UpdatedAt, 0)
 }
