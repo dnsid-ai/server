@@ -14,15 +14,10 @@ Feature: identity-record
 
   The record route answers the record's canonical content, the bytes the
   entity key signs, and the kid of the key that signs them; the tags it
-  carries are the ones the status published. The signature route answers
-  the signed TXT record the registry publishes at _dnsid.<fqdn>. The
-  registry holds the entity key, so it signs: the signature the runner
-  sends is a placeholder, as a managed agent's client has nothing to
-  sign with, and the registry ignores it.
+  carries are the ones the status published.
 
-  A managed agent's records are published when it is registered, so its
-  status reports dns_published true from the start, and the signature
-  route republishes them: every call answers the records as published.
+  A managed agent's records are published once its ISSUANCE entry is
+  submitted, so its status reports dns_published false until then.
   Beside the TXT record a registry may publish the agent's address
   record, an A, AAAA or CNAME at the agent's own name pointing at the
   operator's ingress, so the name resolves with no step by the operator;
@@ -44,24 +39,3 @@ Feature: identity-record
     And it has learned the entity key its status names
     When it asks for the canonical record naming that entity key
     Then the registry answers 200 with the canonical record of that agent
-
-  @sign-record
-  Scenario: the registry signs the record with the entity key
-    Given it has registered a managed agent with that key
-    And it has learned the entity key its status names
-    And it has fetched the canonical record of that agent
-    When it asks for the record's signature
-    Then the registry answers 202 with one signed TXT record for that agent
-
-  @republish-record
-  Scenario: registration publishes the records and the signature route republishes them
-    Given it has registered a managed agent with that key
-    And it has learned the entity key its status names
-    And it has fetched the canonical record of that agent
-    When it reads the status of that agent
-    Then the registry answers 200 with:
-      | dns_published | true |
-    When it asks for the record's signature
-    Then the registry answers 202 with the records published for that agent
-    When it asks for the record's signature again
-    Then the registry answers 202 with the same records as before

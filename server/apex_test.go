@@ -39,8 +39,8 @@ func apexRegistry(t *testing.T, externalURL string) *registry.Registry {
 
 // TestCreateAgentAtApex: a name that is itself a held zone registers at
 // the apex when the external URL's host is an IP literal, its status
-// says the records are published, and its operational key document is
-// served on that host; under an external URL whose host is a name the
+// says nothing is published before the submit, and its operational key
+// document is served on that host; under an external URL whose host is a name the
 // apex, the entity and that host are refused with their codes.
 func TestCreateAgentAtApex(t *testing.T) {
 	key := string(publicJWK(t))
@@ -59,7 +59,7 @@ func TestCreateAgentAtApex(t *testing.T) {
 	require.Equal(t, http.StatusOK, status.StatusCode)
 	var detail generated.AgentDetail
 	require.NoError(t, json.NewDecoder(status.Body).Decode(&detail))
-	assert.True(t, detail.DnsPublished)
+	assert.False(t, detail.DnsPublished)
 
 	jwks, served, _ := fetchJWKS(t, h, "other.example.test")
 	assert.Equal(t, http.StatusOK, jwks.StatusCode)

@@ -40,14 +40,9 @@ type world struct {
 	// normalised, which the apex scenario registers as an agent.
 	apexZone string
 	// entityKid and entityKey are the entity key the registry serves, as
-	// learnedEntityKey read it, and canonical the record's canonical
-	// content as the record route answered it.
+	// learnedEntityKey read it.
 	entityKid string
 	entityKey ed25519.PublicKey
-	canonical string
-	// records is the records list of the last signature answer that
-	// answersPublishedRecords checked, for the comparison on a second call.
-	records any
 	// tlog is the log the record's lr names, policy its policy document as
 	// dnsid-go parsed it and checkpoint the checkpoint as fetched. After
 	// readTLogTiles, tlogRead is set, tlogSize is the checkpoint's size, and

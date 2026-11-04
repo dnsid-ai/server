@@ -84,27 +84,6 @@ func (p *Provider) Publish(ctx context.Context, zone, fqdn string, records []reg
 	if _, ok := p.zones[zone]; !ok {
 		return fmt.Errorf("%w: %s", registry.ErrZoneNotHeld, zone)
 	}
-	if _, ok := p.agents[zone][fqdn]; ok {
-		return fmt.Errorf("%w: %s", registry.ErrRecordsExist, fqdn)
-	}
-	p.set(zone, fqdn, records)
-	return nil
-}
-
-// Update implements registry.DNSProvider.
-func (p *Provider) Update(ctx context.Context, zone, fqdn string, records []registry.Record) error {
-	zone, fqdn, records, err := dns.Check(ctx, zone, fqdn, records)
-	if err != nil {
-		return err
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if _, ok := p.zones[zone]; !ok {
-		return fmt.Errorf("%w: %s", registry.ErrZoneNotHeld, zone)
-	}
-	if _, ok := p.agents[zone][fqdn]; !ok {
-		return fmt.Errorf("%w: %s", registry.ErrNoRecords, fqdn)
-	}
 	p.unset(zone, fqdn)
 	p.set(zone, fqdn, records)
 	return nil
@@ -120,9 +99,6 @@ func (p *Provider) Remove(ctx context.Context, zone, fqdn string) error {
 	defer p.mu.Unlock()
 	if _, ok := p.zones[zone]; !ok {
 		return fmt.Errorf("%w: %s", registry.ErrZoneNotHeld, zone)
-	}
-	if _, ok := p.agents[zone][fqdn]; !ok {
-		return fmt.Errorf("%w: %s", registry.ErrNoRecords, fqdn)
 	}
 	p.unset(zone, fqdn)
 	return nil

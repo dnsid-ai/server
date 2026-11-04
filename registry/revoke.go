@@ -34,12 +34,13 @@ var ErrIssuanceInProgress = errors.New("registry: the agent's ISSUANCE is submit
 // ISSUANCE included, so a revoke never waits on the log. An agent with
 // neither is cancelled: it moves with no entry. pending is true while
 // the agent has entries in the journal. A move the store refuses answers
-// its error, and its row stays for a retry or the resume pending process.
-// It returns ErrInvalidRevocationReason, ErrInvalidDomain,
-// ErrAgentNotFound, ErrRevokedForAnotherReason, ErrNoChainHead, a
-// *TransitionError, ErrEntryBusy when ctx ends while it waits for another
-// call on the agent, ErrLogUnavailable when a missing chain head cannot
-// be read from the log, or the store's or provider's error.
+// its error, and its row stays for a retry or the resume pending process;
+// a withdrawal the DNS provider refuses is no error, and pending is true
+// until a later run takes it. It returns ErrInvalidRevocationReason,
+// ErrInvalidDomain, ErrAgentNotFound, ErrRevokedForAnotherReason,
+// ErrNoChainHead, a *TransitionError, ErrEntryBusy when ctx ends while it
+// waits for another call on the agent, ErrLogUnavailable when a missing
+// chain head cannot be read from the log, or the store's error.
 func (r *Registry) Revoke(ctx context.Context, fqdn, reason string) (agent *Agent, pending bool, err error) {
 	return r.revoke(ctx, fqdn, reason, false)
 }

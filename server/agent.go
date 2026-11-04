@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -121,8 +122,8 @@ func (s *server) noAgent(fqdn string) generated.NotFoundJSONResponse {
 // updated_at is the last transition, since a transition is the only
 // thing that changes a stored agent today.
 // managed is dnsid until slice 13 admits a self-managed agent, and
-// dns_published is whether the state is one whose records are in DNS;
-// the fields the contract marks absent are left absent.
+// dns_published is dnsPublished; the fields the contract marks absent
+// are left absent.
 func (s *server) agentDetail(ctx context.Context, agent *registry.Agent, queue []*registry.PendingEntry) generated.AgentDetail {
 	detail := generated.AgentDetail{
 		Id:            agent.FQDN,
@@ -135,7 +136,7 @@ func (s *server) agentDetail(ctx context.Context, agent *registry.Agent, queue [
 		},
 		StatusUrl:         requestOrigin(ctx) + statusPath(agent.FQDN),
 		Managed:           generated.ManagedModeDnsid,
-		DnsPublished:      registry.Published(agent.State),
+		DnsPublished:      dnsPublished(agent, queue),
 		PublicationConfig: s.publicationConfig(agent),
 		CreatedAt:         agent.CreatedAt,
 		UpdatedAt:         agent.LastTransitionAt,
@@ -153,6 +154,19 @@ func (s *server) agentDetail(ctx context.Context, agent *registry.Agent, queue [
 		detail.RevokedAt = &agent.LastTransitionAt
 	}
 	return detail
+}
+
+// dnsPublished reports whether the agent's state and queue call for its
+// records in DNS: true when ACTIVE, and when PROVISIONING with its
+// ISSUANCE queued. It is best effort; a client can query DNS.
+func dnsPublished(agent *registry.Agent, queue []*registry.PendingEntry) bool {
+	switch agent.State {
+	case dnsidlog.AgentStateActive:
+		return true
+	case dnsidlog.AgentStateProvisioning:
+		return slices.ContainsFunc(queue, func(e *registry.PendingEntry) bool { return e.Type == dnsidlog.LogEventIssuance })
+	}
+	return false
 }
 
 // chainRecordStatus is where the agent's ISSUANCE entry is: submitting

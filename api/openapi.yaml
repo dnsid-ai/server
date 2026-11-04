@@ -230,10 +230,10 @@ paths:
       operationId: submitSignature
       summary: Submit the entity signature over the record
       description: |
-        For a managed agent the registry holds the entity key and signs
-        the record itself; the body's `signature` is ignored and the
-        answer is 202 with the TXT record the registry publishes. A
-        second call answers the same record.
+        Not implemented until self-managed agents land: this server
+        answers 501. A client sends it only for an agent whose status
+        says `managed: "self"`, and a managed agent's records are
+        published by the registry once its ISSUANCE is submitted.
       tags: [agents, self-managed]
       parameters:
         - $ref: "#/components/parameters/fqdn"

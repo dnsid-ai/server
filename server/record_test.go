@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -16,41 +14,24 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
 	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/registry"
-	"github.com/dnsid-ai/server/server/generated"
 	"github.com/dnsid-ai/server/testkeys"
 )
 
 const recordFQDN = "abababababababab.agents.example.test"
 
-// updateCounter is the memory provider counting its updates, so a test
-// can see the signature route republish.
-type updateCounter struct {
-	*dnsmemory.Provider
-	updates int
-}
-
-func (p *updateCounter) Update(ctx context.Context, zone, fqdn string, records []registry.Record) error {
-	p.updates++
-	return p.Provider.Update(ctx, zone, fqdn, records)
-}
-
-// recordServer is a server over a registry with the fixture entity key,
-// a counting provider and one agent registered with a
-// capabilities URL. The store comes back so a test can put the agent in
-// another state.
-func recordServer(t *testing.T) (http.Handler, *registry.Registry, *sqlite.Store, *updateCounter) {
+// recordServer is a server over a registry with the fixture entity key
+// and one agent registered with a capabilities URL. The store comes back
+// so a test can put the agent in another state.
+func recordServer(t *testing.T) (http.Handler, *registry.Registry, *sqlite.Store) {
 	t.Helper()
 	store, err := sqlite.Open(sqlite.Memory)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	provider := &updateCounter{Provider: dnsmemory.New("agents.example.test")}
 	r, err := newWithDefaults(t, store, registry.Options{
 		Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test",
 		Signer: fixtureSigner(t), Rand: strings.NewReader(strings.Repeat("\xab", 1024)),
-		DNSProvider: provider,
 	})
 	require.NoError(t, err)
 	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
@@ -58,7 +39,7 @@ func recordServer(t *testing.T) (http.Handler, *registry.Registry, *sqlite.Store
 	resp := create(t, h, `{"managed":true,"public_key":`+string(testkeys.JWK(t, "ed25519-b"))+`,"capabilities_url":"https://alice.example.test/caps"}`)
 	resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
-	return h, r, store, provider
+	return h, r, store
 }
 
 // post sends body to the route of the agent named fqdn and returns the
@@ -74,7 +55,7 @@ func post(t *testing.T, h http.Handler, fqdn, route, body string) *http.Response
 // with the agent's fqdn, the entity key's kid, canonical content a
 // client parses and the record's tags, with no expiresAt.
 func TestGetIdentityRecord(t *testing.T) {
-	h, r, _, _ := recordServer(t)
+	h, r, _ := recordServer(t)
 	kid := testkeys.Thumbprint(t, "ed25519-a")
 	require.Equal(t, kid, r.SigningKID())
 
@@ -101,47 +82,14 @@ func TestGetIdentityRecord(t *testing.T) {
 	assert.NotContains(t, tags, "sg")
 }
 
-// TestSubmitSignature checks the signature route: 202, status
-// publishing, the TXT record at _dnsid.<fqdn>. with the registry's TTL
-// whose value verifies against the entity key and the address record
-// beside it, republished through the provider and the same on a second
-// call whatever the body's signature says.
+// TestSubmitSignature: the signature route is a stub until step 13.2,
+// whatever the agent's state, and writes nothing to DNS.
 func TestSubmitSignature(t *testing.T) {
-	h, r, _, provider := recordServer(t)
+	h, _, _ := recordServer(t)
 	resp := post(t, h, recordFQDN, "signature", `{"signature":"placeholder"}`)
 	defer resp.Body.Close()
-	require.Equal(t, http.StatusAccepted, resp.StatusCode)
-	var body generated.SignatureResponse
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	assert.Equal(t, recordFQDN, body.Fqdn)
-	assert.Equal(t, generated.PublicationStatusPublishing, body.Status)
-	require.NotNil(t, body.Message)
-	assert.Contains(t, *body.Message, "published")
-	assert.Nil(t, body.ZoneFile, "a managed agent gets no zone file")
-	assert.Equal(t, 1, provider.updates, "the route republished")
-	require.Len(t, body.Records, 2)
-	assert.Equal(t, generated.DNSRecord{Name: recordFQDN + ".", Type: "CNAME", Ttl: registry.RecordTTL, Value: "registry.example.test."}, body.Records[1], "the name resolves to the external URL's host")
-	record := body.Records[0]
-	assert.Equal(t, "_dnsid."+recordFQDN+".", record.Name)
-	assert.Equal(t, "TXT", record.Type)
-	assert.Equal(t, registry.RecordTTL, record.Ttl)
-	assert.Equal(t, record.Value, provider.Lookup("_dnsid." + recordFQDN)[0].Value, "the answer is what the provider holds")
-
-	rec, err := dnsid.ParseTXTRecord(record.Value)
-	require.NoError(t, err)
-	require.NoError(t, rec.Validate(recordFQDN))
-	assert.Equal(t, string(r.Record(mustAgent(t, r, recordFQDN)).CanonicalContent()), string(rec.CanonicalContent()))
-	sig, err := base64.RawURLEncoding.DecodeString(rec.Signature)
-	require.NoError(t, err)
-	assert.True(t, ed25519.Verify(testkeys.Public(t, "ed25519-a"), rec.CanonicalContent(), sig))
-
-	again := post(t, h, recordFQDN, "signature", `{"signature":""}`)
-	defer again.Body.Close()
-	require.Equal(t, http.StatusAccepted, again.StatusCode)
-	var second generated.SignatureResponse
-	require.NoError(t, json.NewDecoder(again.Body).Decode(&second))
-	assert.Equal(t, body.Records, second.Records, "the route is idempotent")
-	assert.Equal(t, 2, provider.updates, "and republished again")
+	require.Equal(t, http.StatusNotImplemented, resp.StatusCode)
+	assert.Equal(t, "not_implemented", decodeError(t, resp).Error)
 }
 
 // TestRecordRoutesRefuse checks each refusal of the two routes in the
@@ -158,24 +106,18 @@ func TestRecordRoutesRefuse(t *testing.T) {
 	}{
 		"record for an unknown name":          {"nobody.agents.example.test", "record", `{"signingKid":"` + kid + `"}`, "", http.StatusNotFound, "not_found"},
 		"record for a non-name":               {"not%20a%20name", "record", `{"signingKid":"` + kid + `"}`, "", http.StatusNotFound, "not_found"},
-		"signature for an unknown name":       {"nobody.agents.example.test", "signature", `{"signature":""}`, "", http.StatusNotFound, "not_found"},
 		"record without a body":               {recordFQDN, "record", ``, "", http.StatusBadRequest, "bad_request"},
 		"record with no signingKid":           {recordFQDN, "record", `{}`, "", http.StatusBadRequest, "bad_request"},
 		"record with a kid of the wrong type": {recordFQDN, "record", `{"signingKid":1}`, "", http.StatusBadRequest, "bad_request"},
-		"signature without a body":            {recordFQDN, "signature", ``, "", http.StatusBadRequest, "bad_request"},
-		"signature with no signature":         {recordFQDN, "signature", `{}`, "", http.StatusBadRequest, "bad_request"},
 		"record with an empty kid":            {recordFQDN, "record", `{"signingKid":""}`, "", http.StatusUnprocessableEntity, "signing_kid_empty"},
 		"record naming the operational key":   {recordFQDN, "record", `{"signingKid":"` + testkeys.Thumbprint(t, "ed25519-b") + `"}`, "", http.StatusUnprocessableEntity, "signing_kid_mismatch"},
 		"record for a retired agent":          {recordFQDN, "record", `{"signingKid":"` + kid + `"}`, dnsidlog.AgentStateRetired, http.StatusConflict, "wrong_state"},
 		"record for a revoked agent":          {recordFQDN, "record", `{"signingKid":"` + kid + `"}`, dnsidlog.AgentStateRevoked, http.StatusConflict, "wrong_state"},
-		"signature for a retired agent":       {recordFQDN, "signature", `{"signature":""}`, dnsidlog.AgentStateRetired, http.StatusConflict, "wrong_state"},
-		"signature for a revoked agent":       {recordFQDN, "signature", `{"signature":""}`, dnsidlog.AgentStateRevoked, http.StatusConflict, "wrong_state"},
 		"record for an active agent":          {recordFQDN, "record", `{"signingKid":"` + kid + `"}`, dnsidlog.AgentStateActive, http.StatusOK, ""},
-		"signature for an active agent":       {recordFQDN, "signature", `{"signature":""}`, dnsidlog.AgentStateActive, http.StatusAccepted, ""},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			h, r, store, _ := recordServer(t)
+			h, r, store := recordServer(t)
 			if tc.state != "" {
 				putInState(t, r, store, recordFQDN, tc.state)
 			}
@@ -205,10 +147,10 @@ func TestRecordRoutesNeedAPrincipal(t *testing.T) {
 }
 
 // TestRecordRoutesWithoutRegistry checks that a server built without a
-// registry answers both routes 500.
+// registry answers the record route 500.
 func TestRecordRoutesWithoutRegistry(t *testing.T) {
 	h := New(Deps{Authenticator: Anonymous{}})
-	for route, body := range map[string]string{"record": `{"signingKid":"k"}`, "signature": `{"signature":""}`} {
+	for route, body := range map[string]string{"record": `{"signingKid":"k"}`} {
 		resp := post(t, h, recordFQDN, route, body)
 		raw, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()

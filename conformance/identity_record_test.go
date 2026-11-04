@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
-	"strings"
 	"testing"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
@@ -97,20 +96,6 @@ func (r record) canonicalAnswer() string {
 	return string(body)
 }
 
-// signedAnswer is the signature route's passing answer: the record
-// signed by the ed25519-a fixture's private key, as the registry signs
-// it, in one TXT record.
-func (r record) signedAnswer(t *testing.T) string {
-	t.Helper()
-	return r.signedAnswerWith(t, fixturePrivate(t, "ed25519-a-private"))
-}
-
-// signedAnswerWith is signedAnswer with the signing key the test chooses.
-func (r record) signedAnswerWith(t *testing.T, priv ed25519.PrivateKey) string {
-	t.Helper()
-	return signatureAnswer(r.signedTXT(t, priv))
-}
-
 // signedTXT is the record signed by priv as one TXT value, as the
 // registry publishes it.
 func (r record) signedTXT(t *testing.T, priv ed25519.PrivateKey) string {
@@ -126,23 +111,6 @@ func (r record) withSignature(t *testing.T, sg string) string {
 	require.NoError(t, err)
 	return value
 }
-
-// signatureAnswer is the signature route's answer carrying the TXT
-// record with the given value and the stub's address record beside it.
-func signatureAnswer(value string) string {
-	body, _ := json.Marshal(map[string]any{
-		"fqdn": stubFQDN, "status": "publishing", "message": "the registry published the records",
-		"records": []map[string]any{
-			{"name": "_dnsid." + stubFQDN + ".", "type": "TXT", "ttl": 300, "value": value},
-			{"name": stubFQDN + ".", "type": "A", "ttl": 300, "value": "192.0.2.10"},
-		},
-	})
-	return string(body)
-}
-
-// addressRecord is the stub's address record as signatureAnswer encodes
-// it, for a test that changes or drops it.
-const addressRecord = `,{"name":"` + stubFQDN + `.","ttl":300,"type":"A","value":"192.0.2.10"}`
 
 // fixturePrivate returns the Ed25519 private key a private fixture holds
 // in d.
@@ -195,129 +163,6 @@ func TestCanonicalRecordFails(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			status, out := runCore(t, tc.stub.target(t), "@canonical-record")
-			assert.Equalf(t, 1, status, "report:\n%s", out)
-			assert.Contains(t, out, tc.detail)
-			assert.Contains(t, out, "1 scenarios (1 failed)")
-		})
-	}
-}
-
-// TestSignRecordPasses checks the passing shape of the signature
-// scenario.
-func TestSignRecordPasses(t *testing.T) {
-	stub := &stubRegistrar{}
-	status, out := runCore(t, stub.target(t), "@sign-record")
-	require.Equalf(t, 0, status, "report:\n%s", out)
-	assert.Contains(t, out, "1 scenarios (1 passed)")
-}
-
-// TestSignRecordFails gives the registry one wrong signature answer at
-// a time and checks the run fails with a detail naming the fault.
-func TestSignRecordFails(t *testing.T) {
-	rec := stubRecord(t)
-	passing := rec.signedAnswer(t)
-	oneRecord := `"records":[{`
-	require.Contains(t, passing, oneRecord)
-	twoRecords := strings.Replace(passing, `"records":[`, `"records":[{"name":"_dnsid.`+stubFQDN+`.","type":"TXT","ttl":300,"value":"v=dnsid-draft-01"},`, 1)
-	otherKey := rec.signedAnswerWith(t, fixturePrivate(t, "rfc8037-private"))
-	cases := map[string]struct {
-		stub   stubRegistrar
-		detail string
-	}{
-		"not implemented":  {stubRegistrar{signature: answer{http.StatusNotImplemented, `{"error":"not_implemented","message":"no"}`}}, "returned HTTP 501 not_implemented: no, want 202"},
-		"answered 200":     {stubRegistrar{signature: answer{http.StatusOK, passing}}, "returned HTTP 200 with no error code in the body, want 202"},
-		"other fqdn":       {stubRegistrar{signature: answer{http.StatusAccepted, replace(passing, `"fqdn":"`+stubFQDN+`"`, `"fqdn":"other.agents.test"`)}}, `returned fqdn "other.agents.test"`},
-		"wrong status":     {stubRegistrar{signature: answer{http.StatusAccepted, replace(passing, `"status":"publishing"`, `"status":"ready_for_publication"`)}}, `returned status "ready_for_publication", want "publishing"`},
-		"no records":       {stubRegistrar{signature: answer{http.StatusAccepted, replace(passing, oneRecord, `"records":[],"x":[{`)}}, "returned no records"},
-		"two records":      {stubRegistrar{signature: answer{http.StatusAccepted, twoRecords}}, `returned 2 records named "_dnsid.` + stubFQDN + `.", want exactly one`},
-		"txt record alone": {stubRegistrar{signature: answer{http.StatusAccepted, replace(passing, addressRecord, ``)}}, ""},
-		"wrong name":       {stubRegistrar{signature: answer{http.StatusAccepted, replace(passing, `"name":"_dnsid.`+stubFQDN+`."`, `"name":"_dnsid.`+stubFQDN+`"`)}}, `returned 0 records named "_dnsid.` + stubFQDN + `.", want exactly one`},
-		"wrong type":       {stubRegistrar{signature: answer{http.StatusAccepted, replace(passing, `"type":"TXT"`, `"type":"CNAME"`)}}, `returned a record of type "CNAME", want TXT`},
-		"zero ttl":         {stubRegistrar{signature: answer{http.StatusAccepted, replace(passing, `"ttl":300`, `"ttl":0`)}}, "returned a record with ttl 0, want a positive integer"},
-		"value not parsed": {stubRegistrar{signature: answer{http.StatusAccepted, signatureAnswer("nonsense")}}, "returned a record value that dnsid-go does not parse"},
-		"value unsigned":   {stubRegistrar{signature: answer{http.StatusAccepted, signatureAnswer(string(rec.rec.CanonicalContent()))}}, "returned a record value that dnsid-go does not parse"},
-		"other content":    {stubRegistrar{signature: answer{http.StatusAccepted, replace(passing, "gi=example.test", "gi=other.test")}}, "returned a record that does not validate for " + stubFQDN},
-		"wrong key":        {stubRegistrar{signature: answer{http.StatusAccepted, otherKey}}, "returned a signature that does not verify against the entity key"},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			status, out := runCore(t, tc.stub.target(t), "@sign-record")
-			if tc.detail == "" {
-				assert.Equalf(t, 0, status, "report:\n%s", out)
-				assert.Contains(t, out, "1 scenarios (1 passed)")
-				return
-			}
-			assert.Equalf(t, 1, status, "report:\n%s", out)
-			assert.Contains(t, out, tc.detail)
-			assert.Contains(t, out, "1 scenarios (1 failed)")
-		})
-	}
-}
-
-// TestRepublishRecordPasses checks the passing shape of the republish
-// scenario: the status says the records are published, and the
-// signature route was called twice and answered the same records.
-func TestRepublishRecordPasses(t *testing.T) {
-	stub := &stubRegistrar{}
-	status, out := runCore(t, stub.target(t), "@republish-record")
-	require.Equalf(t, 0, status, "report:\n%s", out)
-	assert.Contains(t, out, "1 scenarios (1 passed)")
-	assert.Equal(t, 2, stub.signatures, "the signature route was asked twice")
-
-	t.Run("the TXT record alone", func(t *testing.T) {
-		stub := &stubRegistrar{signature: answer{http.StatusAccepted, replace(stubRecord(t).signedAnswer(t), addressRecord, ``)}}
-		status, out := runCore(t, stub.target(t), "@republish-record")
-		assert.Equalf(t, 0, status, "report:\n%s", out)
-		assert.Contains(t, out, "1 scenarios (1 passed)")
-	})
-	for name, value := range map[string]string{
-		"an AAAA record": `{"name":"` + stubFQDN + `.","ttl":300,"type":"AAAA","value":"2001:db8::10"}`,
-		"a CNAME record": `{"name":"` + stubFQDN + `.","ttl":300,"type":"CNAME","value":"ingress.example.test."}`,
-		"a record first": `{"name":"` + stubFQDN + `.","ttl":300,"type":"A","value":"192.0.2.10"},{"name":"_dnsid.` + stubFQDN + `.","ttl":300,"type":"TXT","value":"v=dnsid-draft-01"}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			passing := stubRecord(t).signedAnswer(t)
-			body := replace(passing, addressRecord[1:], value)
-			if name == "a record first" {
-				// The address record ahead of the TXT record: the order is
-				// the registry's; the TXT record is found by name.
-				body = replace(replace(passing, addressRecord, ``), `"records":[`, `"records":[`+value[:strings.Index(value, `},{`)+1]+`,`)
-			}
-			stub := &stubRegistrar{signature: answer{http.StatusAccepted, body}}
-			status, out := runCore(t, stub.target(t), "@republish-record")
-			assert.Equalf(t, 0, status, "report:\n%s", out)
-		})
-	}
-}
-
-// TestRepublishRecordFails gives the registry one wrong answer at a time
-// and checks the run fails with a detail naming the fault.
-func TestRepublishRecordFails(t *testing.T) {
-	rec := stubRecord(t)
-	passing := rec.signedAnswer(t)
-	otherKey := rec.signedAnswerWith(t, fixturePrivate(t, "rfc8037-private"))
-	cases := map[string]struct {
-		stub   stubRegistrar
-		detail string
-	}{
-		"dns_published false":                   {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `"dns_published":true`, `"dns_published":false`)}}, `returned dns_published "false", want "true"`},
-		"dns_published missing":                 {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `"dns_published":true,`, ``)}}, "returned no dns_published"},
-		"second signature refused":              {stubRegistrar{signatureAgain: answer{http.StatusConflict, `{"error":"wrong_state","message":"withdrawn"}`}}, "returned HTTP 409 wrong_state: withdrawn, want 202"},
-		"differing records":                     {stubRegistrar{signatureAgain: answer{http.StatusAccepted, otherKey}}, "returned records that differ from the earlier answer's"},
-		"no records":                            {stubRegistrar{signature: answer{http.StatusAccepted, replace(passing, `"records":[{`, `"records":[],"x":[{`)}}, "returned no records"},
-		"a record at another name":              {stubRegistrar{signature: answer{http.StatusAccepted, replace(passing, `"name":"`+stubFQDN+`."`, `"name":"other.`+stubZone+`."`)}}, `returned a record named "other.` + stubZone + `.", want only`},
-		"an address record of another type":     {stubRegistrar{signature: answer{http.StatusAccepted, replace(passing, `"type":"A"`, `"type":"MX"`)}}, `returned a record of type "MX" at "` + stubFQDN + `.", want A, AAAA or CNAME`},
-		"an A record that is not an address":    {stubRegistrar{signature: answer{http.StatusAccepted, replace(passing, `"value":"192.0.2.10"`, `"value":"2001:db8::10"`)}}, `returned an A record with value "2001:db8::10", want an IPv4 address`},
-		"an AAAA record that is not an address": {stubRegistrar{signature: answer{http.StatusAccepted, replace(passing, `"type":"A","value":"192.0.2.10"`, `"type":"AAAA","value":"192.0.2.10"`)}}, `returned an AAAA record with value "192.0.2.10", want an IPv6 address`},
-		"a CNAME that is not absolute":          {stubRegistrar{signature: answer{http.StatusAccepted, replace(passing, `"type":"A","value":"192.0.2.10"`, `"type":"CNAME","value":"ingress.example.test"`)}}, `returned a CNAME record with value "ingress.example.test", want an absolute name`},
-		"an address record without a ttl":       {stubRegistrar{signature: answer{http.StatusAccepted, replace(passing, `"ttl":300,"type":"A"`, `"ttl":0,"type":"A"`)}}, "returned a record with ttl 0, want a positive integer"},
-		"two address records":                   {stubRegistrar{signature: answer{http.StatusAccepted, replace(passing, addressRecord, addressRecord+addressRecord)}}, "returned 2 address records"},
-		"no TXT record":                         {stubRegistrar{signature: answer{http.StatusAccepted, replace(passing, `"name":"_dnsid.`+stubFQDN+`."`, `"name":"`+stubFQDN+`."`)}}, `returned a record of type "TXT" at "` + stubFQDN + `.", want A, AAAA or CNAME`},
-		"wrong key":                             {stubRegistrar{signature: answer{http.StatusAccepted, otherKey}}, "returned a signature that does not verify against the entity key"},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			status, out := runCore(t, tc.stub.target(t), "@republish-record")
 			assert.Equalf(t, 1, status, "report:\n%s", out)
 			assert.Contains(t, out, tc.detail)
 			assert.Contains(t, out, "1 scenarios (1 failed)")

@@ -51,8 +51,8 @@ func (s *recordingSink) Emit(_ context.Context, e Event) { s.events = append(s.e
 
 // TestEventsEmittedAfterCommit: the registration, an activation and a
 // revoke each emit one event with the states, the time and the reason; a
-// refused move, an unknown agent and a transition the provider refuses
-// emit nothing, since nothing committed.
+// refused move, an unknown agent, a move that fails and a name already
+// taken emit nothing, since nothing committed.
 func TestEventsEmittedAfterCommit(t *testing.T) {
 	const fqdn = "alice.agents.example.test"
 	provider := &countingProvider{fakeProvider: newFakeProvider("agents.example.test")}
@@ -69,13 +69,12 @@ func TestEventsEmittedAfterCommit(t *testing.T) {
 	assert.Equal(t, Event{FQDN: fqdn, From: dnsidlog.AgentStatePending, To: dnsidlog.AgentStateProvisioning, At: t0}, sink.events[0])
 	assert.Equal(t, EventCreated, sink.events[0].Type())
 
-	provider.refuse = errors.New("the DNS API is away")
-	_, err = r.transition(t.Context(), fqdn, activate)
-	require.ErrorIs(t, err, provider.refuse)
-	_, err = r.Create(t.Context(), CreateRequest{Domain: "bob.agents.example.test", OperationalKey: key})
-	require.ErrorIs(t, err, provider.refuse)
+	moveErr := errors.New("the move is refused")
+	_, err = r.transition(t.Context(), fqdn, func(*Agent) error { return moveErr })
+	require.ErrorIs(t, err, moveErr)
+	_, err = r.Create(t.Context(), CreateRequest{Domain: fqdn, OperationalKey: key})
+	require.ErrorIs(t, err, ErrAgentExists)
 	assert.Len(t, sink.events, 1, "a rolled-back transition or registration emits nothing")
-	provider.refuse = nil
 
 	_, err = r.transition(t.Context(), fqdn, activate)
 	require.NoError(t, err)

@@ -2,7 +2,6 @@ package registry
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -13,14 +12,10 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
-// ErrNotPublished reports a Republish for an agent whose records are
-// withdrawn: one in a terminal state.
-var ErrNotPublished = errors.New("registry: the agent's records are not published")
-
-// Published reports whether an agent in state has its records in DNS:
-// PROVISIONING and ACTIVE are published, every other state is not. The
-// transition and the publication land together, so the state is the
-// record of it and nothing else is stored.
+// Published reports whether the records of an agent in state belong in
+// DNS: PROVISIONING and ACTIVE are published, every other state is not.
+// The resume pending process writes DNS to match (sync), so nothing else
+// is stored.
 func Published(state dnsidlog.AgentState) bool {
 	return state == dnsidlog.AgentStateProvisioning || state == dnsidlog.AgentStateActive
 }
@@ -80,46 +75,12 @@ func (r *Registry) Records(agent *Agent) ([]Record, error) {
 	}, nil
 }
 
-// Republish puts the agent's records in DNS again and returns them as
-// published. It runs inside a store transaction, so it cannot cross a
-// transition of the same agent. It returns ErrInvalidDomain for a name
-// that is not a DNS name, ErrAgentNotFound for one the store does not
-// hold, and ErrNotPublished for an agent whose records are withdrawn.
-func (r *Registry) Republish(ctx context.Context, fqdn string) ([]Record, error) {
-	name, err := dnsid.NormalizeFQDN(fqdn)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
-	}
-	var records []Record
-	err = r.store.InTransaction(ctx, func(tx Store) error {
-		agent, err := tx.GetAgent(ctx, name)
-		if err != nil {
-			return err
-		}
-		if !Published(agent.State) {
-			return fmt.Errorf("%w: %s is %s", ErrNotPublished, agent.FQDN, agent.State)
-		}
-		if records, err = r.Records(agent); err != nil {
-			return err
-		}
-		if err := r.dns.Update(ctx, agent.Zone, agent.FQDN, records); err != nil {
-			return fmt.Errorf("registry: republishing the records of %s: %w", agent.FQDN, err)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return records, nil
-}
-
 // transition moves the agent named fqdn with move, Agent.Transition or
 // Agent.Revoke on the agent as stored, in one store transaction that
-// writes the agent back and then publishes or withdraws its records, so
-// the state and DNS change together or not at all, and then emits the
-// transition's event. It returns the agent as stored, ErrInvalidDomain,
-// ErrAgentNotFound, move's error as it is, or the provider's error
-// wrapped. Activation, revoke, cancel and retire go through here.
+// writes the agent back, and then emits the transition's event. It
+// touches only the store and the event sink. It returns the agent as
+// stored, ErrInvalidDomain, ErrAgentNotFound, or move's or the store's
+// error as it is. Activation, revoke, cancel and retire go through here.
 func (r *Registry) transition(ctx context.Context, fqdn string, move func(*Agent) error) (*Agent, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {
@@ -138,10 +99,7 @@ func (r *Registry) transition(ctx context.Context, fqdn string, move func(*Agent
 		if err := move(agent); err != nil {
 			return err
 		}
-		if err := tx.UpdateAgent(ctx, agent); err != nil {
-			return err
-		}
-		return r.publish(ctx, agent, from)
+		return tx.UpdateAgent(ctx, agent)
 	})
 	if err != nil {
 		return nil, err
@@ -152,37 +110,23 @@ func (r *Registry) transition(ctx context.Context, fqdn string, move func(*Agent
 	return agent, nil
 }
 
-// publish puts the agent's records in DNS as its move from the state
-// from says: Publish on entering a published state, Update on moving
-// between two, Remove on leaving one, and nothing between two
-// unpublished states or when the state did not change, as when a finish
-// only advances the head. The state decides, not the provider's sentinels:
-// a sentinel then means the store and DNS disagree, which is an error
-// the operator should see rather than one the registry papers over.
-func (r *Registry) publish(ctx context.Context, agent *Agent, from dnsidlog.AgentState) error {
-	was, is := Published(from), Published(agent.State)
-	switch {
-	case from == agent.State:
-	case !was && is:
-		records, err := r.Records(agent)
-		if err != nil {
-			return err
-		}
-		if err := r.dns.Publish(ctx, agent.Zone, agent.FQDN, records); err != nil {
-			return fmt.Errorf("registry: publishing the records of %s: %w", agent.FQDN, err)
-		}
-	case was && is:
-		records, err := r.Records(agent)
-		if err != nil {
-			return err
-		}
-		if err := r.dns.Update(ctx, agent.Zone, agent.FQDN, records); err != nil {
-			return fmt.Errorf("registry: republishing the records of %s: %w", agent.FQDN, err)
-		}
-	case was && !is:
+// sync puts in DNS what the agent's stored state calls for: its records
+// when Published(agent.State), none otherwise. Both provider calls are
+// idempotent, so resume repeats sync on every run until it takes. It
+// returns the provider's error wrapped.
+func (r *Registry) sync(ctx context.Context, agent *Agent) error {
+	if !Published(agent.State) {
 		if err := r.dns.Remove(ctx, agent.Zone, agent.FQDN); err != nil {
 			return fmt.Errorf("registry: withdrawing the records of %s: %w", agent.FQDN, err)
 		}
+		return nil
+	}
+	records, err := r.Records(agent)
+	if err != nil {
+		return err
+	}
+	if err := r.dns.Publish(ctx, agent.Zone, agent.FQDN, records); err != nil {
+		return fmt.Errorf("registry: publishing the records of %s: %w", agent.FQDN, err)
 	}
 	return nil
 }

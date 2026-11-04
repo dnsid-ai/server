@@ -57,9 +57,9 @@ const agentMarker = "agent "
 
 // Provider implements registry.DNSProvider over a directory of zone
 // files named db.<zone>. A zone is held when its file exists; every
-// publish, update and remove rewrites the zone's file with the SOA
-// serial advanced, which is what a nameserver reloads on. It is safe
-// for concurrent use.
+// publish, and every remove of records the agent has, rewrites the
+// zone's file with the SOA serial advanced, which is what a nameserver
+// reloads on. It is safe for concurrent use.
 type Provider struct {
 	dir        string
 	nameserver string
@@ -136,27 +136,6 @@ func (p *Provider) Publish(ctx context.Context, zoneName, fqdn string, records [
 	if err != nil {
 		return err
 	}
-	if _, ok := z.agents[fqdn]; ok {
-		return fmt.Errorf("%w: %s", registry.ErrRecordsExist, fqdn)
-	}
-	return p.commit(z, fqdn, records)
-}
-
-// Update implements registry.DNSProvider.
-func (p *Provider) Update(ctx context.Context, zoneName, fqdn string, records []registry.Record) error {
-	zoneName, fqdn, records, err := check(ctx, zoneName, fqdn, records)
-	if err != nil {
-		return err
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	z, err := p.held(zoneName)
-	if err != nil {
-		return err
-	}
-	if _, ok := z.agents[fqdn]; !ok {
-		return fmt.Errorf("%w: %s", registry.ErrNoRecords, fqdn)
-	}
 	return p.commit(z, fqdn, records)
 }
 
@@ -173,7 +152,7 @@ func (p *Provider) Remove(ctx context.Context, zoneName, fqdn string) error {
 		return err
 	}
 	if _, ok := z.agents[fqdn]; !ok {
-		return fmt.Errorf("%w: %s", registry.ErrNoRecords, fqdn)
+		return nil
 	}
 	return p.commit(z, fqdn, nil)
 }

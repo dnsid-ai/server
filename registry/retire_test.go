@@ -93,7 +93,8 @@ func TestRetire(t *testing.T) {
 }
 
 // TestRetireRefuses: each refusal leaves the agent, the journal and the
-// log as they were.
+// log as they were; a withdrawal DNS refuses is no refusal, and the pass
+// withdraws.
 func TestRetireRefuses(t *testing.T) {
 	ctx := context.Background()
 	t.Run("provisioning", func(t *testing.T) {
@@ -134,19 +135,22 @@ func TestRetireRefuses(t *testing.T) {
 		s := newRevoking(t, l, j)
 		s.activate(t)
 		s.provider.refuse = errors.New("provider down")
-		_, _, err := s.r.Retire(ctx, recordFQDN)
-		assert.ErrorIs(t, err, s.provider.refuse)
-		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
-		assert.Len(t, s.sink.types(), 2, "no RETIRED event")
+		agent, pending, err := s.r.Retire(ctx, recordFQDN)
+		require.NoError(t, err, "a withdrawal the provider refuses is not an error")
+		assert.True(t, pending, "the row waits for DNS")
+		assert.Equal(t, dnsidlog.AgentStateRetired, agent.State)
+		assert.Equal(t, dnsidlog.AgentStateRetired, s.agent(t).State)
+		assert.Len(t, s.sink.types(), 3, "the RETIRED event")
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRetirement}, queueTypes(t, j), "the row stays")
 		assertLogSize(t, l, 2)
-		assert.Equal(t, uint64(1), s.agent(t).Head.Sequence, "the log leads the store")
+		assert.Equal(t, uint64(1), s.agent(t).Head.Sequence, "the RETIREMENT is in the log")
+		assert.Len(t, s.provider.Lookup("_dnsid."+recordFQDN), 1, "the records are still published")
 
 		s.provider.refuse = nil
 		left, err := s.r.ResumePending(ctx)
 		require.NoError(t, err)
-		assert.Empty(t, left)
-		assert.Equal(t, dnsidlog.AgentStateRetired, s.agent(t).State, "the pass makes the move")
+		assert.Empty(t, left, "the pass withdraws and completes the row")
+		assert.Empty(t, s.provider.Lookup("_dnsid."+recordFQDN))
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRetirement), 1)
 	})
 	t.Run("waits for the ISSUANCE append", func(t *testing.T) {

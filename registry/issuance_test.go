@@ -33,8 +33,14 @@ func issuanceRegistry(t *testing.T, l registry.TransparencyLog) (*registry.Regis
 // agent countersigns with, loaded from the fixture through dnsid-go.
 func operationalProvider(t *testing.T) *dnsid.LocalKeyProvider {
 	t.Helper()
+	return keyProvider(t, "ed25519-a-private")
+}
+
+// keyProvider is the private fixture name as a dnsid.KeyProvider.
+func keyProvider(t *testing.T, name string) *dnsid.LocalKeyProvider {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "operational.json")
-	require.NoError(t, os.WriteFile(path, testkeys.JWK(t, "ed25519-a-private"), 0o600))
+	require.NoError(t, os.WriteFile(path, testkeys.JWK(t, name), 0o600))
 	kp, err := dnsid.NewLocalKeyProvider(path)
 	require.NoError(t, err)
 	return kp
@@ -168,9 +174,10 @@ func activate(ctx context.Context, r *registry.Registry, fqdn string, entry []by
 
 // TestActivate is the done-when check on the registry side: the submit
 // is acknowledged as submitting with the agent still PROVISIONING and its
-// name handed to Run; resuming it appends it to a real log, the
-// agent moves to ACTIVE with its records republished, and the same bytes
-// then answer the accepted preparation without touching the log again.
+// name handed to Run; resuming it publishes the agent's records and
+// appends the entry to a real log, the agent moves to ACTIVE, and the
+// same bytes then answer the accepted preparation without touching the
+// log again.
 func TestActivate(t *testing.T) {
 	l := openLog(t)
 	r, provider, store, _ := issuanceRegistry(t, l)
@@ -214,8 +221,8 @@ func TestActivate(t *testing.T) {
 	assert.Equal(t, dnsidlog.AgentStateActive, stored.State)
 	assert.True(t, stored.LastTransitionAt.Equal(t0))
 	assert.Equal(t, result, stored.Issuance, "the stored preparation is the result")
-	assert.Equal(t, 1, provider.updates, "the records were republished")
-	assert.Equal(t, 1, provider.publishes)
+	assert.Equal(t, 1, provider.publishes, "the resume published the records")
+	assert.Len(t, provider.Lookup("_dnsid."+recordFQDN), 1)
 
 	bundle, err := l.ReadEntryBundle(ctx, 0, 1)
 	require.NoError(t, err)
@@ -225,7 +232,7 @@ func TestActivate(t *testing.T) {
 		again, err := r.Activate(ctx, recordFQDN, entry)
 		require.NoError(t, err)
 		assert.Equal(t, result, again)
-		assert.Equal(t, 1, provider.updates, "nothing happened again")
+		assert.Equal(t, 1, provider.publishes, "nothing happened again")
 		_, err = l.ReadEntryBundle(ctx, 0, 2)
 		assert.Error(t, err, "the log still holds one entry")
 	})
@@ -336,35 +343,6 @@ func TestActivateRefuses(t *testing.T) {
 		assert.ErrorIs(t, err, registry.ErrAgentNotFound)
 		_, err = activate(ctx, r, "not a name", []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrInvalidDomain)
-	})
-	t.Run("provider refuses the republish", func(t *testing.T) {
-		l := openLog(t)
-		r, provider, store, _ := issuanceRegistry(t, l)
-		prepared, _, err := r.PrepareIssuance(ctx, recordFQDN)
-		require.NoError(t, err)
-		lr := entryLR(t, prepared)
-		entry := countersign(t, lr, prepared, operationalProvider(t))
-		provider.refuse = assert.AnError
-		_, err = activate(ctx, r, recordFQDN, entry)
-		require.ErrorIs(t, err, errStillPending, "the background finish fails")
-		stored, err := store.GetAgent(ctx, recordFQDN)
-		require.NoError(t, err)
-		assert.Equal(t, dnsidlog.AgentStateProvisioning, stored.State, "the move rolled back")
-		assert.Equal(t, registry.IssuancePrepared, stored.Issuance.State, "prepared until the finish")
-
-		again, err := r.Activate(ctx, recordFQDN, entry)
-		require.NoError(t, err)
-		assert.Equal(t, registry.IssuanceSubmitting, again.State, "the same bytes are still submitting")
-		provider.refuse = nil
-		left, err := r.ResumePending(ctx)
-		require.NoError(t, err)
-		assert.Empty(t, left, "the pass finishes")
-		result, err := r.Activate(ctx, recordFQDN, entry)
-		require.NoError(t, err)
-		assert.Equal(t, registry.IssuanceAccepted, result.State)
-		assert.Equal(t, uint64(0), result.Index)
-		assert.Equal(t, 1, provider.updates)
-		assertLogSize(t, l, 1)
 	})
 }
 

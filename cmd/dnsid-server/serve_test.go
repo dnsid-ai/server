@@ -626,50 +626,63 @@ dns:
 	})
 }
 
-// signatureRecords posts to the agent's signature route and returns the
-// status and the records it answered.
-func signatureRecords(t *testing.T, addr, fqdn string) (int, []generated.DNSRecord) {
+// issueAgent registers an agent at domain under the ed25519-a key, then
+// prepares, countersigns and submits its ISSUANCE and waits until the
+// entry is accepted, by which time the resume has published its records.
+func issueAgent(t *testing.T, addr, domain string) {
 	t.Helper()
-	resp, err := http.Post("http://"+addr+"/api/v1/agent/"+fqdn+"/signature", "application/json", strings.NewReader(`{"signature":""}`))
-	require.NoError(t, err)
-	defer resp.Body.Close()
-	var body generated.SignatureResponse
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	return resp.StatusCode, body.Records
+	post := func(path string, body []byte) (int, []byte) {
+		resp, err := http.Post("http://"+addr+path, "application/json", bytes.NewReader(body))
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return resp.StatusCode, raw
+	}
+	status, raw := post("/api/v1/agent", []byte(`{"managed":true,"domain":"`+domain+`","public_key":`+string(testkeys.JWK(t, "ed25519-a"))+`}`))
+	require.Equalf(t, http.StatusCreated, status, "register: %s", raw)
+	status, prepared := post("/api/v1/agent/"+domain+"/tlog/issuance/prepare", nil)
+	require.Equalf(t, http.StatusCreated, status, "prepare: %s", prepared)
+	status, raw = post("/api/v1/agent/"+domain+"/tlog/events", countersigned(t, prepared))
+	require.Equalf(t, http.StatusAccepted, status, "submit: %s", raw)
+	require.Eventually(t, func() bool {
+		_, detail := getStatus(t, addr, domain)
+		return detail.ChainRecordStatus != nil && *detail.ChainRecordStatus == generated.AgentDetailChainRecordStatusAccepted
+	}, 5*time.Second, 10*time.Millisecond, "the ISSUANCE is accepted")
 }
 
 // TestServeAddressRecord: each agent's name resolves to the external
 // URL's host: a CNAME to it when it is a name, an A when it is an IPv4
-// literal, and a CNAME to the zone apex when no external URL is set.
+// literal, and a CNAME to the zone apex when no external URL is set. The
+// records are in the zone file once the agent's ISSUANCE is submitted.
 func TestServeAddressRecord(t *testing.T) {
 	addr := freeAddr(t)
+	const fqdn = "agent.agents.example.test"
 	for name, tc := range map[string]struct {
 		externalURL string
-		record      generated.DNSRecord
+		record      string
 	}{
-		"a name":   {"external_url: https://Registry.Example.Test:8443\n", generated.DNSRecord{Name: "agent.agents.example.test.", Type: "CNAME", Ttl: 300, Value: "registry.example.test."}},
-		"an IP":    {"external_url: https://192.0.2.10\n", generated.DNSRecord{Name: "agent.agents.example.test.", Type: "A", Ttl: 300, Value: "192.0.2.10"}},
-		"the zone": {"", generated.DNSRecord{Name: "agent.agents.example.test.", Type: "CNAME", Ttl: 300, Value: "agents.example.test."}},
+		"a name":   {"external_url: https://Registry.Example.Test:8443\n", fqdn + ".\t300\tIN\tCNAME\tregistry.example.test.\t; agent " + fqdn + "\n"},
+		"an IP":    {"external_url: https://192.0.2.10\n", fqdn + ".\t300\tIN\tA\t192.0.2.10\t; agent " + fqdn + "\n"},
+		"the zone": {"", fqdn + ".\t300\tIN\tCNAME\tagents.example.test.\t; agent " + fqdn + "\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nzone: agents.example.test\n"+tc.externalURL+"auth:\n  name: anonymous\n")
-			var (
-				status  int
-				records []generated.DNSRecord
-				detail  generated.AgentDetail
-			)
+			data := t.TempDir()
+			path := writeConfig(t, "listen: "+addr+"\ndata: "+data+"\nzone: agents.example.test\n"+tc.externalURL+"auth:\n  name: anonymous\ndns:\n  name: zonefile\n")
+			var before generated.AgentDetail
 			serveFile(t, path, func(*syncBuffer) {
 				waitHealthy(t, addr)
-				createStatus, _ := createAgentNamed(t, addr, "agent.agents.example.test")
+				createStatus, _ := createAgentNamed(t, addr, "other.agents.example.test")
 				require.Equal(t, http.StatusCreated, createStatus)
-				_, detail = getStatus(t, addr, "agent.agents.example.test")
-				status, records = signatureRecords(t, addr, "agent.agents.example.test")
+				_, before = getStatus(t, addr, "other.agents.example.test")
+				issueAgent(t, addr, fqdn)
 			})
-			assert.True(t, detail.DnsPublished)
-			assert.Equal(t, http.StatusAccepted, status)
-			require.Len(t, records, 2)
-			assert.Equal(t, "TXT", records[0].Type)
-			assert.Equal(t, tc.record, records[1])
+			assert.False(t, before.DnsPublished, "nothing is published at registration")
+			body, err := os.ReadFile(filepath.Join(data, zonesDir, "db.agents.example.test"))
+			require.NoError(t, err)
+			assert.Contains(t, string(body), tc.record)
+			assert.Contains(t, string(body), "_dnsid."+fqdn+".\t300\tIN\tTXT\t")
+			assert.NotContains(t, string(body), "other.agents.example.test", "an agent with nothing submitted has no records")
 		})
 	}
 }
@@ -715,7 +728,7 @@ func TestServeRejectsZoneTheProviderDoesNotHold(t *testing.T) {
 // TestServeApex: a file whose provider holds a second zone registers that
 // zone's own name as an agent at its apex when the external URL's host
 // is an IP literal, with the records in the zone file beside the SOA and
-// NS; the local profile refuses its zone, test, since the API is served
+// NS once its ISSUANCE is submitted; the local profile refuses its zone, test, since the API is served
 // on that host.
 func TestServeApex(t *testing.T) {
 	addr := freeAddr(t)
@@ -733,18 +746,16 @@ dns:
     zones: [apex.example.test]
 `)
 	var (
-		createStatus, detailStatus int
-		created                    generated.CreatedAgent
-		detail                     generated.AgentDetail
+		detailStatus int
+		detail       generated.AgentDetail
 	)
 	serveFile(t, path, func(*syncBuffer) {
 		waitHealthy(t, addr)
-		createStatus, created = createAgentNamed(t, addr, "apex.example.test")
+		issueAgent(t, addr, "apex.example.test")
 		detailStatus, detail = getStatus(t, addr, "apex.example.test")
 	})
-	assert.Equal(t, http.StatusCreated, createStatus)
-	assert.Equal(t, "apex.example.test", created.Domain)
 	assert.Equal(t, http.StatusOK, detailStatus)
+	assert.Equal(t, "apex.example.test", detail.Domain)
 	assert.True(t, detail.DnsPublished)
 	body, err := os.ReadFile(filepath.Join(data, zonesDir, "db.apex.example.test"))
 	require.NoError(t, err)

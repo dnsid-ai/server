@@ -65,7 +65,7 @@ const (
 	statusURL     = "https://registry.test/.well-known/dnsid/status/" + stubFQDN
 	stubStream    = "c3R1Yi1zdHJlYW0tMQ"
 	logRef        = "c2sp-tlog:public:" + stubTLogPrefix + "#" + stubStream
-	provisioning  = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},"dns_published":true,` +
+	provisioning  = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},"dns_published":false,` +
 		`"publication_config":{"publish_profile":"dnsid-draft-01","ku_url":"` + jwksURL + `","ek_url":"` + entityKeyURL + `","governance_id":"` + stubEntity + `","status_url":"` + statusURL + `","log_ref":"` + logRef + `"},` +
 		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
 	ready = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"READY","protocolStatus":{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"},"dns_published":true,"chain_record_status":"accepted",` +
@@ -109,13 +109,10 @@ type stubRegistrar struct {
 	entityHosts     []string      // the hosts the entity key document is served on; nil means every API host
 	entityIsAgent   bool          // serve the registered operational key as the entity key
 	record          answer        // the record route's answer, built from the stub's record when zero
-	signature       answer        // the signature route's answer, the stub's record signed by its entity key when zero
 	document        answer        // the registered agent's status document
 	documentType    string        // its Content-Type
 	documentFor     string        // the name the last status document request named
-	signatureAgain  answer        // the signature route's answer from the second call on, the first's when zero
 	tlog            *stubTLog     // the log under the API's host; an empty one when nil
-	signatures      int           // how many times the signature route was called
 	active          answer        // the agent's status once activated, ready when zero
 	activeDocument  answer        // its status document once activated
 	prepare         answer        // the prepare route's answer, built from the registered key when zero
@@ -375,27 +372,12 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	if s.record.status == 0 {
 		s.record = answer{http.StatusOK, stubRecord(t).canonicalAnswer()}
 	}
-	if s.signature.status == 0 {
-		s.signature = answer{http.StatusAccepted, stubRecord(t).signedAnswer(t)}
-	}
 	api.HandleFunc("POST /api/v1/agent/{fqdn}/record", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != stubFQDN {
 			write(w, s.unknown)
 			return
 		}
 		write(w, s.record)
-	})
-	api.HandleFunc("POST /api/v1/agent/{fqdn}/signature", func(w http.ResponseWriter, r *http.Request) {
-		if r.PathValue("fqdn") != stubFQDN {
-			write(w, s.unknown)
-			return
-		}
-		s.signatures++
-		if s.signatures > 1 && s.signatureAgain.status != 0 {
-			write(w, s.signatureAgain)
-			return
-		}
-		write(w, s.signature)
 	})
 	api.HandleFunc("GET "+entityKeyPath, func(w http.ResponseWriter, r *http.Request) {
 		if s.entityHosts != nil && !slices.Contains(s.entityHosts, agentHost(r.Host)) {
@@ -571,7 +553,7 @@ func TestRegisterApex(t *testing.T) {
 		stub := &stubRegistrar{}
 		status, out := runCore(t, stub.target(t), apexTags)
 		assert.Equalf(t, 0, status, "report:\n%s", out)
-		assert.Contains(t, out, "8 steps (1 passed, 7 skipped)", "godog counts a skipped scenario as passed and its steps as skipped")
+		assert.Contains(t, out, "14 steps (1 passed, 13 skipped)", "godog counts a skipped scenario as passed and its steps as skipped")
 		assert.Empty(t, stub.bodies, "nothing was registered")
 	})
 
@@ -579,10 +561,11 @@ func TestRegisterApex(t *testing.T) {
 		stub   stubRegistrar
 		detail string
 	}{
-		"refused":        {stubRegistrar{apexZone: "other.test"}, "HTTP 400"},
-		"another name":   {stubRegistrar{apexZone: "x." + stubZone}, `domain "` + stubFQDN + `", want "x.` + stubZone + `" as --apex-zone names it`},
-		"not published":  {stubRegistrar{apexZone: stubFQDN, status: answer{http.StatusOK, replace(provisioning, `"dns_published":true`, `"dns_published":false`)}}, `dns_published "false", want "true"`},
-		"not a DNS name": {stubRegistrar{apexZone: "not a zone"}, "is not a DNS name"},
+		"refused":         {stubRegistrar{apexZone: "other.test"}, "HTTP 400"},
+		"another name":    {stubRegistrar{apexZone: "x." + stubZone}, `domain "` + stubFQDN + `", want "x.` + stubZone + `" as --apex-zone names it`},
+		"not published":   {stubRegistrar{apexZone: stubFQDN, active: answer{http.StatusOK, replace(ready, `"dns_published":true`, `"dns_published":false`)}}, `dns_published "false", want "true"`},
+		"published early": {stubRegistrar{apexZone: stubFQDN, status: answer{http.StatusOK, replace(provisioning, `"dns_published":false`, `"dns_published":true`)}}, `dns_published "true", want "false"`},
+		"not a DNS name":  {stubRegistrar{apexZone: "not a zone"}, "is not a DNS name"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

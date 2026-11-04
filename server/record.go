@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -80,47 +79,5 @@ func (s *server) GetIdentityRecord(ctx context.Context, req generated.GetIdentit
 		CanonicalContent: string(rec.CanonicalContent()),
 		SigningKid:       kid,
 		Tags:             dnsid.Tags(rec),
-	}, nil
-}
-
-// SubmitSignature answers POST /api/v1/agent/{fqdn}/signature by
-// republishing the agent's records through the registry and answering
-// them as published: the TXT record signed by the entity key and the
-// address record beside it. The registry holds the entity key, so the
-// body's signature is read and ignored, and a second call republishes
-// and answers the same records.
-func (s *server) SubmitSignature(ctx context.Context, req generated.SubmitSignatureRequestObject) (generated.SubmitSignatureResponseObject, error) {
-	agent, refused, err := s.recordAgent(ctx, req.Fqdn)
-	if err != nil {
-		return nil, err
-	}
-	if refused != nil {
-		switch refused.status {
-		case http.StatusNotFound:
-			return generated.SubmitSignature404JSONResponse{NotFoundJSONResponse: generated.NotFoundJSONResponse(refused.body)}, nil
-		default:
-			return generated.SubmitSignature409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(refused.body)}, nil
-		}
-	}
-	published, err := s.deps.Registry.Republish(ctx, agent.FQDN)
-	if errors.Is(err, registry.ErrNotPublished) {
-		// The agent reached a terminal state between the lookup and the
-		// republish; answer as the lookup would have.
-		return generated.SubmitSignature409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(
-			keyWrongState, "the agent's record is withdrawn"))}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	records := make([]generated.DNSRecord, len(published))
-	for i, r := range published {
-		records[i] = generated.DNSRecord{Name: r.Name, Type: r.Type, Ttl: int(r.TTL / time.Second), Value: r.Value}
-	}
-	message := "the registry signed the record with its entity key and published the records in the agent's zone"
-	return generated.SubmitSignature202JSONResponse{
-		Fqdn:    agent.FQDN,
-		Status:  generated.PublicationStatusPublishing,
-		Message: &message,
-		Records: records,
 	}, nil
 }

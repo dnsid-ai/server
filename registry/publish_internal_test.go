@@ -82,20 +82,6 @@ func (p *fakeProvider) Publish(_ context.Context, zone, fqdn string, records []R
 	if zone != p.zone {
 		return ErrZoneNotHeld
 	}
-	if _, ok := p.agents[fqdn]; ok {
-		return ErrRecordsExist
-	}
-	p.agents[fqdn] = records
-	return nil
-}
-
-func (p *fakeProvider) Update(_ context.Context, zone, fqdn string, records []Record) error {
-	if zone != p.zone {
-		return ErrZoneNotHeld
-	}
-	if _, ok := p.agents[fqdn]; !ok {
-		return ErrNoRecords
-	}
 	p.agents[fqdn] = records
 	return nil
 }
@@ -103,9 +89,6 @@ func (p *fakeProvider) Update(_ context.Context, zone, fqdn string, records []Re
 func (p *fakeProvider) Remove(_ context.Context, zone, fqdn string) error {
 	if zone != p.zone {
 		return ErrZoneNotHeld
-	}
-	if _, ok := p.agents[fqdn]; !ok {
-		return ErrNoRecords
 	}
 	delete(p.agents, fqdn)
 	return nil
@@ -149,8 +132,8 @@ func (s *fixtureSigner) Sign(message []byte) ([]byte, error) {
 // refusing every write when refuse is set.
 type countingProvider struct {
 	*fakeProvider
-	publishes, updates, removes int
-	refuse                      error
+	publishes, removes int
+	refuse             error
 }
 
 func (p *countingProvider) Publish(ctx context.Context, zone, fqdn string, records []Record) error {
@@ -159,14 +142,6 @@ func (p *countingProvider) Publish(ctx context.Context, zone, fqdn string, recor
 	}
 	p.publishes++
 	return p.fakeProvider.Publish(ctx, zone, fqdn, records)
-}
-
-func (p *countingProvider) Update(ctx context.Context, zone, fqdn string, records []Record) error {
-	if p.refuse != nil {
-		return p.refuse
-	}
-	p.updates++
-	return p.fakeProvider.Update(ctx, zone, fqdn, records)
 }
 
 func (p *countingProvider) Remove(ctx context.Context, zone, fqdn string) error {
@@ -191,48 +166,82 @@ func transitionRegistry(t *testing.T) (*Registry, *countingProvider, *fakeStore)
 	require.NoError(t, err)
 	_, err = r.Create(context.Background(), CreateRequest{Domain: "alice.agents.example.test", OperationalKey: key})
 	require.NoError(t, err)
-	require.Equal(t, 1, provider.publishes)
+	require.Equal(t, 0, provider.publishes)
 	return r, provider, store
 }
 
 // activate is the move step 5.3 makes.
 func activate(a *Agent) error { return a.Transition(dnsidlog.AgentStateActive, t0) }
 
-// TestTransitionPublishesByState: a move to ACTIVE republishes, a move
-// to RETIRED withdraws, and a revoke from PROVISIONING withdraws, each
-// with the stored state following.
-func TestTransitionPublishesByState(t *testing.T) {
+// TestTransitionTouchesNoDNS: a move to ACTIVE, to RETIRED and a revoke
+// from PROVISIONING each store the state and make no provider call.
+func TestTransitionTouchesNoDNS(t *testing.T) {
 	const fqdn = "alice.agents.example.test"
 	r, provider, store := transitionRegistry(t)
-	before := provider.Lookup("_dnsid." + fqdn)
 
 	agent, err := r.transition(context.Background(), "Alice.Agents.Example.Test.", activate)
 	require.NoError(t, err)
 	assert.Equal(t, dnsidlog.AgentStateActive, agent.State)
 	assert.Equal(t, dnsidlog.AgentStateActive, store.agents[fqdn].State)
-	assert.Equal(t, 1, provider.updates, "the provider saw an update")
-	assert.Equal(t, before, provider.Lookup("_dnsid."+fqdn), "the record does not carry the state, so the value is the same")
-	assert.Len(t, provider.Lookup(fqdn), 1)
-
 	agent, err = r.transition(context.Background(), fqdn, func(a *Agent) error { return a.Transition(dnsidlog.AgentStateRetired, t0) })
 	require.NoError(t, err)
 	assert.Equal(t, dnsidlog.AgentStateRetired, agent.State)
 	assert.Equal(t, dnsidlog.AgentStateRetired, store.agents[fqdn].State)
-	assert.Equal(t, 1, provider.removes)
-	assert.Empty(t, provider.Lookup("_dnsid."+fqdn), "the TXT record is withdrawn")
-	assert.Empty(t, provider.Lookup(fqdn), "the address record is withdrawn")
 
-	t.Run("revoked from provisioning", func(t *testing.T) {
-		r, provider, store := transitionRegistry(t)
-		agent, err := r.transition(context.Background(), fqdn, func(a *Agent) error { return a.Revoke("keyCompromise", t0) })
-		require.NoError(t, err)
-		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
-		assert.Equal(t, "keyCompromise", store.agents[fqdn].RevocationReason)
-		assert.Equal(t, 1, provider.removes)
-		assert.Equal(t, 0, provider.updates)
-		assert.Empty(t, provider.Lookup("_dnsid."+fqdn))
-		assert.Empty(t, provider.Lookup(fqdn))
-	})
+	r, provider2, store := transitionRegistry(t)
+	agent, err = r.transition(context.Background(), fqdn, func(a *Agent) error { return a.Revoke("keyCompromise", t0) })
+	require.NoError(t, err)
+	assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
+	assert.Equal(t, "keyCompromise", store.agents[fqdn].RevocationReason)
+
+	for _, p := range []*countingProvider{provider, provider2} {
+		assert.Equal(t, 0, p.publishes+p.removes, "the provider was not asked")
+	}
+}
+
+// TestSyncByState: sync publishes the agent's records in PROVISIONING and
+// ACTIVE, and withdraws them in every other state, repeating either call
+// without harm.
+func TestSyncByState(t *testing.T) {
+	const fqdn = "alice.agents.example.test"
+	r, provider, store := transitionRegistry(t)
+	for _, tc := range []struct {
+		state     dnsidlog.AgentState
+		published bool
+	}{
+		{dnsidlog.AgentStateProvisioning, true},
+		{dnsidlog.AgentStateProvisioning, true},
+		{dnsidlog.AgentStateActive, true},
+		{dnsidlog.AgentStateRevoked, false},
+		{dnsidlog.AgentStateRevoked, false},
+		{dnsidlog.AgentStateRetired, false},
+		{dnsidlog.AgentStatePending, false},
+		{dnsidlog.AgentStateActive, true},
+	} {
+		agent := copyAgent(store.agents[fqdn])
+		agent.State = tc.state
+		publishes, removes := provider.publishes, provider.removes
+		require.NoError(t, r.sync(context.Background(), agent), tc.state)
+		if tc.published {
+			assert.Equal(t, publishes+1, provider.publishes, "%s publishes", tc.state)
+			assert.Len(t, provider.Lookup("_dnsid."+fqdn), 1, tc.state)
+			assert.Len(t, provider.Lookup(fqdn), 1, tc.state)
+		} else {
+			assert.Equal(t, removes+1, provider.removes, "%s removes", tc.state)
+			assert.Empty(t, provider.Lookup("_dnsid."+fqdn), tc.state)
+			assert.Empty(t, provider.Lookup(fqdn), tc.state)
+		}
+	}
+
+	provider.refuse = errors.New("the DNS API is away")
+	err := r.sync(context.Background(), store.agents[fqdn])
+	require.ErrorIs(t, err, provider.refuse)
+	assert.ErrorContains(t, err, "publishing the records of "+fqdn)
+	revoked := copyAgent(store.agents[fqdn])
+	revoked.State = dnsidlog.AgentStateRevoked
+	err = r.sync(context.Background(), revoked)
+	require.ErrorIs(t, err, provider.refuse)
+	assert.ErrorContains(t, err, "withdrawing the records of "+fqdn)
 }
 
 // TestTransitionRefused: a move the table refuses, a name the store does
@@ -251,46 +260,5 @@ func TestTransitionRefused(t *testing.T) {
 	_, err = r.transition(context.Background(), "not a name", activate)
 	assert.ErrorIs(t, err, ErrInvalidDomain)
 
-	assert.Equal(t, 0, provider.updates)
-	assert.Equal(t, 0, provider.removes)
-	assert.Len(t, provider.Lookup("_dnsid."+fqdn), 1)
-}
-
-// TestTransitionRollsBackWhenProviderRefuses: the transition and the
-// publication land together or not at all, on a republish and on a
-// withdrawal alike.
-func TestTransitionRollsBackWhenProviderRefuses(t *testing.T) {
-	const fqdn = "alice.agents.example.test"
-	r, provider, store := transitionRegistry(t)
-	provider.refuse = errors.New("the DNS API is away")
-
-	_, err := r.transition(context.Background(), fqdn, activate)
-	require.ErrorIs(t, err, provider.refuse)
-	assert.ErrorContains(t, err, "republishing the records of "+fqdn)
-	assert.Equal(t, dnsidlog.AgentStateProvisioning, store.agents[fqdn].State, "the store did not move")
-
-	provider.refuse = nil
-	_, err = r.transition(context.Background(), fqdn, activate)
-	require.NoError(t, err)
-	provider.refuse = errors.New("the DNS API is away")
-	_, err = r.transition(context.Background(), fqdn, func(a *Agent) error { return a.Transition(dnsidlog.AgentStateRetired, t0) })
-	require.ErrorIs(t, err, provider.refuse)
-	assert.ErrorContains(t, err, "withdrawing the records of "+fqdn)
-	assert.Equal(t, dnsidlog.AgentStateActive, store.agents[fqdn].State, "the store did not move")
-	assert.Len(t, provider.Lookup("_dnsid."+fqdn), 1, "the records are still published")
-}
-
-// TestTransitionBetweenUnpublishedStates: an agent that was never
-// published, one stored in PENDING, is revoked without a provider call.
-func TestTransitionBetweenUnpublishedStates(t *testing.T) {
-	r, provider, store := transitionRegistry(t)
-	pending := NewAgent("pending.agents.example.test", t0)
-	pending.Zone = "agents.example.test"
-	store.agents[pending.FQDN] = pending
-
-	agent, err := r.transition(context.Background(), pending.FQDN, func(a *Agent) error { return a.Revoke("cessationOfOperation", t0) })
-	require.NoError(t, err)
-	assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
-	assert.Equal(t, 0, provider.removes, "nothing was published, so nothing is withdrawn")
-	assert.Equal(t, 0, provider.updates)
+	assert.Equal(t, 0, provider.publishes+provider.removes)
 }

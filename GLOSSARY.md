@@ -32,11 +32,11 @@ The `sqlite` store opened at `:memory:`: the local profile's store, the same cod
 
 ## Pending-entry journal
 
-Where the registry keeps each log entry it has taken and not finished: an ordered queue per agent, each entry chained to the one before it or to the agent's chain head, with its exact bytes, its sequence, its type and the log position its lookup starts from. Once the journal holds an entry it counts as submitted, and the server alone finishes it (ADR 0008): the resume pending process makes the store move the entry implies, then looks for the bytes in the log and finishes, or appends them when they are absent. An entry is removed only when the store holds both its move and its head. The file `journal.db` beside the store, or memory in the no-file profile; it is not a replaceable part, and the `Store` knows nothing of it. _Avoid_: outbox.
+Where the registry keeps each log entry it has taken and not finished: an ordered queue per agent, each entry chained to the one before it or to the agent's chain head, with its exact bytes, its sequence, its type and the log position its lookup starts from. Once the journal holds an entry it counts as submitted, and the server alone finishes it (ADR 0008): the resume pending process makes the store move the entry implies, writes the agent's records to DNS as the store says, then looks for the bytes in the log and finishes, or appends them when they are absent. An entry is removed only when the store holds both its move and its head and DNS matches the store. The file `journal.db` beside the store, or memory in the no-file profile; it is not a replaceable part, and the `Store` knows nothing of it. _Avoid_: outbox.
 
 ## Resume pending process
 
-The registry's periodic cleanup, which `Run` drives at start and every `resume_interval`: it walks each agent's queue in the pending-entry journal, whether or not an earlier attempt failed, making the store moves the queue calls for and then, whether or not a move failed, appending in order, and writes a warning line for each entry it could not finish. Runs never overlap. _Avoid_: resume pass, journal pass, periodic pass, sweep, reconciler.
+The registry's periodic cleanup, which `Run` drives at start and every `resume_interval`: it walks each agent's queue in the pending-entry journal, whether or not an earlier attempt failed, making the store moves the queue calls for, writing the agent's records or withdrawing them as the store then says, and, whether or not a move or the DNS write failed, appending in order, and writes a warning line for each entry it could not finish. Runs never overlap. _Avoid_: resume pass, journal pass, periodic pass, sweep, reconciler.
 
 ## Chain head
 

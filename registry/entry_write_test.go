@@ -307,6 +307,53 @@ func TestActivateRecovers(t *testing.T) {
 		assert.Empty(t, queueOf(t, j))
 		assertLogSize(t, l, 1)
 	})
+	t.Run("the submit publishes before the append", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t), appendErr: assert.AnError}
+		r, provider, store, entry := recovering(t, l, nil)
+		_, err := activate(ctx, r, recordFQDN, entry)
+		require.ErrorIs(t, err, errStillPending, "the append fails")
+		assert.Len(t, provider.Lookup("_dnsid."+recordFQDN), 1, "published once journaled")
+		assert.Len(t, provider.Lookup(recordFQDN), 1)
+		state, _ := agentState(t, store)
+		assert.Equal(t, dnsidlog.AgentStateProvisioning, state)
+		assertLogSize(t, l, 0)
+	})
+	t.Run("the publish fails", func(t *testing.T) {
+		l := openLog(t)
+		j := registry.NewMemoryJournal()
+		r, provider, store, entry := recovering(t, l, j)
+		provider.refuse = assert.AnError
+		_, err := activate(ctx, r, recordFQDN, entry)
+		require.ErrorIs(t, err, errStillPending, "the row waits for DNS")
+		state, issuance := agentState(t, store)
+		assert.Equal(t, dnsidlog.AgentStateActive, state, "the log is not held back by DNS")
+		assert.Equal(t, registry.IssuanceAccepted, issuance)
+		assertLogSize(t, l, 1)
+		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance}, queueTypes(t, j), "the row stays")
+		assert.Empty(t, provider.Lookup("_dnsid."+recordFQDN))
+
+		provider.refuse = nil
+		left, err := r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, left, "the pass publishes and completes the row")
+		assert.Equal(t, 1, provider.publishes)
+		assert.Len(t, provider.Lookup("_dnsid."+recordFQDN), 1)
+		assertLogSize(t, l, 1)
+	})
+	t.Run("a crash between the publish and the complete", func(t *testing.T) {
+		j := &faultyJournal{Journal: registry.NewMemoryJournal()}
+		r, provider, _, entry := recovering(t, openLog(t), j)
+		j.completeFails.Store(1)
+		_, err := activate(ctx, r, recordFQDN, entry)
+		require.ErrorIs(t, err, errStillPending)
+		assert.Equal(t, 1, provider.publishes)
+
+		left, err := r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, left)
+		assert.Equal(t, 2, provider.publishes, "the next run publishes once more")
+		assert.Len(t, provider.Lookup("_dnsid."+recordFQDN), 1)
+	})
 	t.Run("append lands and reports an error", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), afterErr: assert.AnError}
 		r, _, store, entry := recovering(t, l, nil)
@@ -767,9 +814,9 @@ func TestCheckLog(t *testing.T) {
 // TestRevokeRecovers: a revoke journals its REVOCATION before the move,
 // so a move that fails answers its error and keeps the row for a retry or
 // the pass; a revoke after the submit's 202 moves at once and queues its
-// REVOCATION behind the ISSUANCE, whatever the log does; and a
-// REVOCATION whose append failed is appended once by the pass or a
-// replay.
+// REVOCATION behind the ISSUANCE, whatever the log does; a REVOCATION
+// whose append failed is appended once by the pass or a replay; and DNS
+// follows the store, a refused withdrawal keeping the rows until it takes.
 func TestRevokeRecovers(t *testing.T) {
 	ctx := context.Background()
 	moveFails := func(t *testing.T) (*faultyStore, *revoking, registry.TransparencyLog, registry.Journal) {
@@ -784,8 +831,18 @@ func TestRevokeRecovers(t *testing.T) {
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j), "the row stays")
 		assertLogSize(t, l, 2)
 		assert.Equal(t, uint64(1), s.agent(t).Head.Sequence, "the log leads the store")
+		assert.Len(t, s.provider.Lookup("_dnsid."+recordFQDN), 1, "DNS follows the store, which is ACTIVE")
+		assert.Equal(t, 0, s.provider.removes)
 		return store, s, l, j
 	}
+	t.Run("cancel", func(t *testing.T) {
+		s := newRevoking(t, openLog(t), registry.NewMemoryJournal())
+		agent, pending, err := s.r.Cancel(ctx, recordFQDN)
+		require.NoError(t, err)
+		assert.False(t, pending)
+		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
+		assert.Equal(t, 0, s.provider.publishes+s.provider.removes, "a cancel makes no provider call")
+	})
 	t.Run("the move fails", func(t *testing.T) {
 		_, s, l, j := moveFails(t)
 		left, err := s.r.ResumePending(ctx)
@@ -795,6 +852,7 @@ func TestRevokeRecovers(t *testing.T) {
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
 		assert.Equal(t, "keyCompromise", agent.RevocationReason, "the entry's reason")
 		assert.Equal(t, 1, s.provider.removes, "the records were withdrawn")
+		assert.Empty(t, s.provider.Lookup("_dnsid."+recordFQDN))
 		found := entriesOf(t, l, dnsidlog.LogEventRevocation)
 		require.Len(t, found, 1)
 		event, err := found[0].Event()
@@ -812,25 +870,28 @@ func TestRevokeRecovers(t *testing.T) {
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1)
 		assert.Empty(t, queueOf(t, j))
 	})
-	t.Run("the move fails twice", func(t *testing.T) {
+	t.Run("the withdrawal fails twice", func(t *testing.T) {
 		l, j := openLog(t), registry.NewMemoryJournal()
 		s := newRevoking(t, l, j)
 		s.activate(t)
 		s.provider.refuse = errors.New("provider down")
-		_, _, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
-		require.ErrorIs(t, err, s.provider.refuse)
-		_, _, err = s.r.Revoke(ctx, recordFQDN, "keyCompromise")
-		require.ErrorIs(t, err, s.provider.refuse, "the retry answers the refusal, not 200")
-		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
+		for range 2 {
+			agent, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+			require.NoError(t, err)
+			assert.True(t, pending)
+			assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
+		}
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j), "the row stays")
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1, "the log walk went on")
+		assert.Len(t, s.provider.Lookup("_dnsid."+recordFQDN), 1, "the records are still published")
+		assert.Contains(t, queueOf(t, j)[0].LastError, "provider down", "the failure is on the row")
 
 		s.provider.refuse = nil
 		left, err := s.r.ResumePending(ctx)
 		require.NoError(t, err)
 		assert.Empty(t, left)
-		assert.Equal(t, dnsidlog.AgentStateRevoked, s.agent(t).State)
 		assert.Equal(t, 1, s.provider.removes)
+		assert.Empty(t, s.provider.Lookup("_dnsid."+recordFQDN))
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1, "not appended again")
 	})
 	t.Run("the move takes and the finish fails", func(t *testing.T) {
@@ -855,26 +916,27 @@ func TestRevokeRecovers(t *testing.T) {
 		assert.Equal(t, uint64(1), s.agent(t).Head.Sequence)
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1, "not appended again")
 	})
-	t.Run("revoke after the 202 with the move refused", func(t *testing.T) {
+	t.Run("revoke after the 202 with the withdrawal refused", func(t *testing.T) {
 		l, j := openLog(t), registry.NewMemoryJournal()
 		s := newRevoking(t, l, j)
 		result, err := s.r.Activate(ctx, recordFQDN, s.entry)
 		require.NoError(t, err)
 		require.Equal(t, registry.IssuanceSubmitting, result.State)
-		updates := s.provider.updates
 		s.provider.refuse = errors.New("provider down")
-		_, _, err = s.r.Revoke(ctx, recordFQDN, "keyCompromise")
-		require.ErrorIs(t, err, s.provider.refuse)
+		agent, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		require.NoError(t, err)
+		assert.True(t, pending)
+		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
 		logged, err := l.Find(ctx, recordFQDN, 0)
 		require.NoError(t, err)
 		require.Len(t, logged, 2, "both entries reach the log")
 		assert.Equal(t, s.entry, logged[0].Entry, "the ISSUANCE first")
-		agent := s.agent(t)
-		assert.Equal(t, dnsidlog.AgentStateProvisioning, agent.State, "the ISSUANCE does not activate an agent with a REVOCATION behind it")
+		agent = s.agent(t)
+		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State, "the ISSUANCE does not activate an agent with a REVOCATION behind it")
 		assert.Equal(t, registry.IssuanceAccepted, agent.Issuance.State)
 		assert.Equal(t, uint64(1), agent.Head.Sequence)
-		assert.Equal(t, updates, s.provider.updates, "nothing republished")
-		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j))
+		assert.Equal(t, 0, s.provider.publishes, "the store was REVOKED before any sync")
+		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance, dnsidlog.LogEventRevocation}, queueTypes(t, j), "a failed sync keeps every row")
 
 		s.provider.refuse = nil
 		left, err := s.r.ResumePending(ctx)
@@ -1142,8 +1204,9 @@ func TestClosingEntryKeptAcrossEnds(t *testing.T) {
 }
 
 // TestRetireRecovers: a retire whose move fails answers its error and
-// keeps the row for a retry or the pass, and a RETIREMENT whose append
-// failed is appended once by the pass.
+// keeps the row for a retry or the pass, a RETIREMENT whose append failed
+// is appended once by the pass, and a refused withdrawal keeps the row
+// until it takes.
 func TestRetireRecovers(t *testing.T) {
 	ctx := context.Background()
 	moveFails := func(t *testing.T) (*revoking, registry.TransparencyLog, registry.Journal) {
@@ -1158,23 +1221,26 @@ func TestRetireRecovers(t *testing.T) {
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRetirement}, queueTypes(t, j), "the row stays")
 		return s, l, j
 	}
-	t.Run("the move fails twice", func(t *testing.T) {
+	t.Run("the withdrawal fails twice", func(t *testing.T) {
 		l, j := openLog(t), registry.NewMemoryJournal()
 		s := newRevoking(t, l, j)
 		s.activate(t)
 		s.provider.refuse = errors.New("provider down")
-		_, _, err := s.r.Retire(ctx, recordFQDN)
-		require.ErrorIs(t, err, s.provider.refuse)
-		_, _, err = s.r.Retire(ctx, recordFQDN)
-		require.ErrorIs(t, err, s.provider.refuse, "the retry answers the refusal, not 200")
-		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
+		for range 2 {
+			agent, pending, err := s.r.Retire(ctx, recordFQDN)
+			require.NoError(t, err)
+			assert.True(t, pending)
+			assert.Equal(t, dnsidlog.AgentStateRetired, agent.State)
+		}
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRetirement}, queueTypes(t, j), "the row stays")
+		assert.Len(t, s.provider.Lookup("_dnsid."+recordFQDN), 1, "the records are still published")
 
 		s.provider.refuse = nil
 		left, err := s.r.ResumePending(ctx)
 		require.NoError(t, err)
 		assert.Empty(t, left)
-		assert.Equal(t, dnsidlog.AgentStateRetired, s.agent(t).State)
+		assert.Equal(t, 1, s.provider.removes)
+		assert.Empty(t, s.provider.Lookup("_dnsid."+recordFQDN))
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRetirement), 1, "appended once")
 	})
 	t.Run("the move fails", func(t *testing.T) {

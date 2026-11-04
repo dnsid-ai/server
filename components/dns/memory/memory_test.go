@@ -39,8 +39,8 @@ func TestHasZone(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
-// TestRecords is the publish, update and remove contract:
-// the three refusals, the records at each owner name, and names compared
+// TestRecords is the publish and remove contract: both calls
+// idempotent, the records at each owner name, and names compared
 // normalised.
 func TestRecords(t *testing.T) {
 	ctx := context.Background()
@@ -48,30 +48,25 @@ func TestRecords(t *testing.T) {
 	const zone, fqdn = "agents.example.test", "alice.agents.example.test"
 	first := []registry.Record{txt("_dnsid."+fqdn, "v=1"), {Name: fqdn, Type: "A", TTL: time.Minute, Value: "192.0.2.1"}}
 
-	err := p.Update(ctx, zone, fqdn, first)
-	assert.ErrorIs(t, err, registry.ErrNoRecords, "update before publish")
-	err = p.Remove(ctx, zone, fqdn)
-	assert.ErrorIs(t, err, registry.ErrNoRecords, "remove before publish")
+	require.NoError(t, p.Remove(ctx, zone, fqdn), "remove before publish")
 
 	require.NoError(t, p.Publish(ctx, zone, fqdn, first))
-	err = p.Publish(ctx, zone, fqdn, first)
-	assert.ErrorIs(t, err, registry.ErrRecordsExist, "a second publish")
-	err = p.Publish(ctx, "Agents.Example.Test.", "Alice.Agents.Example.Test.", first)
-	assert.ErrorIs(t, err, registry.ErrRecordsExist, "the same agent spelt differently")
+	require.NoError(t, p.Publish(ctx, zone, fqdn, first), "a second publish")
+	require.NoError(t, p.Publish(ctx, "Agents.Example.Test.", "Alice.Agents.Example.Test.", first), "the same agent spelt differently")
 
-	assert.Equal(t, []registry.Record{txt("_dnsid."+fqdn, "v=1")}, p.Lookup("_DNSID.alice.agents.example.test."), "records are stored with normalised owner names")
+	assert.Equal(t, []registry.Record{txt("_dnsid."+fqdn, "v=1")}, p.Lookup("_DNSID.alice.agents.example.test."), "the agent holds its records once, with normalised owner names")
 	assert.Equal(t, []registry.Record{{Name: fqdn, Type: "A", TTL: time.Minute, Value: "192.0.2.1"}}, p.Lookup(fqdn))
 
-	updated := []registry.Record{txt("_dnsid."+fqdn, "v=2")}
-	require.NoError(t, p.Update(ctx, "Agents.Example.Test", "ALICE.agents.example.test.", updated))
-	assert.Equal(t, updated, p.Lookup("_dnsid."+fqdn), "update replaces the agent's records")
-	assert.Empty(t, p.Lookup(fqdn), "a record the update left out is gone")
+	replaced := []registry.Record{txt("_dnsid."+fqdn, "v=2")}
+	require.NoError(t, p.Publish(ctx, "Agents.Example.Test", "ALICE.agents.example.test.", replaced))
+	assert.Equal(t, replaced, p.Lookup("_dnsid."+fqdn), "a publish with other records replaces them")
+	assert.Empty(t, p.Lookup(fqdn), "a record the publish left out is gone")
 
 	require.NoError(t, p.Remove(ctx, zone, fqdn))
 	assert.Empty(t, p.Lookup("_dnsid."+fqdn), "remove withdraws every record")
-	err = p.Remove(ctx, zone, fqdn)
-	assert.ErrorIs(t, err, registry.ErrNoRecords, "a second remove")
-	require.NoError(t, p.Publish(ctx, zone, fqdn, first), "publish after remove is a first publish again")
+	require.NoError(t, p.Remove(ctx, zone, fqdn), "a second remove")
+	require.NoError(t, p.Publish(ctx, zone, fqdn, first), "publish after remove")
+	assert.Equal(t, first[:1], p.Lookup("_dnsid."+fqdn))
 }
 
 func TestRefusesOtherZones(t *testing.T) {
@@ -80,8 +75,6 @@ func TestRefusesOtherZones(t *testing.T) {
 	records := []registry.Record{txt("_dnsid.alice.other.example.test", "v=1")}
 	err := p.Publish(ctx, "other.example.test", "alice.other.example.test", records)
 	assert.ErrorIs(t, err, registry.ErrZoneNotHeld, "a zone the provider does not hold")
-	err = p.Update(ctx, "other.example.test", "alice.other.example.test", records)
-	assert.ErrorIs(t, err, registry.ErrZoneNotHeld)
 	err = p.Remove(ctx, "other.example.test", "alice.other.example.test")
 	assert.ErrorIs(t, err, registry.ErrZoneNotHeld)
 
@@ -106,15 +99,16 @@ func TestApex(t *testing.T) {
 	require.NoError(t, p.Publish(ctx, "agents.example.test", "Agents.Example.Test.", records))
 	assert.Len(t, p.Lookup("_dnsid.agents.example.test"), 1)
 	assert.Equal(t, "192.0.2.1", p.Lookup("agents.example.test")[0].Value)
-	assert.ErrorIs(t, p.Publish(ctx, "agents.example.test", "agents.example.test", records), registry.ErrRecordsExist)
+	require.NoError(t, p.Publish(ctx, "agents.example.test", "agents.example.test", records))
+	assert.Len(t, p.Lookup("_dnsid.agents.example.test"), 1, "a second publish holds the records once")
 
-	require.NoError(t, p.Update(ctx, "agents.example.test", "agents.example.test", []registry.Record{txt("_dnsid.agents.example.test", "v=2")}))
+	require.NoError(t, p.Publish(ctx, "agents.example.test", "agents.example.test", []registry.Record{txt("_dnsid.agents.example.test", "v=2")}))
 	assert.Equal(t, "v=2", p.Lookup("_dnsid.agents.example.test")[0].Value)
 	assert.Empty(t, p.Lookup("agents.example.test"))
 
 	require.NoError(t, p.Remove(ctx, "agents.example.test", "agents.example.test"))
 	assert.Empty(t, p.Lookup("_dnsid.agents.example.test"))
-	assert.ErrorIs(t, p.Remove(ctx, "agents.example.test", "agents.example.test"), registry.ErrNoRecords)
+	require.NoError(t, p.Remove(ctx, "agents.example.test", "agents.example.test"))
 }
 
 func TestHonoursContext(t *testing.T) {
@@ -128,9 +122,9 @@ func TestHonoursContext(t *testing.T) {
 	assert.Empty(t, p.Lookup("_dnsid."+fqdn), "a cancelled publish stored nothing")
 
 	require.NoError(t, p.Publish(context.Background(), zone, fqdn, records))
-	assert.ErrorIs(t, p.Update(ctx, zone, fqdn, []registry.Record{txt("_dnsid."+fqdn, "v=2")}), context.Canceled)
+	assert.ErrorIs(t, p.Publish(ctx, zone, fqdn, []registry.Record{txt("_dnsid."+fqdn, "v=2")}), context.Canceled)
 	assert.ErrorIs(t, p.Remove(ctx, zone, fqdn), context.Canceled)
-	assert.Equal(t, records, p.Lookup("_dnsid."+fqdn), "a cancelled update or remove changed nothing")
+	assert.Equal(t, records, p.Lookup("_dnsid."+fqdn), "a cancelled publish or remove changed nothing")
 }
 
 func TestConcurrentUse(t *testing.T) {
@@ -144,7 +138,7 @@ func TestConcurrentUse(t *testing.T) {
 			defer wg.Done()
 			records := []registry.Record{txt("_dnsid."+fqdn, "v=1")}
 			assert.NoError(t, p.Publish(ctx, "agents.example.test", fqdn, records))
-			assert.NoError(t, p.Update(ctx, "agents.example.test", fqdn, records))
+			assert.NoError(t, p.Publish(ctx, "agents.example.test", fqdn, records))
 			p.Lookup("_dnsid." + fqdn)
 			_, err := p.HasZone(ctx, "agents.example.test")
 			assert.NoError(t, err)
