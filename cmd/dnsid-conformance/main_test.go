@@ -194,6 +194,8 @@ func stub(t *testing.T, healthy bool) string {
 		_, _ = fmt.Fprintf(w, `{"error":%q,"message":"stub"}`, code)
 	}
 	entity := keyProvider(t, "rfc8037-private")
+	entityPublic, err := jwk.ParseKey([]byte(entityKey))
+	require.NoError(t, err)
 	// createdAt is the last registration's time, which its entry carries.
 	createdAt := time.Now().UTC().Truncate(time.Second)
 	// issue builds the stub's ISSUANCE entry for the served key, signed by
@@ -214,7 +216,7 @@ func stub(t *testing.T, healthy bool) string {
 		}
 		prepared, err := client.PrepareEvent(dnsidlog.LogEvent{
 			Type: dnsidlog.LogEventIssuance, Domain: fqdn, Timestamp: createdAt, GovernanceID: zone,
-			InitialOperationalPublicKey: operational, InitialEntityPublicKey: entity.JWK(),
+			InitialOperationalPublicKey: operational, InitialEntityPublicKey: entityPublic,
 		})
 		if err != nil {
 			return nil, err

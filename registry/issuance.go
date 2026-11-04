@@ -3,6 +3,7 @@ package registry
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -346,6 +347,9 @@ func (p *entityKeyProvider) Sign(payload []byte) (*dnsid.KeySignature, error) {
 	sig, err := p.signer.Sign(payload)
 	if err != nil {
 		return nil, err
+	}
+	if len(sig) != ed25519.SignatureSize {
+		return nil, fmt.Errorf("registry: %d-byte entity signature, want %d", len(sig), ed25519.SignatureSize)
 	}
 	return &dnsid.KeySignature{Kid: p.kid, Alg: dnsid.JoseAlgEdDSA, Signature: sig}, nil
 }

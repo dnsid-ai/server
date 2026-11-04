@@ -8,23 +8,23 @@ Feature: tlog-issuance
   operational countersignature and submits the bytes unchanged. That
   countersignature proves the agent holds the key it registered, so an
   accepted entry is what moves it from PROVISIONING to ACTIVE; nothing
-  else does. The runner plays the agent the way dnsid-go's client does:
-  take the entry, parse, countersign, submit.
+  else does. The runner plays the agent: take the entry, parse,
+  countersign, submit.
 
   The registry keeps one preparation per agent, and the prepare route
-  reads it back, so a GET answers the bytes the registration carried and
-  creates nothing; submitting the same entry again answers the same
-  result, and the log takes the entry once. The submit does not wait for
+  reads it back, so a GET answers the bytes the registration carried,
+  however often, and changes nothing the submit checks; submitting the
+  same entry again answers the same result, and the log takes the entry
+  once. The submit does not wait for
   the log: the registry answers 202 with the entry submitting, its hash
   and no index, and appends the entry on its own. The agent polls its
   status until chain_record_status is accepted, then sends the same bytes
   again for the 200 that carries the index and the final event
   reference. The routes are this server's reference contract, so the
   statuses and codes are its choices: 202 submitting and 200 accepted;
-  422 for an entry the agent built itself, whose code is not checked,
-  since it is preparation_mismatch or, when the entry's timestamp falls
-  in the registration's second, signature_invalid for the entity's
-  signature it lacks; 422
+  422 signature_invalid for an entry the agent built itself, stamped at
+  its created_at, which matches the preparation in every byte the
+  signatures cover but lacks the entity's signature; 422
   preparation_mismatch for bytes that differ from what was prepared,
   which a client that re-serialised the entry or signed something else
   would send; 422 invalid_entry for a body that is not a log entry at
@@ -59,10 +59,14 @@ Feature: tlog-issuance
     And the stream its status names holds exactly one ISSUANCE entry for that agent
 
   @tlog-issuance-prepare
-  Scenario: the prepare route answers the entry the registration carried
+  Scenario: the prepare route answers the entry the registration carried, and reading it changes nothing
     Given it holds the ISSUANCE entry its registration carried
     When it reads its prepared ISSUANCE entry
     Then the registry answers 200 with the same prepared entry
+    When it reads its prepared ISSUANCE entry
+    Then the registry answers 200 with the same prepared entry
+    When it countersigns the entry and submits it
+    Then the registry answers 202 with the entry submitting
 
   @tlog-issuance-replay
   Scenario: submitting the accepted entry again answers the same result
@@ -84,6 +88,6 @@ Feature: tlog-issuance
     Then the registry refuses with 422 "invalid_entry"
 
   @tlog-issuance-not-prepared
-  Scenario: an entry the registry did not prepare is refused
+  Scenario: an entry the registry did not sign is refused
     When it submits an entry it prepared itself
-    Then the registry refuses with 422
+    Then the registry refuses with 422 "signature_invalid"

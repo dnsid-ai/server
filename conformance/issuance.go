@@ -31,6 +31,24 @@ func eventsPath(fqdn string) string {
 	return "/api/v1/agent/" + url.PathEscape(fqdn) + "/tlog/events"
 }
 
+// registeredAt reads the agent's status, keeps its publication_config
+// and returns its created_at in UTC.
+func (w *world) registeredAt(ctx context.Context) (time.Time, error) {
+	if err := w.readOwnStatus(ctx); err != nil {
+		return time.Time{}, err
+	}
+	if err := w.answers(http.StatusOK); err != nil {
+		return time.Time{}, err
+	}
+	w.publication, _ = w.body["publication_config"].(map[string]any)
+	raw, _ := w.body["created_at"].(string)
+	createdAt, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%s returned created_at %q, which is not an RFC 3339 time: %w", w.what, raw, err)
+	}
+	return createdAt.UTC(), nil
+}
+
 // holdsCarriedEntry is the Given that takes the ISSUANCE entry the
 // registration answered, checks it as checkPrepared does and that its
 // timestamp is the agent's created_at to the second, and keeps it for the
@@ -42,23 +60,15 @@ func (w *world) holdsCarriedEntry(ctx context.Context) error {
 	if w.carried == nil {
 		return errors.New("the runner holds no registration: the scenario registers an agent first")
 	}
-	if err := w.readOwnStatus(ctx); err != nil {
-		return err
-	}
-	if err := w.answers(http.StatusOK); err != nil {
-		return err
-	}
-	w.publication, _ = w.body["publication_config"].(map[string]any)
-	raw, _ := w.body["created_at"].(string)
-	createdAt, err := time.Parse(time.RFC3339Nano, raw)
+	createdAt, err := w.registeredAt(ctx)
 	if err != nil {
-		return fmt.Errorf("%s returned created_at %q, which is not an RFC 3339 time: %w", w.what, raw, err)
+		return err
 	}
 	event, lr, err := w.checkPrepared(registerWhat, w.carried)
 	if err != nil {
 		return err
 	}
-	if want := createdAt.UTC().Truncate(time.Second); !event.Timestamp.Equal(want) {
+	if want := createdAt.Truncate(time.Second); !event.Timestamp.Equal(want) {
 		return fmt.Errorf("%s returned an entry timestamped %s, want the registration time %s that the status names as created_at",
 			registerWhat, event.Timestamp.UTC().Format(time.RFC3339), want.Format(time.RFC3339))
 	}
@@ -239,12 +249,16 @@ func (w *world) submitAgain(ctx context.Context) error {
 	return w.submit(ctx, w.entry)
 }
 
-// submitSelfPrepared builds the agent's ISSUANCE entry itself, from the
-// log reference and the entity key its status names, countersigns it
-// and submits it, as an agent that skipped the prepare route would. The
-// entity's signature is missing, since the runner has no entity key, so
-// a registry that compared it with a preparation would refuse it too.
+// submitSelfPrepared builds the agent's ISSUANCE entry itself, timestamped
+// at its created_at, from the log reference and entity key its status
+// names, countersigns and submits it. Only the entity's signature is
+// missing, since the runner has no entity key, so a registry that checks
+// it refuses the entry.
 func (w *world) submitSelfPrepared(ctx context.Context) error {
+	createdAt, err := w.registeredAt(ctx)
+	if err != nil {
+		return err
+	}
 	if err := w.fetchEntityKey(ctx); err != nil {
 		return err
 	}
@@ -263,7 +277,7 @@ func (w *world) submitSelfPrepared(ctx context.Context) error {
 	prepared, err := client.PrepareEvent(dnsidlog.LogEvent{
 		Type:                        dnsidlog.LogEventIssuance,
 		Domain:                      w.agent.domain,
-		Timestamp:                   time.Now().UTC().Truncate(time.Second),
+		Timestamp:                   createdAt.Truncate(time.Second),
 		GovernanceID:                w.entity,
 		InitialOperationalPublicKey: w.agent.keys.JWK(),
 		InitialEntityPublicKey:      entityKey.Raw(),
