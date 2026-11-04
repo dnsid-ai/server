@@ -113,9 +113,8 @@ A name other than `default` or `legacy` is a path, read at start. A relative pat
 | `signing_kid_mismatch` | `signing_kid_mismatch` | the same | 422 | A record request naming a key other than the entity key. |
 | `wrong_state` | `wrong_state` | the same | 409 | A request the agent's state does not allow. |
 | `wrong_agent` | `wrong_agent` | the same | 409 | A revoke or retire whose `agent_id` is not the agent the path names. |
-| `preparation_not_found` | `preparation_not_found` | the same | 404 | An agent stored with no ISSUANCE preparation: an entry submitted for it, or a read of its prepare route. |
 | `invalid_entry` | `invalid_entry` | `TLOG_INVALID_ENTRY` | 422 | A submitted body that is not a log entry the route takes. |
-| `preparation_mismatch` | `preparation_mismatch` | `TLOG_PREPARATION_MISMATCH` | 422 | An entry whose bytes differ from its preparation. |
+| `preparation_mismatch` | `preparation_mismatch` | `TLOG_PREPARATION_MISMATCH` | 422 | An entry whose domain, `gi`, `ek` or `ku` is not the agent's, the entity's, the entity key or the registered key, or other bytes than the entry already submitted. |
 | `signature_invalid` | `signature_invalid` | the same | 422 | An entry without a valid operational countersignature. |
 | `entry_busy` | `submission_busy` | `TLOG_SUBMISSION_BUSY` | 409 | A submit, revoke, cancel or retire while another log entry for the agent is being submitted. |
 | `tlog_unavailable` | `tlog_unavailable` | the same | 503 | No transparency log, or one that did not answer. |
@@ -166,7 +165,7 @@ The `anonymous` plugin accepts every request as the principal named `anonymous`,
 |---|---|---|
 | `file` | `path`: the key file | `entity.jwk` under `data` |
 
-The signer holds the entity key: the Ed25519 key that signs every record this registry publishes and whose public half is the entity key document. A file with no `signer` block runs the `file` plugin. It reads the private key from its file at start and, when there is no file, generates one and writes it there with mode `0600`. The file is a private JWK (`kty` OKP, `crv` Ed25519, `x`, `d`, and the `kid` and `alg` the document serves), so the same key signs across restarts. A file that is not such a key fails the start rather than being replaced. Back the file up with the store: a registry that loses its entity key starts with a new one, and every record signed with the old key stops verifying until it is signed again. A key that leaks lets anyone sign records in the entity's name.
+The signer holds the entity key: the Ed25519 key that signs every record this registry publishes and whose public half is the entity key document. A file with no `signer` block runs the `file` plugin. It reads the private key from its file at start and, when there is no file, generates one and writes it there with mode `0600`. The file is a private JWK (`kty` OKP, `crv` Ed25519, `x`, `d`, and the `kid` and `alg` the document serves), so the same key signs across restarts. A file that is not such a key fails the start rather than being replaced. Back the file up with the store: a registry that loses its entity key starts with a new one, and every record signed with the old key stops verifying until it is signed again. A key that leaks lets anyone sign records in the entity's name. At start the registry has the signer sign a probe, and refuses to start when it cannot or when the signature does not verify against the key it serves.
 
 The no-file profile instead generates a key at start and keeps it in the process alone, since that profile writes nothing to disk, and `serve` logs a warning that the key is lost at exit. A configuration file cannot select this signer: every restart would change the key, and no record signed before the restart would verify again.
 

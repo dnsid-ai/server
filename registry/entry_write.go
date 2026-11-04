@@ -15,9 +15,9 @@ import (
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 )
 
-// ErrLogUnavailable reports a write the log did not take before
-// anything was journaled: nothing is resumed, so the caller submits
-// again.
+// ErrLogUnavailable reports a log that did not answer: before a first
+// submission was journaled, so nothing is resumed, or while an accepted
+// ISSUANCE was read back. Either way the caller sends the same bytes again.
 var ErrLogUnavailable = errors.New("registry: the transparency log did not answer")
 
 // ErrEntryBusy reports a write for an agent whose log entry another call
@@ -327,8 +327,7 @@ func closes(queue []*PendingEntry) bool {
 }
 
 // finish advances the agent's head to link, e's at its index. An ISSUANCE
-// also records its index and reference on the preparation as accepted,
-// and with activate moves a PROVISIONING agent to ACTIVE; without it, or
+// with activate also moves a PROVISIONING agent to ACTIVE; without it, or
 // for an agent revoked meanwhile, the state stays.
 func (r *Registry) finish(ctx context.Context, e *PendingEntry, link ChainHead, activate bool) (*Agent, error) {
 	return r.transition(ctx, e.FQDN, func(a *Agent) error {
@@ -337,11 +336,9 @@ func (r *Registry) finish(ctx context.Context, e *PendingEntry, link ChainHead, 
 			return err
 		}
 		if e.Type == dnsidlog.LogEventIssuance {
-			if a.Head != nil || a.Issuance == nil || a.Issuance.State != IssuancePrepared {
-				return fmt.Errorf("registry: the ISSUANCE preparation of %s changed while its entry was appended", a.FQDN)
+			if a.Head != nil {
+				return fmt.Errorf("registry: the stream of %s gained a head while its ISSUANCE was appended", a.FQDN)
 			}
-			a.Issuance.State, a.Issuance.EntryHash, a.Issuance.Index = IssuanceAccepted, hashHex(e.Entry), link.Index
-			a.Issuance.LogRef = string(r.streamReference(a).FinalEventRef(link.Index))
 			if activate && a.State == dnsidlog.AgentStateProvisioning {
 				if err := a.Transition(dnsidlog.AgentStateActive, r.now()); err != nil {
 					return err

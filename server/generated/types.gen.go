@@ -655,8 +655,8 @@ type ListAgentsParams struct {
 
 // SubmitPreparedEventParams defines parameters for SubmitPreparedEvent.
 type SubmitPreparedEventParams struct {
-	// IdempotencyKey Deprecated and ignored. The registry keeps one preparation per
-	// agent in its store, so a retry is answered from it without a key.
+	// IdempotencyKey Deprecated and ignored. A retry with the same bytes is answered from
+	// the journal or the log without a key.
 	// Accepted because the SDK sends one.
 	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
@@ -664,8 +664,8 @@ type SubmitPreparedEventParams struct {
 
 // PrepareKeyRotationParams defines parameters for PrepareKeyRotation.
 type PrepareKeyRotationParams struct {
-	// IdempotencyKey Deprecated and ignored. The registry keeps one preparation per
-	// agent in its store, so a retry is answered from it without a key.
+	// IdempotencyKey Deprecated and ignored. A retry with the same bytes is answered from
+	// the journal or the log without a key.
 	// Accepted because the SDK sends one.
 	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`

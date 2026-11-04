@@ -45,7 +45,6 @@ const schema = `CREATE TABLE agents (
 	capabilities_url   TEXT NOT NULL,
 	operational_key    TEXT NOT NULL,
 	stream_id          TEXT NOT NULL,
-	issuance           TEXT,
 	chain_head         TEXT
 )`
 
@@ -212,20 +211,16 @@ type agents struct {
 	q querier
 }
 
-const agentColumns = `fqdn, zone, created_at, state, last_transition_at, revocation_reason, name, capabilities_url, operational_key, stream_id, issuance, chain_head`
+const agentColumns = `fqdn, zone, created_at, state, last_transition_at, revocation_reason, name, capabilities_url, operational_key, stream_id, chain_head`
 
 func (t agents) create(ctx context.Context, a *registry.Agent) error {
-	issuance, err := jsonText(a.Issuance, "issuance")
-	if err != nil {
-		return err
-	}
 	head, err := jsonText(a.Head, "chain head")
 	if err != nil {
 		return err
 	}
 	res, err := t.q.ExecContext(ctx,
-		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.FQDN, a.Zone, formatTime(a.CreatedAt), string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, issuance, head)
+		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.FQDN, a.Zone, formatTime(a.CreatedAt), string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, head)
 	if err != nil {
 		return fmt.Errorf("sqlite: create agent: %w", err)
 	}
@@ -245,17 +240,13 @@ func (t agents) get(ctx context.Context, fqdn string) (*registry.Agent, error) {
 }
 
 func (t agents) update(ctx context.Context, a *registry.Agent) error {
-	issuance, err := jsonText(a.Issuance, "issuance")
-	if err != nil {
-		return err
-	}
 	head, err := jsonText(a.Head, "chain head")
 	if err != nil {
 		return err
 	}
 	res, err := t.q.ExecContext(ctx,
-		`UPDATE agents SET zone = ?, state = ?, last_transition_at = ?, revocation_reason = ?, name = ?, capabilities_url = ?, operational_key = ?, stream_id = ?, issuance = ?, chain_head = ? WHERE fqdn = ?`,
-		a.Zone, string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, issuance, head, a.FQDN)
+		`UPDATE agents SET zone = ?, state = ?, last_transition_at = ?, revocation_reason = ?, name = ?, capabilities_url = ?, operational_key = ?, stream_id = ?, chain_head = ? WHERE fqdn = ?`,
+		a.Zone, string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, head, a.FQDN)
 	if err != nil {
 		return fmt.Errorf("sqlite: update agent: %w", err)
 	}
@@ -310,15 +301,14 @@ type scanner interface {
 
 func scanAgent(s scanner) (*registry.Agent, error) {
 	var (
-		a        registry.Agent
-		created  string
-		state    string
-		at       string
-		key      string
-		issuance sql.NullString
-		head     sql.NullString
+		a       registry.Agent
+		created string
+		state   string
+		at      string
+		key     string
+		head    sql.NullString
 	)
-	if err := s.Scan(&a.FQDN, &a.Zone, &created, &state, &at, &a.RevocationReason, &a.Name, &a.CapabilitiesURL, &key, &a.StreamID, &issuance, &head); err != nil {
+	if err := s.Scan(&a.FQDN, &a.Zone, &created, &state, &at, &a.RevocationReason, &a.Name, &a.CapabilitiesURL, &key, &a.StreamID, &head); err != nil {
 		return nil, err
 	}
 	a.State = dnsidlog.AgentState(state)
@@ -332,12 +322,6 @@ func scanAgent(s scanner) (*registry.Agent, error) {
 	if key != "" {
 		if err := a.OperationalKey.UnmarshalJSON([]byte(key)); err != nil {
 			return nil, fmt.Errorf("agent %s: operational_key: %w", a.FQDN, err)
-		}
-	}
-	if issuance.Valid {
-		a.Issuance = new(registry.Issuance)
-		if err := json.Unmarshal([]byte(issuance.String), a.Issuance); err != nil {
-			return nil, fmt.Errorf("agent %s: issuance: %w", a.FQDN, err)
 		}
 	}
 	if head.Valid {

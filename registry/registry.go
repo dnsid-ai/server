@@ -11,6 +11,7 @@ package registry
 
 import (
 	"cmp"
+	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -99,7 +100,8 @@ type Registry struct {
 // New returns a Registry over store for the zone and entity in opts. It
 // returns an error when the zone, the signer, the DNS provider or the
 // transparency log is missing, either name is not a valid DNS name, the
-// external URL is not an https origin, or the signer serves no key.
+// external URL is not an https origin, or the signer serves no key or
+// cannot sign a probe that verifies against it.
 func New(store Store, opts Options) (*Registry, error) {
 	if store == nil {
 		return nil, errors.New("registry: a store is required")
@@ -133,6 +135,9 @@ func New(store Store, opts Options) (*Registry, error) {
 	}
 	if signer.PublicJWK().IsZero() {
 		return nil, errors.New("registry: entity key: the signer serves no key")
+	}
+	if err := checkSigner(signer); err != nil {
+		return nil, err
 	}
 	addr, err := addressFor(externalURL)
 	if err != nil {
@@ -220,4 +225,20 @@ func parseOrigin(raw string) (string, error) {
 		return "", fmt.Errorf("%q must be an origin with no path, query or fragment", raw)
 	}
 	return u.Scheme + "://" + strings.ToLower(u.Host), nil
+}
+
+// signerProbe is the message New has the signer sign once.
+var signerProbe = []byte("dnsid-server: entity signer check")
+
+// checkSigner refuses a signer that cannot sign, or whose signature does
+// not verify against the key it serves, before anything relies on it.
+func checkSigner(signer EntitySigner) error {
+	sig, err := signer.Sign(signerProbe)
+	if err != nil {
+		return fmt.Errorf("registry: entity key: the signer cannot sign: %w", err)
+	}
+	if !ed25519.Verify(signer.PublicJWK().Public(), signerProbe, sig) {
+		return errors.New("registry: entity key: the signer's signature does not verify against its key")
+	}
+	return nil
 }

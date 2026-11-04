@@ -40,7 +40,6 @@ const (
 	keySigningKidMismatch  errorKey = "signing_kid_mismatch"
 	keyWrongState          errorKey = "wrong_state"
 	keyWrongAgent          errorKey = "wrong_agent"
-	keyPreparationNotFound errorKey = "preparation_not_found"
 	keyInvalidEntry        errorKey = "invalid_entry"
 	keyPreparationMismatch errorKey = "preparation_mismatch"
 	keySignatureInvalid    errorKey = "signature_invalid"
@@ -58,7 +57,7 @@ var errorKeys = []errorKey{
 	keyApexNeedsAddress, keyInvalidPublicKey, keyInvalidCapabilities, keyAgentExists,
 	keyNotFound, keyMethodNotAllowed, keyBadRequest, keyInvalidCursor,
 	keySigningKidEmpty, keySigningKidMismatch, keyWrongState, keyWrongAgent,
-	keyPreparationNotFound, keyInvalidEntry, keyPreparationMismatch, keySignatureInvalid,
+	keyInvalidEntry, keyPreparationMismatch, keySignatureInvalid,
 	keyEntryBusy, keyTLogUnavailable, keyUnauthorized,
 	keyInternal, keyInternalServerError, keyNotImplemented,
 }

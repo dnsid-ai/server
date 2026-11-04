@@ -455,15 +455,6 @@ func stub(t *testing.T, healthy bool) string {
 			refuse(w, http.StatusUnprocessableEntity, "invalid_entry")
 			return
 		}
-		expected, err := client.ParsePreparedEvent(prepared)
-		if !assert.NoError(t, err) {
-			refuse(w, http.StatusInternalServerError, "internal")
-			return
-		}
-		if !bytes.Equal(expected.SignedBytes(), submitted.SignedBytes()) {
-			refuse(w, http.StatusUnprocessableEntity, "preparation_mismatch")
-			return
-		}
 		if _, err := client.PreparedEntryBytes(r.Context(), submitted); err != nil {
 			refuse(w, http.StatusUnprocessableEntity, "signature_invalid")
 			return

@@ -211,8 +211,8 @@ func (w *world) countersignAndSubmit(ctx context.Context) error {
 }
 
 // countersignTamperedAndSubmit countersigns the entry, then moves its
-// timestamp on by a second before submitting, so the bytes differ from
-// the preparation under both signatures.
+// timestamp back by a second before submitting, so neither signature
+// covers the bytes. Back rather than on, so no clock check refuses it first.
 func (w *world) countersignTamperedAndSubmit(ctx context.Context) error {
 	entry, err := w.countersign(ctx)
 	if err != nil {
@@ -226,7 +226,7 @@ func (w *world) countersignTamperedAndSubmit(ctx context.Context) error {
 	if !ok {
 		return errors.New("the countersigned entry carries no ts to change")
 	}
-	envelope["ts"] = int64(ts) + 1
+	envelope["ts"] = int64(ts) - 1
 	tampered, err := json.Marshal(envelope)
 	if err != nil {
 		return fmt.Errorf("encoding the changed entry: %w", err)

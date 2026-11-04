@@ -2,12 +2,10 @@ package registry
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"slices"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
@@ -128,67 +126,4 @@ func (r *Registry) signSuccessor(agent *Agent, tail ChainHead, event dnsidlog.Lo
 		return nil, fmt.Errorf("registry: encoding the %s entry of %s: %w", event.Type, agent.FQDN, err)
 	}
 	return raw, nil
-}
-
-// restoreHead stores the chain head of an agent whose ISSUANCE was
-// accepted before chain heads were kept, rebuilt from the entry the log
-// holds at the accepted index. It returns ErrLogUnavailable when the log
-// does not answer, and ErrNoChainHead when it lacks the entry.
-func (r *Registry) restoreHead(ctx context.Context, agent *Agent) (*Agent, error) {
-	issuance := agent.Issuance
-	logged, err := r.tlog.Find(ctx, agent.FQDN, issuance.Index)
-	if err != nil {
-		return nil, fmt.Errorf("%w: reading the ISSUANCE of %s: %w", ErrLogUnavailable, agent.FQDN, err)
-	}
-	i := slices.IndexFunc(logged, func(l LoggedEntry) bool {
-		return l.Index == issuance.Index && hashHex(l.Entry) == issuance.EntryHash
-	})
-	if i < 0 {
-		return nil, fmt.Errorf("%w: the log holds no ISSUANCE of %s at index %d", ErrNoChainHead, agent.FQDN, issuance.Index)
-	}
-	head, err := issuanceHead(agent.FQDN, logged[i])
-	if err != nil {
-		return nil, err
-	}
-	err = r.store.InTransaction(ctx, func(tx Store) error {
-		stored, err := tx.GetAgent(ctx, agent.FQDN)
-		if err != nil {
-			return err
-		}
-		agent = stored
-		if agent.Head != nil {
-			return nil
-		}
-		agent.Head = head
-		return tx.UpdateAgent(ctx, agent)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return agent, nil
-}
-
-// issuanceHead is the chain head an ISSUANCE entry leaves: sequence zero,
-// its event ID, and the hash of the ACTIVE state over the keys it names.
-func issuanceHead(fqdn string, l LoggedEntry) (*ChainHead, error) {
-	id, _, _, err := entryChain(l.Entry)
-	if err != nil {
-		return nil, err
-	}
-	var keys struct {
-		EK json.RawMessage `json:"ek"`
-		KU json.RawMessage `json:"ku"`
-	}
-	if err := json.Unmarshal(l.Entry, &keys); err != nil {
-		return nil, fmt.Errorf("registry: reading the keys of the ISSUANCE of %s: %w", fqdn, err)
-	}
-	ek, err := ParseOperationalKey(keys.EK)
-	if err != nil {
-		return nil, fmt.Errorf("registry: the entity key of the ISSUANCE of %s: %w", fqdn, err)
-	}
-	ku, err := ParseOperationalKey(keys.KU)
-	if err != nil {
-		return nil, fmt.Errorf("registry: the operational key of the ISSUANCE of %s: %w", fqdn, err)
-	}
-	return &ChainHead{Sequence: 0, EventID: id, StateHash: stateHash(fqdn, string(dnsidlog.AgentStateActive), ek.thumbprint(), ku.thumbprint()), Index: l.Index}, nil
 }

@@ -77,16 +77,17 @@ func (s *server) CancelAgent(ctx context.Context, req generated.CancelAgentReque
 }
 
 // lifecycleResponse is a revoke's, cancel's or retire's 200 body. A
-// pending REVOKED agent whose preparation is not accepted has its
-// ISSUANCE queued ahead of the REVOCATION.
+// pending agent with no chain head has its ISSUANCE queued ahead of the
+// REVOCATION.
 func lifecycleResponse(agent *registry.Agent, pending bool) generated.LifecycleResponse {
-	body := generated.LifecycleResponse{Id: agent.FQDN, Status: agentRegistryStatus(agent)}
+	issuing := pending && agent.Head == nil
+	body := generated.LifecycleResponse{Id: agent.FQDN, Status: agentRegistryStatus(agent, issuing)}
 	if pending {
 		note := revocationPendingNote
 		switch {
 		case agent.State == dnsidlog.AgentStateRetired:
 			note = retirementPendingNote
-		case agent.Issuance != nil && agent.Issuance.State == registry.IssuancePrepared:
+		case issuing:
 			note = issuanceRevocationPendingNote
 		}
 		body.StatusNote = &note
@@ -100,9 +101,6 @@ func (s *server) refuseLifecycle(err error, fqdn, what string) (generated.Revoke
 	var transition *registry.TransitionError
 	wrongState := func(message string) (generated.RevokeAgentResponseObject, error) {
 		return generated.RevokeAgent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyWrongState, message))}, nil
-	}
-	unavailable := func(key errorKey, message string) (generated.RevokeAgentResponseObject, error) {
-		return generated.RevokeAgentdefaultJSONResponse{StatusCode: http.StatusServiceUnavailable, Body: s.codes.body(key, message)}, nil
 	}
 	switch {
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
@@ -120,8 +118,6 @@ func (s *server) refuseLifecycle(err error, fqdn, what string) (generated.Revoke
 	case errors.Is(err, registry.ErrEntryBusy):
 		return generated.RevokeAgent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyEntryBusy,
 			"a log entry for this agent is being submitted; retry"))}, nil
-	case errors.Is(err, registry.ErrLogUnavailable):
-		return unavailable(keyTLogUnavailable, "the transparency log did not answer and nothing changed; retry")
 	default:
 		return nil, err
 	}

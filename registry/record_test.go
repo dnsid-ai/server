@@ -49,8 +49,14 @@ func otherKey(t *testing.T) registry.OperationalKey {
 // the signing key is known.
 func fixtureSigner(t *testing.T) *signerfile.Signer {
 	t.Helper()
+	return fileSigner(t, "ed25519-a-private")
+}
+
+// fileSigner is a file signer over the named private fixture.
+func fileSigner(t *testing.T, name string) *signerfile.Signer {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "entity.jwk")
-	require.NoError(t, os.WriteFile(path, testkeys.JWK(t, "ed25519-a-private"), 0o600))
+	require.NoError(t, os.WriteFile(path, testkeys.JWK(t, name), 0o600))
 	s, err := signerfile.Open(path)
 	require.NoError(t, err)
 	return s
@@ -141,43 +147,53 @@ func TestSignedRecord(t *testing.T) {
 	assert.Equal(t, value, again, "a second build gives the same bytes")
 }
 
-// failingSigner serves a key but cannot sign, or signs with the wrong
-// size, for the error paths.
+// failingSigner serves a key and, once its first good signatures are
+// spent, cannot sign or signs with the wrong size, for the error paths.
 type failingSigner struct {
 	registry.EntitySigner
-	sig []byte
-	err error
+	good *int
+	sig  []byte
+	err  error
 }
 
-func (s failingSigner) Sign([]byte) ([]byte, error) { return s.sig, s.err }
+func (s failingSigner) Sign(msg []byte) ([]byte, error) {
+	if s.good != nil && *s.good > 0 {
+		*s.good--
+		return s.EntitySigner.Sign(msg)
+	}
+	return s.sig, s.err
+}
 
-// TestSignedRecordSignerFailure checks the error paths of signing, and
-// that a registration whose ISSUANCE entry the signer refuses stores
-// nothing.
+// TestSignedRecordSignerFailure checks that New refuses a signer that
+// fails its probe, and the error paths of signing with one that fails
+// later.
 func TestSignedRecordSignerFailure(t *testing.T) {
 	key := fixtureSigner(t)
+	_, err := newWithDefaults(t, memoryStore(t), registry.Options{Zone: "agents.example.test",
+		Signer: failingSigner{EntitySigner: key, sig: make([]byte, ed25519.SignatureSize)}})
+	assert.ErrorContains(t, err, "does not verify", "a signature of the right size by no key it serves")
 	for name, signer := range map[string]failingSigner{
 		"an error":     {EntitySigner: key, err: errors.New("hsm is away")},
 		"a short sig":  {EntitySigner: key, sig: []byte("short")},
 		"no signature": {EntitySigner: key},
 	} {
 		t.Run(name, func(t *testing.T) {
-			store := memoryStore(t)
-			r := newRegistry(t, store, registry.Options{
-				Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test", Signer: signer,
-			})
-			_, err := r.SignedRecord(registry.NewAgent(recordFQDN, t0))
+			opts := registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test", Signer: signer}
+			_, err := newWithDefaults(t, memoryStore(t), opts)
+			assert.ErrorContains(t, err, "entity key")
+			if signer.err != nil {
+				assert.ErrorIs(t, err, signer.err)
+			}
+
+			probe := 1
+			signer.good = &probe
+			opts.Signer = signer
+			r := newRegistry(t, memoryStore(t), opts)
+			_, err = r.SignedRecord(registry.NewAgent(recordFQDN, t0))
 			assert.ErrorContains(t, err, "signing the record for "+recordFQDN)
 			if signer.err != nil {
 				assert.ErrorIs(t, err, signer.err)
 			}
-			_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: otherKey(t)})
-			assert.ErrorContains(t, err, "signing the ISSUANCE entry of "+recordFQDN)
-			if signer.err != nil {
-				assert.ErrorIs(t, err, signer.err)
-			}
-			_, err = store.GetAgent(context.Background(), recordFQDN)
-			assert.ErrorIs(t, err, registry.ErrAgentNotFound, "a registration whose entry cannot be signed did not happen")
 		})
 	}
 }

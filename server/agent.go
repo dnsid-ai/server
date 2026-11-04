@@ -21,14 +21,10 @@ import (
 // no Registry.
 var errNoRegistry = errors.New("server: no registry configured")
 
-// CreateAgent answers POST /api/v1/agent: it registers a managed agent
-// under the managed zone in PROVISIONING (ADR 0001); step 5.3's ISSUANCE
-// entry makes it ACTIVE. A self-managed registration is refused with
-// self_managed_disabled until
-// slice 13 lands the option. The body has passed the document's checks;
-// what the document cannot say, that a managed agent needs a key and that
-// a domain must sit at or under a held zone and not be the entity or the
-// API's host, is checked here and in the registry.
+// CreateAgent answers POST /api/v1/agent: it registers a managed agent in
+// PROVISIONING and answers its ISSUANCE entry, which the agent
+// countersigns and submits to become ACTIVE (ADR 0001). A self-managed
+// registration is self_managed_disabled until slice 13.
 func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentRequestObject) (generated.CreateAgentResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -50,7 +46,7 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 	if err != nil {
 		return s.refuseCreate(http.StatusBadRequest, keyInvalidPublicKey, err.Error()), nil
 	}
-	agent, err := s.deps.Registry.Create(ctx, registry.CreateRequest{
+	agent, entry, err := s.deps.Registry.CreateAndPrepare(ctx, registry.CreateRequest{
 		Domain:          deref(body.Domain),
 		Name:            deref(body.Name),
 		CapabilitiesURL: deref(body.CapabilitiesUrl),
@@ -79,10 +75,10 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 		Id:                agent.FQDN,
 		Domain:            agent.FQDN,
 		DomainDisplay:     displayName(agent.FQDN),
-		Status:            agentRegistryStatus(agent),
+		Status:            agentRegistryStatus(agent, false),
 		StatusUrl:         requestOrigin(ctx) + statusPath(agent.FQDN),
 		PublicationConfig: s.publicationConfig(agent),
-		IssuanceEntry:     agent.Issuance.Prepared,
+		IssuanceEntry:     entry,
 	}
 	if agent.Name != "" {
 		created.Name = &agent.Name
@@ -130,7 +126,7 @@ func (s *server) agentDetail(ctx context.Context, agent *registry.Agent, queue [
 		Id:            agent.FQDN,
 		Domain:        agent.FQDN,
 		DomainDisplay: displayName(agent.FQDN),
-		Status:        agentRegistryStatus(agent),
+		Status:        agentRegistryStatus(agent, issuanceQueued(queue)),
 		ProtocolStatus: &generated.AgentProtocolStatus{
 			State:            generated.ProtocolStatus(agent.State),
 			LastTransitionAt: agent.LastTransitionAt,
@@ -165,22 +161,25 @@ func dnsPublished(agent *registry.Agent, queue []*registry.PendingEntry) bool {
 	case dnsidlog.AgentStateActive:
 		return true
 	case dnsidlog.AgentStateProvisioning:
-		return slices.ContainsFunc(queue, func(e *registry.PendingEntry) bool { return e.Type == dnsidlog.LogEventIssuance })
+		return issuanceQueued(queue)
 	}
 	return false
 }
 
-// chainRecordStatus is where the agent's ISSUANCE entry is: submitting
-// while it is queued in the journal, accepted once it is in the log, and
-// nothing otherwise.
+// issuanceQueued reports whether queue holds the agent's ISSUANCE.
+func issuanceQueued(queue []*registry.PendingEntry) bool {
+	return slices.ContainsFunc(queue, func(e *registry.PendingEntry) bool { return e.Type == dnsidlog.LogEventIssuance })
+}
+
+// chainRecordStatus is where the agent's ISSUANCE entry is: accepted
+// once the agent has a chain head, which starts at the ISSUANCE,
+// submitting while it is queued in the journal, and nothing otherwise.
 func chainRecordStatus(agent *registry.Agent, queue []*registry.PendingEntry) (generated.AgentDetailChainRecordStatus, bool) {
-	if agent.Issuance != nil && agent.Issuance.State == registry.IssuanceAccepted {
+	switch {
+	case agent.Head != nil:
 		return generated.AgentDetailChainRecordStatusAccepted, true
-	}
-	for _, e := range queue {
-		if e.Type == dnsidlog.LogEventIssuance {
-			return generated.AgentDetailChainRecordStatusSubmitting, true
-		}
+	case issuanceQueued(queue):
+		return generated.AgentDetailChainRecordStatusSubmitting, true
 	}
 	return "", false
 }
@@ -218,10 +217,11 @@ func displayName(fqdn string) string {
 }
 
 // agentRegistryStatus is the agent's status in the reference API's names:
-// registryStatus of its state, except that a REVOKED agent whose
-// preparation is cancelled, or that has none, is CANCELLED.
-func agentRegistryStatus(agent *registry.Agent) generated.RegistryStatus {
-	if agent.State == dnsidlog.AgentStateRevoked && (agent.Issuance == nil || agent.Issuance.State == registry.IssuanceCancelled) {
+// registryStatus of its state, except that a REVOKED agent with no
+// ISSUANCE in its stream, neither under its head nor queued (issuing), is
+// CANCELLED.
+func agentRegistryStatus(agent *registry.Agent, issuing bool) generated.RegistryStatus {
+	if agent.State == dnsidlog.AgentStateRevoked && agent.Head == nil && !issuing {
 		return generated.RegistryStatusCANCELLED
 	}
 	return registryStatus(agent.State)

@@ -1029,7 +1029,8 @@ func TestShutdownWaitsForBackgroundAppend(t *testing.T) {
 	require.NoError(t, err)
 	agent, err := reg.Create(ctx, registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
-	prepared := agent.Issuance.Prepared
+	prepared, err := reg.PreparedIssuance(ctx, agent.FQDN)
+	require.NoError(t, err)
 
 	run := &running{store: st, tlog: &profileLog{openedLog: l}}
 	loopCtx, stop := context.WithCancel(ctx)
@@ -1040,7 +1041,7 @@ func TestShutdownWaitsForBackgroundAppend(t *testing.T) {
 	}()
 	result, err := reg.Activate(ctx, agent.FQDN, countersigned(t, prepared))
 	require.NoError(t, err)
-	require.Equal(t, registry.IssuanceSubmitting, result.State)
+	require.Equal(t, registry.SubmissionSubmitting, result.State)
 	<-l.started
 
 	require.NoError(t, run.shutdown())

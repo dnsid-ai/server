@@ -19,11 +19,6 @@ const ReasonCessationOfOperation = "cessationOfOperation"
 // reason is the one on record.
 var ErrRevokedForAnotherReason = errors.New("registry: the agent is revoked for another reason")
 
-// ErrNoChainHead reports an agent whose ISSUANCE was accepted with no
-// chain head stored and whose entry the log does not hold, so the head
-// cannot be rebuilt: the store and the log disagree.
-var ErrNoChainHead = errors.New("registry: the agent's ISSUANCE is accepted but its chain head cannot be rebuilt from the log")
-
 // ErrIssuanceInProgress reports a cancel of an agent whose ISSUANCE is
 // journaled: it counts as submitted, so the agent can only be revoked. It
 // comes with a *TransitionError.
@@ -37,10 +32,9 @@ var ErrIssuanceInProgress = errors.New("registry: the agent's ISSUANCE is submit
 // its error, and its row stays for a retry or the resume pending process;
 // a withdrawal the DNS provider refuses is no error, and pending is true
 // until a later run takes it. It returns ErrInvalidRevocationReason,
-// ErrInvalidDomain, ErrAgentNotFound, ErrRevokedForAnotherReason,
-// ErrNoChainHead, a *TransitionError, ErrEntryBusy when ctx ends while it
-// waits for another call on the agent, ErrLogUnavailable when a missing
-// chain head cannot be read from the log, or the store's error.
+// ErrInvalidDomain, ErrAgentNotFound, ErrRevokedForAnotherReason, a
+// *TransitionError, ErrEntryBusy when ctx ends while it waits for another
+// call on the agent, or the store's error.
 func (r *Registry) Revoke(ctx context.Context, fqdn, reason string) (agent *Agent, pending bool, err error) {
 	return r.revoke(ctx, fqdn, reason, false)
 }
@@ -77,15 +71,7 @@ func (r *Registry) revoke(ctx context.Context, fqdn, reason string, cancel bool)
 		}
 		now := r.now().UTC().Truncate(time.Second)
 		if agent.Head == nil && len(queue) == 0 {
-			moved, err := r.transition(ctx, agent.FQDN, func(a *Agent) error {
-				if err := a.Revoke(reason, now); err != nil {
-					return err
-				}
-				if a.Issuance != nil {
-					a.Issuance.State = IssuanceCancelled
-				}
-				return nil
-			})
+			moved, err := r.transition(ctx, agent.FQDN, func(a *Agent) error { return a.Revoke(reason, now) })
 			return moved, false, err
 		}
 		event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: agent.FQDN, Timestamp: now, Reason: reason}
@@ -101,7 +87,7 @@ func (r *Registry) revoke(ctx context.Context, fqdn, reason string, cancel bool)
 func (r *Registry) appendEntry(ctx context.Context, agent *Agent, queue []*PendingEntry, event dnsidlog.LogEvent) (*Agent, bool, error) {
 	name := agent.FQDN
 	if agent.Head == nil && len(queue) == 0 {
-		return nil, false, fmt.Errorf("%w: %s", ErrNoChainHead, name)
+		return nil, false, fmt.Errorf("registry: %s has no ISSUANCE to chain from", name)
 	}
 	// The entry cannot be in the log before its predecessor or below a size
 	// the log has shown, so the lookup starts at the higher without a call.

@@ -211,11 +211,13 @@ func recoveringOn(t *testing.T, store registry.Store, l registry.TransparencyLog
 	return r, provider, store, countersign(t, entryLR(t, prepared), prepared, operationalProvider(t))
 }
 
-func agentState(t *testing.T, store registry.Store) (dnsidlog.AgentState, registry.IssuanceState) {
+// agentState is the stored agent's state and whether it has a chain head,
+// which its ISSUANCE starts.
+func agentState(t *testing.T, store registry.Store) (dnsidlog.AgentState, bool) {
 	t.Helper()
 	agent, err := store.GetAgent(context.Background(), recordFQDN)
 	require.NoError(t, err)
-	return agent.State, agent.Issuance.State
+	return agent.State, agent.Head != nil
 }
 
 // TestActivateRecovers: a submit writes nothing to the store, so it is
@@ -229,13 +231,13 @@ func TestActivateRecovers(t *testing.T) {
 		t.Helper()
 		again, err := r.Activate(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		assert.Equal(t, registry.IssuanceSubmitting, again.State, "the same bytes before the pass")
+		assert.Equal(t, registry.SubmissionSubmitting, again.State, "the same bytes before the pass")
 		left, err := r.ResumePending(ctx)
 		require.NoError(t, err)
 		assert.Empty(t, left, "the pass finishes the entry")
 		result, err := r.Activate(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		assert.Equal(t, registry.IssuanceAccepted, result.State)
+		assert.Equal(t, registry.SubmissionAccepted, result.State)
 		assert.Equal(t, uint64(0), result.Index)
 	}
 
@@ -246,11 +248,11 @@ func TestActivateRecovers(t *testing.T) {
 		store.fails.Store(1 << 30)
 		result, err := r.Activate(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		assert.Equal(t, registry.IssuanceSubmitting, result.State)
+		assert.Equal(t, registry.SubmissionSubmitting, result.State)
 		assert.Equal(t, sha256Hex(entry), result.EntryHash)
-		state, issuance := agentState(t, store)
+		state, issued := agentState(t, store)
 		assert.Equal(t, dnsidlog.AgentStateProvisioning, state)
-		assert.Equal(t, registry.IssuancePrepared, issuance)
+		assert.False(t, issued)
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance}, queueTypes(t, j))
 	})
 	t.Run("the same bytes before the append", func(t *testing.T) {
@@ -259,7 +261,7 @@ func TestActivateRecovers(t *testing.T) {
 		require.NoError(t, err)
 		again, err := r.Activate(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		assert.Equal(t, registry.IssuanceSubmitting, again.State, "answered from the queue")
+		assert.Equal(t, registry.SubmissionSubmitting, again.State, "answered from the queue")
 		assert.Equal(t, sha256Hex(entry), again.EntryHash)
 		_, err = r.Activate(ctx, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrPreparationMismatch)
@@ -283,9 +285,9 @@ func TestActivateRecovers(t *testing.T) {
 		left, err := restarted.ResumePending(ctx)
 		require.NoError(t, err)
 		assert.Empty(t, left)
-		state, issuance := agentState(t, store)
+		state, issued := agentState(t, store)
 		assert.Equal(t, dnsidlog.AgentStateActive, state)
-		assert.Equal(t, registry.IssuanceAccepted, issuance)
+		assert.True(t, issued)
 		assert.Equal(t, int32(1), l.appends.Load(), "found in the log, not appended again")
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventIssuance), 1)
 	})
@@ -295,9 +297,9 @@ func TestActivateRecovers(t *testing.T) {
 		r, _, store, entry := recovering(t, l, j)
 		_, err := activate(ctx, r, recordFQDN, entry)
 		require.ErrorIs(t, err, errStillPending, "the background resume fails")
-		state, issuance := agentState(t, store)
+		state, issued := agentState(t, store)
 		assert.Equal(t, dnsidlog.AgentStateProvisioning, state)
-		assert.Equal(t, registry.IssuancePrepared, issuance)
+		assert.False(t, issued)
 		queue := queueOf(t, j)
 		require.Len(t, queue, 1, "the entry stays in the journal")
 		assert.Equal(t, entry, queue[0].Entry)
@@ -325,9 +327,9 @@ func TestActivateRecovers(t *testing.T) {
 		provider.refuse = assert.AnError
 		_, err := activate(ctx, r, recordFQDN, entry)
 		require.ErrorIs(t, err, errStillPending, "the row waits for DNS")
-		state, issuance := agentState(t, store)
+		state, issued := agentState(t, store)
 		assert.Equal(t, dnsidlog.AgentStateActive, state, "the log is not held back by DNS")
-		assert.Equal(t, registry.IssuanceAccepted, issuance)
+		assert.True(t, issued)
 		assertLogSize(t, l, 1)
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance}, queueTypes(t, j), "the row stays")
 		assert.Empty(t, provider.Lookup("_dnsid."+recordFQDN))
@@ -371,7 +373,7 @@ func TestActivateRecovers(t *testing.T) {
 		r, _, _, entry := recovering(t, l, nil)
 		result, err := r.Activate(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		require.Equal(t, registry.IssuanceSubmitting, result.State)
+		require.Equal(t, registry.SubmissionSubmitting, result.State)
 		done := make(chan error)
 		go func() {
 			_, err := registry.ResumeNext(ctx, r)
@@ -380,7 +382,7 @@ func TestActivateRecovers(t *testing.T) {
 		<-l.started
 		again, err := r.Activate(ctx, recordFQDN, entry)
 		require.NoError(t, err, "a duplicate during the append is not busy")
-		assert.Equal(t, registry.IssuanceSubmitting, again.State)
+		assert.Equal(t, registry.SubmissionSubmitting, again.State)
 		_, err = r.Activate(ctx, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrPreparationMismatch, "other bytes meanwhile")
 		waitCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
@@ -413,12 +415,12 @@ func TestActivateRecovers(t *testing.T) {
 		{"a duplicate as the entry finishes", func(t *testing.T, r *registry.Registry, entry []byte) {
 			result, err := r.Activate(ctx, recordFQDN, entry)
 			require.NoError(t, err, "not busy")
-			assert.Equal(t, registry.IssuanceAccepted, result.State)
+			assert.Equal(t, registry.SubmissionAccepted, result.State)
 		}},
 		{"a status read as the entry finishes", func(t *testing.T, r *registry.Registry, _ []byte) {
 			agent, queue, err := r.Status(ctx, recordFQDN)
 			require.NoError(t, err)
-			assert.Equal(t, registry.IssuanceAccepted, agent.Issuance.State)
+			assert.NotNil(t, agent.Head, "the ISSUANCE is finished")
 			assert.Empty(t, queue)
 		}},
 	} {
@@ -464,7 +466,7 @@ func TestActivateRecovers(t *testing.T) {
 		registry.DropAcknowledged(r)
 		result, err := r.Activate(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		require.Equal(t, registry.IssuanceSubmitting, result.State)
+		require.Equal(t, registry.SubmissionSubmitting, result.State)
 		finishedByPass(t, r, entry)
 		assertLogSize(t, l, 1)
 	})
@@ -567,9 +569,9 @@ func TestResumeOnStart(t *testing.T) {
 			left, err := r.ResumePending(ctx)
 			require.NoError(t, err)
 			assert.Empty(t, left)
-			state, issuance := agentState(t, store)
+			state, issued := agentState(t, store)
 			assert.Equal(t, dnsidlog.AgentStateActive, state)
-			assert.Equal(t, registry.IssuanceAccepted, issuance)
+			assert.True(t, issued)
 			assertLogSize(t, l, 1)
 			found, err := l.Find(ctx, recordFQDN, 0)
 			require.NoError(t, err)
@@ -615,7 +617,7 @@ func TestRun(t *testing.T) {
 
 	result, err := r.Activate(ctx, recordFQDN, entry)
 	require.NoError(t, err)
-	require.Equal(t, registry.IssuanceSubmitting, result.State)
+	require.Equal(t, registry.SubmissionSubmitting, result.State)
 	assert.Eventually(t, func() bool {
 		state, _ := agentState(t, store)
 		return state == dnsidlog.AgentStateActive
@@ -744,8 +746,8 @@ func TestResumeIsBounded(t *testing.T) {
 		list, err := j.List(ctx)
 		require.NoError(t, err)
 		assert.Empty(t, list, "nothing was journaled")
-		_, issuance := agentState(t, store)
-		assert.Equal(t, registry.IssuancePrepared, issuance)
+		_, issued := agentState(t, store)
+		assert.False(t, issued)
 	})
 	t.Run("the request's move is not bounded by the resume timeout", func(t *testing.T) {
 		s := newRevoking(t, openLog(t), registry.NewMemoryJournal())
@@ -921,7 +923,7 @@ func TestRevokeRecovers(t *testing.T) {
 		s := newRevoking(t, l, j)
 		result, err := s.r.Activate(ctx, recordFQDN, s.entry)
 		require.NoError(t, err)
-		require.Equal(t, registry.IssuanceSubmitting, result.State)
+		require.Equal(t, registry.SubmissionSubmitting, result.State)
 		s.provider.refuse = errors.New("provider down")
 		agent, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
 		require.NoError(t, err)
@@ -933,7 +935,6 @@ func TestRevokeRecovers(t *testing.T) {
 		assert.Equal(t, s.entry, logged[0].Entry, "the ISSUANCE first")
 		agent = s.agent(t)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State, "the ISSUANCE does not activate an agent with a REVOCATION behind it")
-		assert.Equal(t, registry.IssuanceAccepted, agent.Issuance.State)
 		assert.Equal(t, uint64(1), agent.Head.Sequence)
 		assert.Equal(t, 0, s.provider.publishes, "the store was REVOKED before any sync")
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance, dnsidlog.LogEventRevocation}, queueTypes(t, j), "a failed sync keeps every row")
@@ -956,13 +957,13 @@ func TestRevokeRecovers(t *testing.T) {
 		l.broken = nil
 		result, err := s.r.Activate(ctx, recordFQDN, s.entry)
 		require.NoError(t, err)
-		require.Equal(t, registry.IssuanceSubmitting, result.State)
+		require.Equal(t, registry.SubmissionSubmitting, result.State)
 		l.broken = broken
 		agent, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
 		require.NoError(t, err, "a revoke never waits on the log")
 		assert.True(t, pending)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
-		assert.Equal(t, registry.IssuancePrepared, agent.Issuance.State)
+		assert.Nil(t, agent.Head, "the ISSUANCE is not finished")
 		assert.Equal(t, 1, s.provider.removes, "the records were withdrawn")
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance, dnsidlog.LogEventRevocation}, queueTypes(t, j))
 		return s, j
@@ -994,8 +995,6 @@ func TestRevokeRecovers(t *testing.T) {
 		assert.Equal(t, registry.ChainHead{Sequence: 1, EventID: issued.EventID, StateHash: issued.StateHash}, registry.ChainHead{Sequence: chain.Seq, EventID: chain.Prev, StateHash: chain.Hash}, "chained to the ISSUANCE's ACTIVE state")
 		agent := s.agent(t)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
-		assert.Equal(t, registry.IssuanceAccepted, agent.Issuance.State)
-		assert.Equal(t, uint64(0), agent.Issuance.Index)
 		require.NotNil(t, agent.Head)
 		assert.Equal(t, found[0].EventID(), agent.Head.EventID)
 		assert.Equal(t, uint64(1), agent.Head.Sequence)

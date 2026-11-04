@@ -298,8 +298,7 @@ func TestIssuanceRoutes(t *testing.T) {
 		agent, err := store.GetAgent(context.Background(), issuanceFQDN)
 		require.NoError(t, err)
 		assert.Equal(t, dnsidlog.AgentStateActive, agent.State)
-		require.NotNil(t, agent.Issuance)
-		assert.Equal(t, registry.IssuanceAccepted, agent.Issuance.State)
+		assert.NotNil(t, agent.Head, "the head is the ISSUANCE")
 	})
 }
 
@@ -328,9 +327,6 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 		putInState(t, r, store, issuanceFQDN, dnsidlog.AgentStateRevoked)
 		resp, body = getPrepared(t, h, issuanceFQDN)
 		assert.Equalf(t, http.StatusOK, resp.StatusCode, "the entry is answered whatever the state; body: %s", body)
-		dropPreparation(t, store)
-		resp, body = getPrepared(t, h, issuanceFQDN)
-		refused(t, resp, body, http.StatusNotFound, "preparation_not_found")
 	})
 
 	t.Run("events", func(t *testing.T) {
@@ -352,10 +348,13 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 
 		var envelope map[string]any
 		require.NoError(t, json.Unmarshal(entry, &envelope))
-		envelope["ts"] = int64(envelope["ts"].(float64)) + 1
+		envelope["ts"] = int64(envelope["ts"].(float64)) - 1
 		tampered, err := json.Marshal(envelope)
 		require.NoError(t, err)
 		resp, body = postEntry(t, h, issuanceFQDN, "events", "", tampered)
+		refused(t, resp, body, http.StatusUnprocessableEntity, "signature_invalid")
+
+		resp, body = postEntry(t, h, issuanceFQDN, "events", "", otherEntity(t, entry))
 		refused(t, resp, body, http.StatusUnprocessableEntity, "preparation_mismatch")
 
 		require.NoError(t, json.Unmarshal(entry, &envelope))
@@ -368,7 +367,7 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 		agent, err := store.GetAgent(context.Background(), issuanceFQDN)
 		require.NoError(t, err)
 		assert.Equal(t, dnsidlog.AgentStateProvisioning, agent.State, "nothing moved")
-		assert.Equal(t, registry.IssuancePrepared, agent.Issuance.State)
+		assert.Nil(t, agent.Head)
 
 		putInState(t, r, store, issuanceFQDN, dnsidlog.AgentStateRevoked)
 		resp, body = postEntry(t, h, issuanceFQDN, "events", "", entry)
@@ -378,12 +377,8 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 	t.Run("events under legacy", func(t *testing.T) {
 		h, _, _ := issuanceServerWith(t, openTLog(t), legacyCodes(t))
 		prepared, lr := prepare(t, h)
-		var envelope map[string]any
-		require.NoError(t, json.Unmarshal(countersign(t, lr, prepared), &envelope))
-		envelope["ts"] = int64(envelope["ts"].(float64)) + 1
-		tampered, err := json.Marshal(envelope)
-		require.NoError(t, err)
-		for body, code := range map[string]string{`{}`: "TLOG_INVALID_ENTRY", string(tampered): "TLOG_PREPARATION_MISMATCH"} {
+		other := otherEntity(t, countersign(t, lr, prepared))
+		for body, code := range map[string]string{`{}`: "TLOG_INVALID_ENTRY", string(other): "TLOG_PREPARATION_MISMATCH"} {
 			e := submitRefused(t, h, []byte(body))
 			assert.Equal(t, http.StatusUnprocessableEntity, e.StatusCode)
 			assert.Equal(t, code, e.Code)
@@ -441,14 +436,7 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 		refused(t, resp, body, http.StatusServiceUnavailable, "tlog_unavailable")
 		agent, err := store.GetAgent(context.Background(), issuanceFQDN)
 		require.NoError(t, err)
-		assert.Equal(t, registry.IssuancePrepared, agent.Issuance.State, "nothing was submitted")
-	})
-
-	t.Run("events without a preparation", func(t *testing.T) {
-		h, _, store := issuanceServer(t, openTLog(t))
-		dropPreparation(t, store)
-		resp, body := postEntry(t, h, issuanceFQDN, "events", "", []byte(`{}`))
-		refused(t, resp, body, http.StatusNotFound, "preparation_not_found")
+		assert.Nil(t, agent.Head, "nothing was submitted")
 	})
 
 	t.Run("a principal is required", func(t *testing.T) {
@@ -503,12 +491,14 @@ func assertRetrySame(t *testing.T, e *dnsid.RegistryAPIError, status int, code s
 	assert.Equal(t, state, e.SubmissionState(), code)
 }
 
-// dropPreparation clears the agent's preparation in the store directly,
-// past the registry, as for an agent stored with none.
-func dropPreparation(t *testing.T, store *sqlite.Store) {
+// otherEntity is entry naming another entity as its gi, its signatures
+// left as they were.
+func otherEntity(t *testing.T, entry []byte) []byte {
 	t.Helper()
-	agent, err := store.GetAgent(context.Background(), issuanceFQDN)
+	var envelope map[string]any
+	require.NoError(t, json.Unmarshal(entry, &envelope))
+	envelope["gi"] = "other.example.test"
+	other, err := json.Marshal(envelope)
 	require.NoError(t, err)
-	agent.Issuance = nil
-	require.NoError(t, store.UpdateAgent(context.Background(), agent))
+	return other
 }

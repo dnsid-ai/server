@@ -88,10 +88,6 @@ type Agent struct {
 	// the caller never does.
 	StreamID string
 
-	// Issuance is the agent's ISSUANCE preparation and what became of it,
-	// which Create makes with the agent.
-	Issuance *Issuance
-
 	// Head is the last entry of the agent's stream the registry finished,
 	// nil until its ISSUANCE is in the log. The next entry chains from it.
 	Head *ChainHead

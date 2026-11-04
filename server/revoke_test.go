@@ -249,6 +249,9 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		require.NotNil(t, got.StatusNote)
 		assert.Equal(t, issuanceRevocationPendingNote, *got.StatusNote)
 		assert.Equal(t, generated.RegistryStatusREVOKED, agentStatus(t, h).Status)
+		page, _ := decodePage(t, list(t, h, nil))
+		require.Len(t, page.Agents, 1)
+		assert.Equal(t, generated.RegistryStatusREVOKED, page.Agents[0].Status, "the list reads the queue too")
 	})
 	t.Run("log does not answer", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t)}

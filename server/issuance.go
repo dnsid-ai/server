@@ -18,8 +18,7 @@ const maxEntryBytes = math.MaxUint16
 // PrepareIssuance answers GET /api/v1/agent/{fqdn}/tlog/issuance/prepare
 // with the agent's ISSUANCE entry as the registry prepared and signed it
 // at the registration, for the agent to countersign and submit unchanged.
-// It creates nothing. What the registry refuses is 404 not_found, or
-// preparation_not_found for an agent stored with no preparation.
+// It creates nothing. A name the registry does not hold is 404 not_found.
 func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssuanceRequestObject) (generated.PrepareIssuanceResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -30,9 +29,6 @@ func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssua
 		return preparedEntry(entry), nil
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
 		return generated.PrepareIssuance404JSONResponse{NotFoundJSONResponse: s.noAgent(req.Fqdn)}, nil
-	case errors.Is(err, registry.ErrIssuanceNotPrepared):
-		return generated.PrepareIssuance404JSONResponse{NotFoundJSONResponse: generated.NotFoundJSONResponse(s.codes.body(keyPreparationNotFound,
-			"no ISSUANCE entry is prepared for this agent"))}, nil
 	default:
 		return nil, err
 	}
@@ -59,12 +55,12 @@ func (p preparedEntry) VisitPrepareIssuanceResponse(w http.ResponseWriter) error
 // client gets the index by sending the same bytes again, or by polling
 // the status route's chain_record_status and then resubmitting once. The
 // deprecated Idempotency-Key is ignored. A body over the entry size is
-// 400; what the registry refuses is 404 not_found or
-// preparation_not_found, 409 wrong_state, or submission_busy while
-// another call holds the agent before the entry is journaled, 422
-// invalid_entry, preparation_mismatch or signature_invalid, and 503
-// tlog_unavailable when the log did not answer, with nothing submitted.
-// A KEY_ROTATION entry is invalid_entry until rotation lands.
+// 400; what the registry refuses is 404 not_found, 409 wrong_state, or
+// submission_busy while another call holds the agent before the entry is
+// journaled, 422 invalid_entry, preparation_mismatch or
+// signature_invalid, and 503 tlog_unavailable when the log did not
+// answer, with nothing submitted or, for an accepted entry, while it is
+// read back. A KEY_ROTATION entry is invalid_entry until rotation lands.
 func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPreparedEventRequestObject) (generated.SubmitPreparedEventResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -81,7 +77,7 @@ func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPr
 	if err != nil {
 		return s.refuseSubmit(err, req.Fqdn)
 	}
-	if result.State != registry.IssuanceAccepted {
+	if result.State != registry.SubmissionAccepted {
 		return generated.SubmitPreparedEvent202JSONResponse{State: generated.SubmissionStateSubmitting, EntryHash: result.EntryHash}, nil
 	}
 	return generated.SubmitPreparedEvent200JSONResponse{
@@ -102,9 +98,6 @@ func (s *server) refuseSubmit(err error, fqdn string) (generated.SubmitPreparedE
 	switch {
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
 		return generated.SubmitPreparedEvent404JSONResponse{NotFoundJSONResponse: s.noAgent(fqdn)}, nil
-	case errors.Is(err, registry.ErrIssuanceNotPrepared):
-		return generated.SubmitPreparedEvent404JSONResponse{NotFoundJSONResponse: generated.NotFoundJSONResponse(s.codes.body(keyPreparationNotFound,
-			"no ISSUANCE entry is prepared for this agent"))}, nil
 	case errors.As(err, &transition):
 		return generated.SubmitPreparedEvent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyWrongState,
 			fmt.Sprintf("the agent is %s; an ISSUANCE entry activates an agent in PROVISIONING", transition.From)))}, nil
@@ -119,7 +112,7 @@ func (s *server) refuseSubmit(err error, fqdn string) (generated.SubmitPreparedE
 			"a submission for this agent is in progress; retry with the same bytes"))}, nil
 	case errors.Is(err, registry.ErrLogUnavailable):
 		return generated.SubmitPreparedEvent503JSONResponse(s.codes.body(keyTLogUnavailable,
-			"the transparency log did not answer and nothing was submitted; retry with the same bytes")), nil
+			"the transparency log did not answer; retry with the same bytes")), nil
 	default:
 		return nil, err
 	}

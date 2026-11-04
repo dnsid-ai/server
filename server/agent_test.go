@@ -2,10 +2,12 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -99,7 +101,7 @@ func decodeError(t *testing.T, resp *http.Response) generated.ErrorResponse {
 
 // TestCreateAgent is the done-when check of step 2.2 on the server side:
 // 201 with id, domain and status, the agent in the store in PROVISIONING
-// with its key and its ISSUANCE entry, which the answer carries, and the
+// with its key, the answer carrying its ISSUANCE entry, and the
 // URLs derived from the zone, the entity and the request.
 func TestCreateAgent(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "example.test")
@@ -141,8 +143,51 @@ func TestCreateAgent(t *testing.T) {
 	assert.JSONEq(t, string(key), string(storedKey))
 	assert.Equal(t, "Alice's agent", agent.Name)
 	assert.WithinDuration(t, t0, agent.CreatedAt, 0)
-	require.NotNil(t, agent.Issuance)
-	assert.Equal(t, agent.Issuance.Prepared, created.IssuanceEntry, "the answer carries the stored ISSUANCE entry's exact bytes")
+	prepared, err := r.PreparedIssuance(t.Context(), fqdn)
+	require.NoError(t, err)
+	assert.Equal(t, prepared, created.IssuanceEntry, "the answer carries the ISSUANCE entry's exact bytes")
+}
+
+// downSigner is a signer that fails while down is set, as an unreachable
+// key service does after the server started.
+type downSigner struct {
+	registry.EntitySigner
+	down *atomic.Bool
+}
+
+func (s downSigner) Sign(msg []byte) ([]byte, error) {
+	if s.down.Load() {
+		return nil, errors.New("key service unreachable")
+	}
+	return s.EntitySigner.Sign(msg)
+}
+
+// TestCreateAgentSignerDown: with the signer down, a registration is
+// stored and answers 500, since its ISSUANCE entry cannot be built; the
+// prepare route answers the entry once the signer is back, and the same
+// registration again is agent_exists.
+func TestCreateAgentSignerDown(t *testing.T) {
+	down := new(atomic.Bool)
+	r := newRegistryWithSigner(t, "agents.example.test", "example.test", "", downSigner{EntitySigner: fileSigner(t, "ed25519-c-private"), down: down})
+	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	const fqdn = "alice.agents.example.test"
+	body := `{"domain":"` + fqdn + `","public_key":` + string(publicJWK(t)) + `}`
+
+	down.Store(true)
+	resp := create(t, h, body)
+	resp.Body.Close()
+	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	detail, _ := decodeDetail(t, getStatus(t, h, fqdn))
+	assert.Equal(t, generated.RegistryStatusVERIFICATION, detail.Status, "the agent is stored")
+
+	down.Store(false)
+	resp, prepared := getPrepared(t, h, fqdn)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.NotEmpty(t, prepared)
+	resp = create(t, h, body)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusConflict, resp.StatusCode)
+	assert.Equal(t, "agent_exists", decodeError(t, resp).Error)
 }
 
 // TestCreateAgentPublicationWithExternalURL checks that publication_config
@@ -449,7 +494,6 @@ func TestGetAgentStatusAfterTransition(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, agent.Transition(dnsidlog.AgentStateActive, t1))
 	agent.Head = &registry.ChainHead{EventID: "issued"}
-	agent.Issuance = &registry.Issuance{State: registry.IssuanceAccepted}
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 
 	t.Run("active", func(t *testing.T) {

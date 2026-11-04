@@ -11,25 +11,28 @@ Feature: tlog-issuance
   else does. The runner plays the agent: take the entry, parse,
   countersign, submit.
 
-  The registry keeps one preparation per agent, and the prepare route
-  reads it back, so a GET answers the bytes the registration carried,
-  however often, and changes nothing the submit checks; submitting the
-  same entry again answers the same result, and the log takes the entry
-  once. The submit does not wait for the log: the registry answers 202
-  with the entry submitting, its hash and no index, and appends the entry
-  on its own. The agent polls its status until chain_record_status is
-  accepted, then sends the same bytes again for the 200 that carries the
-  index and the final event reference. The routes are this server's reference contract, so the
-  statuses and codes are its choices: 202 submitting and 200 accepted;
-  422 signature_invalid for an entry the agent built itself, stamped at
-  its created_at, which matches the preparation in every byte the
-  signatures cover but lacks the entity's signature; 422
-  preparation_mismatch for bytes that differ from what was prepared,
-  which a client that re-serialised the entry or signed something else
-  would send; 422 invalid_entry for a body that is not a log entry at
-  all. The codes are the server's default profile; a server configured
-  with another error_codes profile fails the scenarios whose codes it
-  respells, on purpose.
+  The registry checks a submitted entry itself, not against a stored
+  copy: it must be an entry of the agent's stream, its fields must be
+  this agent's (its domain, the entity as gi, the entity key and the
+  registered operational key), its timestamp no later than the
+  registry's clock, and both signatures must verify. The prepare route
+  rebuilds the entry the registration carried, so a GET answers the same
+  bytes however often and changes nothing the submit checks; submitting
+  the same entry again answers the same result, and the log takes the
+  entry once. The submit does not wait for the log: the registry answers
+  202 with the entry submitting, its hash and no index, and appends the
+  entry on its own. The agent polls its status until chain_record_status
+  is accepted, then sends the same bytes again for the 200 that carries
+  the index and the final event reference. The routes are this server's
+  reference contract, so the statuses and codes are its choices: 202
+  submitting and 200 accepted; 422 signature_invalid for an entry whose
+  signatures do not verify, such as one whose timestamp changed after
+  the entity signed it, or one the agent built itself, which lacks the
+  entity's signature; 422 preparation_mismatch for an entry whose fields
+  name another agent or key; 422 invalid_entry for a body that is not a
+  log entry of the agent's stream at all. The codes are the server's
+  default profile; a server configured with another error_codes profile
+  fails the scenarios whose codes it respells, on purpose.
 
   Background:
     Given the runner holds a fresh operational key
@@ -75,10 +78,10 @@ Feature: tlog-issuance
     And the stream its status names holds exactly one ISSUANCE entry for that agent
 
   @tlog-issuance-tampered
-  Scenario: an entry that differs from its preparation is refused
+  Scenario: an entry whose timestamp changed without the entity's signature is refused
     Given it holds the ISSUANCE entry its registration carried
     When it countersigns the entry with its timestamp changed and submits it
-    Then the registry refuses with 422 "preparation_mismatch"
+    Then the registry refuses with 422 "signature_invalid"
 
   @tlog-issuance-not-an-entry
   Scenario: a body that is not a log entry is refused
