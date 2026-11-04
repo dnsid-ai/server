@@ -909,14 +909,15 @@ func issuanceEntry(t *testing.T, lr, domain, governance string, at time.Time, op
 	return client.PreparedEntryBytes(ctx, prepared)
 }
 
-// withHead adds the ISSUANCE as chain_head to a READY status, as a
-// registry reports it once the entry is in the log.
+// withHead adds the ISSUANCE as chain_head, and chain_record_status
+// active, to a READY status, as a registry reports them once the entry
+// is in the log.
 func (s *stubRegistrar) withHead(a answer) answer {
 	if s.issuance == nil || s.issuance.entry == nil || !strings.Contains(a.body, `"status":"READY"`) {
 		return a
 	}
 	index := strconv.FormatUint(s.issuance.index, 10)
-	a.body = `{"chain_head":{"type":"ISSUANCE","index":` + index + `,"lr":"` + s.preparedLogRef() + `@` + index + `"},` + strings.TrimPrefix(a.body, "{")
+	a.body = `{"chain_head":{"type":"ISSUANCE","index":` + index + `,"lr":"` + s.preparedLogRef() + `@` + index + `"},"chain_record_status":"active",` + strings.TrimPrefix(a.body, "{")
 	return a
 }
 

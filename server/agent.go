@@ -144,12 +144,8 @@ func (s *server) agentDetail(ctx context.Context, status *registry.AgentStatus) 
 	if h := status.Head; h != nil {
 		detail.ChainHead = &generated.ChainHead{Type: generated.LogEventType(h.Type), Index: h.Index, Lr: h.LogRef}
 	}
-	if len(status.Pending) > 0 {
-		pending := make([]generated.PendingEntry, len(status.Pending))
-		for i, e := range status.Pending {
-			pending[i] = generated.PendingEntry{Type: generated.LogEventType(e.Type), EntryHash: e.EntryHash, State: generated.SubmissionStateSubmitting}
-		}
-		detail.PendingEntries = &pending
+	if record, ok := chainRecordStatus(status); ok {
+		detail.ChainRecordStatus = &record
 	}
 	if agent.State == dnsidlog.AgentStateRevoked {
 		reason := generated.ProtocolRevocationReason(agent.RevocationReason)
@@ -168,7 +164,7 @@ func dnsPublished(status *registry.AgentStatus) bool {
 	case dnsidlog.AgentStateActive:
 		return true
 	case dnsidlog.AgentStateProvisioning:
-		return len(status.Pending) > 0 // a PROVISIONING agent's queue starts at its ISSUANCE
+		return status.Pending != "" // a PROVISIONING agent's queue starts at its ISSUANCE
 	}
 	return false
 }
@@ -203,6 +199,37 @@ func displayName(fqdn string) string {
 		return fqdn
 	}
 	return display
+}
+
+// pendingRecord and settledRecord name chain_record_status after the last
+// queued entry, or after the head when nothing is queued.
+var (
+	pendingRecord = map[dnsidlog.LogEventType]generated.AgentDetailChainRecordStatus{
+		dnsidlog.LogEventIssuance:   generated.AgentDetailChainRecordStatusIssuancePending,
+		dnsidlog.LogEventRevocation: generated.AgentDetailChainRecordStatusRevocationPending,
+		dnsidlog.LogEventRetirement: generated.AgentDetailChainRecordStatusRetirementPending,
+	}
+	settledRecord = map[dnsidlog.LogEventType]generated.AgentDetailChainRecordStatus{
+		dnsidlog.LogEventIssuance:   generated.AgentDetailChainRecordStatusActive,
+		dnsidlog.LogEventRevocation: generated.AgentDetailChainRecordStatusRevoked,
+		dnsidlog.LogEventRetirement: generated.AgentDetailChainRecordStatusRetired,
+	}
+)
+
+// chainRecordStatus is where the agent's log entries stand, and false
+// before its ISSUANCE is submitted.
+func chainRecordStatus(status *registry.AgentStatus) (generated.AgentDetailChainRecordStatus, bool) {
+	switch {
+	case status.Pending != "":
+		record, ok := pendingRecord[status.Pending]
+		return record, ok
+	case status.Head != nil:
+		record, ok := settledRecord[status.Head.Type]
+		return record, ok
+	case status.Cancelled():
+		return generated.AgentDetailChainRecordStatusCancelled, true
+	}
+	return "", false
 }
 
 // agentRegistryStatus is the agent's status in the reference API's names:

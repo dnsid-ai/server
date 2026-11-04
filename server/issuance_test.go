@@ -253,8 +253,7 @@ func TestIssuanceRoutes(t *testing.T) {
 	assert.Nil(t, submitting.Index)
 	assert.NotContains(t, string(body), `"index"`)
 	assert.NotContains(t, string(body), `"lr"`)
-	require.NotNil(t, agentStatus(t, h).PendingEntries)
-	assert.Equal(t, hex.EncodeToString(sum[:]), (*agentStatus(t, h).PendingEntries)[0].EntryHash)
+	assert.Equal(t, "issuance_pending", record(agentStatus(t, h)))
 
 	runRegistry(t, r)
 	waitAccepted(t, h)

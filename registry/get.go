@@ -22,14 +22,16 @@ func (r *Registry) Get(ctx context.Context, fqdn string) (*Agent, error) {
 }
 
 // AgentStatus is an agent with where its stream stands in the log: the
-// entry its chain head names, and the entries the journal holds after it.
+// entry its chain head names, and the last entry the journal holds after
+// it.
 type AgentStatus struct {
 	Agent *Agent
 	// Head is the last entry the registry finished, nil before the
 	// agent's ISSUANCE is in the log.
 	Head *LogPosition
-	// Pending is the agent's queue in the journal, in sequence order.
-	Pending []PendingPosition
+	// Pending is the type of the last entry queued after the head, empty
+	// when there is none.
+	Pending dnsidlog.LogEventType
 }
 
 // LogPosition is a finished entry's place in the log.
@@ -40,18 +42,9 @@ type LogPosition struct {
 	LogRef string
 }
 
-// PendingPosition is an entry the journal holds: submitted, not yet
-// finished.
-type PendingPosition struct {
-	Type dnsidlog.LogEventType
-	// EntryHash is the SHA-256 of the entry's exact bytes, in hex.
-	EntryHash string
-}
-
-// Cancelled reports a REVOKED agent whose ISSUANCE was never journaled:
-// no chain head and nothing queued.
+// Cancelled reports Agent.Cancelled with the agent's queue.
 func (s *AgentStatus) Cancelled() bool {
-	return s.Agent.State == dnsidlog.AgentStateRevoked && s.Head == nil && len(s.Pending) == 0
+	return s.Agent.Cancelled(s.Pending != "")
 }
 
 // Status returns the agent named fqdn with where its stream stands, for
@@ -72,8 +65,8 @@ func (r *Registry) Status(ctx context.Context, fqdn string) (*AgentStatus, error
 }
 
 // agentStatus is the status of agent with queue, its rows in the journal.
-// A row its head already covers, finished but not yet removed, is left
-// out, so the head and the queue never name the same entry.
+// A row its head already covers, finished but not yet removed while DNS
+// catches up, is not pending.
 func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus {
 	status := &AgentStatus{Agent: agent}
 	if h := agent.Head; h != nil {
@@ -83,7 +76,7 @@ func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus
 		if agent.Head != nil && e.Sequence <= agent.Head.Sequence {
 			continue
 		}
-		status.Pending = append(status.Pending, PendingPosition{Type: e.Type, EntryHash: hashHex(e.Entry)})
+		status.Pending = e.Type
 	}
 	return status
 }

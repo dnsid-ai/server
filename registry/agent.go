@@ -104,6 +104,12 @@ func NewAgent(fqdn string, now time.Time) *Agent {
 	}
 }
 
+// Cancelled reports a REVOKED agent whose ISSUANCE was never journaled:
+// no chain head, and pending false because nothing is queued.
+func (a *Agent) Cancelled(pending bool) bool {
+	return a.State == dnsidlog.AgentStateRevoked && a.Head == nil && !pending
+}
+
 // Transition moves the agent into the given state, if the transition table
 // allows it, and records now as the transition time. A move to REVOKED
 // returns ErrRevocationNeedsReason: Revoke carries the reason the

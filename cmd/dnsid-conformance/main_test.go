@@ -403,14 +403,17 @@ func stub(t *testing.T, healthy bool) string {
 			status, protocol["state"], body["dns_published"] = "RETIRED", "RETIRED", false
 		}
 		if entries := log.snapshot(); activated && len(entries) > 0 {
-			head, index := "ISSUANCE", len(entries)-1
+			head, record, index := "ISSUANCE", "active", len(entries)-1
 			switch {
 			case retired:
-				head = "RETIREMENT"
+				head, record = "RETIREMENT", "retired"
 			case revoked != "":
-				head = "REVOCATION"
+				head, record = "REVOCATION", "revoked"
 			}
 			body["chain_head"] = map[string]any{"type": head, "index": index, "lr": logRef + "@" + strconv.Itoa(index)}
+			body["chain_record_status"] = record
+		} else if revoked != "" {
+			body["chain_record_status"] = "cancelled"
 		}
 		body["status"], body["protocolStatus"] = status, protocol
 		_ = json.NewEncoder(w).Encode(body)

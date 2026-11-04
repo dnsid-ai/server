@@ -1,8 +1,6 @@
 package server
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -443,28 +441,26 @@ func TestGetAgentStatus(t *testing.T) {
 }
 
 // TestGetAgentStatusChainHead: the status reports the agent's chain head
-// with the index and lr a resubmit would answer, and each entry the
-// journal holds after it, for the ISSUANCE and a REVOCATION alike.
+// with the index and lr a resubmit would answer, and chain_record_status
+// named for the last entry still pending, or for the head once none is.
 func TestGetAgentStatusChainHead(t *testing.T) {
 	h, r, _ := issuanceServer(t, openTLog(t))
 	prepared, lr := prepare(t, h)
 	detail := agentStatus(t, h)
 	assert.Nil(t, detail.ChainHead, "prepared")
-	assert.Nil(t, detail.PendingEntries, "prepared")
+	assert.Nil(t, detail.ChainRecordStatus, "prepared")
 	assert.False(t, detail.DnsPublished, "prepared")
 	entry := countersign(t, lr, prepared)
-	sum := sha256.Sum256(entry)
 	resp, _ := postEntry(t, h, issuanceFQDN, "events", "", entry)
 	require.Equal(t, http.StatusAccepted, resp.StatusCode)
 	detail = agentStatus(t, h)
 	assert.Nil(t, detail.ChainHead)
-	require.NotNil(t, detail.PendingEntries)
-	assert.Equal(t, []generated.PendingEntry{{Type: generated.LogEventTypeISSUANCE, EntryHash: hex.EncodeToString(sum[:]), State: generated.SubmissionStateSubmitting}}, *detail.PendingEntries)
+	assert.Equal(t, "issuance_pending", record(detail))
 	assert.True(t, detail.DnsPublished, "published from the journal write")
 	runRegistry(t, r)
 	waitAccepted(t, h)
 	detail = agentStatus(t, h)
-	assert.Nil(t, detail.PendingEntries)
+	assert.Equal(t, "active", record(detail))
 	assert.True(t, detail.DnsPublished)
 	resp, raw := postEntry(t, h, issuanceFQDN, "events", "", entry)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -489,7 +485,19 @@ func TestGetAgentStatusChainHead(t *testing.T) {
 		assert.Equal(t, generated.RegistryStatusREVOKED, detail.Status)
 		require.NotNil(t, detail.ChainHead, "the revoke's walk appends both entries")
 		assert.Equal(t, generated.LogEventTypeREVOCATION, detail.ChainHead.Type)
-		assert.Nil(t, detail.PendingEntries)
+		assert.Equal(t, "revoked", record(detail))
+	})
+	t.Run("revoked after the 202 while the log fails", func(t *testing.T) {
+		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
+		h, _, _ := issuanceServer(t, l)
+		prepared, lr := prepare(t, h)
+		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+		require.Equal(t, http.StatusAccepted, resp.StatusCode)
+		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		require.Equalf(t, http.StatusOK, status, "body: %s", body)
+		detail := agentStatus(t, h)
+		assert.Nil(t, detail.ChainHead)
+		assert.Equal(t, "revocation_pending", record(detail), "the last queued entry names it")
 	})
 	t.Run("revoked while the log fails", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t)}
@@ -502,11 +510,24 @@ func TestGetAgentStatusChainHead(t *testing.T) {
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
 		detail := agentStatus(t, h)
 		assert.Equal(t, issued, detail.ChainHead, "the head stays at the ISSUANCE")
-		require.NotNil(t, detail.PendingEntries)
-		require.Len(t, *detail.PendingEntries, 1)
-		assert.Equal(t, generated.LogEventTypeREVOCATION, (*detail.PendingEntries)[0].Type)
-		assert.Equal(t, generated.SubmissionStateSubmitting, (*detail.PendingEntries)[0].State)
+		assert.Equal(t, "revocation_pending", record(detail))
 	})
+	t.Run("cancelled", func(t *testing.T) {
+		h, _, _ := issuanceServer(t, openTLog(t))
+		status, body := lifecycle(t, h, "cancel", "")
+		require.Equalf(t, http.StatusOK, status, "body: %s", body)
+		detail := agentStatus(t, h)
+		assert.Nil(t, detail.ChainHead)
+		assert.Equal(t, "cancelled", record(detail))
+	})
+}
+
+// record is the status's chain_record_status, empty when absent.
+func record(detail generated.AgentDetail) string {
+	if detail.ChainRecordStatus == nil {
+		return ""
+	}
+	return string(*detail.ChainRecordStatus)
 }
 
 // TestGetAgentStatusAfterTransition drives the agent on through the store,

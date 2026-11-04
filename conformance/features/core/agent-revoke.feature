@@ -55,7 +55,9 @@ Feature: agent-revoke
     When the runner reads the stream its status names
     Then it holds a REVOCATION entry for the agent after its ISSUANCE, with an inclusion proof the policy accepts and the reason keyCompromise
     When it reads the status of that agent until its chain head is the REVOCATION
-    Then its chain head is the last entry the stream holds for it
+    Then the registry answers 200 with:
+      | chain_record_status | revoked |
+    And its chain head is the last entry the stream holds for it
 
   @revoke-before-issuance
   Scenario: an agent revoked before its ISSUANCE is cancelled
@@ -69,7 +71,7 @@ Feature: agent-revoke
       | protocolStatus.state            | REVOKED              |
       | protocolStatus.revocationReason | cessationOfOperation |
       | chain_head                      | <absent>             |
-      | pending_entries                 | <absent>             |
+      | chain_record_status             | cancelled            |
     And the stream its status names holds no entry for that agent
 
   @jwks-tombstone
