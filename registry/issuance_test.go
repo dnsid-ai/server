@@ -286,6 +286,19 @@ func TestActivate(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, prepared, again)
 	})
+	t.Run("after a revoke", func(t *testing.T) {
+		_, _, err := r.Revoke(ctx, recordFQDN, "keyCompromise")
+		require.NoError(t, err)
+		logged, err := l.Find(ctx, recordFQDN, 0)
+		require.NoError(t, err)
+		require.Len(t, logged, 2)
+		for name, sent := range map[string][]byte{"the ISSUANCE": entry, "the logged REVOCATION": logged[1].Entry} {
+			_, err := r.Activate(ctx, recordFQDN, sent)
+			var refused *registry.TransitionError
+			require.ErrorAs(t, err, &refused, name)
+			assert.Equal(t, dnsidlog.AgentStateRevoked, refused.From, name)
+		}
+	})
 }
 
 // TestActivateRefuses: each way a submission can be wrong is refused with

@@ -113,12 +113,14 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent, at time.Ti
 // submitted, and Run appends it and moves the agent to ACTIVE (ADR 0001,
 // ADR 0008). It returns SubmissionSubmitting with the entry's hash until
 // the entry is in the log, then SubmissionAccepted with its index and
-// final reference; the same bytes sent again answer whichever holds. It
-// returns ErrInvalidDomain, ErrAgentNotFound, ErrEntryBusy while another call
-// holds the agent before its entry is journaled, ErrLogUnavailable when
-// the log did not answer before anything was journaled or, once the entry
-// is accepted, while it is read back, a *TransitionError for an agent
-// that left PROVISIONING, and ErrInvalidEntry, ErrPreparationMismatch and
+// final reference; the same bytes sent again answer whichever holds,
+// until a later entry is the agent's head. It returns ErrInvalidDomain,
+// ErrAgentNotFound, ErrEntryBusy while another call holds the agent
+// before its entry is journaled, ErrLogUnavailable when the log did not
+// answer before anything was journaled or, once the entry is accepted,
+// while it is read back, a *TransitionError for an agent that left
+// PROVISIONING other than through this entry, or whose head has moved
+// past it, and ErrInvalidEntry, ErrPreparationMismatch and
 // ErrSignatureInvalid for the entry.
 func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (*Submission, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)
@@ -204,25 +206,22 @@ func (r *Registry) submitted(ctx context.Context, agent *Agent, queue []*Pending
 }
 
 // loggedIssuance returns the log index of the agent's ISSUANCE when the
-// log holds it as entry's exact bytes. It reads from the head's index
-// while the head is the ISSUANCE, and from the start once a later entry
-// is. It returns ErrLogUnavailable, or ErrPreparationMismatch for bytes
-// the log does not hold.
+// log holds entry's exact bytes at the head's index. An agent whose head
+// has moved past its ISSUANCE answers a *TransitionError without reading
+// the log. It returns ErrLogUnavailable, or ErrPreparationMismatch for
+// other bytes.
 func (r *Registry) loggedIssuance(ctx context.Context, agent *Agent, entry []byte) (uint64, error) {
-	var from uint64
-	if agent.Head.Sequence == 0 {
-		from = agent.Head.Index
+	if agent.Head.Sequence != 0 {
+		return 0, &TransitionError{From: agent.State, To: dnsidlog.AgentStateActive}
 	}
-	logged, err := r.tlog.Find(ctx, agent.FQDN, from)
+	logged, err := r.tlog.Find(ctx, agent.FQDN, agent.Head.Index)
 	if err != nil {
 		return 0, fmt.Errorf("%w: reading the ISSUANCE of %s: %w", ErrLogUnavailable, agent.FQDN, err)
 	}
-	for _, l := range logged {
-		if bytes.Equal(l.Entry, entry) {
-			return l.Index, nil
-		}
+	if len(logged) == 0 || logged[0].Index != agent.Head.Index || !bytes.Equal(logged[0].Entry, entry) {
+		return 0, fmt.Errorf("%w: the entry submitted for %s is not its accepted ISSUANCE", ErrPreparationMismatch, agent.FQDN)
 	}
-	return 0, fmt.Errorf("%w: the entry submitted for %s is not its accepted ISSUANCE", ErrPreparationMismatch, agent.FQDN)
+	return agent.Head.Index, nil
 }
 
 // resumeAcknowledged settles the agent's queue through resume, waiting

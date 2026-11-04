@@ -11,9 +11,12 @@ import (
 // limit of zero or less means every agent. The name is not normalised:
 // it is a cursor's content, and one the store does not hold starts at
 // the next name. issuing holds the FQDNs whose ISSUANCE is in the
-// journal, read before the agents as Status does. It returns the
-// journal's and the store's errors.
+// journal, read after the agents; a REVOKED agent is read again as
+// Status does, the one case where the order decides its status. It returns the journal's and the store's errors.
 func (r *Registry) List(ctx context.Context, after string, limit int) (agents []*Agent, issuing map[string]bool, err error) {
+	if agents, err = r.store.ListAgents(ctx, after, limit); err != nil {
+		return nil, nil, err
+	}
 	pending, err := r.journal.List(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -24,8 +27,13 @@ func (r *Registry) List(ctx context.Context, after string, limit int) (agents []
 			issuing[e.FQDN] = true
 		}
 	}
-	if agents, err = r.store.ListAgents(ctx, after, limit); err != nil {
-		return nil, nil, err
+	for i, a := range agents {
+		if a.State != dnsidlog.AgentStateRevoked {
+			continue
+		}
+		if agents[i], err = r.headSince(ctx, a, issuing[a.FQDN]); err != nil {
+			return nil, nil, err
+		}
 	}
 	return agents, issuing, nil
 }
