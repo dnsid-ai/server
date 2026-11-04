@@ -108,6 +108,22 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error
 	return agent, nil
 }
 
+// CreateAndPrepare registers a managed agent with Create and returns it
+// with its ISSUANCE entry from PreparedIssuance, for the registration to
+// answer. It returns Create's errors, or PreparedIssuance's with the agent
+// already stored.
+func (r *Registry) CreateAndPrepare(ctx context.Context, req CreateRequest) (*Agent, []byte, error) {
+	agent, err := r.Create(ctx, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	entry, err := r.PreparedIssuance(ctx, agent.FQDN)
+	if err != nil {
+		return nil, nil, err
+	}
+	return agent, entry, nil
+}
+
 // domain returns the agent's FQDN and its zone: the requested domain,
 // normalised, at or under the first zone the provider holds, or a fresh
 // label under the default zone when none was requested. The entity and

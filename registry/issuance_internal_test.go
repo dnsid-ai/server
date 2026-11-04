@@ -115,3 +115,28 @@ func TestCheckCountersigned(t *testing.T) {
 		})
 	}
 }
+
+// TestLoggedIssuanceChecksType: bytes at the head's index that are not an
+// ISSUANCE, as a head stored wrong would point at, are not answered as
+// the accepted ISSUANCE.
+func TestLoggedIssuanceChecksType(t *testing.T) {
+	const fqdn = "alice.agents.example.test"
+	ctx := context.Background()
+	r, _, store := transitionRegistry(t)
+	l := &memoryLog{}
+	r.tlog = l
+	agent := store.agents[fqdn]
+	issuance, err := r.prepareIssuance(ctx, agent, t0)
+	require.NoError(t, err)
+	head, _, err := r.link(agent, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
+	require.NoError(t, err)
+	event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: fqdn, Timestamp: t0, Reason: "keyCompromise"}
+	revocation, err := r.signSuccessor(agent, head, event)
+	require.NoError(t, err)
+	_, err = l.Append(ctx, revocation)
+	require.NoError(t, err)
+	agent.Head = &ChainHead{Sequence: 0, Index: 0}
+
+	_, err = r.loggedIssuance(ctx, agent, revocation)
+	assert.ErrorIs(t, err, ErrPreparationMismatch)
+}

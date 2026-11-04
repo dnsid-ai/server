@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -206,10 +207,10 @@ func (r *Registry) submitted(ctx context.Context, agent *Agent, queue []*Pending
 }
 
 // loggedIssuance returns the log index of the agent's ISSUANCE when the
-// log holds entry's exact bytes at the head's index. An agent whose head
-// has moved past its ISSUANCE answers a *TransitionError without reading
-// the log. It returns ErrLogUnavailable, or ErrPreparationMismatch for
-// other bytes.
+// log holds entry's exact bytes, typed ISSUANCE, at the head's index. An
+// agent whose head has moved past its ISSUANCE answers a *TransitionError
+// without reading the log. It returns ErrLogUnavailable, or
+// ErrPreparationMismatch for other bytes.
 func (r *Registry) loggedIssuance(ctx context.Context, agent *Agent, entry []byte) (uint64, error) {
 	if agent.Head.Sequence != 0 {
 		return 0, &TransitionError{From: agent.State, To: dnsidlog.AgentStateActive}
@@ -220,6 +221,12 @@ func (r *Registry) loggedIssuance(ctx context.Context, agent *Agent, entry []byt
 	}
 	if len(logged) == 0 || logged[0].Index != agent.Head.Index || !bytes.Equal(logged[0].Entry, entry) {
 		return 0, fmt.Errorf("%w: the entry submitted for %s is not its accepted ISSUANCE", ErrPreparationMismatch, agent.FQDN)
+	}
+	var typed struct {
+		Type dnsidlog.LogEventType `json:"type"`
+	}
+	if err := json.Unmarshal(logged[0].Entry, &typed); err != nil || typed.Type != dnsidlog.LogEventIssuance {
+		return 0, fmt.Errorf("%w: the entry at the head of %s is not an ISSUANCE", ErrPreparationMismatch, agent.FQDN)
 	}
 	return agent.Head.Index, nil
 }

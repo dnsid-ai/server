@@ -46,7 +46,7 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 	if err != nil {
 		return s.refuseCreate(http.StatusBadRequest, keyInvalidPublicKey, err.Error()), nil
 	}
-	agent, err := s.deps.Registry.Create(ctx, registry.CreateRequest{
+	agent, entry, err := s.deps.Registry.CreateAndPrepare(ctx, registry.CreateRequest{
 		Domain:          deref(body.Domain),
 		Name:            deref(body.Name),
 		CapabilitiesURL: deref(body.CapabilitiesUrl),
@@ -68,10 +68,6 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 	case errors.Is(err, registry.ErrInvalidCapabilitiesURL):
 		return s.refuseCreate(http.StatusBadRequest, keyInvalidCapabilities, err.Error()), nil
 	default:
-		return nil, err
-	}
-	entry, err := s.deps.Registry.PreparedIssuance(ctx, agent.FQDN)
-	if err != nil {
 		return nil, err
 	}
 
