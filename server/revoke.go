@@ -78,10 +78,13 @@ func (s *server) CancelAgent(ctx context.Context, req generated.CancelAgentReque
 
 // lifecycleResponse is a revoke's, cancel's or retire's 200 body. A
 // pending agent with no chain head has its ISSUANCE queued ahead of the
-// REVOCATION.
+// REVOCATION, and a REVOKED one with neither is cancelled.
 func lifecycleResponse(agent *registry.Agent, pending bool) generated.LifecycleResponse {
 	issuing := pending && agent.Head == nil
-	body := generated.LifecycleResponse{Id: agent.FQDN, Status: agentRegistryStatus(agent, issuing)}
+	body := generated.LifecycleResponse{Id: agent.FQDN, Status: registryStatus(agent.State)}
+	if agent.State == dnsidlog.AgentStateRevoked && agent.Head == nil && !pending {
+		body.Status = generated.RegistryStatusCANCELLED
+	}
 	if pending {
 		note := revocationPendingNote
 		switch {

@@ -67,6 +67,8 @@ Feature: agent-retirement
     And it has retired that agent
     When the runner reads the stream its status names
     Then it holds a RETIREMENT entry for the agent after its ISSUANCE, with an inclusion proof the policy accepts
+    When it reads the status of that agent until its chain head is the RETIREMENT
+    Then its chain head is the last entry the stream holds for it
 
   @revoke-after-retire
   Scenario: a retired agent cannot be revoked

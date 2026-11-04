@@ -37,31 +37,31 @@ func (s *server) ListAgents(ctx context.Context, req generated.ListAgentsRequest
 			))}, nil
 		}
 	}
-	agents, issuing, err := s.deps.Registry.List(ctx, after, limit+1)
+	agents, err := s.deps.Registry.List(ctx, after, limit+1)
 	if err != nil {
 		return nil, err
 	}
 	page := generated.AgentListResponse{Agents: make([]generated.Agent, 0, min(len(agents), limit))}
 	for _, agent := range agents[:min(len(agents), limit)] {
-		page.Agents = append(page.Agents, listItem(agent, issuing[agent.FQDN]))
+		page.Agents = append(page.Agents, listItem(agent))
 	}
 	if len(agents) > limit {
-		cursor := encodeCursor(agents[limit-1].FQDN)
+		cursor := encodeCursor(agents[limit-1].Agent.FQDN)
 		page.NextCursor = &cursor
 	}
 	return generated.ListAgents200JSONResponse(page), nil
 }
 
 // listItem is the agent in the contract's Agent shape: the fields the
-// status route reports that the SDK's AgentListItem carries. issuing is
-// whether its ISSUANCE is in the journal.
-func listItem(agent *registry.Agent, issuing bool) generated.Agent {
+// status route reports that the SDK's AgentListItem carries.
+func listItem(status *registry.AgentStatus) generated.Agent {
+	agent := status.Agent
 	return generated.Agent{
 		Id:            agent.FQDN,
 		Domain:        agent.FQDN,
 		DomainDisplay: displayName(agent.FQDN),
 		Environment:   "",
-		Status:        agentRegistryStatus(agent, issuing),
+		Status:        agentRegistryStatus(status),
 		CreatedAt:     agent.CreatedAt,
 		UpdatedAt:     agent.LastTransitionAt,
 	}

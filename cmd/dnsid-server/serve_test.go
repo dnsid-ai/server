@@ -648,7 +648,7 @@ func issueAgent(t *testing.T, addr, domain string) {
 	require.Equalf(t, http.StatusAccepted, status, "submit: %s", raw)
 	require.Eventually(t, func() bool {
 		_, detail := getStatus(t, addr, domain)
-		return detail.ChainRecordStatus != nil && *detail.ChainRecordStatus == generated.AgentDetailChainRecordStatusAccepted
+		return detail.ChainHead != nil && detail.ChainHead.Type == generated.LogEventTypeISSUANCE
 	}, 5*time.Second, 10*time.Millisecond, "the ISSUANCE is accepted")
 }
 

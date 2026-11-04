@@ -5,10 +5,10 @@ import (
 	"time"
 )
 
-// SetAcceptedWithin bounds the poll for an accepted entry at d until the
+// SetHeadWithin bounds the poll for the chain head at d until the
 // test ends, so a stub that never accepts fails fast.
-func SetAcceptedWithin(t testing.TB, d time.Duration) {
-	before := acceptedWithin
-	acceptedWithin = d
-	t.Cleanup(func() { acceptedWithin = before })
+func SetHeadWithin(t testing.TB, d time.Duration) {
+	before := headWithin
+	headWithin = d
+	t.Cleanup(func() { headWithin = before })
 }

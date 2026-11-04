@@ -21,22 +21,71 @@ func (r *Registry) Get(ctx context.Context, fqdn string) (*Agent, error) {
 	return r.store.GetAgent(ctx, name)
 }
 
-// Status returns the agent named fqdn with its pending entries in
-// sequence order, for the status route. It returns Get's errors and the
-// journal's.
-func (r *Registry) Status(ctx context.Context, fqdn string) (*Agent, []*PendingEntry, error) {
+// AgentStatus is an agent with where its stream stands in the log: the
+// entry its chain head names, and the entries the journal holds after it.
+type AgentStatus struct {
+	Agent *Agent
+	// Head is the last entry the registry finished, nil before the
+	// agent's ISSUANCE is in the log.
+	Head *LogPosition
+	// Pending is the agent's queue in the journal, in sequence order.
+	Pending []PendingPosition
+}
+
+// LogPosition is a finished entry's place in the log.
+type LogPosition struct {
+	Type  dnsidlog.LogEventType
+	Index uint64
+	// LogRef is the final event reference, <lr>@<index>.
+	LogRef string
+}
+
+// PendingPosition is an entry the journal holds: submitted, not yet
+// finished.
+type PendingPosition struct {
+	Type dnsidlog.LogEventType
+	// EntryHash is the SHA-256 of the entry's exact bytes, in hex.
+	EntryHash string
+}
+
+// Cancelled reports a REVOKED agent whose ISSUANCE was never journaled:
+// no chain head and nothing queued.
+func (s *AgentStatus) Cancelled() bool {
+	return s.Agent.State == dnsidlog.AgentStateRevoked && s.Head == nil && len(s.Pending) == 0
+}
+
+// Status returns the agent named fqdn with where its stream stands, for
+// the status route. It returns Get's errors and the journal's.
+func (r *Registry) Status(ctx context.Context, fqdn string) (*AgentStatus, error) {
 	agent, err := r.Get(ctx, fqdn)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	queue, err := r.journal.Pending(ctx, agent.FQDN)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if agent, err = r.headSince(ctx, agent, issuanceQueued(queue)); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return agent, queue, nil
+	return r.agentStatus(agent, queue), nil
+}
+
+// agentStatus is the status of agent with queue, its rows in the journal.
+// A row its head already covers, finished but not yet removed, is left
+// out, so the head and the queue never name the same entry.
+func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus {
+	status := &AgentStatus{Agent: agent}
+	if h := agent.Head; h != nil {
+		status.Head = &LogPosition{Type: h.Type, Index: h.Index, LogRef: string(r.streamReference(agent).FinalEventRef(h.Index))}
+	}
+	for _, e := range queue {
+		if agent.Head != nil && e.Sequence <= agent.Head.Sequence {
+			continue
+		}
+		status.Pending = append(status.Pending, PendingPosition{Type: e.Type, EntryHash: hashHex(e.Entry)})
+	}
+	return status
 }
 
 // headSince returns agent read again when it had no head and no queued

@@ -52,8 +52,8 @@ func (p preparedEntry) VisitPrepareIssuanceResponse(w http.ResponseWriter) error
 // which the registry journals and appends on its own, moving the agent to
 // ACTIVE. It answers 202 submitting with the entry's hash until the entry
 // is in the log, and 200 accepted with its index and reference after; the
-// client gets the index by sending the same bytes again, or by polling
-// the status route's chain_record_status and then resubmitting once. The
+// client reads the index from the status route's chain_head, or gets it
+// by sending the same bytes again. The
 // deprecated Idempotency-Key is ignored. A body over the entry size is
 // 400; what the registry refuses is 404 not_found, 409 wrong_state, or
 // submission_busy while another call holds the agent before the entry is

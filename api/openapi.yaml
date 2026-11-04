@@ -523,7 +523,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SubmissionResult"
         "202":
-          description: The registry holds the entry in its pending-entry journal and appends it on its own; poll the status route's `chain_record_status`, then send the same bytes again for the index.
+          description: The registry holds the entry in its pending-entry journal and appends it on its own; poll the status route until its `chain_head` names the entry, with its index and final event reference; sending the same bytes again is never required.
           content:
             application/json:
               schema:
@@ -992,10 +992,13 @@ components:
           type: string
           format: date-time
           nullable: true
-        chain_record_status:
-          type: string
-          enum: [submitting, accepted]
-          description: Where the agent's ISSUANCE entry is, so a client can poll by FQDN without resubmitting; submitting while the registry's pending-entry journal holds it, accepted once it is in the log, and absent before it is submitted.
+        chain_head:
+          $ref: "#/components/schemas/ChainHead"
+        pending_entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/PendingEntry"
+          description: The agent's entries the registry has taken and not yet finished, in stream order, each chained to the one before it or to `chain_head`; absent when there is none. A client confirms its entry by polling until `chain_head` names it, without sending it again.
         transaction_id:
           type: string
           description: Absent.
@@ -1163,6 +1166,38 @@ components:
     SubmissionState:
       type: string
       enum: [pending, prepared, submitting, accepted, rejected, indeterminate]
+
+    LogEventType:
+      type: string
+      enum: [ISSUANCE, KEY_ROTATION, REVOCATION, RETIREMENT]
+
+    ChainHead:
+      type: object
+      description: The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
+      properties:
+        type:
+          $ref: "#/components/schemas/LogEventType"
+        index:
+          type: integer
+          format: uint64
+          description: The entry's index in the log.
+        lr:
+          type: string
+          description: The entry's final event reference, `<lr>@<index>`.
+      required: [type, index, lr]
+
+    PendingEntry:
+      type: object
+      description: A log entry the registry has taken and not yet finished. From the moment the registry holds it, it counts as submitted and the registry finishes it on its own.
+      properties:
+        type:
+          $ref: "#/components/schemas/LogEventType"
+        entry_hash:
+          type: string
+          description: The SHA-256 of the entry's exact bytes, in hex.
+        state:
+          $ref: "#/components/schemas/SubmissionState"
+      required: [type, entry_hash, state]
 
     PreparedEntry:
       type: string

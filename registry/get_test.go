@@ -102,13 +102,14 @@ func TestStatusAndListRaceSubmitAndRevoke(t *testing.T) {
 			var agent *registry.Agent
 			if kind == "status" {
 				var err error
-				agent, _, err = r.Status(ctx, recordFQDN)
+				status, err := r.Status(ctx, recordFQDN)
 				require.NoError(t, err)
+				agent = status.Agent
 			} else {
-				agents, _, err := r.List(ctx, "", 10)
+				statuses, err := r.List(ctx, "", 10)
 				require.NoError(t, err)
-				require.Len(t, agents, 1)
-				agent = agents[0]
+				require.Len(t, statuses, 1)
+				agent = statuses[0].Agent
 			}
 			assert.Equal(t, dnsidlog.AgentStateProvisioning, agent.State)
 			queue, err := j.Journal.Pending(ctx, recordFQDN)

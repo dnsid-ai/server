@@ -68,7 +68,7 @@ const (
 	provisioning  = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},"dns_published":false,` +
 		`"publication_config":{"publish_profile":"dnsid-draft-01","ku_url":"` + jwksURL + `","ek_url":"` + entityKeyURL + `","governance_id":"` + stubEntity + `","status_url":"` + statusURL + `","log_ref":"` + logRef + `"},` +
 		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
-	ready = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"READY","protocolStatus":{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"},"dns_published":true,"chain_record_status":"accepted",` +
+	ready = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"READY","protocolStatus":{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"},"dns_published":true,` +
 		`"publication_config":{"publish_profile":"dnsid-draft-01","ku_url":"` + jwksURL + `","ek_url":"` + entityKeyURL + `","governance_id":"` + stubEntity + `","status_url":"` + statusURL + `","log_ref":"` + logRef + `"},` +
 		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:01:00Z"}`
 	activeDocument = `{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"}`
@@ -370,7 +370,7 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 			return
 		}
 		if s.activated {
-			write(w, s.active)
+			write(w, s.withHead(s.active))
 			return
 		}
 		write(w, s.status)
@@ -907,6 +907,17 @@ func issuanceEntry(t *testing.T, lr, domain, governance string, at time.Time, op
 		return nil, err
 	}
 	return client.PreparedEntryBytes(ctx, prepared)
+}
+
+// withHead adds the ISSUANCE as chain_head to a READY status, as a
+// registry reports it once the entry is in the log.
+func (s *stubRegistrar) withHead(a answer) answer {
+	if s.issuance == nil || s.issuance.entry == nil || !strings.Contains(a.body, `"status":"READY"`) {
+		return a
+	}
+	index := strconv.FormatUint(s.issuance.index, 10)
+	a.body = `{"chain_head":{"type":"ISSUANCE","index":` + index + `,"lr":"` + s.preparedLogRef() + `@` + index + `"},` + strings.TrimPrefix(a.body, "{")
+	return a
 }
 
 // registerIssuance mounts the log write routes on the API mux: prepare

@@ -8,24 +8,6 @@ import (
 	"time"
 )
 
-// Defines values for AgentDetailChainRecordStatus.
-const (
-	AgentDetailChainRecordStatusAccepted   AgentDetailChainRecordStatus = "accepted"
-	AgentDetailChainRecordStatusSubmitting AgentDetailChainRecordStatus = "submitting"
-)
-
-// Valid indicates whether the value is a known member of the AgentDetailChainRecordStatus enum.
-func (e AgentDetailChainRecordStatus) Valid() bool {
-	switch e {
-	case AgentDetailChainRecordStatusAccepted:
-		return true
-	case AgentDetailChainRecordStatusSubmitting:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for HealthResponseStatus.
 const (
 	HealthResponseStatusDraining  HealthResponseStatus = "draining"
@@ -41,6 +23,30 @@ func (e HealthResponseStatus) Valid() bool {
 	case HealthResponseStatusOk:
 		return true
 	case HealthResponseStatusUnhealthy:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LogEventType.
+const (
+	LogEventTypeISSUANCE    LogEventType = "ISSUANCE"
+	LogEventTypeKEYROTATION LogEventType = "KEY_ROTATION"
+	LogEventTypeRETIREMENT  LogEventType = "RETIREMENT"
+	LogEventTypeREVOCATION  LogEventType = "REVOCATION"
+)
+
+// Valid indicates whether the value is a known member of the LogEventType enum.
+func (e LogEventType) Valid() bool {
+	switch e {
+	case LogEventTypeISSUANCE:
+		return true
+	case LogEventTypeKEYROTATION:
+		return true
+	case LogEventTypeRETIREMENT:
+		return true
+	case LogEventTypeREVOCATION:
 		return true
 	default:
 		return false
@@ -282,9 +288,9 @@ type Agent struct {
 
 // AgentDetail defines model for AgentDetail.
 type AgentDetail struct {
-	// ChainRecordStatus Where the agent's ISSUANCE entry is, so a client can poll by FQDN without resubmitting; submitting while the registry's pending-entry journal holds it, accepted once it is in the log, and absent before it is submitted.
-	ChainRecordStatus *AgentDetailChainRecordStatus `json:"chain_record_status,omitempty"`
-	CreatedAt         time.Time                     `json:"created_at"`
+	// ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
+	ChainHead *ChainHead `json:"chain_head,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
 
 	// DnsPublished Whether the registry has published the agent's record and JWKS
 	// into the managed zone. False for a self-managed agent.
@@ -308,6 +314,9 @@ type AgentDetail struct {
 	Name          *string     `json:"name,omitempty"`
 	OidcIssuerUrl *string     `json:"oidc_issuer_url,omitempty"`
 
+	// PendingEntries The agent's entries the registry has taken and not yet finished, in stream order, each chained to the one before it or to `chain_head`; absent when there is none. A client confirms its entry by polling until `chain_head` names it, without sending it again.
+	PendingEntries *[]PendingEntry `json:"pending_entries,omitempty"`
+
 	// ProtocolStatus The specification's state together with its transition metadata.
 	ProtocolStatus *AgentProtocolStatus `json:"protocolStatus,omitempty"`
 
@@ -330,9 +339,6 @@ type AgentDetail struct {
 	TransactionId *string   `json:"transaction_id,omitempty"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
-
-// AgentDetailChainRecordStatus Where the agent's ISSUANCE entry is, so a client can poll by FQDN without resubmitting; submitting while the registry's pending-entry journal holds it, accepted once it is in the log, and absent before it is submitted.
-type AgentDetailChainRecordStatus string
 
 // AgentError defines model for AgentError.
 type AgentError struct {
@@ -359,6 +365,16 @@ type AgentProtocolStatus struct {
 
 	// State The specification's lifecycle state.
 	State ProtocolStatus `json:"state"`
+}
+
+// ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
+type ChainHead struct {
+	// Index The entry's index in the log.
+	Index uint64 `json:"index"`
+
+	// Lr The entry's final event reference, `<lr>@<index>`.
+	Lr   string       `json:"lr"`
+	Type LogEventType `json:"type"`
 }
 
 // CreateAgentRequest The SDK's registration request. This server reads `domain`, `managed`,
@@ -503,9 +519,20 @@ type LifecycleResponse struct {
 	StatusNote *string        `json:"status_note,omitempty"`
 }
 
+// LogEventType defines model for LogEventType.
+type LogEventType string
+
 // ManagedMode `dnsid` when the registry hosts the agent's documents and publishes
 // its record; `self` when the domain owner does.
 type ManagedMode string
+
+// PendingEntry A log entry the registry has taken and not yet finished. From the moment the registry holds it, it counts as submitted and the registry finishes it on its own.
+type PendingEntry struct {
+	// EntryHash The SHA-256 of the entry's exact bytes, in hex.
+	EntryHash string          `json:"entry_hash"`
+	State     SubmissionState `json:"state"`
+	Type      LogEventType    `json:"type"`
+}
 
 // PrepareKeyRotationRequest defines model for PrepareKeyRotationRequest.
 type PrepareKeyRotationRequest struct {

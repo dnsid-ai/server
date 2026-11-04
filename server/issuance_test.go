@@ -181,8 +181,8 @@ func runRegistry(t *testing.T, r *registry.Registry) {
 	t.Cleanup(func() { cancel(); <-done })
 }
 
-// waitAccepted polls the agent's status until its chain_record_status is
-// accepted.
+// waitAccepted polls the agent's status until its chain head is the
+// ISSUANCE.
 func waitAccepted(t *testing.T, h http.Handler) {
 	t.Helper()
 	require.Eventually(t, func() bool {
@@ -191,8 +191,8 @@ func waitAccepted(t *testing.T, h http.Handler) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		var detail generated.AgentDetail
-		return json.Unmarshal(rec.Body.Bytes(), &detail) == nil && detail.ChainRecordStatus != nil &&
-			*detail.ChainRecordStatus == generated.AgentDetailChainRecordStatusAccepted
+		return json.Unmarshal(rec.Body.Bytes(), &detail) == nil && detail.ChainHead != nil &&
+			detail.ChainHead.Type == generated.LogEventTypeISSUANCE
 	}, 5*time.Second, 10*time.Millisecond)
 }
 
@@ -253,7 +253,8 @@ func TestIssuanceRoutes(t *testing.T) {
 	assert.Nil(t, submitting.Index)
 	assert.NotContains(t, string(body), `"index"`)
 	assert.NotContains(t, string(body), `"lr"`)
-	assert.Equal(t, generated.AgentDetailChainRecordStatusSubmitting, *agentStatus(t, h).ChainRecordStatus)
+	require.NotNil(t, agentStatus(t, h).PendingEntries)
+	assert.Equal(t, hex.EncodeToString(sum[:]), (*agentStatus(t, h).PendingEntries)[0].EntryHash)
 
 	runRegistry(t, r)
 	waitAccepted(t, h)
