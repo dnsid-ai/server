@@ -17,8 +17,10 @@ import (
 	"time"
 
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
+	formatproof "github.com/transparency-dev/formats/proof"
 	"github.com/transparency-dev/tessera/api"
 	"github.com/transparency-dev/tessera/api/layout"
+	"github.com/transparency-dev/tessera/client"
 	"golang.org/x/mod/sumdb/tlog"
 
 	shared "github.com/dnsid-ai/server/components/tlog"
@@ -163,14 +165,20 @@ func (l *Log) verifyProof(ref c2sptlog.Reference, entry []byte, index, encoded s
 
 // Checkpoint returns a checkpoint verified under the configured trust policy.
 func (l *Log) Checkpoint(ctx context.Context) ([]byte, error) {
+	raw, _, err := l.checkpoint(ctx)
+	return raw, err
+}
+
+func (l *Log) checkpoint(ctx context.Context) ([]byte, uint64, error) {
 	raw, err := l.request(ctx, http.MethodGet, "/checkpoint", nil, maxDocument)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	if _, err := l.policy.VerifyCheckpoint(l.reference(), raw); err != nil {
-		return nil, fmt.Errorf("remote tlog: checkpoint: %w", err)
+	verified, err := l.policy.VerifyCheckpoint(l.reference(), raw)
+	if err != nil {
+		return nil, 0, fmt.Errorf("remote tlog: checkpoint: %w", err)
 	}
-	return raw, nil
+	return raw, verified.Checkpoint.Size, nil
 }
 
 func (l *Log) ReadTile(ctx context.Context, level, index uint64, width uint8) ([]byte, error) {
@@ -183,18 +191,11 @@ func (l *Log) ReadEntryBundle(ctx context.Context, index uint64, width uint8) ([
 
 // Size returns the verified published size, or zero before publication.
 func (l *Log) Size(ctx context.Context) (uint64, error) {
-	raw, err := l.Checkpoint(ctx)
+	_, size, err := l.checkpoint(ctx)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
-	if err != nil {
-		return 0, err
-	}
-	verified, err := l.policy.VerifyCheckpoint(l.reference(), raw)
-	if err != nil {
-		return 0, err
-	}
-	return verified.Checkpoint.Size, nil
+	return size, err
 }
 
 // Entry is an entry found while scanning a published log range.
@@ -205,7 +206,10 @@ type Entry = struct {
 
 // Find scans from the registry's saved bound and proves each matching entry.
 func (l *Log) Find(ctx context.Context, fqdn string, from uint64) ([]Entry, error) {
-	size, err := l.Size(ctx)
+	checkpoint, size, err := l.checkpoint(ctx)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +230,7 @@ func (l *Log) Find(ctx context.Context, fqdn string, from uint64) ([]Entry, erro
 			if json.Unmarshal(entry, &named) != nil || !strings.EqualFold(named.FQDN, fqdn) {
 				continue
 			}
-			if err := l.proveEntry(ctx, index, size, entry); err != nil {
+			if err := l.proveEntry(ctx, checkpoint, index, size, entry); err != nil {
 				return nil, err
 			}
 			found = append(found, Entry{Index: index, Entry: bytes.Clone(entry)})
@@ -237,7 +241,7 @@ func (l *Log) Find(ctx context.Context, fqdn string, from uint64) ([]Entry, erro
 
 // ReadEntry reads a single bundle, then authenticates its entry with a proof.
 func (l *Log) ReadEntry(ctx context.Context, index uint64) ([]byte, error) {
-	size, err := l.Size(ctx)
+	checkpoint, size, err := l.checkpoint(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +254,7 @@ func (l *Log) ReadEntry(ctx context.Context, index uint64) ([]byte, error) {
 		return nil, err
 	}
 	entry := entries[index%layout.EntryBundleWidth]
-	if err := l.proveEntry(ctx, index, size, entry); err != nil {
+	if err := l.proveEntry(ctx, checkpoint, index, size, entry); err != nil {
 		return nil, err
 	}
 	return bytes.Clone(entry), nil
@@ -275,13 +279,26 @@ func (l *Log) readEntries(ctx context.Context, index uint64, width uint8) ([][]b
 	return bundle.Entries, nil
 }
 
-func (l *Log) proveEntry(ctx context.Context, index, size uint64, entry []byte) error {
-	raw, err := l.request(ctx, http.MethodGet, fmt.Sprintf("/proof?index=%d&size=%d", index, size), nil, maxDocument)
+func (l *Log) proveEntry(ctx context.Context, checkpoint []byte, index, size uint64, entry []byte) error {
+	// Published checkpoints can precede the service's proof archive.
+	builder, err := client.NewProofBuilder(ctx, size, l.ReadTile)
 	if err != nil {
-		return err
+		return fmt.Errorf("remote tlog: proof tiles: %w", err)
 	}
-	_, err = l.verifyProof(l.reference(), entry, strconv.FormatUint(index, 10), string(raw))
-	return err
+	hashes, err := builder.InclusionProof(ctx, index)
+	if err != nil {
+		return fmt.Errorf("remote tlog: inclusion path: %w", err)
+	}
+	p := formatproof.TLogProof{Index: index, Checkpoint: checkpoint, ExtraData: entry}
+	for _, hash := range hashes {
+		var node [32]byte
+		copy(node[:], hash)
+		p.Hashes = append(p.Hashes, node)
+	}
+	if _, err := l.policy.VerifyProof(l.reference(), entry, p.Marshal()); err != nil {
+		return fmt.Errorf("remote tlog: inclusion proof: %w", err)
+	}
+	return nil
 }
 
 // HTTPError preserves the service's outcome and code; failures never delete a journal row.

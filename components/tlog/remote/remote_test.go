@@ -233,9 +233,9 @@ func TestHTTPFailures(t *testing.T) {
 func TestReadbackAndBoundedLookup(t *testing.T) {
 	keys := fixtureKeys(t, origin, "ed25519-a-private", "ed25519-c-private")
 	checkpoint, proofs, bundle := evidence(t, keys)
-	for _, mode := range []string{"valid", "tampered entry", "short bundle", "invalid checkpoint", "unpublished"} {
+	for _, mode := range []string{"valid", "unarchived checkpoint", "tampered entry", "tampered tile", "malformed tile", "short bundle", "invalid checkpoint", "unpublished"} {
 		t.Run(mode, func(t *testing.T) {
-			var reads, proven atomic.Int32
+			var reads, tiles, proven atomic.Int32
 			l := open(t, keys.PolicyDocument(), func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/checkpoint":
@@ -257,8 +257,24 @@ func TestReadbackAndBoundedLookup(t *testing.T) {
 						data = data[:len(entries[0])+2]
 					}
 					_, _ = w.Write(data)
+				case "/tile/0/000.p/2":
+					tiles.Add(1)
+					left, right := tlog.RecordHash(entries[0]), tlog.RecordHash(entries[1])
+					data := append(bytes.Clone(left[:]), right[:]...)
+					switch mode {
+					case "tampered tile":
+						data[0] ^= 1
+					case "malformed tile":
+						data = data[:len(data)-1]
+					}
+					_, _ = w.Write(data)
 				case "/proof":
 					proven.Add(1)
+					if mode == "unarchived checkpoint" {
+						w.WriteHeader(http.StatusNotFound)
+						_, _ = io.WriteString(w, `{"code":"checkpoint_not_found","message":"No checkpoint is archived at this size."}`)
+						return
+					}
 					assert.Equal(t, "1", r.URL.Query().Get("index"))
 					assert.Equal(t, "2", r.URL.Query().Get("size"))
 					_, _ = io.WriteString(w, proofs[1])
@@ -269,7 +285,7 @@ func TestReadbackAndBoundedLookup(t *testing.T) {
 			})
 			ctx := context.Background()
 			entry, err := l.ReadEntry(ctx, 1)
-			if mode == "valid" {
+			if mode == "valid" || mode == "unarchived checkpoint" {
 				require.NoError(t, err)
 				assert.Equal(t, entries[1], entry)
 				found, err := l.Find(ctx, "ALICE.example.test", 1)
@@ -278,12 +294,13 @@ func TestReadbackAndBoundedLookup(t *testing.T) {
 				assert.Equal(t, uint64(1), found[0].Index)
 				assert.Equal(t, entries[1], found[0].Entry)
 				assert.Equal(t, int32(2), reads.Load())
-				assert.Equal(t, int32(2), proven.Load())
+				assert.Equal(t, int32(2), tiles.Load())
+				assert.Zero(t, proven.Load(), "reads do not depend on the checkpoint archive")
 				_, err = l.ReadEntry(ctx, 2)
 				assert.ErrorIs(t, err, os.ErrNotExist)
 			} else {
 				require.Error(t, err)
-				if mode == "tampered entry" || mode == "short bundle" || mode == "invalid checkpoint" {
+				if mode != "unpublished" {
 					_, err := l.Find(ctx, "alice.example.test", 1)
 					require.Error(t, err)
 				}

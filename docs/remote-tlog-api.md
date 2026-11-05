@@ -59,9 +59,10 @@ The service provides:
 
 - `GET /checkpoint`: a signed C2SP checkpoint with the configured witness quorum; 404 before publication is allowed.
 - `GET /tile/{level}/{index}` and `GET /tile/entries/{index}`, including standard `.p/{width}` partial paths: C2SP hash tiles and length-prefixed entry bundles.
-- `GET /proof?index=<decimal>&size=<decimal>`: C2SP `tlog-proof` text for that occurrence at the requested published size.
 
 The adapter verifies checkpoints locally. `Size` is the verified published size, or zero before publication. `Find` scans only the range from the registry's durable `from_size` through a checkpoint snapshot, matches `fqdn` without case, and verifies each returned occurrence's proof. `ReadEntry` reads a known index from one bundle and verifies its proof; an uncovered index returns not found. Bundle lengths must match the requested checkpoint width.
+
+Both read paths use Tessera's proof builder to construct an inclusion path from standard hash tiles at that operation's exact checkpoint snapshot, then verify it with the SDK under the configured policy. They do not require a service-specific `/proof` endpoint or an archived checkpoint: checkpoint publication can precede background archiving, and an archive poll can miss a published size. Submission responses still carry their own proofs.
 
 A recovery lookup is not an absence proof for queued or unpublished appends. A retry can therefore produce duplicate leaves on a backend without permanent deduplication. The method's logical-event replay rules suppress their lifecycle effects. Log plugins are not required to return the same physical index on every exact-byte retry.
 
