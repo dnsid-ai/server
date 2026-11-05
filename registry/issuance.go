@@ -233,18 +233,6 @@ func (r *Registry) loggedIssuance(ctx context.Context, agent *Agent, entry []byt
 	return agent.Head.Index, nil
 }
 
-// resumeAcknowledged settles the agent's queue through resume, waiting
-// for a call that holds the agent. It returns whether rows are left,
-// ErrEntryBusy when ctx ends while it waits, and resume's error.
-func (r *Registry) resumeAcknowledged(ctx context.Context, fqdn string) (bool, error) {
-	if err := r.claimWait(ctx, fqdn); err != nil {
-		return false, err
-	}
-	defer r.release(fqdn)
-	_, pending, err := r.resume(ctx, fqdn)
-	return pending, err
-}
-
 // checkCountersigned checks a submitted ISSUANCE by itself, not against
 // a stored copy: its fields are this agent's, its ts is not after the
 // registry's clock, both signatures verify, and the bytes are canonical.
