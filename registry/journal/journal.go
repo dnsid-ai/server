@@ -32,7 +32,7 @@ const schema = `CREATE TABLE pending_entries (
 	type       TEXT NOT NULL,
 	entry      BLOB NOT NULL,
 	from_size  INTEGER NOT NULL,
-	marked_at  TEXT NOT NULL,
+	marked_at  INTEGER NOT NULL,
 	attempts   INTEGER NOT NULL,
 	last_error TEXT NOT NULL,
 	PRIMARY KEY (fqdn, seq)
@@ -144,7 +144,7 @@ func (j *Journal) Put(ctx context.Context, e *registry.PendingEntry) error {
 	}
 	res, err := j.db.ExecContext(ctx,
 		`INSERT OR IGNORE INTO pending_entries (`+columns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		e.FQDN, int64(e.Sequence), string(e.Type), e.Entry, int64(e.FromSize), e.MarkedAt.UTC().Format(time.RFC3339Nano), e.Attempts, e.LastError)
+		e.FQDN, int64(e.Sequence), string(e.Type), e.Entry, int64(e.FromSize), e.MarkedAt.UnixNano(), e.Attempts, e.LastError)
 	if err != nil {
 		return fmt.Errorf("journal: put %s: %w", e.FQDN, err)
 	}
@@ -261,15 +261,11 @@ func scan(s scanner) (*registry.PendingEntry, error) {
 		typ      string
 		seq      int64
 		fromSize int64
-		markedAt string
+		markedAt int64
 	)
 	if err := s.Scan(&e.FQDN, &seq, &typ, &e.Entry, &fromSize, &markedAt, &e.Attempts, &e.LastError); err != nil {
 		return nil, err
 	}
-	at, err := time.Parse(time.RFC3339Nano, markedAt)
-	if err != nil {
-		return nil, fmt.Errorf("marked_at of %s: %w", e.FQDN, err)
-	}
-	e.Sequence, e.Type, e.FromSize, e.MarkedAt = uint64(seq), dnsidlog.LogEventType(typ), uint64(fromSize), at
+	e.Sequence, e.Type, e.FromSize, e.MarkedAt = uint64(seq), dnsidlog.LogEventType(typ), uint64(fromSize), time.Unix(0, markedAt).UTC()
 	return &e, nil
 }

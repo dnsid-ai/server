@@ -18,7 +18,7 @@ import (
 // package of its own because the SQLite journal and the registry's memory
 // journal are the only two, and this file runs it against both.
 
-var t0 = time.Date(2026, time.October, 14, 12, 0, 0, 0, time.UTC)
+var t0 = time.Date(2026, time.October, 14, 12, 0, 0, 123456789, time.UTC)
 
 func TestMemoryJournal(t *testing.T) {
 	runJournal(t, func() registry.Journal { return registry.NewMemoryJournal() })

@@ -37,9 +37,9 @@ type Config struct {
 const schema = `CREATE TABLE agents (
 	fqdn               TEXT PRIMARY KEY NOT NULL,
 	zone               TEXT NOT NULL,
-	created_at         TEXT NOT NULL,
+	created_at         INTEGER NOT NULL,
 	state              TEXT NOT NULL,
-	last_transition_at TEXT NOT NULL,
+	last_transition_at INTEGER NOT NULL,
 	revocation_reason  TEXT NOT NULL,
 	cancelled          INTEGER NOT NULL,
 	name               TEXT NOT NULL,
@@ -207,7 +207,7 @@ type querier interface {
 }
 
 // agents is the agents table over a database or a transaction. Times are
-// stored as RFC 3339 text in UTC with nanoseconds.
+// stored as Unix nanoseconds, so they sort.
 type agents struct {
 	q querier
 }
@@ -221,7 +221,7 @@ func (t agents) create(ctx context.Context, a *registry.Agent) error {
 	}
 	res, err := t.q.ExecContext(ctx,
 		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.FQDN, a.Zone, formatTime(a.CreatedAt), string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Cancelled, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, head)
+		a.FQDN, a.Zone, a.CreatedAt.UnixNano(), string(a.State), a.LastTransitionAt.UnixNano(), a.RevocationReason, a.Cancelled, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, head)
 	if err != nil {
 		return fmt.Errorf("sqlite: create agent: %w", err)
 	}
@@ -247,7 +247,7 @@ func (t agents) update(ctx context.Context, a *registry.Agent) error {
 	}
 	res, err := t.q.ExecContext(ctx,
 		`UPDATE agents SET zone = ?, state = ?, last_transition_at = ?, revocation_reason = ?, cancelled = ?, name = ?, capabilities_url = ?, operational_key = ?, stream_id = ?, chain_head = ? WHERE fqdn = ?`,
-		a.Zone, string(a.State), formatTime(a.LastTransitionAt), a.RevocationReason, a.Cancelled, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, head, a.FQDN)
+		a.Zone, string(a.State), a.LastTransitionAt.UnixNano(), a.RevocationReason, a.Cancelled, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, head, a.FQDN)
 	if err != nil {
 		return fmt.Errorf("sqlite: update agent: %w", err)
 	}
@@ -303,9 +303,9 @@ type scanner interface {
 func scanAgent(s scanner) (*registry.Agent, error) {
 	var (
 		a       registry.Agent
-		created string
+		created int64
 		state   string
-		at      string
+		at      int64
 		key     string
 		head    sql.NullString
 	)
@@ -313,13 +313,7 @@ func scanAgent(s scanner) (*registry.Agent, error) {
 		return nil, err
 	}
 	a.State = dnsidlog.AgentState(state)
-	var err error
-	if a.CreatedAt, err = parseTime(created); err != nil {
-		return nil, fmt.Errorf("agent %s: created_at: %w", a.FQDN, err)
-	}
-	if a.LastTransitionAt, err = parseTime(at); err != nil {
-		return nil, fmt.Errorf("agent %s: last_transition_at: %w", a.FQDN, err)
-	}
+	a.CreatedAt, a.LastTransitionAt = time.Unix(0, created).UTC(), time.Unix(0, at).UTC()
 	if key != "" {
 		if err := a.OperationalKey.UnmarshalJSON([]byte(key)); err != nil {
 			return nil, fmt.Errorf("agent %s: operational_key: %w", a.FQDN, err)
@@ -353,12 +347,4 @@ func keyText(k registry.OperationalKey) string {
 	}
 	b, _ := k.MarshalJSON() // never fails for a non-zero key
 	return string(b)
-}
-
-func formatTime(t time.Time) string {
-	return t.UTC().Format(time.RFC3339Nano)
-}
-
-func parseTime(s string) (time.Time, error) {
-	return time.Parse(time.RFC3339Nano, s)
 }

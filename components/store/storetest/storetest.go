@@ -455,7 +455,7 @@ func testAgentFields(t *testing.T, s registry.Store) {
 // the agent on.
 func testAgentCreatedAt(t *testing.T, s registry.Store) {
 	want := agent("a.example.test")
-	want.CreatedAt = t0.Add(-time.Hour - time.Nanosecond)
+	want.CreatedAt = t0.Add(-time.Hour - time.Second/2 - time.Nanosecond)
 	require.NoError(t, s.CreateAgent(context.Background(), want))
 	wantEqual(t, mustGet(t, s, want.FQDN), want)
 
