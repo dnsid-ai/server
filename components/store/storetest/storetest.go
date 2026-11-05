@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -52,6 +53,7 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"ended context", testEndedContext},
 		{"agent keeps its name, capabilities URL and key", testAgentFields},
 		{"agent keeps its creation time", testAgentCreatedAt},
+		{"agent times keep full precision", testAgentTimePrecision},
 		{"agent keeps its zone", testAgentZone},
 		{"agent keeps its stream", testAgentStream},
 		{"agent keeps its chain head", testAgentHead},
@@ -470,6 +472,19 @@ func testAgentCreatedAt(t *testing.T, s registry.Store) {
 	assert.WithinDuration(t, t1, got.LastTransitionAt, 0, "LastTransitionAt after a transition")
 	moved.CreatedAt = want.CreatedAt
 	wantEqual(t, got, moved)
+}
+
+// testAgentTimePrecision checks that times on a whole second, half a
+// second and one nanosecond past it each come back as they went in.
+func testAgentTimePrecision(t *testing.T, s registry.Store) {
+	for i, at := range []time.Time{t0, t0.Add(time.Second / 2), t0.Add(time.Nanosecond)} {
+		want := agent(fmt.Sprintf("a%d.example.test", i))
+		want.CreatedAt, want.LastTransitionAt = at, at.Add(time.Second/2)
+		require.NoError(t, s.CreateAgent(context.Background(), want))
+		got := mustGet(t, s, want.FQDN)
+		assert.WithinDurationf(t, want.CreatedAt, got.CreatedAt, 0, "CreatedAt of %s", want.FQDN)
+		assert.WithinDurationf(t, want.LastTransitionAt, got.LastTransitionAt, 0, "LastTransitionAt of %s", want.FQDN)
+	}
 }
 
 // testAgentZone checks that the zone the agent was registered under
