@@ -28,11 +28,6 @@ func (u unimplemented) SubmitSignature(context.Context, generated.SubmitSignatur
 	return generated.SubmitSignaturedefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: u.notImplemented}, nil
 }
 
-// PrepareKeyRotation answers POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare with 501.
-func (u unimplemented) PrepareKeyRotation(context.Context, generated.PrepareKeyRotationRequestObject) (generated.PrepareKeyRotationResponseObject, error) {
-	return generated.PrepareKeyRotationdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: u.notImplemented}, nil
-}
-
 // ListAPIKeys answers GET /api/v1/api-keys with 501.
 func (u unimplemented) ListAPIKeys(context.Context, generated.ListAPIKeysRequestObject) (generated.ListAPIKeysResponseObject, error) {
 	return generated.ListAPIKeysdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: u.notImplemented}, nil

@@ -454,8 +454,15 @@ paths:
       operationId: prepareKeyRotation
       summary: Prepare a KEY_ROTATION log entry
       description: |
-        Returns the canonical bytes of the rotation entry for the agent to
-        sign with both keys.
+        Returns the canonical bytes of the KEY_ROTATION entry that replaces
+        an ACTIVE agent's operational key with `public_key`: the next entry
+        of its stream, chained to the last entry submitted for it, naming
+        the current key by its thumbprint and carrying the new key. The
+        entry holds no signature; the agent signs it with the current key
+        and the new key and submits it to the events route. The registry
+        builds the entry on each call and stores nothing, so calls in
+        different seconds differ in `ts` only. The Idempotency-Key is
+        ignored.
       tags: [log]
       parameters:
         - $ref: "#/components/parameters/fqdn"
@@ -468,13 +475,10 @@ paths:
               $ref: "#/components/schemas/PrepareKeyRotationRequest"
       responses:
         "200":
-          description: The byte-identical preparation already made for this rotation.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PreparedEntry"
-        "201":
           description: The canonical bytes of the prepared entry, exactly as the agent must sign them.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/Cache-Control-No-Store"
           content:
             application/json:
               schema:
@@ -488,7 +492,11 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          $ref: "#/components/responses/WrongState"
+          description: The agent is not ACTIVE, or `previous_key_id` is not its current operational key (`wrong_state`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         default:
           $ref: "#/components/responses/Error"
 
@@ -1164,7 +1172,7 @@ components:
       properties:
         previous_key_id:
           type: string
-          description: The `kid` of the key being rotated out.
+          description: The RFC 7638 thumbprint or the `kid` of the current operational key, the one being rotated out.
         public_key:
           type: object
           description: The new operational public key as a JWK.

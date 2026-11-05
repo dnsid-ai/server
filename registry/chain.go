@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -97,19 +98,33 @@ func (r *Registry) link(agent *Agent, e *PendingEntry) (head ChainHead, prev str
 	return ChainHead{Type: e.Type, Sequence: seq, EventID: id, StateHash: hash}, prev, nil
 }
 
+// errUnprepared reports an event dnsid-go refuses to prepare.
+var errUnprepared = errors.New("registry: dnsid-go cannot prepare the entry")
+
+// chainSuccessor prepares event as the next entry of the agent's stream,
+// chained to tail, with the client of that stream. It returns
+// errUnprepared wrapped when dnsid-go refuses the event.
+func (r *Registry) chainSuccessor(agent *Agent, tail ChainHead, event dnsidlog.LogEvent) (*c2sptlog.PreparedEvent, *c2sptlog.Client, error) {
+	client, err := c2sptlog.New(r.streamReference(agent).String())
+	if err != nil {
+		return nil, nil, fmt.Errorf("registry: log reference of %s: %w", agent.FQDN, err)
+	}
+	chain := c2sptlog.Chain{Sequence: tail.Sequence + 1, PreviousEventID: tail.EventID, PreviousStateHash: tail.StateHash}
+	prepared, err := client.PrepareEventWithChain(event, chain)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: the %s entry of %s: %w", errUnprepared, event.Type, agent.FQDN, err)
+	}
+	return prepared, client, nil
+}
+
 // signSuccessor builds event as the next entry of the agent's stream,
 // chained to tail, and signs it with the entity key alone. It sets the
 // signature through the event's fields because dnsid-go's
 // SignPreparedEvent needs the stream's history to find the entity key.
 func (r *Registry) signSuccessor(agent *Agent, tail ChainHead, event dnsidlog.LogEvent) ([]byte, error) {
-	client, err := c2sptlog.New(r.streamReference(agent).String())
+	unsigned, client, err := r.chainSuccessor(agent, tail, event)
 	if err != nil {
-		return nil, fmt.Errorf("registry: log reference of %s: %w", agent.FQDN, err)
-	}
-	chain := c2sptlog.Chain{Sequence: tail.Sequence + 1, PreviousEventID: tail.EventID, PreviousStateHash: tail.StateHash}
-	unsigned, err := client.PrepareEventWithChain(event, chain)
-	if err != nil {
-		return nil, fmt.Errorf("registry: preparing the %s entry of %s: %w", event.Type, agent.FQDN, err)
+		return nil, err
 	}
 	sig, err := r.signer.Sign(unsigned.SignedBytes())
 	if err != nil {
@@ -117,6 +132,7 @@ func (r *Registry) signSuccessor(agent *Agent, tail ChainHead, event dnsidlog.Lo
 	}
 	event.InitialEntityKid = r.signer.PublicJWK().KID()
 	event.InitialEntitySignature = base64.RawURLEncoding.EncodeToString(sig)
+	chain := c2sptlog.Chain{Sequence: tail.Sequence + 1, PreviousEventID: tail.EventID, PreviousStateHash: tail.StateHash}
 	signed, err := client.PrepareEventWithChain(event, chain)
 	if err != nil {
 		return nil, fmt.Errorf("registry: preparing the %s entry of %s: %w", event.Type, agent.FQDN, err)

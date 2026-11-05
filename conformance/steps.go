@@ -73,6 +73,10 @@ type world struct {
 	carriedErr error
 	entry      []byte
 	submission *dnsid.SubmissionResult
+	// newKeys holds the key the agent rotates to, and rotation the
+	// KEY_ROTATION entry the registry last prepared.
+	newKeys  *dnsid.LocalKeyProvider
+	rotation []byte
 	// listed is the list entry found for the agent, pageIDs the ids of
 	// the last page checked, cursor its next_cursor and limit the page
 	// size the list is being read with.

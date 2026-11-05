@@ -34,7 +34,7 @@ func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssua
 	}
 }
 
-// preparedEntry is the prepare route's answer: the entry's exact bytes,
+// preparedEntry is a prepare route's answer: the entry's exact bytes,
 // which the generated response type would re-encode. It is never
 // cached, since the route is authenticated.
 type preparedEntry []byte

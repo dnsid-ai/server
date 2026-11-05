@@ -1,0 +1,60 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/dnsid-ai/server/registry"
+	"github.com/dnsid-ai/server/server/generated"
+)
+
+// PrepareKeyRotation answers POST
+// /api/v1/agent/{fqdn}/tlog/key-rotation/prepare with the KEY_ROTATION
+// entry the registry prepared, for the agent to sign with its current
+// key and the new one; it stores nothing. A new key the registry would
+// not register, the current key or the entity key is 400
+// invalid_public_key, a name it does not hold 404 not_found, and an
+// agent that is not ACTIVE or a previous_key_id that is not its current
+// key 409 wrong_state.
+func (s *server) PrepareKeyRotation(ctx context.Context, req generated.PrepareKeyRotationRequestObject) (generated.PrepareKeyRotationResponseObject, error) {
+	if s.deps.Registry == nil {
+		return nil, errNoRegistry
+	}
+	invalidKey := func(err error) (generated.PrepareKeyRotationResponseObject, error) {
+		return generated.PrepareKeyRotation400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(s.codes.body(keyInvalidPublicKey, err.Error()))}, nil
+	}
+	wrongState := func(message string) (generated.PrepareKeyRotationResponseObject, error) {
+		return generated.PrepareKeyRotation409JSONResponse(s.codes.body(keyWrongState, message)), nil
+	}
+	raw, err := json.Marshal(req.Body.PublicKey)
+	if err != nil {
+		return nil, fmt.Errorf("encoding public_key: %w", err)
+	}
+	key, err := registry.ParseOperationalKey(raw)
+	if err != nil {
+		return invalidKey(err)
+	}
+	entry, err := s.deps.Registry.PrepareKeyRotation(ctx, req.Fqdn, req.Body.PreviousKeyId, key)
+	var transition *registry.TransitionError
+	switch {
+	case err == nil:
+		return preparedEntry(entry), nil
+	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
+		return generated.PrepareKeyRotation404JSONResponse{NotFoundJSONResponse: s.noAgent(req.Fqdn)}, nil
+	case errors.As(err, &transition):
+		return wrongState(fmt.Sprintf("the agent is %s; only an ACTIVE agent rotates its key", transition.From))
+	case errors.Is(err, registry.ErrStaleKey):
+		return wrongState(err.Error())
+	case errors.Is(err, registry.ErrInvalidOperationalKey):
+		return invalidKey(err)
+	default:
+		return nil, err
+	}
+}
+
+func (p preparedEntry) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
+	return p.VisitPrepareIssuanceResponse(w)
+}
