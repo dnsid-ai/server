@@ -95,7 +95,10 @@ Moved into slice 5 on 2026-10-25 as steps 5.1 to 5.3, with the lifecycle entries
 
 Scenarios: `key-rotation` (lifecycle).
 
-- [ ] **8.1 Rotation.** `POST .../tlog/key-rotation/prepare` and the rotation event, the new key becomes the one current key in the JWKS, the old one is retained as history, the record is republished. Done when `key-rotation` passes and `ku-operational-key` still sees exactly one current key.
+- [ ] **8.1 Prepare.** `POST .../tlog/key-rotation/prepare` takes the `previous_key_id` and `public_key` of dnsid-go's `KeyRotationPreparationRequest` and returns the entity-signed KEY_ROTATION entry for an ACTIVE agent, chained from its stream's head. It refuses an agent not ACTIVE, a `previous_key_id` that is not the current key, and a new key that fails to parse or is unchanged. Nothing is stored, since the entry carries the new key whole, and submit still refuses KEY_ROTATION (#187). Done when a `tlog-write` scenario sees the prepared entry and each refusal.
+- [ ] **8.2 Submit.** `POST .../tlog/events` accepts a KEY_ROTATION entry the agent signed with its previous and new keys, checks the entity signature, both operational signatures and the chain from the stream's head, and journals it. Once it is in the log the new key is the one current key in the JWKS, the old one is retained as history, the record is republished, status reports the KEY_ROTATION chain head and the agent stays ACTIVE (#188). Done when a `tlog-write` scenario sees the agent's `ku` document and status after a rotation.
+- [ ] **8.3 Journal edge cases.** A KEY_ROTATION goes through the pending-entry journal, so its recovery and ordering rules hold for it: resume finishes a KEY_ROTATION left in flight, a REVOCATION queued behind one finishes after it, a second rotation chains from the first, and the same bytes submitted again return the same index and `lr` (#189). Done when the registry tests cover each case.
+- [ ] **8.4 End to end.** The `key-rotation` scenario drives the whole rotation, and a test rotates an agent's key with dnsid-go's `c2sptlog.RotateManagedOperationalKey` and verifies with the new key (#55). Done when `key-rotation` passes and `ku-operational-key` still sees exactly one current key.
 
 ### Slice 9: OIDC
 
