@@ -34,9 +34,6 @@ type PendingEntry struct {
 	Type dnsidlog.LogEventType
 	// Entry is the exact bytes to append.
 	Entry []byte
-	// FromSize is a log size read before the entry was handed to the log:
-	// the lookup starts there.
-	FromSize uint64
 	// MarkedAt is when the entry was journaled.
 	MarkedAt time.Time
 	// Attempts counts the lookups, appends or moves that failed.

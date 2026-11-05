@@ -10,11 +10,15 @@ This server is strict and does its own book-keeping. Only `Registry.resume` call
 
 A shared log, written by several registries, is a planned step. With several writers only the log sees every stream, so the log must enforce the same rules at admission. It refuses a successor whose predecessor is no longer the stream's last entry, and it treats the same bytes submitted twice as one entry. When the shared log arrives, `TransparencyLog` grows the Section 11.1 submission-adapter shape: compare-and-append against an expected predecessor, idempotent on the entry's bytes. The registry passes its chain head as the expected predecessor. On a refusal it re-reads the stream, rebuilds its chain head and signs again.
 
+## HTTP adapter update
+
+The remote HTTP adapter now uses idempotent exact-byte submission and verifies inclusion evidence (ADR 0009). The predecessor is carried in the signed entry and checked by the service at admission. The registry still assumes it owns each stream: after a stale-predecessor refusal it retains the journal row for operator action instead of rebuilding and re-signing it. Automatic reconciliation between writers remains outside this adapter.
+
 ## The chain rules belong in dnsid-go
 
 The chain rules are the state hash, the check of a successor against its predecessor (`seq`, `prev_event_id`, `prev_state_hash`) and what makes two entries the same. The registry, the shared log and every verifier already depend on dnsid-go. Admission must apply exactly the rule verification applies, because a log that accepts what verifiers reject breaks the stream for good.
 
-Today dnsid-go keeps these private (`lifecycleStateHash`, `validChainFields`), and `registry/chain.go` re-implements the state hash, tested against the spec's vectors. The ask of dnsid-go is to export the state hash and a check of a successor against its predecessor, so the registry and the shared log can call the rule verifiers use.
+dnsid-go v0.46.1 exports `LifecycleState.Hash` and `Client.CheckAppend`, sharing the state hash and append checks with verification. `registry/chain.go` uses the SDK's state hash, still checked against the method's vectors. The remote log applies the admission checks; the registry retains its journal and store sequencing.
 
 ## Considered options
 

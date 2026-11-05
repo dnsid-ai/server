@@ -71,7 +71,7 @@ func entryStream(entry []byte) (string, bool) {
 // for a retry or the resume pending process.
 func (r *Registry) appendEntry(ctx context.Context, agent *Agent, queue []*PendingEntry, event dnsidlog.LogEvent) (*Agent, bool, error) {
 	name := agent.FQDN
-	tail, bound, err := r.queueTail(agent, queue)
+	tail, err := r.queueTail(agent, queue)
 	if err != nil {
 		return nil, false, err
 	}
@@ -79,32 +79,24 @@ func (r *Registry) appendEntry(ctx context.Context, agent *Agent, queue []*Pendi
 	if err != nil {
 		return nil, false, err
 	}
-	// The entry cannot be below a size the log has shown either, so the
-	// lookup starts at the higher of the two without a call.
-	from := max(bound, r.logSize.Load())
-	if err := r.journalEntry(ctx, name, tail.Sequence+1, event.Type, entry, from); err != nil {
+	if err := r.journalEntry(ctx, name, tail.Sequence+1, event.Type, entry); err != nil {
 		return nil, false, err
 	}
 	return r.resume(ctx, name)
 }
 
 // queueTail is what the agent's next entry chains from: the link of the
-// last row of its queue, or its head when the queue is empty. bound is
-// where that entry's lookup can start, since it cannot be in the log
-// before its predecessor.
-func (r *Registry) queueTail(agent *Agent, queue []*PendingEntry) (tail ChainHead, bound uint64, err error) {
+// last row of its queue, or its head when the queue is empty.
+func (r *Registry) queueTail(agent *Agent, queue []*PendingEntry) (ChainHead, error) {
 	if len(queue) > 0 {
 		last := queue[len(queue)-1]
 		link, _, err := r.link(agent, last)
-		if err != nil {
-			return ChainHead{}, 0, err
-		}
-		return link, last.FromSize, nil
+		return link, err
 	}
 	if agent.Head == nil {
-		return ChainHead{}, 0, fmt.Errorf("registry: %s has no ISSUANCE to chain from", agent.FQDN)
+		return ChainHead{}, fmt.Errorf("registry: %s has no ISSUANCE to chain from", agent.FQDN)
 	}
-	return *agent.Head, agent.Head.Index, nil
+	return *agent.Head, nil
 }
 
 // resumeAcknowledged settles the agent's queue through resume, waiting

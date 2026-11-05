@@ -138,7 +138,6 @@ type stubRegistrar struct {
 // and 403 for a self-managed agent. The key must be a public Ed25519 JWK
 // for signing whose point is canonical and not of small order, a domain
 // a name under the zone, and a capabilities URL https with no fragment.
-// A numeric member is refused, since the ISSUANCE entry cannot carry it.
 func registrationStatus(raw []byte) int {
 	var req struct {
 		Managed         *bool           `json:"managed"`
@@ -159,15 +158,6 @@ func registrationStatus(raw []byte) int {
 	}
 	if req.CapabilitiesURL != "" {
 		if u, err := url.Parse(req.CapabilitiesURL); err != nil || u.Scheme != "https" || u.Fragment != "" {
-			return http.StatusBadRequest
-		}
-	}
-	var members map[string]any
-	if err := json.Unmarshal(req.PublicKey, &members); err != nil {
-		return http.StatusBadRequest
-	}
-	for _, v := range members {
-		if _, number := v.(float64); number {
 			return http.StatusBadRequest
 		}
 	}

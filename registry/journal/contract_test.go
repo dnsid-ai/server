@@ -50,7 +50,7 @@ func pendingEntry(fqdn string, seq uint64) *registry.PendingEntry {
 	if seq > 0 {
 		typ = dnsidlog.LogEventRevocation
 	}
-	return &registry.PendingEntry{FQDN: fqdn, Sequence: seq, Type: typ, Entry: []byte(fmt.Sprintf(`{"lr":%q,"seq":%d}`, fqdn, seq)), FromSize: 7, MarkedAt: t0}
+	return &registry.PendingEntry{FQDN: fqdn, Sequence: seq, Type: typ, Entry: []byte(fmt.Sprintf(`{"lr":%q,"seq":%d}`, fqdn, seq)), MarkedAt: t0}
 }
 
 func wantPending(t *testing.T, got, want *registry.PendingEntry) {
@@ -59,7 +59,6 @@ func wantPending(t *testing.T, got, want *registry.PendingEntry) {
 	assert.Equal(t, want.Sequence, got.Sequence)
 	assert.Equal(t, want.Type, got.Type)
 	assert.Equal(t, want.Entry, got.Entry)
-	assert.Equal(t, want.FromSize, got.FromSize)
 	assert.True(t, want.MarkedAt.Equal(got.MarkedAt), "marked at %s, want %s", got.MarkedAt, want.MarkedAt)
 	assert.Equal(t, want.Attempts, got.Attempts)
 	assert.Equal(t, want.LastError, got.LastError)

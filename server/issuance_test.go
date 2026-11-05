@@ -34,25 +34,22 @@ type issuanceLog interface {
 	TransparencyLogReader
 }
 
-// heldLog is a tessera log whose Append sends on started, waits for
-// release and then fails with err when it is set, and whose Size fails
-// with sizeErr when it is set.
+// heldLog blocks Append until release and optionally fails it.
 type heldLog struct {
 	*tessera.Log
-	started, release         chan struct{}
-	sizeStarted, sizeRelease chan struct{}
-	err, sizeErr             error
+	started, release chan struct{}
+	err              error
 }
 
-func (l *heldLog) Size(ctx context.Context) (uint64, error) {
-	if l.sizeErr != nil {
-		return 0, l.sizeErr
-	}
-	if l.sizeStarted != nil {
-		l.sizeStarted <- struct{}{}
-		<-l.sizeRelease
-	}
-	return l.Log.Size(ctx)
+type heldJournal struct {
+	registry.Journal
+	started, release chan struct{}
+}
+
+func (j *heldJournal) Put(ctx context.Context, entry *registry.PendingEntry) error {
+	j.started <- struct{}{}
+	<-j.release
+	return j.Journal.Put(ctx, entry)
 }
 
 func (l *heldLog) Append(ctx context.Context, entry []byte) (uint64, error) {
@@ -75,7 +72,7 @@ func issuanceServer(t *testing.T, l issuanceLog) (http.Handler, *registry.Regist
 }
 
 // issuanceServerWith is issuanceServer answering with the profile codes.
-func issuanceServerWith(t *testing.T, l issuanceLog, codes ErrorCodes) (http.Handler, *registry.Registry, *sqlite.Store) {
+func issuanceServerWith(t *testing.T, l issuanceLog, codes ErrorCodes, journals ...registry.Journal) (http.Handler, *registry.Registry, *sqlite.Store) {
 	t.Helper()
 	store, err := sqlite.Open(sqlite.Memory)
 	require.NoError(t, err)
@@ -84,6 +81,9 @@ func issuanceServerWith(t *testing.T, l issuanceLog, codes ErrorCodes) (http.Han
 		Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test",
 		Now: func() time.Time { return t0 }, Rand: strings.NewReader(strings.Repeat("\xab", 1024)),
 		TransparencyLog: l,
+	}
+	if len(journals) > 0 {
+		opts.Journal = journals[0]
 	}
 	r, err := newWithDefaults(t, store, opts)
 	require.NoError(t, err)
@@ -399,20 +399,20 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 	t.Run("events while the agent is held and during the append", func(t *testing.T) {
 		run := func(t *testing.T, codes ErrorCodes) *dnsid.RegistryAPIError {
 			l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 1), release: make(chan struct{})}
-			h, r, _ := issuanceServerWith(t, l, codes)
+			j := &heldJournal{Journal: registry.NewMemoryJournal(), started: make(chan struct{}, 1), release: make(chan struct{})}
+			h, r, _ := issuanceServerWith(t, l, codes, j)
 			resp, prepared := getPrepared(t, h, issuanceFQDN)
 			require.Equal(t, http.StatusOK, resp.StatusCode)
 			entry := countersign(t, entryLR(t, prepared), prepared)
 
-			l.sizeStarted, l.sizeRelease = make(chan struct{}, 1), make(chan struct{})
 			first := make(chan int)
 			go func() {
 				resp, _ := postEntry(t, h, issuanceFQDN, "events", "", entry)
 				first <- resp.StatusCode
 			}()
-			<-l.sizeStarted
+			<-j.started
 			busy := submitRefused(t, h, entry)
-			close(l.sizeRelease)
+			close(j.release)
 			require.Equal(t, http.StatusAccepted, <-first)
 
 			runRegistry(t, r)
@@ -436,16 +436,16 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 	})
 
 	t.Run("events while the log does not answer", func(t *testing.T) {
-		l := &heldLog{Log: openTLog(t), sizeErr: assert.AnError}
+		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
 		h, _, store := issuanceServer(t, l)
 		resp, prepared := getPrepared(t, h, issuanceFQDN)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		entry := countersign(t, entryLR(t, prepared), prepared)
 		resp, body := postEntry(t, h, issuanceFQDN, "events", "", entry)
-		refused(t, resp, body, http.StatusServiceUnavailable, "tlog_unavailable")
+		assert.Equalf(t, http.StatusAccepted, resp.StatusCode, "acceptance does not wait on the remote log: %s", body)
 		agent, err := store.GetAgent(context.Background(), issuanceFQDN)
 		require.NoError(t, err)
-		assert.Nil(t, agent.Head, "nothing was submitted")
+		assert.Nil(t, agent.Head, "accepted, but not included yet")
 	})
 
 	t.Run("a principal is required", func(t *testing.T) {

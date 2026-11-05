@@ -18,4 +18,6 @@ Or from source: `make build && bin/dnsid-server serve`. With no configuration fi
 make lint test
 ```
 
+For a separate HTTP tlog and witness from a sibling `../tlog` checkout, run `make up-remote CONFORMANCE=1`; see [the Compose instructions](docs/configuration.md#test-with-a-separate-tlog).
+
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/](docs/).

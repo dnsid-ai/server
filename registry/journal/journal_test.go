@@ -47,7 +47,6 @@ func TestJournalSurvivesReopen(t *testing.T) {
 	require.Len(t, queue, 1)
 	got := queue[0]
 	assert.Equal(t, pendingEntry("a.example.test", 0).Entry, got.Entry)
-	assert.Equal(t, uint64(7), got.FromSize)
 	assert.Equal(t, 1, got.Attempts)
 	assert.Equal(t, assert.AnError.Error(), got.LastError)
 }
@@ -60,14 +59,14 @@ func TestJournalRefusesOtherSchema(t *testing.T) {
 	path := filepath.Join(t.TempDir(), journal.File)
 	db, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
-	_, err = db.Exec(`PRAGMA user_version = 2`)
+	_, err = db.Exec(`PRAGMA user_version = 3`)
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 
 	_, err = journal.Open(path)
 	require.Error(t, err)
 	assert.ErrorContains(t, err, path)
-	assert.ErrorContains(t, err, "schema version 2")
+	assert.ErrorContains(t, err, "schema version 3")
 }
 
 func TestJournalIsExclusive(t *testing.T) {

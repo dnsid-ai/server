@@ -66,7 +66,7 @@ func (r *Registry) PrepareKeyRotation(ctx context.Context, fqdn, previousKeyID s
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
 	}
-	tail, _, err := r.queueTail(agent, queue)
+	tail, err := r.queueTail(agent, queue)
 	if err != nil {
 		return nil, err
 	}

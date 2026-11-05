@@ -28,18 +28,13 @@ import (
 	"github.com/dnsid-ai/server/testkeys"
 )
 
-// faultyLog wraps a real log: Append fails with appendErr instead of
-// appending, or with afterErr once the real append landed, and Find
-// fails with lookupErr. With started and release set, Append signals and
-// waits before anything else. With wedged set, Size and Find wait for
-// their context to end, as a log whose checkpoint never catches up. With
-// broken set, Size, Find and Append all fail with it.
+// faultyLog injects append, readback and post-append failures into a real log.
+// A wedged append waits for cancellation; broken fails every operation.
 type faultyLog struct {
 	*tessera.Log
 	appendErr, afterErr, lookupErr error
 	broken                         error
 	started, release               chan struct{}
-	sizeStarted, sizeRelease       chan struct{}
 	findStarted, findRelease       chan struct{}
 	wedged                         bool
 	appends, finds                 atomic.Int32
@@ -53,14 +48,17 @@ func (l *faultyLog) Size(ctx context.Context) (uint64, error) {
 		<-ctx.Done()
 		return 0, ctx.Err()
 	}
-	if l.sizeStarted != nil {
-		l.sizeStarted <- struct{}{}
-		<-l.sizeRelease
-	}
 	return l.Log.Size(ctx)
 }
 
 func (l *faultyLog) Append(ctx context.Context, entry []byte) (uint64, error) {
+	if l.wedged {
+		<-ctx.Done()
+		return 0, ctx.Err()
+	}
+	if l.lookupErr != nil {
+		return 0, l.lookupErr
+	}
 	if l.started != nil {
 		l.started <- struct{}{}
 		<-l.release
@@ -78,6 +76,17 @@ func (l *faultyLog) Append(ctx context.Context, entry []byte) (uint64, error) {
 		err, l.afterErr = l.afterErr, nil
 	}
 	return index, err
+}
+
+func (l *faultyLog) ReadEntry(ctx context.Context, index uint64) ([]byte, error) {
+	l.finds.Add(1)
+	if l.lookupErr != nil {
+		return nil, l.lookupErr
+	}
+	if l.broken != nil {
+		return nil, l.broken
+	}
+	return l.Log.ReadEntry(ctx, index)
 }
 
 func (l *faultyLog) Find(ctx context.Context, fqdn string, from uint64) ([]registry.LoggedEntry, error) {
@@ -104,6 +113,7 @@ func (l *faultyLog) Find(ctx context.Context, fqdn string, from uint64) ([]regis
 type faultyJournal struct {
 	registry.Journal
 	completeFails, recordFails, pendingFails, listFails atomic.Int32
+	putStarted, putRelease                              chan struct{}
 }
 
 func (j *faultyJournal) List(ctx context.Context) ([]*registry.PendingEntry, error) {
@@ -111,6 +121,15 @@ func (j *faultyJournal) List(ctx context.Context) ([]*registry.PendingEntry, err
 		return nil, errJournalDown
 	}
 	return j.Journal.List(ctx)
+
+}
+
+func (j *faultyJournal) Put(ctx context.Context, e *registry.PendingEntry) error {
+	if j.putStarted != nil {
+		j.putStarted <- struct{}{}
+		<-j.putRelease
+	}
+	return j.Journal.Put(ctx, e)
 }
 
 func (j *faultyJournal) Complete(ctx context.Context, fqdn string, seq, index uint64) error {
@@ -216,11 +235,19 @@ func queueTypes(t *testing.T, j registry.Journal) []dnsidlog.LogEventType {
 	return types
 }
 
-// assertLogSize checks how many entries the log holds: each test has one
-// agent, so one is one ISSUANCE in its stream.
+// findLocal keeps local-log inspection outside the registry's plugin contract.
+func findLocal(l registry.TransparencyLog, ctx context.Context, fqdn string, from uint64) ([]registry.LoggedEntry, error) {
+	return l.(interface {
+		Find(context.Context, string, uint64) ([]registry.LoggedEntry, error)
+	}).Find(ctx, fqdn, from)
+}
+
+// assertLogSize checks the integrated local log, independently of publication.
 func assertLogSize(t *testing.T, l registry.TransparencyLog, want uint64) {
 	t.Helper()
-	size, err := l.Size(context.Background())
+	size, err := l.(interface {
+		Size(context.Context) (uint64, error)
+	}).Size(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, want, size, "entries in the log")
 }
@@ -334,7 +361,7 @@ func TestActivateRecovers(t *testing.T) {
 		state, issued := agentState(t, store)
 		assert.Equal(t, dnsidlog.AgentStateActive, state)
 		assert.True(t, issued)
-		assert.Equal(t, int32(1), l.appends.Load(), "found in the log, not appended again")
+		assert.Equal(t, int32(2), l.appends.Load(), "retried idempotently by the plugin")
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventIssuance), 1)
 	})
 	t.Run("append errors", func(t *testing.T) {
@@ -409,7 +436,7 @@ func TestActivateRecovers(t *testing.T) {
 		require.ErrorIs(t, err, errStillPending)
 
 		finishedByPass(t, r, entry)
-		assert.Equal(t, int32(1), l.appends.Load(), "nothing is appended again")
+		assert.Equal(t, int32(2), l.appends.Load(), "the plugin receives an exact-byte retry")
 		assertLogSize(t, l, 1)
 		state, _ := agentState(t, store)
 		assert.Equal(t, dnsidlog.AgentStateActive, state)
@@ -494,18 +521,17 @@ func TestActivateRecovers(t *testing.T) {
 		})
 	}
 	t.Run("a second first submit before the journal write", func(t *testing.T) {
-		l := &faultyLog{Log: openLog(t), sizeStarted: make(chan struct{}, 1), sizeRelease: make(chan struct{})}
-		r, _, _, entry := recovering(t, l, nil)
+		j := &faultyJournal{Journal: registry.NewMemoryJournal(), putStarted: make(chan struct{}, 1), putRelease: make(chan struct{})}
+		r, _, _, entry := recovering(t, openLog(t), j)
 		done := make(chan error)
 		go func() {
 			_, err := r.Submit(ctx, recordFQDN, entry)
 			done <- err
 		}()
-		<-l.sizeStarted
+		<-j.putStarted
 		_, err := r.Submit(ctx, recordFQDN, entry)
 		assert.ErrorIs(t, err, registry.ErrEntryBusy)
-		l.sizeStarted = nil
-		close(l.sizeRelease)
+		close(j.putRelease)
 		require.NoError(t, <-done)
 	})
 	t.Run("a full channel drops the name and the pass finishes it", func(t *testing.T) {
@@ -557,7 +583,7 @@ func TestActivateRecovers(t *testing.T) {
 		_, err = r.Submit(ctx, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrPreparationMismatch)
 	})
-	t.Run("lookup fails", func(t *testing.T) {
+	t.Run("resubmission fails", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), appendErr: assert.AnError}
 		j := registry.NewMemoryJournal()
 		r, _, store, entry := recovering(t, l, j)
@@ -929,8 +955,7 @@ func (b *syncBuffer) String() string {
 
 // TestResumeIsBounded: passes never overlap, and a wedged log ends one
 // resume at the timeout, in a pass or a request, with the attempt counted;
-// the first submit's wait for the log's size ends with its request, and a
-// revoke never waits for it.
+// acceptance and a revoke's journal write do not wait on the log.
 func TestResumeIsBounded(t *testing.T) {
 	ctx := context.Background()
 
@@ -957,7 +982,7 @@ func TestResumeIsBounded(t *testing.T) {
 		_, err = r.ResumePending(ctx)
 		assert.NoError(t, err, "a pass after the first one runs")
 	})
-	t.Run("a wedged lookup ends at the timeout", func(t *testing.T) {
+	t.Run("a wedged append ends at the timeout", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), appendErr: assert.AnError}
 		j := registry.NewMemoryJournal()
 		r, _, _, entry := recovering(t, l, j)
@@ -977,18 +1002,18 @@ func TestResumeIsBounded(t *testing.T) {
 		assert.ErrorIs(t, err, errStillPending, "a retry is bounded too")
 		assert.Less(t, time.Since(start), 2*time.Second)
 	})
-	t.Run("the first submit's wait ends with its request", func(t *testing.T) {
+	t.Run("an accepted submit retains its row after a timeout", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), wedged: true}
 		j := registry.NewMemoryJournal()
 		r, _, store, entry := recovering(t, l, j)
 		reqCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 		defer cancel()
 		_, err := activate(reqCtx, r, recordFQDN, entry)
-		assert.ErrorIs(t, err, registry.ErrLogUnavailable, "nothing was journaled, so nothing will be resumed")
-		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.ErrorIs(t, err, errStillPending, "acceptance does not wait on the log")
 		list, err := j.List(ctx)
 		require.NoError(t, err)
-		assert.Empty(t, list, "nothing was journaled")
+		require.Len(t, list, 1, "the accepted entry stays journaled")
+		assert.Contains(t, list[0].LastError, context.DeadlineExceeded.Error())
 		_, issued := agentState(t, store)
 		assert.False(t, issued)
 	})
@@ -1002,7 +1027,7 @@ func TestResumeIsBounded(t *testing.T) {
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
 		assert.Equal(t, 1, s.provider.removes)
 	})
-	t.Run("a revoke never asks a wedged log its size", func(t *testing.T) {
+	t.Run("a revoke journals without contacting a wedged log", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t)}
 		j := registry.NewMemoryJournal()
 		s := newRevoking(t, l, j)
@@ -1017,7 +1042,7 @@ func TestResumeIsBounded(t *testing.T) {
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
 		queue := queueOf(t, j)
 		require.Len(t, queue, 1)
-		assert.Equal(t, uint64(1), queue[0].FromSize, "the lookup starts past the ISSUANCE the registry appended")
+		assert.Equal(t, uint64(1), queue[0].Sequence, "the REVOCATION is journaled without a size lookup")
 	})
 }
 
@@ -1049,6 +1074,7 @@ func TestCheckLog(t *testing.T) {
 	l, j = openFiles()
 	t.Cleanup(func() { _ = l.Close(ctx); _ = j.Close() })
 	r = newRegistry(t, store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: provider, TransparencyLog: l, Journal: j})
+	require.Eventually(t, func() bool { _, err := l.Checkpoint(ctx); return err == nil }, time.Second, 10*time.Millisecond)
 	err = r.CheckLog(ctx)
 	var behind *registry.LogBehindError
 	require.ErrorAs(t, err, &behind)
@@ -1219,7 +1245,7 @@ func TestRevokeRecovers(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, left)
 		assert.Empty(t, queueOf(t, j))
-		logged, err := l.Find(ctx, recordFQDN, 0)
+		logged, err := findLocal(l, ctx, recordFQDN, 0)
 		require.NoError(t, err)
 		require.Len(t, logged, 2)
 		assert.Equal(t, s.entry, logged[0].Entry, "the ISSUANCE first")

@@ -78,7 +78,7 @@ func TestCorpusRequestsCarryTheirKeys(t *testing.T) {
 // that each file of the corpus reached it exactly once, byte for byte.
 func TestAgentRegisterCorpusPasses(t *testing.T) {
 	stub := &stubRegistrar{}
-	status, out := runCore(t, stub.target(t), "@register-malformed")
+	status, out := runCore(t, stub.target(t), "@register-malformed,@register-jwk-extension")
 	require.Equalf(t, 0, status, "report:\n%s", out)
 	files, err := os.ReadDir(corpusDir)
 	require.NoError(t, err)
@@ -95,7 +95,7 @@ func TestAgentRegisterCorpusPasses(t *testing.T) {
 		}
 		assert.Equalf(t, 1, n, "%s should reach the registry exactly once, as the file holds it", f.Name())
 	}
-	assert.Empty(t, stub.got.PublicKey, "no row should have registered an agent")
+	assert.NotEmpty(t, stub.got.PublicKey, "the fractional extension member is accepted")
 }
 
 // TestAgentRegisterCorpusFails gives the registry one wrong behaviour at
@@ -117,7 +117,7 @@ func TestAgentRegisterCorpusFails(t *testing.T) {
 			status, out := runCore(t, tc.stub.target(t), "@register-malformed")
 			assert.Equalf(t, 1, status, "report:\n%s", out)
 			assert.Contains(t, out, tc.detail)
-			assert.Contains(t, out, "17 scenarios (17 failed)")
+			assert.Contains(t, out, "16 scenarios (16 failed)")
 		})
 	}
 }

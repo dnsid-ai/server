@@ -23,7 +23,7 @@ import (
 // File is the journal's file name under the data directory.
 const File = "journal.db"
 
-// schema is the journal's one schema, user_version 1. The primary key
+// schema is the journal's current schema, user_version 2. The primary key
 // (fqdn, seq) keeps each agent's queue in order; meta holds the highest
 // finished index.
 const schema = `CREATE TABLE pending_entries (
@@ -31,7 +31,6 @@ const schema = `CREATE TABLE pending_entries (
 	seq        INTEGER NOT NULL,
 	type       TEXT NOT NULL,
 	entry      BLOB NOT NULL,
-	from_size  INTEGER NOT NULL,
 	marked_at  INTEGER NOT NULL,
 	attempts   INTEGER NOT NULL,
 	last_error TEXT NOT NULL,
@@ -104,18 +103,17 @@ func lock(ctx context.Context, db *sql.DB) error {
 	return err
 }
 
-// checkSchema creates the schema on a new journal and refuses one at any
-// version but this server's.
+// checkSchema creates or upgrades the journal without dropping pending work.
 func checkSchema(ctx context.Context, db *sql.DB) (err error) {
 	var version int
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 1 {
+	if version == 2 {
 		return nil
 	}
-	if version != 0 {
-		return fmt.Errorf("schema version %d, this server's is 1; a journal from before the first release cannot be opened, remove it", version)
+	if version != 0 && version != 1 {
+		return fmt.Errorf("schema version %d, this server's is 2", version)
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -126,25 +124,29 @@ func checkSchema(ctx context.Context, db *sql.DB) (err error) {
 			_ = tx.Rollback()
 		}
 	}()
-	if _, err = tx.ExecContext(ctx, schema); err != nil {
+	ddl := schema
+	if version == 1 {
+		ddl = `ALTER TABLE pending_entries DROP COLUMN from_size`
+	}
+	if _, err = tx.ExecContext(ctx, ddl); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `PRAGMA user_version = 1`); err != nil {
+	if _, err = tx.ExecContext(ctx, `PRAGMA user_version = 2`); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-const columns = `fqdn, seq, type, entry, from_size, marked_at, attempts, last_error`
+const columns = `fqdn, seq, type, entry, marked_at, attempts, last_error`
 
 // Put implements registry.Journal.
 func (j *Journal) Put(ctx context.Context, e *registry.PendingEntry) error {
-	if e.FromSize > math.MaxInt64 || e.Sequence > math.MaxInt64 {
-		return fmt.Errorf("journal: log size %d or sequence %d does not fit", e.FromSize, e.Sequence)
+	if e.Sequence > math.MaxInt64 {
+		return fmt.Errorf("journal: sequence %d does not fit", e.Sequence)
 	}
 	res, err := j.db.ExecContext(ctx,
-		`INSERT OR IGNORE INTO pending_entries (`+columns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		e.FQDN, int64(e.Sequence), string(e.Type), e.Entry, int64(e.FromSize), e.MarkedAt.UnixNano(), e.Attempts, e.LastError)
+		`INSERT OR IGNORE INTO pending_entries (`+columns+`) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		e.FQDN, int64(e.Sequence), string(e.Type), e.Entry, e.MarkedAt.UnixNano(), e.Attempts, e.LastError)
 	if err != nil {
 		return fmt.Errorf("journal: put %s: %w", e.FQDN, err)
 	}
@@ -260,12 +262,11 @@ func scan(s scanner) (*registry.PendingEntry, error) {
 		e        registry.PendingEntry
 		typ      string
 		seq      int64
-		fromSize int64
 		markedAt int64
 	)
-	if err := s.Scan(&e.FQDN, &seq, &typ, &e.Entry, &fromSize, &markedAt, &e.Attempts, &e.LastError); err != nil {
+	if err := s.Scan(&e.FQDN, &seq, &typ, &e.Entry, &markedAt, &e.Attempts, &e.LastError); err != nil {
 		return nil, err
 	}
-	e.Sequence, e.Type, e.FromSize, e.MarkedAt = uint64(seq), dnsidlog.LogEventType(typ), uint64(fromSize), time.Unix(0, markedAt).UTC()
+	e.Sequence, e.Type, e.MarkedAt = uint64(seq), dnsidlog.LogEventType(typ), time.Unix(0, markedAt).UTC()
 	return &e, nil
 }

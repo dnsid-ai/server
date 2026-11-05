@@ -71,15 +71,6 @@ func refuseRegistration(raw []byte) int {
 	if u, err := url.Parse(req.CapabilitiesURL); req.CapabilitiesURL != "" && (err != nil || u.Scheme != "https" || u.Fragment != "") {
 		return http.StatusBadRequest
 	}
-	var members map[string]any
-	if json.Unmarshal(req.PublicKey, &members) != nil {
-		return http.StatusBadRequest
-	}
-	for _, v := range members {
-		if _, number := v.(float64); number {
-			return http.StatusBadRequest // the ISSUANCE entry cannot carry it
-		}
-	}
 	key, err := jwk.ParseKey(req.PublicKey)
 	if err != nil {
 		return http.StatusBadRequest

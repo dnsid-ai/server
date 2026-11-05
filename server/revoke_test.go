@@ -242,7 +242,7 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		prepared, lr := prepare(t, h)
 		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode, "journaled and never appended")
-		l.findErr = assert.AnError
+		l.appendErr = assert.AnError
 		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
 		require.Equalf(t, http.StatusOK, status, "a revoke never waits on the log; body: %s", body)
 		var got generated.LifecycleResponse

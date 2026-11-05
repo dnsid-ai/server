@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"testing"
 	"time"
 
@@ -18,8 +19,19 @@ type memoryLog struct{ entries [][]byte }
 func (l *memoryLog) Prefix() string { return "https://agents.example.test/tlog" }
 func (l *memoryLog) Scope() string  { return "public" }
 func (l *memoryLog) Append(_ context.Context, entry []byte) (uint64, error) {
+	for i, existing := range l.entries {
+		if bytes.Equal(existing, entry) {
+			return uint64(i), nil
+		}
+	}
 	l.entries = append(l.entries, bytes.Clone(entry))
 	return uint64(len(l.entries) - 1), nil
+}
+func (l *memoryLog) ReadEntry(_ context.Context, index uint64) ([]byte, error) {
+	if index >= uint64(len(l.entries)) {
+		return nil, os.ErrNotExist
+	}
+	return bytes.Clone(l.entries[index]), nil
 }
 func (l *memoryLog) Size(context.Context) (uint64, error) { return uint64(len(l.entries)), nil }
 func (l *memoryLog) Find(_ context.Context, fqdn string, from uint64) ([]LoggedEntry, error) {

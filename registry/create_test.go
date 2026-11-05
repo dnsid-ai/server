@@ -699,24 +699,19 @@ func TestCreateRefusesTakenName(t *testing.T) {
 	})
 }
 
-// TestCreateStoresNothingOnFailure: a registration whose ISSUANCE entry
-// cannot be built stores nothing, so the name registers once the cause is
-// gone.
-func TestCreateStoresNothingOnFailure(t *testing.T) {
+// TestCreateAndPrepare checks JWK extension members and failed signing.
+func TestCreateAndPrepare(t *testing.T) {
 	ctx := context.Background()
-	t.Run("a key the entry cannot carry", func(t *testing.T) {
+	t.Run("a fractional JWK extension member", func(t *testing.T) {
 		r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", TransparencyLog: openLog(t)})
 		raw, _ := rawJWK(t)
 		key, err := registry.ParseOperationalKey(json.RawMessage(withMember(raw, `"foo":1.5`)))
 		require.NoError(t, err, "the parse accepts the member")
 		_, _, err = r.CreateAndPrepare(ctx, registry.CreateRequest{Domain: recordFQDN, OperationalKey: key})
-		require.ErrorIs(t, err, registry.ErrInvalidOperationalKey)
-		_, err = r.Get(ctx, recordFQDN)
-		require.ErrorIs(t, err, registry.ErrAgentNotFound, "nothing is stored")
-
-		good, _ := publicJWK(t)
-		_, _, err = r.CreateAndPrepare(ctx, registry.CreateRequest{Domain: recordFQDN, OperationalKey: good})
+		require.NoError(t, err, "dnsid-go supports JCS fractional members")
+		stored, err := r.Get(ctx, recordFQDN)
 		require.NoError(t, err)
+		assert.True(t, stored.OperationalKey.Equal(key))
 	})
 	t.Run("a signer that fails", func(t *testing.T) {
 		good := 1 // New checks the signer
