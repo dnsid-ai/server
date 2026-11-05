@@ -3,7 +3,6 @@ package registry
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -53,9 +52,6 @@ func (r *Registry) Status(ctx context.Context, fqdn string) (*AgentStatus, error
 	if err != nil {
 		return nil, err
 	}
-	if agent, err = r.headSince(ctx, agent, issuanceQueued(queue)); err != nil {
-		return nil, err
-	}
 	return r.agentStatus(agent, queue), nil
 }
 
@@ -83,28 +79,4 @@ func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus
 		status.Pending = closingEntry[agent.State]
 	}
 	return status
-}
-
-// headSince returns agent read again when it had no head and no queued
-// ISSUANCE, and has a head now: its ISSUANCE finished after it was read,
-// since a finish stores the head before its row leaves the journal.
-// Otherwise it returns agent, whose state the caller decides from; once
-// REVOKED, an agent cannot gain an ISSUANCE.
-func (r *Registry) headSince(ctx context.Context, agent *Agent, issuing bool) (*Agent, error) {
-	if agent.Head != nil || issuing {
-		return agent, nil
-	}
-	again, err := r.store.GetAgent(ctx, agent.FQDN)
-	if err != nil {
-		return nil, err
-	}
-	if again.Head == nil {
-		return agent, nil
-	}
-	return again, nil
-}
-
-// issuanceQueued reports whether queue holds an ISSUANCE.
-func issuanceQueued(queue []*PendingEntry) bool {
-	return slices.ContainsFunc(queue, func(e *PendingEntry) bool { return e.Type == dnsidlog.LogEventIssuance })
 }

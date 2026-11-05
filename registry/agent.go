@@ -69,6 +69,10 @@ type Agent struct {
 	// the agent is REVOKED and empty otherwise.
 	RevocationReason string
 
+	// Cancelled is set when the agent is revoked before anything of it was
+	// journaled. The reference API reports such an agent as CANCELLED.
+	Cancelled bool
+
 	// Name is the display name the caller gave at registration, if any.
 	// It is metadata: nothing is published under it.
 	Name string
@@ -102,12 +106,6 @@ func NewAgent(fqdn string, now time.Time) *Agent {
 		State:            dnsidlog.AgentStatePending,
 		LastTransitionAt: now,
 	}
-}
-
-// Cancelled reports a REVOKED agent whose ISSUANCE was never journaled:
-// no chain head, and pending false because nothing is queued.
-func (a *Agent) Cancelled(pending bool) bool {
-	return a.State == dnsidlog.AgentStateRevoked && a.Head == nil && !pending
 }
 
 // Transition moves the agent into the given state, if the transition table

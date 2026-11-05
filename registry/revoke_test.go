@@ -201,7 +201,8 @@ func TestRevokeBeforeIssuance(t *testing.T) {
 
 // TestCancel: a PROVISIONING agent is cancelled as a revoke for
 // cessationOfOperation with no entry, a second cancel changes nothing,
-// and an ACTIVE agent cannot be cancelled.
+// and an ACTIVE agent cannot be cancelled. A revoke with no entry is
+// stored as a cancel too, and one behind a queued ISSUANCE is not.
 func TestCancel(t *testing.T) {
 	ctx := context.Background()
 	t.Run("provisioning", func(t *testing.T) {
@@ -213,6 +214,8 @@ func TestCancel(t *testing.T) {
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
 		assert.Equal(t, registry.ReasonCessationOfOperation, agent.RevocationReason)
 		assert.Nil(t, agent.Head)
+		assert.True(t, agent.Cancelled)
+		assert.True(t, s.agent(t).Cancelled, "the cancel is stored")
 		assertLogSize(t, l, 0)
 
 		again, _, err := s.r.Cancel(ctx, recordFQDN)
@@ -229,7 +232,28 @@ func TestCancel(t *testing.T) {
 		require.ErrorAs(t, err, &refused)
 		assert.Equal(t, dnsidlog.AgentStateActive, refused.From)
 		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
+		assert.False(t, s.agent(t).Cancelled)
 		assertLogSize(t, l, 1)
+	})
+	t.Run("revoke with no entry", func(t *testing.T) {
+		s := newRevoking(t, openLog(t), nil)
+		agent, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		require.NoError(t, err)
+		assert.False(t, pending)
+		assert.True(t, agent.Cancelled)
+		assert.True(t, s.agent(t).Cancelled, "the cancel is stored")
+	})
+	t.Run("revoke with the ISSUANCE queued", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t), lookupErr: context.DeadlineExceeded}
+		s := newRevoking(t, l, nil)
+		_, err := s.r.Activate(ctx, recordFQDN, s.entry)
+		require.NoError(t, err)
+		agent, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		require.NoError(t, err)
+		assert.True(t, pending, "the log is down, so both entries wait")
+		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
+		assert.False(t, agent.Cancelled)
+		assert.False(t, s.agent(t).Cancelled)
 	})
 }
 

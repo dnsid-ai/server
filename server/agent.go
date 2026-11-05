@@ -233,7 +233,7 @@ func chainRecordStatus(status *registry.AgentStatus) (generated.AgentDetailChain
 // agentRegistryStatus is the agent's status in the reference API's names:
 // registryStatus of its state, except that a cancelled agent is CANCELLED.
 func agentRegistryStatus(status *registry.AgentStatus) generated.RegistryStatus {
-	if status.Agent.Cancelled(status.Pending != "") {
+	if status.Agent.Cancelled {
 		return generated.RegistryStatusCANCELLED
 	}
 	return registryStatus(status.Agent.State)
