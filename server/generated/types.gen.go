@@ -575,7 +575,7 @@ type ManagedMode string
 
 // PrepareKeyRotationRequest defines model for PrepareKeyRotationRequest.
 type PrepareKeyRotationRequest struct {
-	// PreviousKeyId The `kid` of the key being rotated out.
+	// PreviousKeyId The RFC 7638 thumbprint or the `kid` of the current operational key, the one being rotated out.
 	PreviousKeyId string `json:"previous_key_id"`
 
 	// PublicKey The new operational public key as a JWK.

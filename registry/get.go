@@ -78,10 +78,7 @@ var closingEntry = map[dnsidlog.AgentState]dnsidlog.LogEventType{
 // even when queue missed the row, since that entry is journaled before the
 // move.
 func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus {
-	queue = slices.DeleteFunc(slices.Clone(queue), func(e *PendingEntry) bool {
-		stream, ok := entryStream(e.Entry)
-		return ok && stream != agent.StreamID
-	})
+	queue = ownRows(agent, queue)
 	status := &AgentStatus{Agent: agent}
 	h := agent.Head
 	if h != nil {
@@ -94,6 +91,15 @@ func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus
 		status.Pending = closingEntry[agent.State]
 	}
 	return status
+}
+
+// ownRows is queue without the rows of another registration of the name,
+// which a read without the claim can see.
+func ownRows(agent *Agent, queue []*PendingEntry) []*PendingEntry {
+	return slices.DeleteFunc(slices.Clone(queue), func(e *PendingEntry) bool {
+		stream, ok := entryStream(e.Entry)
+		return ok && stream != agent.StreamID
+	})
 }
 
 // entryStream is the stream an entry's lr names, with ok false when the

@@ -85,6 +85,8 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Given(`^it has revoked that agent with the reason "([^"]+)"$`, w.hasRevoked)
 	sc.Given(`^it has cancelled that agent$`, w.hasCancelled)
 	sc.Given(`^it has retired that agent$`, w.hasRetired)
+	sc.Given(`^the runner holds a second fresh operational key as the new key$`, w.holdNewKey)
+	sc.Given(`^it has prepared a rotation to the new key$`, w.hasPreparedRotation)
 
 	sc.When(`^the runner reads (/\S+)$`, w.read)
 	sc.When(`^it registers a managed agent with that key and no domain$`, w.register)
@@ -123,6 +125,12 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it retires that agent$`, w.retire)
 	sc.When(`^it retires that agent with the agent_id "([^"]+)"$`, w.retireAs)
 	sc.When(`^the runner reads the stream its status names$`, w.readStream)
+	sc.When(`^it prepares a rotation to the new key$`, w.prepareRotation)
+	sc.When(`^it prepares a rotation to the new key naming the new key as the previous one$`, w.prepareRotationNamingNew)
+	sc.When(`^it prepares a rotation to the key it holds now$`, w.prepareRotationToCurrent)
+	sc.When(`^it prepares a rotation to the key "([^"]+)"$`, w.prepareRotationToFixture)
+	sc.When(`^it prepares a rotation to the new key for "([^"]+)"$`, w.prepareRotationFor)
+	sc.When(`^it signs the prepared rotation with both keys and submits it$`, w.signRotationAndSubmit)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)
@@ -157,6 +165,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^the stream its status names holds exactly one REVOCATION entry for that agent$`, w.streamHoldsOneRevocation)
 	sc.Then(`^it holds a RETIREMENT entry for the agent after its ISSUANCE, with an inclusion proof the policy accepts$`, w.holdsRetirementEntry)
 	sc.Then(`^the stream its status names holds exactly one RETIREMENT entry for that agent$`, w.streamHoldsOneRetirement)
+	sc.Then(`^the registry answers (\d+) with the KEY_ROTATION entry chained to its ISSUANCE$`, w.answersRotation)
 }
 
 // RegisterAgent registers a managed agent with a fresh operational key

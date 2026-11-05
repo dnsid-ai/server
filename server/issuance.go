@@ -26,7 +26,7 @@ func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssua
 	entry, err := s.deps.Registry.PreparedIssuance(ctx, req.Fqdn)
 	switch {
 	case err == nil:
-		return preparedEntry(entry), nil
+		return issuanceEntry(entry), nil
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
 		return generated.PrepareIssuance404JSONResponse{NotFoundJSONResponse: s.noAgent(req.Fqdn)}, nil
 	default:
@@ -34,17 +34,11 @@ func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssua
 	}
 }
 
-// preparedEntry is the prepare route's answer: the entry's exact bytes,
-// which the generated response type would re-encode. It is never
-// cached, since the route is authenticated.
-type preparedEntry []byte
+// issuanceEntry is the ISSUANCE entry PrepareIssuance answers.
+type issuanceEntry []byte
 
-func (p preparedEntry) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_, err := w.Write(p)
-	return err
+func (e issuanceEntry) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
+	return writePreparedEntry(w, e)
 }
 
 // SubmitPreparedEvent answers POST /api/v1/agent/{fqdn}/tlog/events:
