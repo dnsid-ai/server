@@ -41,7 +41,7 @@ func (s *server) PrepareKeyRotation(ctx context.Context, req generated.PrepareKe
 	var transition *registry.TransitionError
 	switch {
 	case err == nil:
-		return preparedEntry(entry), nil
+		return rotationEntry(entry), nil
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
 		return generated.PrepareKeyRotation404JSONResponse{NotFoundJSONResponse: s.noAgent(req.Fqdn)}, nil
 	case errors.As(err, &transition):
@@ -55,6 +55,9 @@ func (s *server) PrepareKeyRotation(ctx context.Context, req generated.PrepareKe
 	}
 }
 
-func (p preparedEntry) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
-	return p.VisitPrepareIssuanceResponse(w)
+// rotationEntry is the KEY_ROTATION entry PrepareKeyRotation answers.
+type rotationEntry []byte
+
+func (e rotationEntry) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
+	return writePreparedEntry(w, e)
 }
