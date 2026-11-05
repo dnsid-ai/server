@@ -49,6 +49,8 @@ type agent struct {
 	noKID  bool
 	id     string
 	domain string
+	// logRef is the publication_config.log_ref its registration answered.
+	logRef string
 }
 
 // newAgent generates a fresh operational key. Every scenario registers a

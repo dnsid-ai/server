@@ -2,9 +2,10 @@ Feature: agent-retirement
   A registry retires an agent its owner has stopped using: the identity
   ends in good standing, which is not a revocation. Its records leave
   DNS, so nothing new is verified against it, but its operational key
-  document keeps serving the key it registered, so a signature it made
-  while it was active can still be checked. Its status document says
-  RETIRED with no reason.
+  document keeps serving the key it registered until the name is
+  registered again, so a signature it made while it was active can still
+  be checked; the key stays in its stream's ISSUANCE entry in the log for
+  good. Its status document says RETIRED with no reason.
 
   Retirement ends the agent's stream in the transparency log with a
   RETIREMENT entry after its ISSUANCE, signed by the entity key and
@@ -96,3 +97,17 @@ Feature: agent-retirement
     Given it has activated that agent through its ISSUANCE entry
     When it retires that agent with the agent_id "other.invalid"
     Then the registry refuses with 409 "wrong_agent"
+
+  @reregister-retired
+  Scenario: a retired name registers again once its RETIREMENT is in the log
+    Given it has activated that agent through its ISSUANCE entry
+    And it has retired that agent
+    When it reads the status of that agent until its chain head is the RETIREMENT
+    And it registers that agent's domain again with a fresh key, waiting for the name to free
+    Then the registry answers 201 with:
+      | domain | <as registered> |
+      | status | VERIFICATION    |
+    And it names a stream other than the previous registration's
+    Given it has activated that agent through its ISSUANCE entry
+    When it fetches the operational key document its status names
+    Then the registry answers 200 with a JWKS holding exactly the key it registered

@@ -177,6 +177,7 @@ func (w *world) readStream(ctx context.Context) error {
 		w.tlogRead, w.scanErr = true, err
 		return nil
 	}
+	proven = inStream(proven, w.tlog.StreamID)
 	w.tlogRead, w.history = true, proven
 	if len(proven) == 0 {
 		w.events = nil
@@ -188,6 +189,25 @@ func (w *world) readStream(ctx context.Context) error {
 	}
 	w.events, w.scanErr = client.RebuildHistory(ctx, w.fqdn)
 	return nil
+}
+
+// inStream keeps the entries whose lr names stream. The scanner returns
+// every entry for the name, which holds an earlier registration's stream
+// too once the name is registered again.
+func inStream(entries []c2sptlog.ProvenEntry, stream string) []c2sptlog.ProvenEntry {
+	var kept []c2sptlog.ProvenEntry
+	for _, e := range entries {
+		var named struct {
+			LR string `json:"lr"`
+		}
+		if json.Unmarshal(e.Entry, &named) != nil {
+			continue
+		}
+		if ref, err := c2sptlog.ParseReference(named.LR); err == nil && ref.StreamID == stream {
+			kept = append(kept, e)
+		}
+	}
+	return kept
 }
 
 // holdsRevocationEntry is the Then of revoke-log: a REVOCATION with the
