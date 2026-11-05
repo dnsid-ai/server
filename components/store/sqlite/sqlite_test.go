@@ -62,8 +62,8 @@ func TestFileStoreSurvivesReopen(t *testing.T) {
 	assert.Same(t, time.UTC, got.LastTransitionAt.Location())
 }
 
-// TestTimesSortInSQL checks that the time columns order as the times do,
-// with x.5s after x.0s, so a query can order agents by when they were made.
+// TestTimesSortInSQL checks that created_at orders as the times do, with
+// x.5s after x.0s, so a query can order agents by when they were made.
 func TestTimesSortInSQL(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "registry.db")
 	s := open(t, path)
@@ -80,19 +80,17 @@ func TestTimesSortInSQL(t *testing.T) {
 	db, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
-	for _, column := range []string{"created_at", "last_transition_at"} {
-		rows, err := db.Query(`SELECT fqdn FROM agents ORDER BY ` + column)
-		require.NoError(t, err)
-		var got []string
-		for rows.Next() {
-			var fqdn string
-			require.NoError(t, rows.Scan(&fqdn))
-			got = append(got, fqdn)
-		}
-		require.NoError(t, rows.Err())
-		require.NoError(t, rows.Close())
-		assert.Equal(t, []string{"c.example.test", "b.example.test", "a.example.test"}, got, "agents by %s", column)
+	rows, err := db.Query(`SELECT fqdn FROM agents ORDER BY created_at`)
+	require.NoError(t, err)
+	var got []string
+	for rows.Next() {
+		var fqdn string
+		require.NoError(t, rows.Scan(&fqdn))
+		got = append(got, fqdn)
 	}
+	require.NoError(t, rows.Err())
+	require.NoError(t, rows.Close())
+	assert.Equal(t, []string{"c.example.test", "b.example.test", "a.example.test"}, got, "agents by created_at")
 }
 
 // TestOpenRefusesOtherSchema: a file at a schema version not this

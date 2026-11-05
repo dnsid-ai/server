@@ -221,7 +221,7 @@ func (t agents) create(ctx context.Context, a *registry.Agent) error {
 	}
 	res, err := t.q.ExecContext(ctx,
 		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.FQDN, a.Zone, unixNanos(a.CreatedAt), string(a.State), unixNanos(a.LastTransitionAt), a.RevocationReason, a.Cancelled, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, head)
+		a.FQDN, a.Zone, a.CreatedAt.UnixNano(), string(a.State), a.LastTransitionAt.UnixNano(), a.RevocationReason, a.Cancelled, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, head)
 	if err != nil {
 		return fmt.Errorf("sqlite: create agent: %w", err)
 	}
@@ -247,7 +247,7 @@ func (t agents) update(ctx context.Context, a *registry.Agent) error {
 	}
 	res, err := t.q.ExecContext(ctx,
 		`UPDATE agents SET zone = ?, state = ?, last_transition_at = ?, revocation_reason = ?, cancelled = ?, name = ?, capabilities_url = ?, operational_key = ?, stream_id = ?, chain_head = ? WHERE fqdn = ?`,
-		a.Zone, string(a.State), unixNanos(a.LastTransitionAt), a.RevocationReason, a.Cancelled, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, head, a.FQDN)
+		a.Zone, string(a.State), a.LastTransitionAt.UnixNano(), a.RevocationReason, a.Cancelled, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, head, a.FQDN)
 	if err != nil {
 		return fmt.Errorf("sqlite: update agent: %w", err)
 	}
@@ -313,7 +313,7 @@ func scanAgent(s scanner) (*registry.Agent, error) {
 		return nil, err
 	}
 	a.State = dnsidlog.AgentState(state)
-	a.CreatedAt, a.LastTransitionAt = fromUnixNanos(created), fromUnixNanos(at)
+	a.CreatedAt, a.LastTransitionAt = time.Unix(0, created).UTC(), time.Unix(0, at).UTC()
 	if key != "" {
 		if err := a.OperationalKey.UnmarshalJSON([]byte(key)); err != nil {
 			return nil, fmt.Errorf("agent %s: operational_key: %w", a.FQDN, err)
@@ -347,13 +347,4 @@ func keyText(k registry.OperationalKey) string {
 	}
 	b, _ := k.MarshalJSON() // never fails for a non-zero key
 	return string(b)
-}
-
-// unixNanos is a time column: Unix nanoseconds, which sort as the times do.
-func unixNanos(t time.Time) int64 {
-	return t.UnixNano()
-}
-
-func fromUnixNanos(ns int64) time.Time {
-	return time.Unix(0, ns).UTC()
 }
