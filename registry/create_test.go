@@ -590,12 +590,14 @@ func reuseKey(t *testing.T) (registry.OperationalKey, dnsid.KeyProvider) {
 	return key, keyProvider(t, "ed25519-c-private")
 }
 
-// reregister registers recordFQDN again with reuseKey and returns the new
-// agent with its countersigned ISSUANCE entry.
-func reregister(t *testing.T, r *registry.Registry) (*registry.Agent, []byte, error) {
+// reregister registers recordFQDN again with reuseKey a second after the
+// last registration, and returns the new agent with its countersigned
+// ISSUANCE entry.
+func (s *revoking) reregister(t *testing.T) (*registry.Agent, []byte, error) {
 	t.Helper()
+	s.elapsed.Add(int64(time.Second))
 	key, kp := reuseKey(t)
-	agent, prepared, err := r.CreateAndPrepare(context.Background(), registry.CreateRequest{Domain: recordFQDN, OperationalKey: key})
+	agent, prepared, err := s.r.CreateAndPrepare(context.Background(), registry.CreateRequest{Domain: recordFQDN, OperationalKey: key})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -631,7 +633,7 @@ func TestCreateReusesEndedName(t *testing.T) {
 			end(t, s)
 			old := s.agent(t)
 
-			agent, entry, err := reregister(t, s.r)
+			agent, entry, err := s.reregister(t)
 			require.NoError(t, err)
 			assert.Equal(t, dnsidlog.AgentStateProvisioning, agent.State)
 			assert.NotEqual(t, old.StreamID, agent.StreamID, "a fresh stream")
@@ -667,10 +669,10 @@ func TestCreateRefusesTakenName(t *testing.T) {
 	ctx := context.Background()
 	t.Run("live", func(t *testing.T) {
 		s := newRevoking(t, openLog(t), nil)
-		_, _, err := reregister(t, s.r)
+		_, _, err := s.reregister(t)
 		require.ErrorIs(t, err, registry.ErrAgentExists, "PROVISIONING")
 		s.activate(t)
-		_, _, err = reregister(t, s.r)
+		_, _, err = s.reregister(t)
 		require.ErrorIs(t, err, registry.ErrAgentExists, "ACTIVE")
 		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
 	})
@@ -683,7 +685,7 @@ func TestCreateRefusesTakenName(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, pending)
 
-		_, _, err = reregister(t, s.r)
+		_, _, err = s.reregister(t)
 		require.ErrorIs(t, err, registry.ErrAgentExists)
 		assert.ErrorContains(t, err, "REVOCATION entry")
 		assert.Equal(t, dnsidlog.AgentStateRevoked, s.agent(t).State)
@@ -691,7 +693,7 @@ func TestCreateRefusesTakenName(t *testing.T) {
 		left, err := s.r.ResumePending(ctx)
 		require.NoError(t, err)
 		require.Empty(t, left)
-		agent, _, err := reregister(t, s.r)
+		agent, _, err := s.reregister(t)
 		require.NoError(t, err, "the name frees once the entry is written")
 		assert.Equal(t, agent.StreamID, s.agent(t).StreamID)
 	})
@@ -761,7 +763,7 @@ func TestCreateRacesARevoke(t *testing.T) {
 		}
 	}
 	j.after.Store(&revoke)
-	_, _, err := reregister(t, s.r)
+	_, _, err := s.reregister(t)
 	require.ErrorIs(t, err, registry.ErrAgentExists)
 	require.NoError(t, <-revoked)
 

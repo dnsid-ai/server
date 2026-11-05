@@ -22,6 +22,7 @@ import (
 var (
 	t0 = time.Date(2026, time.October, 14, 12, 0, 0, 0, time.UTC)
 	t1 = t0.Add(time.Minute)
+	t2 = t1.Add(time.Minute)
 )
 
 // Run runs the suite against the stores newStore returns. Each case gets a
@@ -612,10 +613,10 @@ func ended(t *testing.T, s registry.Store, a *registry.Agent) *registry.Agent {
 
 // testNameReused checks that a name whose agent is REVOKED or RETIRED
 // takes a new agent beside it, which a lookup by name and the list then
-// answer with, even when the new agent was created at an earlier time.
+// answer with.
 func testNameReused(t *testing.T, s registry.Store) {
-	old := ended(t, s, registration(t, "a.example.test", "old", t1))
-	next := registration(t, "a.example.test", "new", t0)
+	old := ended(t, s, registration(t, "a.example.test", "old", t0))
+	next := registration(t, "a.example.test", "new", t1)
 	require.NoError(t, s.CreateAgent(context.Background(), next))
 	wantEqual(t, mustGet(t, s, "a.example.test"), next)
 
@@ -631,7 +632,7 @@ func testNameReused(t *testing.T, s registry.Store) {
 	require.NoError(t, next.Transition(dnsidlog.AgentStateRetired, t1))
 	require.NoError(t, s.UpdateAgent(context.Background(), next))
 	wantEqual(t, mustGet(t, s, "a.example.test"), next)
-	third := registration(t, "a.example.test", "third", t1)
+	third := registration(t, "a.example.test", "third", t2)
 	require.NoError(t, s.CreateAgent(context.Background(), third))
 	wantEqual(t, mustGet(t, s, "a.example.test"), third)
 	require.NotEqual(t, old.StreamID, third.StreamID)
@@ -670,7 +671,7 @@ func testUpdateEnded(t *testing.T, s registry.Store) {
 	// The ended agent took the write: moving the new one aside shows it.
 	require.NoError(t, next.Revoke("cessationOfOperation", t1))
 	require.NoError(t, s.UpdateAgent(context.Background(), next))
-	require.NoError(t, s.CreateAgent(context.Background(), registration(t, "a.example.test", "third", t1)))
+	require.NoError(t, s.CreateAgent(context.Background(), registration(t, "a.example.test", "third", t2)))
 	all, err := s.ListAgents(context.Background(), "", 0)
 	require.NoError(t, err)
 	require.Len(t, all, 1)

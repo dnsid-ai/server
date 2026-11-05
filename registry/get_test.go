@@ -131,7 +131,7 @@ func TestStatusAndListStraddleAReregistration(t *testing.T) {
 			var agent *registry.Agent
 			reregistered := func() {
 				var entry []byte
-				agent, entry, err = reregister(t, s.r)
+				agent, entry, err = s.reregister(t)
 				require.NoError(t, err)
 				_, err = s.r.Activate(ctx, recordFQDN, entry)
 				require.NoError(t, err)
@@ -157,7 +157,7 @@ func TestStatusAndListStraddleAReregistration(t *testing.T) {
 				left, err := s.r.ResumePending(ctx)
 				require.NoError(t, err)
 				require.Empty(t, left)
-				agent, _, err = reregister(t, s.r)
+				agent, _, err = s.reregister(t)
 				require.NoError(t, err)
 			}
 			j.after.Store(&reregistered)

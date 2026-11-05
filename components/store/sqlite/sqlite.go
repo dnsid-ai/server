@@ -57,8 +57,8 @@ CREATE UNIQUE INDEX agents_live ON agents (fqdn) WHERE ` + live + `;`
 const live = `state NOT IN ('REVOKED', 'RETIRED')`
 
 // current orders the agents at one name with the one GetAgent returns
-// first: the live agent, else the one created last.
-const current = `ORDER BY ` + live + ` DESC, rowid DESC`
+// first, the one created last.
+const current = `ORDER BY created_at DESC`
 
 // Store is a registry.Store on one SQLite database.
 //
@@ -272,7 +272,7 @@ func (t agents) list(ctx context.Context, after string, limit int) (_ []*registr
 		limit = -1
 	}
 	rows, err := t.q.QueryContext(ctx, `SELECT `+agentColumns+` FROM agents a WHERE fqdn > ?
-		AND rowid = (SELECT rowid FROM agents WHERE fqdn = a.fqdn `+current+` LIMIT 1)
+		AND stream_id = (SELECT stream_id FROM agents WHERE fqdn = a.fqdn `+current+` LIMIT 1)
 		ORDER BY fqdn LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list agents: %w", err)
