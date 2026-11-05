@@ -83,7 +83,7 @@ func (r *Registry) release(fqdn string) {
 
 // journalEntry puts entry in the agent's queue at seq; the caller holds fqdn.
 func (r *Registry) journalEntry(ctx context.Context, fqdn string, seq uint64, typ dnsidlog.LogEventType, entry []byte) error {
-	err := r.journal.Put(ctx, &PendingEntry{FQDN: fqdn, Sequence: seq, Type: typ, Entry: bytes.Clone(entry), MarkedAt: r.now()})
+	err := r.journal.Put(ctx, &PendingEntry{FQDN: fqdn, Sequence: seq, Type: typ, Entry: bytes.Clone(entry), FromSize: -1, MarkedAt: r.now()})
 	if err != nil {
 		return fmt.Errorf("registry: journaling the %s entry of %s: %w", typ, fqdn, err)
 	}
@@ -285,8 +285,8 @@ func terminal(typ dnsidlog.LogEventType) bool {
 	return typ == dnsidlog.LogEventRevocation || typ == dnsidlog.LogEventRetirement
 }
 
-// walk checks e's chain, submits its exact bytes idempotently and finishes
-// it when the head does not cover it yet. behind is the queue after e.
+// walk checks e's chain, looks for its exact bytes from its recorded bound,
+// and appends when absent; an uncertain attempt can still produce a copy.
 func (r *Registry) walk(ctx context.Context, agent *Agent, e *PendingEntry, behind []*PendingEntry) (*Agent, error) {
 	link, prev, err := r.link(agent, e)
 	if err != nil {
@@ -305,9 +305,32 @@ func (r *Registry) walk(ctx context.Context, agent *Agent, e *PendingEntry, behi
 	default:
 		return agent, fmt.Errorf("%w: the %s entry of %s at seq %d does not follow the head", errContradicted, e.Type, e.FQDN, e.Sequence)
 	}
-	index, err := r.tlog.Append(ctx, e.Entry)
+	if e.FromSize < 0 {
+		size, err := r.tlog.Size(ctx)
+		if err != nil {
+			return agent, err
+		}
+		if err := r.journal.SetFromSize(ctx, e.FQDN, e.Sequence, size); err != nil {
+			return agent, err
+		}
+		e.FromSize = int64(size)
+	}
+	logged, err := r.tlog.Find(ctx, e.FQDN, uint64(e.FromSize))
 	if err != nil {
 		return agent, err
+	}
+	var index uint64
+	found := false
+	for _, candidate := range logged {
+		if bytes.Equal(candidate.Entry, e.Entry) {
+			index, found = candidate.Index, true
+			break
+		}
+	}
+	if !found {
+		if index, err = r.tlog.Append(ctx, e.Entry); err != nil {
+			return agent, err
+		}
 	}
 	link.Index = index
 	finished, err := r.finish(ctx, e, link, !closes(behind))
@@ -494,18 +517,18 @@ func (r *Registry) warnPending(left []*PendingEntry, err error) {
 // until it is called. Call it before Run or any request.
 func (r *Registry) ApplyLogger(logger *slog.Logger) { r.logger = logger }
 
-// LogBehindError reports a published checkpoint that does not cover a
-// completed journal entry, due to stale publication or inconsistent backups.
+// LogBehindError reports a readable log size that does not cover a completed
+// journal entry, due to stale publication or inconsistent backups.
 type LogBehindError struct {
 	Highest, Size uint64
 }
 
 func (e *LogBehindError) Error() string {
-	return fmt.Sprintf("tlog: checkpoint does not cover completed entries; check publication and backup consistency: highest_index=%d log_size=%d", e.Highest, e.Size)
+	return fmt.Sprintf("tlog: log does not cover completed entries; check publication and backup consistency: highest_index=%d log_size=%d", e.Highest, e.Size)
 }
 
 // CheckLog compares the highest index a finished entry recorded with the
-// published checkpoint and returns a *LogBehindError when it does not reach
+// readable log size and returns a *LogBehindError when it does not reach
 // it. A journal that finished nothing passes.
 func (r *Registry) CheckLog(ctx context.Context) error {
 	highest, ok, err := r.journal.HighestIndex(ctx)
@@ -515,20 +538,12 @@ func (r *Registry) CheckLog(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	raw, err := r.tlog.Checkpoint(ctx)
+	size, err := r.tlog.Size(ctx)
 	if err != nil {
-		return fmt.Errorf("registry: reading the log's checkpoint: %w", err)
+		return fmt.Errorf("registry: reading the log's size: %w", err)
 	}
-	policy, err := c2sptlog.ParsePolicy(r.tlog.PolicyDocument())
-	if err != nil {
-		return fmt.Errorf("registry: log policy: %w", err)
-	}
-	cp, err := policy.VerifyCheckpoint(c2sptlog.Reference{Scope: r.tlog.Scope(), LogPrefix: r.tlog.Prefix()}, raw)
-	if err != nil {
-		return fmt.Errorf("registry: verifying the log's checkpoint: %w", err)
-	}
-	if highest >= cp.Checkpoint.Size {
-		return &LogBehindError{Highest: highest, Size: cp.Checkpoint.Size}
+	if highest >= size {
+		return &LogBehindError{Highest: highest, Size: size}
 	}
 	return nil
 }

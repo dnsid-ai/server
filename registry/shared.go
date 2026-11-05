@@ -36,6 +36,12 @@ func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus
 	case h != nil && impliedStates[h.Type] == dnsidlog.AgentStateActive:
 		status.Pending = closingEntry[agent.State]
 	}
+	for _, e := range queue {
+		if (h == nil || e.Sequence > h.Sequence) && e.LastError != "" {
+			status.PendingFailed = true
+			break
+		}
+	}
 	return status
 }
 

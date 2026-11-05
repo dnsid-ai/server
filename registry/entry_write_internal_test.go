@@ -19,11 +19,6 @@ type memoryLog struct{ entries [][]byte }
 func (l *memoryLog) Prefix() string { return "https://agents.example.test/tlog" }
 func (l *memoryLog) Scope() string  { return "public" }
 func (l *memoryLog) Append(_ context.Context, entry []byte) (uint64, error) {
-	for i, existing := range l.entries {
-		if bytes.Equal(existing, entry) {
-			return uint64(i), nil
-		}
-	}
 	l.entries = append(l.entries, bytes.Clone(entry))
 	return uint64(len(l.entries) - 1), nil
 }

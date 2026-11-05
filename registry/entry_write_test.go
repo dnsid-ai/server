@@ -56,9 +56,6 @@ func (l *faultyLog) Append(ctx context.Context, entry []byte) (uint64, error) {
 		<-ctx.Done()
 		return 0, ctx.Err()
 	}
-	if l.lookupErr != nil {
-		return 0, l.lookupErr
-	}
 	if l.started != nil {
 		l.started <- struct{}{}
 		<-l.release
@@ -113,6 +110,7 @@ func (l *faultyLog) Find(ctx context.Context, fqdn string, from uint64) ([]regis
 type faultyJournal struct {
 	registry.Journal
 	completeFails, recordFails, pendingFails, listFails atomic.Int32
+	boundErr                                            error
 	putStarted, putRelease                              chan struct{}
 }
 
@@ -130,6 +128,13 @@ func (j *faultyJournal) Put(ctx context.Context, e *registry.PendingEntry) error
 		<-j.putRelease
 	}
 	return j.Journal.Put(ctx, e)
+}
+
+func (j *faultyJournal) SetFromSize(ctx context.Context, fqdn string, seq, from uint64) error {
+	if j.boundErr != nil {
+		return j.boundErr
+	}
+	return j.Journal.SetFromSize(ctx, fqdn, seq, from)
 }
 
 func (j *faultyJournal) Complete(ctx context.Context, fqdn string, seq, index uint64) error {
@@ -235,19 +240,10 @@ func queueTypes(t *testing.T, j registry.Journal) []dnsidlog.LogEventType {
 	return types
 }
 
-// findLocal keeps local-log inspection outside the registry's plugin contract.
-func findLocal(l registry.TransparencyLog, ctx context.Context, fqdn string, from uint64) ([]registry.LoggedEntry, error) {
-	return l.(interface {
-		Find(context.Context, string, uint64) ([]registry.LoggedEntry, error)
-	}).Find(ctx, fqdn, from)
-}
-
 // assertLogSize checks the integrated local log, independently of publication.
 func assertLogSize(t *testing.T, l registry.TransparencyLog, want uint64) {
 	t.Helper()
-	size, err := l.(interface {
-		Size(context.Context) (uint64, error)
-	}).Size(context.Background())
+	size, err := l.Size(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, want, size, "entries in the log")
 }
@@ -361,7 +357,7 @@ func TestActivateRecovers(t *testing.T) {
 		state, issued := agentState(t, store)
 		assert.Equal(t, dnsidlog.AgentStateActive, state)
 		assert.True(t, issued)
-		assert.Equal(t, int32(2), l.appends.Load(), "retried idempotently by the plugin")
+		assert.Equal(t, int32(1), l.appends.Load(), "the registry finds the existing bytes")
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventIssuance), 1)
 	})
 	t.Run("append errors", func(t *testing.T) {
@@ -381,6 +377,22 @@ func TestActivateRecovers(t *testing.T) {
 		finishedByPass(t, r, entry)
 		assert.Empty(t, queueOf(t, j))
 		assertLogSize(t, l, 1)
+	})
+	t.Run("the scan bound must be durable before append", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t)}
+		j := &faultyJournal{Journal: registry.NewMemoryJournal(), boundErr: assert.AnError}
+		r, _, _, entry := recovering(t, l, j)
+		_, err := activate(ctx, r, recordFQDN, entry)
+		require.ErrorIs(t, err, errStillPending)
+		assert.Zero(t, l.appends.Load())
+		queue := queueOf(t, j)
+		require.Len(t, queue, 1)
+		assert.Equal(t, int64(-1), queue[0].FromSize)
+		assert.Equal(t, entry, queue[0].Entry)
+
+		j.boundErr = nil
+		finishedByPass(t, r, entry)
+		assert.Equal(t, int32(1), l.appends.Load())
 	})
 	t.Run("the submit publishes before the append", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), appendErr: assert.AnError}
@@ -436,7 +448,7 @@ func TestActivateRecovers(t *testing.T) {
 		require.ErrorIs(t, err, errStillPending)
 
 		finishedByPass(t, r, entry)
-		assert.Equal(t, int32(2), l.appends.Load(), "the plugin receives an exact-byte retry")
+		assert.Equal(t, int32(1), l.appends.Load(), "the registry finds the append whose response was lost")
 		assertLogSize(t, l, 1)
 		state, _ := agentState(t, store)
 		assert.Equal(t, dnsidlog.AgentStateActive, state)
@@ -1074,7 +1086,6 @@ func TestCheckLog(t *testing.T) {
 	l, j = openFiles()
 	t.Cleanup(func() { _ = l.Close(ctx); _ = j.Close() })
 	r = newRegistry(t, store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: provider, TransparencyLog: l, Journal: j})
-	require.Eventually(t, func() bool { _, err := l.Checkpoint(ctx); return err == nil }, time.Second, 10*time.Millisecond)
 	err = r.CheckLog(ctx)
 	var behind *registry.LogBehindError
 	require.ErrorAs(t, err, &behind)
@@ -1245,7 +1256,7 @@ func TestRevokeRecovers(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, left)
 		assert.Empty(t, queueOf(t, j))
-		logged, err := findLocal(l, ctx, recordFQDN, 0)
+		logged, err := l.Find(ctx, recordFQDN, 0)
 		require.NoError(t, err)
 		require.Len(t, logged, 2)
 		assert.Equal(t, s.entry, logged[0].Entry, "the ISSUANCE first")

@@ -154,19 +154,15 @@ func (r *Registry) rotateClaimed(ctx context.Context, name string, entry []byte)
 	}
 	state := submittedState(agent, queue)
 	var tail ChainHead
-	var bound uint64
 	if state == dnsidlog.AgentStateActive {
-		if tail, bound, err = r.queueTail(agent, queue); err != nil {
+		if tail, err = r.queueTail(agent, queue); err != nil {
 			return nil, err
 		}
 	}
 	if err := r.validateRotation(agent, state, tail, entry); err != nil {
 		return nil, err
 	}
-	// As in appendEntry, the lookup starts at the higher of the bound and
-	// the size the log has shown, without a call.
-	from := max(bound, r.logSize.Load())
-	if err := r.journalEntry(ctx, name, tail.Sequence+1, dnsidlog.LogEventKeyRotation, entry, from); err != nil {
+	if err := r.journalEntry(ctx, name, tail.Sequence+1, dnsidlog.LogEventKeyRotation, entry); err != nil {
 		return nil, err
 	}
 	return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, nil

@@ -8,14 +8,12 @@ package tessera
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -91,21 +89,6 @@ type Log struct {
 	cancel   context.CancelFunc
 	signer   *closingSigner
 	logger   *slog.Logger
-	ctx      context.Context
-	mu       sync.Mutex
-	pending  map[[32]byte]*appendResult
-	scanMu   sync.Mutex
-	indexed  uint64
-	indexes  map[[32]byte]uint64
-	closed   bool
-	workers  sync.WaitGroup
-}
-
-type appendResult struct {
-	entry []byte
-	done  chan struct{}
-	index uint64
-	err   error
 }
 
 // errClosed is the log key's answer to a checkpoint signed after Close.
@@ -163,9 +146,6 @@ func Open(ctx context.Context, opts Options) (*Log, error) {
 	}
 	return &Log{
 		logger:   slog.Default(),
-		ctx:      lifecycleCtx,
-		pending:  make(map[[32]byte]*appendResult),
-		indexes:  make(map[[32]byte]uint64),
 		origin:   origin,
 		prefix:   opts.Prefix,
 		scope:    scope,
@@ -186,13 +166,9 @@ func (l *Log) ApplyLogger(logger *slog.Logger) { l.logger = logger }
 // Close shuts tessera down, waiting for queued entries within ctx, then
 // stops the log key signing and cancels the log's context.
 func (l *Log) Close(ctx context.Context) error {
-	l.mu.Lock()
-	l.closed = true
-	l.mu.Unlock()
 	err := l.shutdown(ctx)
 	l.signer.closed.Store(true)
 	l.cancel()
-	l.workers.Wait()
 	if err != nil {
 		return fmt.Errorf("tlog: closing: %w", err)
 	}
@@ -244,118 +220,17 @@ func (l *Log) Checkpoint(ctx context.Context) ([]byte, error) {
 	return l.keys.Cosign(raw)
 }
 
-// Append recovers or appends entry's exact bytes, returning only after
-// checkpoint publication; ctx cancels the wait, not the append.
+// Append adds entry and waits for a published checkpoint that covers its index.
+// A cancelled or failed call may still have appended the bytes.
 func (l *Log) Append(ctx context.Context, entry []byte) (uint64, error) {
 	if len(entry) == 0 {
 		return 0, errors.New("tlog: an entry must not be empty")
 	}
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	h := sha256.Sum256(entry)
-	l.mu.Lock()
-	if l.closed {
-		l.mu.Unlock()
-		return 0, errors.New("tlog: log is closed")
-	}
-	job := l.pending[h]
-	if job != nil && !bytes.Equal(job.entry, entry) {
-		l.mu.Unlock()
-		return 0, errors.New("tlog: entry hash collision")
-	}
-	if job == nil {
-		job = &appendResult{entry: bytes.Clone(entry), done: make(chan struct{})}
-		l.pending[h] = job
-		l.workers.Add(1)
-		go l.appendOnce(h, job)
-	}
-	l.mu.Unlock()
-	select {
-	case <-ctx.Done():
-		return 0, ctx.Err()
-	case <-job.done:
-		return job.index, job.err
-	}
-}
-
-// appendOnce owns the attempt until publication, even if every waiter leaves.
-func (l *Log) appendOnce(h [32]byte, job *appendResult) {
-	defer l.workers.Done()
-	defer close(job.done)
-	index, found, err := l.findExact(l.ctx, job.entry)
+	index, _, err := l.awaiter.Await(ctx, l.appender.Add(ctx, tessera.NewEntry(entry)))
 	if err != nil {
-		job.err = fmt.Errorf("tlog: recovering exact bytes: %w", err)
-		l.mu.Lock()
-		delete(l.pending, h)
-		l.mu.Unlock()
-		return
+		return 0, fmt.Errorf("tlog: appending: %w", err)
 	}
-	future := func() (tessera.Index, error) { return tessera.Index{Index: index}, nil }
-	if !found {
-		future = l.appender.Add(l.ctx, tessera.NewEntry(job.entry))
-	}
-	added, _, err := l.awaiter.Await(l.ctx, future)
-	job.index = added.Index
-	if err != nil {
-		// An uncertain append must not be retried while this process is live.
-		job.err = fmt.Errorf("tlog: appending (restart to recover): %w", err)
-		return
-	}
-	l.mu.Lock()
-	delete(l.pending, h)
-	l.mu.Unlock()
-}
-
-// findExact indexes newly integrated bytes, including unpublished entries.
-// shortcut: local dedup uses RAM per leaf, use a disk index for large local logs.
-func (l *Log) findExact(ctx context.Context, entry []byte) (uint64, bool, error) {
-	l.scanMu.Lock()
-	defer l.scanMu.Unlock()
-	size, err := l.reader.NextIndex(ctx)
-	if err != nil {
-		return 0, false, err
-	}
-	if size < l.indexed {
-		return 0, false, errors.New("tlog: integrated size regressed")
-	}
-	for bundle := range layout.Range(l.indexed, size, size) {
-		raw, err := l.reader.ReadEntryBundle(ctx, bundle.Index, bundle.Partial)
-		if err != nil {
-			return 0, false, err
-		}
-		var entries api.EntryBundle
-		if err := entries.UnmarshalText(raw); err != nil {
-			return 0, false, err
-		}
-		for i, raw := range entries.Entries {
-			index := bundle.Index*layout.EntryBundleWidth + uint64(i)
-			h := sha256.Sum256(raw)
-			if previous, exists := l.indexes[h]; exists && previous != index {
-				stored, err := l.readEntry(ctx, previous, size)
-				if err != nil {
-					return 0, false, err
-				}
-				if !bytes.Equal(stored, raw) {
-					return 0, false, errors.New("tlog: entry hash collision")
-				}
-			} else if !exists {
-				l.indexes[h] = index
-			}
-		}
-	}
-	l.indexed = size
-	index, found := l.indexes[sha256.Sum256(entry)]
-	if found {
-		raw, err := l.readEntry(ctx, index, size)
-		if err != nil {
-			return 0, false, err
-		}
-		if !bytes.Equal(raw, entry) {
-			return 0, false, errors.New("tlog: entry hash collision")
-		}
-	}
-	return index, found, nil
+	return index.Index, nil
 }
 
 // ReadEntry reads index directly from the bundle covered by the checkpoint.

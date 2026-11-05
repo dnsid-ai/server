@@ -181,22 +181,83 @@ func (l *Log) ReadEntryBundle(ctx context.Context, index uint64, width uint8) ([
 	return l.request(ctx, http.MethodGet, "/"+layout.EntriesPath(index, width), nil, maxBundle)
 }
 
-// ReadEntry reads a single bundle, then authenticates its entry with a proof.
-func (l *Log) ReadEntry(ctx context.Context, index uint64) ([]byte, error) {
+// Size returns the verified published size, or zero before publication.
+func (l *Log) Size(ctx context.Context) (uint64, error) {
 	raw, err := l.Checkpoint(ctx)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	verified, err := l.policy.VerifyCheckpoint(l.reference(), raw)
 	if err != nil {
+		return 0, err
+	}
+	return verified.Checkpoint.Size, nil
+}
+
+// Entry is an entry found while scanning a published log range.
+type Entry = struct {
+	Index uint64
+	Entry []byte
+}
+
+// Find scans from the registry's saved bound and proves each matching entry.
+func (l *Log) Find(ctx context.Context, fqdn string, from uint64) ([]Entry, error) {
+	size, err := l.Size(ctx)
+	if err != nil {
 		return nil, err
 	}
-	size := verified.Checkpoint.Size
+	var found []Entry
+	for tile := range layout.Range(from, size, size) {
+		entries, err := l.readEntries(ctx, tile.Index, tile.Partial)
+		if err != nil {
+			return nil, err
+		}
+		for offset, entry := range entries {
+			index := tile.Index*layout.EntryBundleWidth + uint64(offset)
+			if index < from || index >= size {
+				continue
+			}
+			var named struct {
+				FQDN string `json:"fqdn"`
+			}
+			if json.Unmarshal(entry, &named) != nil || !strings.EqualFold(named.FQDN, fqdn) {
+				continue
+			}
+			if err := l.proveEntry(ctx, index, size, entry); err != nil {
+				return nil, err
+			}
+			found = append(found, Entry{Index: index, Entry: bytes.Clone(entry)})
+		}
+	}
+	return found, nil
+}
+
+// ReadEntry reads a single bundle, then authenticates its entry with a proof.
+func (l *Log) ReadEntry(ctx context.Context, index uint64) ([]byte, error) {
+	size, err := l.Size(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if index >= size {
 		return nil, os.ErrNotExist
 	}
 	bundleIndex := index / layout.EntryBundleWidth
-	raw, err = l.ReadEntryBundle(ctx, bundleIndex, layout.PartialTileSize(0, bundleIndex, size))
+	entries, err := l.readEntries(ctx, bundleIndex, layout.PartialTileSize(0, bundleIndex, size))
+	if err != nil {
+		return nil, err
+	}
+	entry := entries[index%layout.EntryBundleWidth]
+	if err := l.proveEntry(ctx, index, size, entry); err != nil {
+		return nil, err
+	}
+	return bytes.Clone(entry), nil
+}
+
+func (l *Log) readEntries(ctx context.Context, index uint64, width uint8) ([][]byte, error) {
+	raw, err := l.ReadEntryBundle(ctx, index, width)
 	if err != nil {
 		return nil, err
 	}
@@ -204,19 +265,23 @@ func (l *Log) ReadEntry(ctx context.Context, index uint64) ([]byte, error) {
 	if err := bundle.UnmarshalText(raw); err != nil {
 		return nil, fmt.Errorf("remote tlog: entry bundle: %w", err)
 	}
-	offset := index % layout.EntryBundleWidth
-	if offset >= uint64(len(bundle.Entries)) {
-		return nil, errors.New("remote tlog: entry bundle is shorter than its checkpoint")
+	want := uint64(layout.EntryBundleWidth)
+	if width != 0 {
+		want = uint64(width)
 	}
-	entry := bundle.Entries[offset]
-	raw, err = l.request(ctx, http.MethodGet, fmt.Sprintf("/proof?index=%d&size=%d", index, size), nil, maxDocument)
+	if uint64(len(bundle.Entries)) != want {
+		return nil, errors.New("remote tlog: entry bundle length differs from its checkpoint")
+	}
+	return bundle.Entries, nil
+}
+
+func (l *Log) proveEntry(ctx context.Context, index, size uint64, entry []byte) error {
+	raw, err := l.request(ctx, http.MethodGet, fmt.Sprintf("/proof?index=%d&size=%d", index, size), nil, maxDocument)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if _, err := l.verifyProof(l.reference(), entry, strconv.FormatUint(index, 10), string(raw)); err != nil {
-		return nil, err
-	}
-	return bytes.Clone(entry), nil
+	_, err = l.verifyProof(l.reference(), entry, strconv.FormatUint(index, 10), string(raw))
+	return err
 }
 
 // HTTPError preserves the service's outcome and code; failures never delete a journal row.
@@ -228,7 +293,7 @@ type HTTPError struct {
 }
 
 func (e *HTTPError) Error() string {
-	return fmt.Sprintf("remote tlog: HTTP %d outcome=%q code=%q: %s; retain and retry identical bytes", e.Status, e.Outcome, e.Code, e.Message)
+	return fmt.Sprintf("remote tlog: HTTP %d outcome=%q code=%q: %s; retain the original journaled bytes", e.Status, e.Outcome, e.Code, e.Message)
 }
 
 func (l *Log) request(ctx context.Context, method, path string, body []byte, limit int64) ([]byte, error) {

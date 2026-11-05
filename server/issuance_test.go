@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dnsid-ai/server/components/store/sqlite"
+	"github.com/dnsid-ai/server/components/tlog/remote"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
 	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 	"github.com/dnsid-ai/server/registry"
@@ -504,6 +506,40 @@ func sdkError(t *testing.T, status int, body []byte) *dnsid.RegistryAPIError {
 	e := &dnsid.RegistryAPIError{StatusCode: status}
 	require.NoErrorf(t, json.Unmarshal(body, e), "body: %s", body)
 	return e
+}
+
+func TestStatusReportsFailedLogSubmission(t *testing.T) {
+	l := &heldLog{
+		Log: openTLog(t), started: make(chan struct{}, 2), release: make(chan struct{}),
+		err: &remote.HTTPError{Status: 409, Outcome: "rejected", Code: "stale_predecessor", Message: "private backend details"},
+	}
+	close(l.release)
+	h, r, _ := issuanceServer(t, l)
+	prepared, lr := prepare(t, h)
+	entry := countersign(t, lr, prepared)
+	resp, _ := postEntry(t, h, issuanceFQDN, "events", "", entry)
+	require.Equal(t, http.StatusAccepted, resp.StatusCode)
+	detail, _ := decodeDetail(t, getStatus(t, h, issuanceFQDN))
+	assert.Nil(t, detail.Error, "not yet attempted")
+
+	left, err := r.ResumePending(context.Background())
+	require.NoError(t, err)
+	require.Len(t, left, 1)
+	assert.Equal(t, entry, left[0].Entry)
+	assert.Contains(t, left[0].LastError, "stale_predecessor")
+	detail, raw := decodeDetail(t, getStatus(t, h, issuanceFQDN))
+	require.NotNil(t, detail.Error)
+	assert.Equal(t, "tlog_unavailable", detail.Error.Code)
+	assert.Equal(t, generated.AgentDetailChainRecordStatusIssuancePending, *detail.ChainRecordStatus)
+	assert.NotContains(t, fmt.Sprint(raw), "private backend details")
+
+	l.err = nil
+	left, err = r.ResumePending(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, left)
+	detail, _ = decodeDetail(t, getStatus(t, h, issuanceFQDN))
+	assert.Nil(t, detail.Error, "cleared when recovery finishes")
+	assert.NotNil(t, detail.ChainHead)
 }
 
 // submitRefused submits entry to the events route and returns the

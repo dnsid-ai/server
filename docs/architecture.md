@@ -87,12 +87,12 @@ server/
 │       │                    prefix and scope check, the log and witness
 │       │                    key files, the witness's cosignature, the
 │       │                    policy document
-│       ├── tessera/         local POSIX log: idempotent Append, direct indexed
-│       │                    reads, a cosigned checkpoint and tiled read surface;
-│       │                    rebuilds its in-memory dedup index from log bytes
+│       ├── tessera/         local POSIX log: append, bounded recovery scans,
+│       │                    direct indexed reads, a cosigned checkpoint
+│       │                    and tiled read surface
 │       └── remote/          HTTP adapter: exact-byte submissions and status
 │                            polling, verified inclusion proofs, checkpoints,
-│                            direct indexed reads and proxied tiles
+│                            bounded scans, indexed reads and proxied tiles
 ├── testkeys/                the key material tests share: pre-generated JWKs
 │                            under keys/, loaded by file name
 ├── conformance/             the feature files under features/<suite>/, the

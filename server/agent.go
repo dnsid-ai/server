@@ -149,6 +149,13 @@ func (s *server) agentDetail(ctx context.Context, status *registry.AgentStatus) 
 	if record, ok := chainRecordStatus(status); ok {
 		detail.ChainRecordStatus = &record
 	}
+	if status.PendingFailed {
+		detail.Error = &generated.AgentError{
+			Code: s.codes.code(keyTLogUnavailable), Title: "Log submission pending",
+			Detail:      "Recovery of an accepted log entry failed; its original bytes remain queued.",
+			Remediation: "Contact the registry operator to inspect pending-entry warnings.",
+		}
+	}
 	if agent.State == dnsidlog.AgentStateRevoked {
 		reason := generated.ProtocolRevocationReason(agent.RevocationReason)
 		detail.ProtocolStatus.RevocationReason = &reason

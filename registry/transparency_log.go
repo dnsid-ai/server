@@ -17,13 +17,19 @@ type TransparencyLog interface {
 	Prefix() string
 	// Scope is the reference's scope: public, testnet or private-<name>.
 	Scope() string
-	// Append is idempotent on entry's exact bytes, including across restarts.
-	// It returns the index only once a published checkpoint commits to it;
-	// cancelling ctx stops the wait, not an append already accepted.
+	// Append returns an index once a published checkpoint commits to entry.
+	// An error or cancellation does not establish absence; retrying identical
+	// bytes may append another leaf for the same logical event.
 	Append(ctx context.Context, entry []byte) (uint64, error)
 	// ReadEntry returns the exact bytes at index under a published checkpoint,
 	// or os.ErrNotExist if that checkpoint does not cover index.
 	ReadEntry(ctx context.Context, index uint64) ([]byte, error)
+	// Size returns a readable log size, which may include unpublished entries.
+	// A remote plugin may return its verified checkpoint's size.
+	Size(ctx context.Context) (uint64, error)
+	// Find returns entries for fqdn at or after from, in index order, only
+	// after a published checkpoint covers them; absence is not definitive.
+	Find(ctx context.Context, fqdn string, from uint64) ([]LoggedEntry, error)
 	// Checkpoint returns the current signed checkpoint with the witness
 	// cosignatures the policy document's quorum needs, or os.ErrNotExist
 	// before the first checkpoint is published.
@@ -35,8 +41,7 @@ type TransparencyLog interface {
 	Close(ctx context.Context) error
 }
 
-// LoggedEntry is an indexed entry for optional local-log inspection.
-// It is not part of the registry's recovery interface.
+// LoggedEntry is an entry found during bounded registry recovery.
 type LoggedEntry = struct {
 	Index uint64
 	Entry []byte
