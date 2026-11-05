@@ -71,7 +71,13 @@ func (r *Registry) revoke(ctx context.Context, fqdn, reason string, cancel bool)
 		}
 		now := r.now().UTC().Truncate(time.Second)
 		if agent.Head == nil && len(queue) == 0 {
-			moved, err := r.transition(ctx, agent.FQDN, func(a *Agent) error { return a.Revoke(reason, now) })
+			moved, err := r.transition(ctx, agent.FQDN, func(a *Agent) error {
+				if err := a.Revoke(reason, now); err != nil {
+					return err
+				}
+				a.Cancelled = true
+				return nil
+			})
 			return moved, false, err
 		}
 		event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: agent.FQDN, Timestamp: now, Reason: reason}

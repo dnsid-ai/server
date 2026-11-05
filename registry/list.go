@@ -1,10 +1,6 @@
 package registry
 
-import (
-	"context"
-
-	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
-)
+import "context"
 
 // List returns the agents whose FQDN sorts after after, in FQDN order, at
 // most limit of them, each with its status as Status reports it. The empty
@@ -26,13 +22,7 @@ func (r *Registry) List(ctx context.Context, after string, limit int) ([]*AgentS
 	}
 	statuses := make([]*AgentStatus, len(agents))
 	for i, a := range agents {
-		queue := queues[a.FQDN]
-		if a.State == dnsidlog.AgentStateRevoked {
-			if a, err = r.headSince(ctx, a, issuanceQueued(queue)); err != nil {
-				return nil, err
-			}
-		}
-		statuses[i] = r.agentStatus(a, queue)
+		statuses[i] = r.agentStatus(a, queues[a.FQDN])
 	}
 	return statuses, nil
 }

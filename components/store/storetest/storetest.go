@@ -90,6 +90,7 @@ func equal(a, b *registry.Agent) bool {
 		a.State == b.State &&
 		a.LastTransitionAt.Equal(b.LastTransitionAt) &&
 		a.RevocationReason == b.RevocationReason &&
+		a.Cancelled == b.Cancelled &&
 		a.Name == b.Name &&
 		a.CapabilitiesURL == b.CapabilitiesURL &&
 		a.OperationalKey.Equal(b.OperationalKey) &&
@@ -148,6 +149,7 @@ func testUpdate(t *testing.T, s registry.Store) {
 	mustCreate(t, s, "a.example.test", "b.example.test")
 	want := mustGet(t, s, "a.example.test")
 	require.NoError(t, want.Revoke("keyCompromise", t1))
+	want.Cancelled = true
 	require.NoError(t, s.UpdateAgent(context.Background(), want))
 	wantEqual(t, mustGet(t, s, "a.example.test"), want)
 	wantEqual(t, mustGet(t, s, "b.example.test"), agent("b.example.test"))

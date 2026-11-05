@@ -81,7 +81,7 @@ func (s *server) CancelAgent(ctx context.Context, req generated.CancelAgentReque
 // REVOCATION.
 func lifecycleResponse(agent *registry.Agent, pending bool) generated.LifecycleResponse {
 	body := generated.LifecycleResponse{Id: agent.FQDN, Status: registryStatus(agent.State)}
-	if agent.Cancelled(pending) {
+	if agent.Cancelled {
 		body.Status = generated.RegistryStatusCANCELLED
 	}
 	if pending {

@@ -137,6 +137,7 @@ func TestListAgentsItem(t *testing.T) {
 	agent, err := store.GetAgent(t.Context(), fqdn)
 	require.NoError(t, err)
 	require.NoError(t, agent.Revoke("keyCompromise", t1))
+	agent.Cancelled = true
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 	page, _ = decodePage(t, list(t, h, nil))
 	require.Len(t, page.Agents, 1)
