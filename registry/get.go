@@ -2,10 +2,13 @@ package registry
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 )
 
 // Get returns the agent named fqdn. The name is normalised first, so a
@@ -42,13 +45,19 @@ type LogPosition struct {
 }
 
 // Status returns the agent named fqdn with where its stream stands, for
-// the status route. It returns Get's errors and the journal's.
+// the status route. The queue is read before the agent, since a row
+// leaves only after the store holds its finish. It returns Get's errors
+// and the journal's.
 func (r *Registry) Status(ctx context.Context, fqdn string) (*AgentStatus, error) {
-	agent, err := r.Get(ctx, fqdn)
+	name, err := dnsid.NormalizeFQDN(fqdn)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
+	}
+	queue, err := r.journal.Pending(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	queue, err := r.journal.Pending(ctx, agent.FQDN)
+	agent, err := r.store.GetAgent(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -62,11 +71,17 @@ var closingEntry = map[dnsidlog.AgentState]dnsidlog.LogEventType{
 }
 
 // agentStatus is the status of agent with queue, its rows in sequence
-// order; a row the head covers, kept while DNS catches up, is not pending.
+// order, leaving out a row of another registration of the name that a read
+// without the claim can see; a row the head covers, kept while DNS
+// catches up, is not pending.
 // A closed agent whose head leaves it ACTIVE has its closing entry pending
 // even when queue missed the row, since that entry is journaled before the
 // move.
 func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus {
+	queue = slices.DeleteFunc(slices.Clone(queue), func(e *PendingEntry) bool {
+		stream, ok := entryStream(e.Entry)
+		return ok && stream != agent.StreamID
+	})
 	status := &AgentStatus{Agent: agent}
 	h := agent.Head
 	if h != nil {
@@ -79,4 +94,20 @@ func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus
 		status.Pending = closingEntry[agent.State]
 	}
 	return status
+}
+
+// entryStream is the stream an entry's lr names, with ok false when the
+// entry carries no lr that parses.
+func entryStream(entry []byte) (string, bool) {
+	var named struct {
+		LR string `json:"lr"`
+	}
+	if err := json.Unmarshal(entry, &named); err != nil {
+		return "", false
+	}
+	ref, err := c2sptlog.ParseReference(named.LR)
+	if err != nil {
+		return "", false
+	}
+	return ref.StreamID, true
 }

@@ -73,7 +73,9 @@ func (r *Registry) PreparedIssuance(ctx context.Context, fqdn string) ([]byte, e
 // prepareIssuance builds and entity-signs the agent's ISSUANCE entry: the
 // event dnsid-go defines for the agent's stream, with the entity as gi,
 // the agent's operational key and the entity key, timestamped at, to
-// the second, and the entity's signature over its canonical bytes.
+// the second, and the entity's signature over its canonical bytes. The
+// key is the only member a caller sets that dnsid-go can refuse, so a
+// refused event is ErrInvalidOperationalKey.
 func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent, at time.Time) ([]byte, error) {
 	client, err := c2sptlog.New(r.streamReference(agent).String())
 	if err != nil {
@@ -97,7 +99,7 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent, at time.Ti
 	}
 	prepared, err := client.PrepareEvent(event)
 	if err != nil {
-		return nil, fmt.Errorf("registry: preparing the ISSUANCE entry of %s: %w", agent.FQDN, err)
+		return nil, fmt.Errorf("%w: the ISSUANCE entry of %s cannot carry it: %w", ErrInvalidOperationalKey, agent.FQDN, err)
 	}
 	if prepared, err = client.SignPreparedEvent(ctx, prepared, c2sptlog.SignerEntity, entity); err != nil {
 		return nil, fmt.Errorf("registry: signing the ISSUANCE entry of %s: %w", agent.FQDN, err)

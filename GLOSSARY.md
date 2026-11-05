@@ -42,6 +42,10 @@ The registry's periodic cleanup, which `Run` drives at start and every `resume_i
 
 The last entry of an agent's stream the registry finished, kept on the agent: its type, its sequence, its logical event ID, the hash of the state after it and its index in the log. The registry builds the next entry it signs, such as a REVOCATION, from it. The status route reports its type, index and final event reference as where to look in the log, never as evidence that an entry is in the log, which comes from the log itself. Its ISSUANCE starts it, so an agent with a chain head has its ISSUANCE in the log. An agent revoked before anything of it was journaled has no chain head and no ISSUANCE queued, and the registry records the cancel on it, so its status reads CANCELLED. An agent revoked after the submit is REVOKED with its ISSUANCE and REVOCATION queued, and has no chain head until they are in the log. _Avoid_: stream state, last entry.
 
+## Agent
+
+One registration of a name: the registry identifies it by its FQDN and its stream in the log. A name has at most one agent that is neither REVOKED nor RETIRED, and the store keeps every ended one; a lookup by name finds the current agent.
+
 ## Managed agent
 
 An agent whose entity key this server holds, so the server signs the agent's record and log entries and can revoke or retire it on its own. The main path here.

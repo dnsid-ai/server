@@ -56,6 +56,10 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"agent keeps its stream", testAgentStream},
 		{"agent keeps its chain head", testAgentHead},
 		{"transactions on one agent are serialised", testTransactionsSerialised},
+		{"a name registers again once its agent ended", testNameReused},
+		{"a live agent holds its name", testLiveHoldsName},
+		{"update of an ended agent leaves the current one", testUpdateEnded},
+		{"a rolled-back reuse leaves both agents", testReuseRollsBack},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -569,18 +573,131 @@ func testAgentHead(t *testing.T, s registry.Store) {
 }
 
 // testAgentStream checks that the agent's stream round-trips, that an
-// update replaces it, and that an agent stored without one has none.
+// update names the agent by it, and that an agent stored without one has
+// none.
 func testAgentStream(t *testing.T, s registry.Store) {
 	want := agent("a.example.test")
 	want.StreamID = "c3RyZWFtLW9uZQ"
 	require.NoError(t, s.CreateAgent(context.Background(), want))
 	wantEqual(t, mustGet(t, s, want.FQDN), want)
 
-	changed := mustGet(t, s, want.FQDN)
-	changed.StreamID = "c3RyZWFtLXR3bw"
-	require.NoError(t, s.UpdateAgent(context.Background(), changed))
-	wantEqual(t, mustGet(t, s, want.FQDN), changed)
+	other := mustGet(t, s, want.FQDN)
+	other.StreamID = "c3RyZWFtLXR3bw"
+	other.Name = "renamed"
+	require.ErrorIs(t, s.UpdateAgent(context.Background(), other), registry.ErrAgentNotFound, "UpdateAgent of another stream")
+	wantEqual(t, mustGet(t, s, want.FQDN), want)
 
 	mustCreate(t, s, "b.example.test")
 	assert.Empty(t, mustGet(t, s, "b.example.test").StreamID, "an agent stored without a stream has none")
+}
+
+// registration is an agent at fqdn on stream, created at created and
+// PROVISIONING.
+func registration(t *testing.T, fqdn, stream string, created time.Time) *registry.Agent {
+	t.Helper()
+	a := registry.NewAgent(fqdn, created)
+	a.StreamID = stream
+	require.NoError(t, a.Transition(dnsidlog.AgentStateProvisioning, created))
+	return a
+}
+
+// ended stores a at its name, then revokes it.
+func ended(t *testing.T, s registry.Store, a *registry.Agent) *registry.Agent {
+	t.Helper()
+	require.NoError(t, s.CreateAgent(context.Background(), a))
+	require.NoError(t, a.Revoke("cessationOfOperation", a.CreatedAt))
+	require.NoError(t, s.UpdateAgent(context.Background(), a))
+	return a
+}
+
+// testNameReused checks that a name whose agent is REVOKED or RETIRED
+// takes a new agent beside it, which a lookup by name and the list then
+// answer with, even when the new agent was created at an earlier time.
+func testNameReused(t *testing.T, s registry.Store) {
+	old := ended(t, s, registration(t, "a.example.test", "old", t1))
+	next := registration(t, "a.example.test", "new", t0)
+	require.NoError(t, s.CreateAgent(context.Background(), next))
+	wantEqual(t, mustGet(t, s, "a.example.test"), next)
+
+	mustCreate(t, s, "b.example.test")
+	all, err := s.ListAgents(context.Background(), "", 0)
+	require.NoError(t, err)
+	require.Len(t, all, 2, "the list shows a name once")
+	wantEqual(t, all[0], next)
+
+	// Once the new agent ends too, the name answers with the one created
+	// last, and frees again.
+	require.NoError(t, next.Transition(dnsidlog.AgentStateActive, t1))
+	require.NoError(t, next.Transition(dnsidlog.AgentStateRetired, t1))
+	require.NoError(t, s.UpdateAgent(context.Background(), next))
+	wantEqual(t, mustGet(t, s, "a.example.test"), next)
+	third := registration(t, "a.example.test", "third", t1)
+	require.NoError(t, s.CreateAgent(context.Background(), third))
+	wantEqual(t, mustGet(t, s, "a.example.test"), third)
+	require.NotEqual(t, old.StreamID, third.StreamID)
+}
+
+// testLiveHoldsName checks that a name with a live agent, in any state
+// but REVOKED and RETIRED, takes no other, and that a stream is taken for
+// good.
+func testLiveHoldsName(t *testing.T, s registry.Store) {
+	for i, state := range []dnsidlog.AgentState{dnsidlog.AgentStatePending, dnsidlog.AgentStateProvisioning, dnsidlog.AgentStateActive} {
+		fqdn := string(rune('a'+i)) + ".example.test"
+		live := registry.NewAgent(fqdn, t0)
+		live.StreamID = "live"
+		live.State = state
+		require.NoError(t, s.CreateAgent(context.Background(), live))
+		require.ErrorIsf(t, s.CreateAgent(context.Background(), registration(t, fqdn, "other", t1)), registry.ErrAgentExists, "CreateAgent beside a %s agent", state)
+		wantEqual(t, mustGet(t, s, fqdn), live)
+	}
+
+	old := ended(t, s, registration(t, "z.example.test", "old", t0))
+	require.ErrorIs(t, s.CreateAgent(context.Background(), registration(t, "z.example.test", "old", t1)), registry.ErrAgentExists, "CreateAgent on an ended agent's stream")
+	wantEqual(t, mustGet(t, s, "z.example.test"), old)
+}
+
+// testUpdateEnded checks that an update names its agent by its stream,
+// so writing the ended agent at a reused name leaves the new one as it is.
+func testUpdateEnded(t *testing.T, s registry.Store) {
+	old := ended(t, s, registration(t, "a.example.test", "old", t0))
+	next := registration(t, "a.example.test", "new", t1)
+	require.NoError(t, s.CreateAgent(context.Background(), next))
+
+	old.Name = "renamed"
+	require.NoError(t, s.UpdateAgent(context.Background(), old))
+	wantEqual(t, mustGet(t, s, "a.example.test"), next)
+
+	// The ended agent took the write: moving the new one aside shows it.
+	require.NoError(t, next.Revoke("cessationOfOperation", t1))
+	require.NoError(t, s.UpdateAgent(context.Background(), next))
+	require.NoError(t, s.CreateAgent(context.Background(), registration(t, "a.example.test", "third", t1)))
+	all, err := s.ListAgents(context.Background(), "", 0)
+	require.NoError(t, err)
+	require.Len(t, all, 1)
+	assert.Equal(t, "third", all[0].StreamID)
+}
+
+// testReuseRollsBack checks that a transaction that registers a name
+// again and fails leaves the ended agent as the current one and stores
+// nothing new.
+func testReuseRollsBack(t *testing.T, s registry.Store) {
+	old := ended(t, s, registration(t, "a.example.test", "old", t0))
+	boom := errors.New("boom")
+	err := s.InTransaction(context.Background(), func(tx registry.Store) error {
+		if err := tx.CreateAgent(context.Background(), registration(t, "a.example.test", "new", t1)); err != nil {
+			return err
+		}
+		got, err := tx.GetAgent(context.Background(), "a.example.test")
+		if err != nil {
+			return err
+		}
+		assert.Equal(t, "new", got.StreamID, "GetAgent inside the transaction")
+		return boom
+	})
+	require.ErrorIs(t, err, boom)
+	wantEqual(t, mustGet(t, s, "a.example.test"), old)
+	all, err := s.ListAgents(context.Background(), "", 0)
+	require.NoError(t, err)
+	require.Len(t, all, 1)
+	wantEqual(t, all[0], old)
 }

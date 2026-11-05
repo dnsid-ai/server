@@ -54,7 +54,9 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 	switch {
 	case err == nil:
 	case errors.Is(err, registry.ErrAgentExists):
-		return s.refuseCreate(http.StatusConflict, keyAgentExists, "an agent with this name already exists"), nil
+		return s.refuseCreate(http.StatusConflict, keyAgentExists, err.Error()), nil
+	case errors.Is(err, registry.ErrInvalidOperationalKey):
+		return s.refuseCreate(http.StatusBadRequest, keyInvalidPublicKey, err.Error()), nil
 	case errors.Is(err, registry.ErrDomainOutsideZone):
 		return s.refuseCreate(http.StatusBadRequest, keyDomainOutsideZone,
 			fmt.Sprintf("no zone this registry holds covers %s", deref(body.Domain))), nil

@@ -247,6 +247,12 @@ func (s *failingCreate) CreateAgent(ctx context.Context, a *registry.Agent) erro
 	return s.Store.CreateAgent(ctx, a)
 }
 
+func (s *failingCreate) InTransaction(ctx context.Context, fn func(tx registry.Store) error) error {
+	return s.Store.InTransaction(ctx, func(tx registry.Store) error {
+		return fn(&failingCreate{Store: tx, fail: s.fail})
+	})
+}
+
 // TestCreateRefusedCommitLeavesNothing: a registration whose store write
 // fails makes no provider call, so a retry of the name registers.
 func TestCreateRefusedCommitLeavesNothing(t *testing.T) {

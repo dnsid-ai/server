@@ -580,3 +580,193 @@ func TestCreateReportsProviderFailure(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, all)
 }
+
+// reuseKey is the ed25519-c fixture, the key a registration of a reused
+// name carries, and the provider that countersigns with it.
+func reuseKey(t *testing.T) (registry.OperationalKey, dnsid.KeyProvider) {
+	t.Helper()
+	key, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-c"))
+	require.NoError(t, err)
+	return key, keyProvider(t, "ed25519-c-private")
+}
+
+// reregister registers recordFQDN again with reuseKey and returns the new
+// agent with its countersigned ISSUANCE entry.
+func reregister(t *testing.T, r *registry.Registry) (*registry.Agent, []byte, error) {
+	t.Helper()
+	key, kp := reuseKey(t)
+	agent, prepared, err := r.CreateAndPrepare(context.Background(), registry.CreateRequest{Domain: recordFQDN, OperationalKey: key})
+	if err != nil {
+		return nil, nil, err
+	}
+	return agent, countersign(t, entryLR(t, prepared), prepared, kp), nil
+}
+
+// TestCreateReusesEndedName: a name whose agent was cancelled, revoked or
+// retired, with its entries written, registers again as a new agent on a
+// fresh stream, which every lookup by name answers with; the new agent
+// activates and publishes its records, and the ended agent's row stays.
+func TestCreateReusesEndedName(t *testing.T) {
+	ctx := context.Background()
+	for name, end := range map[string]func(t *testing.T, s *revoking){
+		"cancelled": func(t *testing.T, s *revoking) {
+			_, _, err := s.r.Cancel(ctx, recordFQDN)
+			require.NoError(t, err)
+		},
+		"revoked": func(t *testing.T, s *revoking) {
+			s.activate(t)
+			_, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+			require.NoError(t, err)
+			require.False(t, pending)
+		},
+		"retired": func(t *testing.T, s *revoking) {
+			s.activate(t)
+			_, pending, err := s.r.Retire(ctx, recordFQDN)
+			require.NoError(t, err)
+			require.False(t, pending)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newRevoking(t, openLog(t), nil)
+			end(t, s)
+			old := s.agent(t)
+
+			agent, entry, err := reregister(t, s.r)
+			require.NoError(t, err)
+			assert.Equal(t, dnsidlog.AgentStateProvisioning, agent.State)
+			assert.NotEqual(t, old.StreamID, agent.StreamID, "a fresh stream")
+			assert.Nil(t, agent.Head)
+			assert.False(t, agent.Cancelled)
+			got, err := s.r.Get(ctx, recordFQDN)
+			require.NoError(t, err)
+			assert.Equal(t, agent.StreamID, got.StreamID, "a lookup by name finds the new agent")
+			status, err := s.r.Status(ctx, recordFQDN)
+			require.NoError(t, err)
+			assert.Equal(t, agent.StreamID, status.Agent.StreamID)
+			assert.Nil(t, status.Head)
+			assert.Empty(t, status.Pending)
+			assert.Equal(t, registry.EventCreated, s.sink.types()[len(s.sink.types())-1])
+
+			_, err = activate(ctx, s.r, recordFQDN, entry)
+			require.NoError(t, err)
+			assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
+			assert.NotEmpty(t, s.provider.Lookup("_dnsid."+recordFQDN), "the new agent's records are published")
+
+			// The ended agent's row is still there to update, apart from the new one.
+			require.NoError(t, s.store.UpdateAgent(ctx, old))
+			assert.Equal(t, agent.StreamID, s.agent(t).StreamID)
+			assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
+		})
+	}
+}
+
+// TestCreateRefusesTakenName: a live agent holds its name, and an ended
+// one holds it while its closing entry is in the journal, freeing it once
+// the resume pending process writes the entry.
+func TestCreateRefusesTakenName(t *testing.T) {
+	ctx := context.Background()
+	t.Run("live", func(t *testing.T) {
+		s := newRevoking(t, openLog(t), nil)
+		_, _, err := reregister(t, s.r)
+		require.ErrorIs(t, err, registry.ErrAgentExists, "PROVISIONING")
+		s.activate(t)
+		_, _, err = reregister(t, s.r)
+		require.ErrorIs(t, err, registry.ErrAgentExists, "ACTIVE")
+		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
+	})
+	t.Run("ended with its entry pending", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t)}
+		s := newRevoking(t, l, nil)
+		s.activate(t)
+		l.appendErr = errors.New("the log refuses the entry")
+		_, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		require.NoError(t, err)
+		require.True(t, pending)
+
+		_, _, err = reregister(t, s.r)
+		require.ErrorIs(t, err, registry.ErrAgentExists)
+		assert.ErrorContains(t, err, "REVOCATION entry")
+		assert.Equal(t, dnsidlog.AgentStateRevoked, s.agent(t).State)
+
+		left, err := s.r.ResumePending(ctx)
+		require.NoError(t, err)
+		require.Empty(t, left)
+		agent, _, err := reregister(t, s.r)
+		require.NoError(t, err, "the name frees once the entry is written")
+		assert.Equal(t, agent.StreamID, s.agent(t).StreamID)
+	})
+}
+
+// TestCreateStoresNothingOnFailure: a registration whose ISSUANCE entry
+// cannot be built stores nothing, so the name registers once the cause is
+// gone.
+func TestCreateStoresNothingOnFailure(t *testing.T) {
+	ctx := context.Background()
+	t.Run("a key the entry cannot carry", func(t *testing.T) {
+		r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", TransparencyLog: openLog(t)})
+		raw, _ := rawJWK(t)
+		key, err := registry.ParseOperationalKey(json.RawMessage(withMember(raw, `"foo":1.5`)))
+		require.NoError(t, err, "the parse accepts the member")
+		_, _, err = r.CreateAndPrepare(ctx, registry.CreateRequest{Domain: recordFQDN, OperationalKey: key})
+		require.ErrorIs(t, err, registry.ErrInvalidOperationalKey)
+		_, err = r.Get(ctx, recordFQDN)
+		require.ErrorIs(t, err, registry.ErrAgentNotFound, "nothing is stored")
+
+		good, _ := publicJWK(t)
+		_, _, err = r.CreateAndPrepare(ctx, registry.CreateRequest{Domain: recordFQDN, OperationalKey: good})
+		require.NoError(t, err)
+	})
+	t.Run("a signer that fails", func(t *testing.T) {
+		good := 1 // New checks the signer
+		signer := failingSigner{EntitySigner: fileSigner(t, "ed25519-c-private"), good: &good, err: errors.New("key service unreachable")}
+		r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", Signer: signer, TransparencyLog: openLog(t)})
+		good = 0
+		key, _ := publicJWK(t)
+		_, _, err := r.CreateAndPrepare(ctx, registry.CreateRequest{Domain: recordFQDN, OperationalKey: key})
+		require.ErrorContains(t, err, "key service unreachable")
+		assert.NotErrorIs(t, err, registry.ErrInvalidOperationalKey)
+		_, err = r.Get(ctx, recordFQDN)
+		require.ErrorIs(t, err, registry.ErrAgentNotFound, "nothing is stored")
+
+		good = 1
+		_, _, err = r.CreateAndPrepare(ctx, registry.CreateRequest{Domain: recordFQDN, OperationalKey: key})
+		require.NoError(t, err)
+	})
+}
+
+// TestCreateRacesARevoke: a revoke of the live agent that starts between a
+// registration's journal read and its store write waits for the
+// registration, which finds the name taken, so the new registration never
+// lands beside the REVOCATION still in the journal.
+func TestCreateRacesARevoke(t *testing.T) {
+	ctx := context.Background()
+	j := &straddlingJournal{Journal: registry.NewMemoryJournal()}
+	l := &faultyLog{Log: openLog(t)}
+	s := newRevoking(t, l, j)
+	s.activate(t)
+	old := s.agent(t)
+	l.appendErr = errors.New("the log refuses the entry")
+
+	revoked := make(chan error, 1)
+	revoke := func() {
+		done := make(chan struct{})
+		go func() {
+			_, _, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+			revoked <- err
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(200 * time.Millisecond): // waiting for the claim
+		}
+	}
+	j.after.Store(&revoke)
+	_, _, err := reregister(t, s.r)
+	require.ErrorIs(t, err, registry.ErrAgentExists)
+	require.NoError(t, <-revoked)
+
+	agent := s.agent(t)
+	assert.Equal(t, old.StreamID, agent.StreamID, "the name is the revoked agent's")
+	assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
+	assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j))
+}
