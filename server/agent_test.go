@@ -162,10 +162,9 @@ func (s downSigner) Sign(msg []byte) ([]byte, error) {
 	return s.EntitySigner.Sign(msg)
 }
 
-// TestCreateAgentSignerDown: with the signer down, a registration is
-// stored and answers 500, since its ISSUANCE entry cannot be built; the
-// prepare route answers the entry once the signer is back, and the same
-// registration again is agent_exists.
+// TestCreateAgentSignerDown: with the signer down, a registration answers
+// 500 and stores nothing, since its ISSUANCE entry cannot be built; once
+// the signer is back the same registration answers 201.
 func TestCreateAgentSignerDown(t *testing.T) {
 	down := new(atomic.Bool)
 	r := newRegistryWithSigner(t, "agents.example.test", "example.test", "", downSigner{EntitySigner: fileSigner(t, "ed25519-c-private"), down: down})
@@ -177,17 +176,31 @@ func TestCreateAgentSignerDown(t *testing.T) {
 	resp := create(t, h, body)
 	resp.Body.Close()
 	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
-	detail, _ := decodeDetail(t, getStatus(t, h, fqdn))
-	assert.Equal(t, generated.RegistryStatusVERIFICATION, detail.Status, "the agent is stored")
+	status := getStatus(t, h, fqdn)
+	status.Body.Close()
+	assert.Equal(t, http.StatusNotFound, status.StatusCode, "nothing is stored")
 
 	down.Store(false)
-	resp, prepared := getPrepared(t, h, fqdn)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.NotEmpty(t, prepared)
 	resp = create(t, h, body)
 	defer resp.Body.Close()
-	assert.Equal(t, http.StatusConflict, resp.StatusCode)
-	assert.Equal(t, "agent_exists", decodeError(t, resp).Error)
+	assert.Equal(t, http.StatusCreated, resp.StatusCode)
+}
+
+// TestCreateAgentKeyTheEntryCannotCarry: a key the JWK parse accepts and
+// the ISSUANCE entry cannot carry is invalid_public_key, with nothing
+// stored.
+func TestCreateAgentKeyTheEntryCannotCarry(t *testing.T) {
+	r, _ := newRegistry(t, "agents.example.test", "example.test")
+	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	const fqdn = "alice.agents.example.test"
+	key := strings.TrimSuffix(strings.TrimSpace(string(publicJWK(t))), "}") + `,"foo":1.5}`
+	resp := create(t, h, `{"domain":"`+fqdn+`","public_key":`+key+`}`)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Equal(t, "invalid_public_key", decodeError(t, resp).Error)
+	status := getStatus(t, h, fqdn)
+	status.Body.Close()
+	assert.Equal(t, http.StatusNotFound, status.StatusCode, "nothing is stored")
 }
 
 // TestCreateAgentPublicationWithExternalURL checks that publication_config

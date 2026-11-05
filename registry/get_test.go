@@ -2,6 +2,8 @@ package registry_test
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -77,5 +79,93 @@ func TestStatusAndListRevokedWithIssuanceQueued(t *testing.T) {
 		assert.Equalf(t, dnsidlog.AgentStateRevoked, got.Agent.State, "%s state", name)
 		assert.Falsef(t, got.Agent.Cancelled, "%s cancelled", name)
 		assert.Equalf(t, dnsidlog.LogEventRevocation, got.Pending, "%s pending", name)
+	}
+}
+
+// straddlingJournal runs after once, the next time Pending or List
+// returns after it is set: between a read's journal read and its store
+// read.
+type straddlingJournal struct {
+	registry.Journal
+	after atomic.Pointer[func()]
+}
+
+func (j *straddlingJournal) Pending(ctx context.Context, fqdn string) ([]*registry.PendingEntry, error) {
+	queue, err := j.Journal.Pending(ctx, fqdn)
+	if f := j.after.Swap(nil); f != nil {
+		(*f)()
+	}
+	return queue, err
+}
+
+func (j *straddlingJournal) List(ctx context.Context) ([]*registry.PendingEntry, error) {
+	list, err := j.Journal.List(ctx)
+	if f := j.after.Swap(nil); f != nil {
+		(*f)()
+	}
+	return list, err
+}
+
+// TestStatusAndListStraddleAReregistration: a name registered again
+// between a read's two reads answers one agent's status, never the ended
+// agent with the new one's ISSUANCE pending or the new agent with the
+// ended one's REVOCATION pending.
+func TestStatusAndListStraddleAReregistration(t *testing.T) {
+	ctx := context.Background()
+	reads := map[string]func(r *registry.Registry) (*registry.AgentStatus, error){
+		"status": func(r *registry.Registry) (*registry.AgentStatus, error) { return r.Status(ctx, recordFQDN) },
+		"list": func(r *registry.Registry) (*registry.AgentStatus, error) {
+			statuses, err := r.List(ctx, "", 0)
+			if err != nil || len(statuses) != 1 {
+				return nil, errors.Join(err, errors.New("the list does not hold one agent"))
+			}
+			return statuses[0], nil
+		},
+	}
+	for name, read := range reads {
+		t.Run(name+" as the new agent journals its ISSUANCE", func(t *testing.T) {
+			j := &straddlingJournal{Journal: registry.NewMemoryJournal()}
+			s := newRevoking(t, openLog(t), j)
+			_, _, err := s.r.Cancel(ctx, recordFQDN)
+			require.NoError(t, err)
+			var agent *registry.Agent
+			reregistered := func() {
+				var entry []byte
+				agent, entry, err = s.reregister(t)
+				require.NoError(t, err)
+				_, err = s.r.Activate(ctx, recordFQDN, entry)
+				require.NoError(t, err)
+			}
+			j.after.Store(&reregistered)
+			status, err := read(s.r)
+			require.NoError(t, err)
+			assert.Equal(t, agent.StreamID, status.Agent.StreamID, "the new agent")
+			assert.False(t, status.Agent.Cancelled)
+			assert.Empty(t, status.Pending, "as read before its submit")
+		})
+		t.Run(name+" as the ended agent's last row leaves", func(t *testing.T) {
+			j := &straddlingJournal{Journal: registry.NewMemoryJournal()}
+			l := &faultyLog{Log: openLog(t)}
+			s := newRevoking(t, l, j)
+			s.activate(t)
+			l.appendErr = errors.New("the log refuses the entry")
+			_, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+			require.NoError(t, err)
+			require.True(t, pending)
+			var agent *registry.Agent
+			reregistered := func() {
+				left, err := s.r.ResumePending(ctx)
+				require.NoError(t, err)
+				require.Empty(t, left)
+				agent, _, err = s.reregister(t)
+				require.NoError(t, err)
+			}
+			j.after.Store(&reregistered)
+			status, err := read(s.r)
+			require.NoError(t, err)
+			assert.Equal(t, agent.StreamID, status.Agent.StreamID, "the new agent")
+			assert.Equal(t, dnsidlog.AgentStateProvisioning, status.Agent.State)
+			assert.Empty(t, status.Pending, "the ended agent's row is not the new agent's")
+		})
 	}
 }

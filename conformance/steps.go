@@ -24,6 +24,8 @@ import (
 // the last request sent and what the target answered to it.
 type world struct {
 	agent *agent
+	// previous is the agent a registration of the same name replaced.
+	previous *agent
 	// record is the agent's _dnsid record, parsed, and fqdn the name it
 	// was resolved for, when the spec suite's Background holds one.
 	record *dnsid.TXTRecord
@@ -146,11 +148,19 @@ func (w *world) register(ctx context.Context) error {
 		return err
 	}
 	if status == http.StatusCreated {
-		w.agent.id, _ = w.body["id"].(string)
-		w.agent.domain, _ = w.body["domain"].(string)
-		w.carried, w.carriedErr = carriedEntry(w.body)
+		w.keepRegistration()
 	}
 	return nil
+}
+
+// keepRegistration takes the agent's name, its stream and its ISSUANCE
+// entry from a 201 to the registration.
+func (w *world) keepRegistration() {
+	w.agent.id, _ = w.body["id"].(string)
+	w.agent.domain, _ = w.body["domain"].(string)
+	logRef, _ := w.field("publication_config.log_ref")
+	w.agent.logRef, _ = logRef.(string)
+	w.carried, w.carriedErr = carriedEntry(w.body)
 }
 
 // registerWhat names the registration in a step's error.
@@ -249,9 +259,7 @@ func (w *world) registerApex(ctx context.Context) error {
 		return err
 	}
 	if status == http.StatusCreated {
-		w.agent.id, _ = w.body["id"].(string)
-		w.agent.domain, _ = w.body["domain"].(string)
-		w.carried, w.carriedErr = carriedEntry(w.body)
+		w.keepRegistration()
 	}
 	return nil
 }

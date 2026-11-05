@@ -23,6 +23,12 @@ var transitions = map[dnsidlog.AgentState][]dnsidlog.AgentState{
 	dnsidlog.AgentStateRevoked:      nil,
 }
 
+// ended reports whether an agent in state has ended for good: REVOKED or
+// RETIRED. Its name is free once its entries are written.
+func ended(state dnsidlog.AgentState) bool {
+	return state == dnsidlog.AgentStateRevoked || state == dnsidlog.AgentStateRetired
+}
+
 // TransitionError reports a transition the table refuses.
 type TransitionError struct {
 	From dnsidlog.AgentState

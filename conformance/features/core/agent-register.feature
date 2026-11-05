@@ -13,6 +13,15 @@ Feature: agent-register
   when the registry publishes its records, and then reads the documents
   under it; a second run against the same registry finds the name taken.
 
+  A name is taken while a registration that can still be used holds it.
+  Once its agent is cancelled, revoked or retired, the same name registers
+  again as a new agent with its own stream in the log, and the routes and
+  documents at the name answer for the new agent. A revoked or retired
+  agent's closing entry is written after the state changes, so the name
+  frees once it is: the runner retries a registration refused with 409
+  while the previous registration's entry is written, for as long as it
+  waits for a chain head.
+
   A registration the registry cannot use is refused, and nothing is
   stored. The payloads are files under conformance/testdata/requests,
   posted as they are. The registration route is this server's reference
@@ -78,6 +87,48 @@ Feature: agent-register
     When it fetches the operational key document its status names
     Then the registry answers 200 with a JWKS holding exactly the key it registered
 
+  @register-taken
+  Scenario: a name held by a live agent stays taken
+    Given it has registered a managed agent with that key
+    When it registers that agent's domain again with a fresh key
+    Then the registry refuses with 409 "agent_exists"
+    Given it has activated that agent through its ISSUANCE entry
+    When it registers that agent's domain again with a fresh key
+    Then the registry refuses with 409 "agent_exists"
+
+  @reregister-cancelled
+  Scenario: a cancelled name registers again
+    Given it has registered a managed agent with that key
+    And it has cancelled that agent
+    When it registers that agent's domain again with a fresh key
+    Then the registry answers 201 with:
+      | domain | <as registered> |
+      | status | VERIFICATION    |
+    And it names a stream other than the previous registration's
+    When it reads the status of that agent
+    Then the registry answers 200 with:
+      | protocolStatus.state | PROVISIONING |
+      | chain_head           | <absent>     |
+
+  @reregister-revoked
+  Scenario: a revoked name registers again once its REVOCATION is in the log
+    Given it has registered a managed agent with that key
+    And it has activated that agent through its ISSUANCE entry
+    And it has revoked that agent with the reason "owner_request"
+    When it reads the status of that agent until its chain head is the REVOCATION
+    And it registers that agent's domain again with a fresh key, waiting for the name to free
+    Then the registry answers 201 with:
+      | domain | <as registered> |
+      | status | VERIFICATION    |
+    And it names a stream other than the previous registration's
+    Given it has activated that agent through its ISSUANCE entry
+    When it reads the status of that agent
+    Then the registry answers 200 with:
+      | protocolStatus.state | ACTIVE |
+      | dns_published        | true   |
+    When it fetches the operational key document its status names
+    Then the registry answers 200 with a JWKS holding exactly the key it registered
+
   @register-malformed
   Scenario Outline: a malformed registration is refused: <case>
     When it registers with the payload "<payload>"
@@ -99,5 +150,6 @@ Feature: agent-register
       | a domain that is not a name        | register-invalid-domain.json        | 400    |
       | a capabilities URL with a fragment | register-capabilities-fragment.json | 400    |
       | a capabilities URL over http       | register-capabilities-http.json     | 400    |
+      | a key the ISSUANCE cannot carry    | register-fractional-member.json     | 400    |
       | an empty body                      | register-empty.txt                  | 400    |
       | a body that is not JSON            | register-not-json.txt               | 400    |

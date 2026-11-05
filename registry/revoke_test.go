@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
@@ -48,6 +50,8 @@ type revoking struct {
 	store    registry.Store
 	sink     *eventLog
 	entry    []byte
+	// elapsed is how far the registry's clock has moved past t0.
+	elapsed atomic.Int64
 }
 
 func newRevoking(t *testing.T, l registry.TransparencyLog, j registry.Journal) *revoking {
@@ -60,7 +64,8 @@ func newRevokingOn(t *testing.T, store registry.Store, l registry.TransparencyLo
 	t.Helper()
 	s := &revoking{provider: &recordingProvider{Provider: dnsmemory.New("agents.example.test")}, store: store, sink: &eventLog{}}
 	s.r = newRegistry(t, s.store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL,
-		DNSProvider: s.provider, TransparencyLog: l, Journal: j, Events: s.sink})
+		DNSProvider: s.provider, TransparencyLog: l, Journal: j, Events: s.sink,
+		Now: func() time.Time { return t0.Add(time.Duration(s.elapsed.Load())) }})
 	key, _ := publicJWK(t)
 	_, err := s.r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)

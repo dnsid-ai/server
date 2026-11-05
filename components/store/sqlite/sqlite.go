@@ -33,9 +33,11 @@ type Config struct {
 }
 
 // schema is the store's one schema, user_version 1. A change after the
-// first release brings a migration with it.
+// first release brings a migration with it. An agent is one registration
+// of a name, so a name has any number of ended agents and at most one live
+// one, which the partial index enforces.
 const schema = `CREATE TABLE agents (
-	fqdn               TEXT PRIMARY KEY NOT NULL,
+	fqdn               TEXT NOT NULL,
 	zone               TEXT NOT NULL,
 	created_at         INTEGER NOT NULL,
 	state              TEXT NOT NULL,
@@ -46,8 +48,17 @@ const schema = `CREATE TABLE agents (
 	capabilities_url   TEXT NOT NULL,
 	operational_key    TEXT NOT NULL,
 	stream_id          TEXT NOT NULL,
-	chain_head         TEXT
-)`
+	chain_head         TEXT,
+	PRIMARY KEY (fqdn, stream_id)
+);
+CREATE UNIQUE INDEX agents_live ON agents (fqdn) WHERE ` + live + `;`
+
+// live is true for an agent that is neither REVOKED nor RETIRED.
+const live = `state NOT IN ('REVOKED', 'RETIRED')`
+
+// current orders the agents at one name with the one GetAgent returns
+// first, the one created last.
+const current = `ORDER BY created_at DESC`
 
 // Store is a registry.Store on one SQLite database.
 //
@@ -229,7 +240,7 @@ func (t agents) create(ctx context.Context, a *registry.Agent) error {
 }
 
 func (t agents) get(ctx context.Context, fqdn string) (*registry.Agent, error) {
-	row := t.q.QueryRowContext(ctx, `SELECT `+agentColumns+` FROM agents WHERE fqdn = ?`, fqdn)
+	row := t.q.QueryRowContext(ctx, `SELECT `+agentColumns+` FROM agents WHERE fqdn = ? `+current+` LIMIT 1`, fqdn)
 	a, err := scanAgent(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, registry.ErrAgentNotFound
@@ -246,21 +257,23 @@ func (t agents) update(ctx context.Context, a *registry.Agent) error {
 		return err
 	}
 	res, err := t.q.ExecContext(ctx,
-		`UPDATE agents SET zone = ?, state = ?, last_transition_at = ?, revocation_reason = ?, cancelled = ?, name = ?, capabilities_url = ?, operational_key = ?, stream_id = ?, chain_head = ? WHERE fqdn = ?`,
-		a.Zone, string(a.State), a.LastTransitionAt.UnixNano(), a.RevocationReason, a.Cancelled, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, head, a.FQDN)
+		`UPDATE agents SET zone = ?, state = ?, last_transition_at = ?, revocation_reason = ?, cancelled = ?, name = ?, capabilities_url = ?, operational_key = ?, chain_head = ? WHERE fqdn = ? AND stream_id = ?`,
+		a.Zone, string(a.State), a.LastTransitionAt.UnixNano(), a.RevocationReason, a.Cancelled, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), head, a.FQDN, a.StreamID)
 	if err != nil {
 		return fmt.Errorf("sqlite: update agent: %w", err)
 	}
 	return oneRow(res, registry.ErrAgentNotFound)
 }
 
-// list pages through the table in fqdn order; a negative LIMIT is
-// SQLite's spelling of no limit.
+// list pages through the table in fqdn order, one agent per name as get
+// picks it; a negative LIMIT is SQLite's spelling of no limit.
 func (t agents) list(ctx context.Context, after string, limit int) (_ []*registry.Agent, err error) {
 	if limit <= 0 {
 		limit = -1
 	}
-	rows, err := t.q.QueryContext(ctx, `SELECT `+agentColumns+` FROM agents WHERE fqdn > ? ORDER BY fqdn LIMIT ?`, after, limit)
+	rows, err := t.q.QueryContext(ctx, `SELECT `+agentColumns+` FROM agents a WHERE fqdn > ?
+		AND stream_id = (SELECT stream_id FROM agents WHERE fqdn = a.fqdn `+current+` LIMIT 1)
+		ORDER BY fqdn LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list agents: %w", err)
 	}

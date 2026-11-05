@@ -405,10 +405,9 @@ func TestActivateRecovers(t *testing.T) {
 		assertLogSize(t, l, 1)
 	})
 
-	// The finish lands between a reader's two reads. A submit reads the
-	// queue first, so the row's removal cannot hide an entry the store has
-	// not accepted yet, and a status read answers the agent as it was
-	// before the submit.
+	// The finish lands between a reader's two reads. Both read the queue
+	// first, so the row's removal cannot hide an entry the store has not
+	// accepted yet, and a status read answers the finished head.
 	for _, read := range []struct {
 		name string
 		read func(t *testing.T, r *registry.Registry, entry []byte)
@@ -421,9 +420,9 @@ func TestActivateRecovers(t *testing.T) {
 		{"a status read as the entry finishes", func(t *testing.T, r *registry.Registry, _ []byte) {
 			status, err := r.Status(ctx, recordFQDN)
 			require.NoError(t, err)
-			assert.Nil(t, status.Head, "the agent as read before the finish")
+			assert.NotNil(t, status.Head, "the ISSUANCE is finished")
 			assert.Empty(t, status.Pending)
-			assert.Equal(t, dnsidlog.AgentStateProvisioning, status.Agent.State)
+			assert.Equal(t, dnsidlog.AgentStateActive, status.Agent.State)
 			assert.False(t, status.Agent.Cancelled)
 		}},
 	} {

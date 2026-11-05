@@ -1,0 +1,73 @@
+package conformance
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+)
+
+// registerAgain registers the agent's domain with a fresh key. A 201
+// makes the new agent the one the scenario plays, keeping the old one as
+// previous; any other answer leaves the agent as it was. With wait set, a
+// 409 is retried for as long as readStatusUntilHead waits, since a closed
+// agent's name frees once its closing entry is written.
+func (w *world) registerAgain(ctx context.Context, wait string) error {
+	if w.agent == nil || w.agent.domain == "" {
+		return errors.New("no agent is registered yet to register its domain again")
+	}
+	next := newAgent()
+	next.noKID = w.agent.noKID
+	body, err := next.registerBody()
+	if err != nil {
+		return err
+	}
+	body["domain"] = w.agent.domain
+	data, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("encoding the registration: %w", err)
+	}
+	what := "POST " + registerPath + " with domain " + w.agent.domain
+	deadline := time.Now().Add(headWithin)
+	for {
+		status, header, raw, err := TargetFrom(ctx).Post(ctx, registerPath, data)
+		if err := w.sent(what, status, header, raw, err); err != nil {
+			return err
+		}
+		if status != http.StatusConflict || wait == "" || time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(headPoll):
+		}
+	}
+	if w.status == http.StatusCreated {
+		w.previous, w.agent = w.agent, next
+		w.keepRegistration()
+		thumbprint, err := next.thumbprint()
+		if err != nil {
+			return err
+		}
+		w.operational = thumbprint
+	}
+	return nil
+}
+
+// namesAnotherStream checks that the registration that replaced the
+// previous agent answered a log_ref, and not the previous one's.
+func (w *world) namesAnotherStream() error {
+	if w.previous == nil {
+		return errors.New("no registration replaced an agent: the scenario registers its domain again first")
+	}
+	if w.agent.logRef == "" {
+		return fmt.Errorf("%s returned no publication_config.log_ref", w.what)
+	}
+	if w.agent.logRef == w.previous.logRef {
+		return fmt.Errorf("%s returned publication_config.log_ref %q, the previous registration's stream", w.what, w.agent.logRef)
+	}
+	return nil
+}

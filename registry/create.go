@@ -66,13 +66,52 @@ const labelBytes = 8
 // records are published by the resume after its ISSUANCE is journaled.
 // The entry is not stored; PreparedIssuance builds it from the agent. The
 // agent stays PROVISIONING until the ISSUANCE entry it countersigns
-// (Activate) makes it ACTIVE; nothing else moves it there. It returns
-// ErrAgentExists when the name is taken, ErrInvalidDomain,
+// (Activate) makes it ACTIVE; nothing else moves it there.
+//
+// A name is free when the store holds no agent there, or its agent is
+// REVOKED or RETIRED with nothing left in the pending-entry journal; the
+// new agent is then stored beside the ended one. It returns
+// ErrAgentExists when the name is not free, ErrEntryBusy when ctx ends
+// while another call holds the name, ErrInvalidDomain,
 // ErrDomainReserved, ErrDomainOutsideZone or ErrApexNeedsAddress for the
 // domain, ErrInvalidCapabilitiesURL for the URL, ErrInvalidOperationalKey
 // when the request carries no key or the entity key, which no ISSUANCE
-// entry can carry twice, or the store's error.
+// entry can carry twice, or the store's or the journal's error.
 func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error) {
+	agent, err := r.newAgent(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.register(ctx, agent); err != nil {
+		return nil, err
+	}
+	return agent, nil
+}
+
+// CreateAndPrepare registers a managed agent as Create does and returns
+// it with its ISSUANCE entry, the bytes PreparedIssuance answers. The
+// entry is built before the agent is stored, so a registration that
+// fails stores nothing. It returns Create's errors,
+// ErrInvalidOperationalKey for a key the entry cannot carry, or the
+// signer's error.
+func (r *Registry) CreateAndPrepare(ctx context.Context, req CreateRequest) (*Agent, []byte, error) {
+	agent, err := r.newAgent(ctx, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	entry, err := r.prepareIssuance(ctx, agent, agent.CreatedAt)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := r.register(ctx, agent); err != nil {
+		return nil, nil, err
+	}
+	return agent, entry, nil
+}
+
+// newAgent validates req and returns the agent it registers, in
+// PROVISIONING with a fresh stream, without storing it.
+func (r *Registry) newAgent(ctx context.Context, req CreateRequest) (*Agent, error) {
 	fqdn, zone, err := r.domain(ctx, req.Domain)
 	if err != nil {
 		return nil, err
@@ -101,27 +140,39 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error
 	if err := agent.Transition(dnsidlog.AgentStateProvisioning, now); err != nil {
 		return nil, err
 	}
-	if err := r.store.CreateAgent(ctx, agent); err != nil {
-		return nil, err
-	}
-	r.emit(ctx, eventFor(agent, dnsidlog.AgentStatePending))
 	return agent, nil
 }
 
-// CreateAndPrepare registers a managed agent with Create and returns it
-// with its ISSUANCE entry from PreparedIssuance, for the registration to
-// answer. It returns Create's errors, or PreparedIssuance's with the agent
-// already stored.
-func (r *Registry) CreateAndPrepare(ctx context.Context, req CreateRequest) (*Agent, []byte, error) {
-	agent, err := r.Create(ctx, req)
-	if err != nil {
-		return nil, nil, err
+// register stores agent if its name is free and emits CREATED. It holds
+// the name's claim, so no resume of the ended agent's rows runs between
+// the journal read and the insert.
+func (r *Registry) register(ctx context.Context, agent *Agent) error {
+	if err := r.claimWait(ctx, agent.FQDN); err != nil {
+		return err
 	}
-	entry, err := r.PreparedIssuance(ctx, agent.FQDN)
+	defer r.release(agent.FQDN)
+	queue, err := r.journal.Pending(ctx, agent.FQDN)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
-	return agent, entry, nil
+	err = r.store.InTransaction(ctx, func(tx Store) error {
+		current, err := tx.GetAgent(ctx, agent.FQDN)
+		switch {
+		case errors.Is(err, ErrAgentNotFound):
+		case err != nil:
+			return err
+		case !ended(current.State):
+			return fmt.Errorf("%w: an agent named %s already exists", ErrAgentExists, agent.FQDN)
+		case len(queue) > 0:
+			return fmt.Errorf("%w: the previous registration of %s is still writing its %s entry; the name frees once it is in the log", ErrAgentExists, agent.FQDN, queue[len(queue)-1].Type)
+		}
+		return tx.CreateAgent(ctx, agent)
+	})
+	if err != nil {
+		return err
+	}
+	r.emit(ctx, eventFor(agent, dnsidlog.AgentStatePending))
+	return nil
 }
 
 // domain returns the agent's FQDN and its zone: the requested domain,

@@ -70,6 +70,15 @@ func refuseRegistration(raw []byte) int {
 	if u, err := url.Parse(req.CapabilitiesURL); req.CapabilitiesURL != "" && (err != nil || u.Scheme != "https" || u.Fragment != "") {
 		return http.StatusBadRequest
 	}
+	var members map[string]any
+	if json.Unmarshal(req.PublicKey, &members) != nil {
+		return http.StatusBadRequest
+	}
+	for _, v := range members {
+		if _, number := v.(float64); number {
+			return http.StatusBadRequest // the ISSUANCE entry cannot carry it
+		}
+	}
 	key, err := jwk.ParseKey(req.PublicKey)
 	if err != nil {
 		return http.StatusBadRequest
@@ -196,8 +205,16 @@ func stub(t *testing.T, healthy bool) string {
 	entity := keyProvider(t, "rfc8037-private")
 	entityPublic, err := jwk.ParseKey([]byte(entityKey))
 	require.NoError(t, err)
-	// createdAt is the last registration's time, which its entry carries.
+	// createdAt is the last registration's time, which its entry carries,
+	// and ref its stream's log reference: the record's, until the agent's
+	// name is registered again by name, which takes a fresh stream.
 	createdAt := time.Now().UTC().Truncate(time.Second)
+	ref := logRef
+	// held is whether a registration naming the stub's one name finds it
+	// taken while the agent is live. A refused registration clears it, so
+	// the apex scenario, which names it after the entity scenario's
+	// refusal, registers.
+	held := false
 	// issue builds the stub's ISSUANCE entry for the served key, signed by
 	// the entity key, and countersigned by the given provider when one is
 	// given.
@@ -210,7 +227,7 @@ func stub(t *testing.T, healthy bool) string {
 		if err != nil {
 			return nil, err
 		}
-		client, err := c2sptlog.New(logRef)
+		client, err := c2sptlog.New(ref)
 		if err != nil {
 			return nil, err
 		}
@@ -255,7 +272,7 @@ func stub(t *testing.T, healthy bool) string {
 	// closing is the stub's REVOCATION or RETIREMENT entry for the
 	// accepted ISSUANCE: chained to it and signed by the entity key alone.
 	closing := func(typ dnsidlog.LogEventType, reason string) ([]byte, error) {
-		client, err := c2sptlog.New(logRef)
+		client, err := c2sptlog.New(ref)
 		if err != nil {
 			return nil, err
 		}
@@ -325,17 +342,31 @@ func stub(t *testing.T, healthy bool) string {
 			return
 		}
 		if status := refuseRegistration(raw); status != 0 {
+			held = false
 			refuse(w, status, "bad_request")
 			return
 		}
 		var req struct {
+			Domain    string         `json:"domain"`
 			PublicKey map[string]any `json:"public_key"`
 		}
 		if !assert.NoError(t, json.Unmarshal(raw, &req)) {
 			refuse(w, http.StatusBadRequest, "bad_request")
 			return
 		}
-		key = req.PublicKey
+		if req.Domain != "" {
+			if held && revoked == "" && !retired {
+				refuse(w, http.StatusConflict, "agent_exists")
+				return
+			}
+			next, err := c2sptlog.GenerateStreamID()
+			if !assert.NoError(t, err) {
+				refuse(w, http.StatusInternalServerError, "internal")
+				return
+			}
+			ref = strings.TrimSuffix(logRef, stream) + next
+		}
+		key, held = req.PublicKey, true
 		activated, accepted, revoked, retired, lifecycle = false, nil, "", false, nil
 		log.reset()
 		createdAt = time.Now().UTC().Truncate(time.Second)
@@ -344,7 +375,7 @@ func stub(t *testing.T, healthy bool) string {
 			return
 		}
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":"` + fqdn + `","domain":"` + fqdn + `","status":"VERIFICATION","status_url":"u","issuance_entry":"` +
+		_, _ = w.Write([]byte(`{"id":"` + fqdn + `","domain":"` + fqdn + `","status":"VERIFICATION","status_url":"u","publication_config":{"log_ref":"` + ref + `"},"issuance_entry":"` +
 			base64.StdEncoding.EncodeToString(prepared) + `"}`))
 	})
 	mux.HandleFunc("GET /api/v1/agent", func(w http.ResponseWriter, r *http.Request) {
@@ -391,7 +422,7 @@ func stub(t *testing.T, healthy bool) string {
 			status, protocol["state"] = "READY", "ACTIVE"
 		}
 		body := map[string]any{"id": fqdn, "domain": fqdn, "dns_published": activated, "created_at": createdAt.Format(time.RFC3339), "publication_config": map[string]any{"publish_profile": rec.Version,
-			"ku_url": rec.KeyURI, "ek_url": rec.EntityKeyURI, "governance_id": rec.GovernanceID, "status_url": rec.StatusURI, "log_ref": rec.LogRef}}
+			"ku_url": rec.KeyURI, "ek_url": rec.EntityKeyURI, "governance_id": rec.GovernanceID, "status_url": rec.StatusURI, "log_ref": ref}}
 		if revoked != "" {
 			status, protocol["state"], protocol["revocationReason"] = "CANCELLED", "REVOKED", revoked
 			if activated {
@@ -410,7 +441,7 @@ func stub(t *testing.T, healthy bool) string {
 			case revoked != "":
 				head, record = "REVOCATION", "revoked"
 			}
-			body["chain_head"] = map[string]any{"type": head, "index": index, "lr": logRef + "@" + strconv.Itoa(index)}
+			body["chain_head"] = map[string]any{"type": head, "index": index, "lr": ref + "@" + strconv.Itoa(index)}
 			body["chain_record_status"] = record
 		}
 		body["status"], body["protocolStatus"] = status, protocol
@@ -443,7 +474,7 @@ func stub(t *testing.T, healthy bool) string {
 		result := func(status int) {
 			sum := sha256.Sum256(entry)
 			w.WriteHeader(status)
-			_, _ = fmt.Fprintf(w, `{"state":"accepted","entry_hash":%q,"index":%d,"lr":%q}`, hex.EncodeToString(sum[:]), index, logRef+"@"+strconv.FormatUint(index, 10))
+			_, _ = fmt.Fprintf(w, `{"state":"accepted","entry_hash":%q,"index":%d,"lr":%q}`, hex.EncodeToString(sum[:]), index, ref+"@"+strconv.FormatUint(index, 10))
 		}
 		if accepted != nil {
 			if bytes.Equal(entry, accepted) {
@@ -453,7 +484,7 @@ func stub(t *testing.T, healthy bool) string {
 			refuse(w, http.StatusUnprocessableEntity, "preparation_mismatch")
 			return
 		}
-		client, err := c2sptlog.New(logRef)
+		client, err := c2sptlog.New(ref)
 		if !assert.NoError(t, err) {
 			refuse(w, http.StatusInternalServerError, "internal")
 			return
@@ -540,6 +571,7 @@ func stub(t *testing.T, healthy bool) string {
 			return
 		}
 		rec := stubRecord()
+		rec.LogRef = ref
 		_ = json.NewEncoder(w).Encode(map[string]any{"fqdn": fqdn, "signingKid": entityKid, "canonicalContent": string(rec.CanonicalContent()), "tags": dnsid.Tags(rec)})
 	})
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/signature", func(w http.ResponseWriter, r *http.Request) {
@@ -822,13 +854,13 @@ func TestReport(t *testing.T) {
 		assert.Contains(t, stdout, "    register-malformed: a private key                       PASS\n")
 		assert.Contains(t, stdout, "  server-health\n    health                                                  PASS\n    version                                                 PASS\n  status-service\n    status-service                                          PASS\n    status-service-unknown                                  PASS\n    status-service-active                                   PASS\n")
 		assert.Contains(t, stdout, "\ntlog-write\n  tlog-issuance\n    tlog-issuance                                           PASS\n    tlog-issuance-acknowledged                              PASS\n    tlog-issuance-prepare                                   PASS\n    tlog-issuance-replay                                    PASS\n    tlog-issuance-tampered                                  PASS\n    tlog-issuance-not-an-entry                              PASS\n    tlog-issuance-not-prepared                              PASS\n")
-		assert.Contains(t, stdout, "\n77 passed, 0 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\n82 passed, 0 failed, 0 skipped\n")
 	})
 
 	t.Run("the apex scenario is skipped without --apex-zone", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", url)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "76 passed, 0 failed, 1 skipped")
+		assert.Contains(t, stdout, "81 passed, 0 failed, 1 skipped")
 	})
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
@@ -868,9 +900,9 @@ func TestReport(t *testing.T) {
 		assert.Equal(t, "agent-list", features[1].Name)
 		assert.Len(t, features[1].Elements, 4, "the walk, the page and the two refusals")
 		assert.Equal(t, "agent-register", features[2].Name)
-		assert.Len(t, features[2].Elements, 21, "five scenarios and the sixteen rows of the malformed outline")
+		assert.Len(t, features[2].Elements, 25, "eight scenarios and the seventeen rows of the malformed outline")
 		assert.Equal(t, "agent-retirement", features[3].Name)
-		assert.Len(t, features[3].Elements, 9, "five retire scenarios and four refusals")
+		assert.Len(t, features[3].Elements, 10, "five retire scenarios, four refusals and the name registered again")
 		assert.Equal(t, "agent-revoke", features[4].Name)
 		assert.Len(t, features[4].Elements, 13, "nine revoke and four cancel scenarios")
 		assert.Equal(t, "identity-record", features[5].Name)
@@ -887,10 +919,10 @@ func TestReport(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
 		code, stdout, _ := runArgs(t, "--base-url", url, "--apex-zone", fqdn, "--format", "dnsid-pretty,dnsid-markdown:"+path)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "77 passed, 0 failed, 0 skipped")
+		assert.Contains(t, stdout, "82 passed, 0 failed, 0 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Contains(t, string(md), "77 scenarios: 77 passed, 0 failed, 0 skipped")
+		assert.Contains(t, string(md), "82 scenarios: 82 passed, 0 failed, 0 skipped")
 		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 		assert.Contains(t, string(md), "| agent-register | a malformed registration is refused: a private key | PASS | - | - |")
 	})
@@ -931,20 +963,20 @@ func TestReport(t *testing.T) {
 // named one, registering nothing, when one is.
 func TestSpecSuite(t *testing.T) {
 	resolver := stubNameserver(t)
-	specReport := "    retire-wrong-id                                         PASS\n\nspec\n  ek-entity-key\n    ek-entity-key                                           PASS\n  ku-operational-key\n    ku-operational-key                                      PASS\n  log-checkpoint\n    log-checkpoint                                          PASS\n  log-issuance-entry\n    log-issuance-entry                                      PASS\n  log-tiles\n    log-tiles                                               PASS\n  record-published\n    record-published                                        PASS\n  su-status\n    su-status                                               PASS\n\ntlog-write\n"
+	specReport := "    reregister-retired                                      PASS\n\nspec\n  ek-entity-key\n    ek-entity-key                                           PASS\n  ku-operational-key\n    ku-operational-key                                      PASS\n  log-checkpoint\n    log-checkpoint                                          PASS\n  log-issuance-entry\n    log-issuance-entry                                      PASS\n  log-tiles\n    log-tiles                                               PASS\n  record-published\n    record-published                                        PASS\n  su-status\n    su-status                                               PASS\n\ntlog-write\n"
 
 	t.Run("with a resolver the spec suite joins the run", func(t *testing.T) {
 		code, stdout, stderr := runArgs(t, "--base-url", stub(t, true), "--resolver", resolver)
 		require.Equalf(t, 0, code, "stderr: %s\nstdout:\n%s", stderr, stdout)
 		assert.Contains(t, stdout, specReport)
-		assert.Contains(t, stdout, "\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n83 passed, 0 failed, 1 skipped\n")
+		assert.Contains(t, stdout, "\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n88 passed, 0 failed, 1 skipped\n")
 	})
 
 	t.Run("without a resolver the spec suite is left out", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", stub(t, true))
 		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "spec\n")
-		assert.Contains(t, stdout, "\n76 passed, 0 failed, 1 skipped\n")
+		assert.Contains(t, stdout, "\n81 passed, 0 failed, 1 skipped\n")
 	})
 
 	t.Run("the hand-over registers one agent and activates it", func(t *testing.T) {
