@@ -1,0 +1,120 @@
+package registry
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
+)
+
+// closingEntry is the entry that moves an agent into each closing state.
+var closingEntry = map[dnsidlog.AgentState]dnsidlog.LogEventType{
+	dnsidlog.AgentStateRevoked: dnsidlog.LogEventRevocation,
+	dnsidlog.AgentStateRetired: dnsidlog.LogEventRetirement,
+}
+
+// agentStatus is the status of agent with queue, its rows in sequence
+// order, leaving out a row of another registration of the name that a read
+// without the claim can see; a row the head covers, kept while DNS
+// catches up, is not pending.
+// A closed agent whose head leaves it ACTIVE has its closing entry pending
+// even when queue missed the row, since that entry is journaled before the
+// move.
+func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus {
+	queue = ownRows(agent, queue)
+	status := &AgentStatus{Agent: agent}
+	h := agent.Head
+	if h != nil {
+		status.Head = &LogPosition{Type: h.Type, Index: h.Index, LogRef: string(r.streamReference(agent).FinalEventRef(h.Index))}
+	}
+	switch n := len(queue); {
+	case n > 0 && (h == nil || queue[n-1].Sequence > h.Sequence):
+		status.Pending = queue[n-1].Type
+	case h != nil && impliedStates[h.Type] == dnsidlog.AgentStateActive:
+		status.Pending = closingEntry[agent.State]
+	}
+	return status
+}
+
+// ownRows is queue without the rows of another registration of the name,
+// which a read without the claim can see.
+func ownRows(agent *Agent, queue []*PendingEntry) []*PendingEntry {
+	return slices.DeleteFunc(slices.Clone(queue), func(e *PendingEntry) bool {
+		stream, ok := entryStream(e.Entry)
+		return ok && stream != agent.StreamID
+	})
+}
+
+// entryStream is the stream an entry's lr names, with ok false when the
+// entry carries no lr that parses.
+func entryStream(entry []byte) (string, bool) {
+	var named struct {
+		LR string `json:"lr"`
+	}
+	if err := json.Unmarshal(entry, &named); err != nil {
+		return "", false
+	}
+	ref, err := c2sptlog.ParseReference(named.LR)
+	if err != nil {
+		return "", false
+	}
+	return ref.StreamID, true
+}
+
+// appendEntry signs event, timestamped by the caller, chained to the tail
+// of the agent's queue or to its head, journals it at the next sequence,
+// and settles the queue through resume, which makes the move the entry
+// implies from the row. A failed move answers its error and keeps the row
+// for a retry or the resume pending process.
+func (r *Registry) appendEntry(ctx context.Context, agent *Agent, queue []*PendingEntry, event dnsidlog.LogEvent) (*Agent, bool, error) {
+	name := agent.FQDN
+	tail, bound, err := r.queueTail(agent, queue)
+	if err != nil {
+		return nil, false, err
+	}
+	entry, err := r.signSuccessor(agent, tail, event)
+	if err != nil {
+		return nil, false, err
+	}
+	// The entry cannot be below a size the log has shown either, so the
+	// lookup starts at the higher of the two without a call.
+	from := max(bound, r.logSize.Load())
+	if err := r.journalEntry(ctx, name, tail.Sequence+1, event.Type, entry, from); err != nil {
+		return nil, false, err
+	}
+	return r.resume(ctx, name)
+}
+
+// queueTail is what the agent's next entry chains from: the link of the
+// last row of its queue, or its head when the queue is empty. bound is
+// where that entry's lookup can start, since it cannot be in the log
+// before its predecessor.
+func (r *Registry) queueTail(agent *Agent, queue []*PendingEntry) (tail ChainHead, bound uint64, err error) {
+	if len(queue) > 0 {
+		last := queue[len(queue)-1]
+		link, _, err := r.link(agent, last)
+		if err != nil {
+			return ChainHead{}, 0, err
+		}
+		return link, last.FromSize, nil
+	}
+	if agent.Head == nil {
+		return ChainHead{}, 0, fmt.Errorf("registry: %s has no ISSUANCE to chain from", agent.FQDN)
+	}
+	return *agent.Head, agent.Head.Index, nil
+}
+
+// resumeAcknowledged settles the agent's queue through resume, waiting
+// for a call that holds the agent. It returns whether rows are left,
+// ErrEntryBusy when ctx ends while it waits, and resume's error.
+func (r *Registry) resumeAcknowledged(ctx context.Context, fqdn string) (bool, error) {
+	if err := r.claimWait(ctx, fqdn); err != nil {
+		return false, err
+	}
+	defer r.release(fqdn)
+	_, pending, err := r.resume(ctx, fqdn)
+	return pending, err
+}
