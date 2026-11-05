@@ -116,14 +116,14 @@ func entryEvent(entry []byte) (dnsidlog.LogEvent, error) {
 }
 
 // queuedMove is the store move e implies, at the entry's own reason and
-// time: a REVOCATION's revoke and a RETIREMENT's retire. An ISSUANCE moves
-// nothing until its finish, so its move is nil.
+// time: a REVOCATION's revoke and a RETIREMENT's retire. An ISSUANCE or a
+// KEY_ROTATION moves nothing until its finish, so its move is nil.
 func queuedMove(e *PendingEntry) (func(*Agent) error, error) {
 	state, ok := impliedStates[e.Type]
 	if !ok {
 		return nil, fmt.Errorf("registry: no finish for a %s entry", e.Type)
 	}
-	if e.Type == dnsidlog.LogEventIssuance {
+	if e.Type == dnsidlog.LogEventIssuance || e.Type == dnsidlog.LogEventKeyRotation {
 		return nil, nil
 	}
 	event, err := entryEvent(e.Entry)
@@ -146,14 +146,21 @@ func contradicted(agent *Agent, e *PendingEntry, err error) error {
 }
 
 // project returns a copy of agent moved as its queue says, writing
-// nothing: the state a request decides from. An agent already in an
-// entry's state is left alone. It returns errContradicted wrapped for a
-// move the table refuses.
+// nothing: the state a request decides from, with the key of the last
+// queued KEY_ROTATION. An agent already in an entry's state is left alone.
+// It returns errContradicted wrapped for a move the table refuses.
 func project(agent *Agent, queue []*PendingEntry) (*Agent, error) {
-	// The moves set only the state, its time and the reason, so a shallow
-	// copy keeps them off the stored agent.
+	// The moves set only the state, its time, the reason and the key, so a
+	// shallow copy keeps them off the stored agent.
 	projected := *agent
 	for _, e := range queue {
+		if e.Type == dnsidlog.LogEventKeyRotation {
+			key, err := rotatedKey(e.Entry)
+			if err != nil {
+				return nil, err
+			}
+			projected.OperationalKey = key
+		}
 		move, err := queuedMove(e)
 		if err != nil {
 			return nil, err
@@ -242,7 +249,7 @@ func (r *Registry) resume(ctx context.Context, fqdn string) (*Agent, bool, error
 			pending = true
 			break
 		}
-		if synced != nil || e.Type != dnsidlog.LogEventIssuance && agent.State != impliedStates[e.Type] {
+		if synced != nil || movesState(e.Type) && agent.State != impliedStates[e.Type] {
 			pending = true
 			continue
 		}
@@ -256,6 +263,12 @@ func (r *Registry) resume(ctx context.Context, fqdn string) (*Agent, bool, error
 		return nil, false, moveErr
 	}
 	return agent, pending, nil
+}
+
+// movesState reports whether an entry of typ has a store move that
+// resume makes before its finish: a REVOCATION's or a RETIREMENT's.
+func movesState(typ dnsidlog.LogEventType) bool {
+	return typ != dnsidlog.LogEventIssuance && typ != dnsidlog.LogEventKeyRotation
 }
 
 // walk puts e in the log when the head does not cover it yet: the chain
@@ -326,7 +339,8 @@ func closes(queue []*PendingEntry) bool {
 	})
 }
 
-// finish advances the agent's head to link, e's at its index. An ISSUANCE
+// finish advances the agent's head to link, e's at its index, and for a
+// KEY_ROTATION makes its new key the agent's in the same write. An ISSUANCE
 // with activate also moves a PROVISIONING agent to ACTIVE; without it, or
 // for an agent revoked meanwhile, the state stays.
 func (r *Registry) finish(ctx context.Context, e *PendingEntry, link ChainHead, activate bool) (*Agent, error) {
@@ -346,6 +360,11 @@ func (r *Registry) finish(ctx context.Context, e *PendingEntry, link ChainHead, 
 			}
 		} else if a.Head == nil || a.Head.EventID != prev || a.Head.Sequence+1 != link.Sequence {
 			return fmt.Errorf("registry: the stream of %s moved while its %s entry was appended", a.FQDN, e.Type)
+		}
+		if e.Type == dnsidlog.LogEventKeyRotation {
+			if err := rotateKey(a, e.Entry); err != nil {
+				return err
+			}
 		}
 		a.Head = &link
 		return nil

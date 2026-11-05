@@ -6,6 +6,7 @@ import (
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -51,8 +52,8 @@ func TestChainVectors(t *testing.T) {
 }
 
 // TestLink: an ISSUANCE's link hashes ACTIVE whatever state the agent is
-// in, and a REVOCATION chained to it hashes REVOKED and names it as its
-// predecessor.
+// in, a REVOCATION chained to it hashes REVOKED and names it as its
+// predecessor, and a KEY_ROTATION hashes ACTIVE with its new key.
 func TestLink(t *testing.T) {
 	const fqdn = "alice.agents.example.test"
 	r, _, store := transitionRegistry(t)
@@ -84,6 +85,27 @@ func TestLink(t *testing.T) {
 	assert.Equal(t, issued.EventID, prev)
 	assert.Equal(t, thumbs(dnsidlog.AgentStateRevoked), link.StateHash)
 
-	_, _, err = r.link(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventKeyRotation, Entry: revocation})
-	assert.ErrorContains(t, err, "no finish for a KEY_ROTATION entry")
+	newKey, err := ParseOperationalKey(testkeys.JWK(t, "ed25519-c"))
+	require.NoError(t, err)
+	newJWK, err := jwk.ParseKey(newKey.raw)
+	require.NoError(t, err)
+	rotation, _, err := r.chainSuccessor(a, issued, dnsidlog.LogEvent{
+		Type:                          dnsidlog.LogEventKeyRotation,
+		Domain:                        fqdn,
+		Timestamp:                     t0.Add(time.Minute).Truncate(time.Second),
+		PreviousOperationalThumbprint: a.OperationalKey.thumbprint(),
+		NewOperationalThumbprint:      newKey.thumbprint(),
+		NewOperationalPublicKey:       newJWK,
+	})
+	require.NoError(t, err)
+	raw, err := rotation.Bytes()
+	require.NoError(t, err)
+	link, prev, err = r.link(a, &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventKeyRotation, Entry: raw})
+	require.NoError(t, err)
+	assert.Equal(t, issued.EventID, prev)
+	assert.Equal(t, stateHash(fqdn, string(dnsidlog.AgentStateActive), r.signer.PublicJWK().thumbprint(), newKey.thumbprint()), link.StateHash, "ACTIVE with new_thumb")
+	assert.True(t, link.Timestamp.Equal(t0.Add(time.Minute).Truncate(time.Second)), "the entry's ts")
+
+	_, _, err = r.link(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventMigration, Entry: revocation})
+	assert.ErrorContains(t, err, "no finish for a MIGRATION entry")
 }

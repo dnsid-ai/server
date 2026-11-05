@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,6 +20,7 @@ import (
 	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
 	signermemory "github.com/dnsid-ai/server/components/signer/memory"
 	"github.com/dnsid-ai/server/components/store/sqlite"
+	"github.com/dnsid-ai/server/components/tlog/tessera"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
 	"github.com/dnsid-ai/server/testkeys"
@@ -481,7 +483,7 @@ func TestGetAgentStatusChainHead(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &accepted))
 	require.NotNil(t, accepted.Index)
 	require.NotNil(t, accepted.Lr)
-	assert.Equal(t, generated.ChainHead{Type: generated.LogEventTypeISSUANCE, Index: *accepted.Index, Lr: *accepted.Lr}, *detail.ChainHead, "what a resubmit answers")
+	assert.Equal(t, generated.ChainHead{Type: generated.LogEventTypeISSUANCE, Index: *accepted.Index, EventId: eventID(t, lr, entry), Lr: *accepted.Lr}, *detail.ChainHead, "what a resubmit answers")
 
 	t.Run("revoked after the 202", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
@@ -533,6 +535,42 @@ func TestGetAgentStatusChainHead(t *testing.T) {
 		assert.Nil(t, detail.ChainHead)
 		assert.Nil(t, detail.ChainRecordStatus, "a cancel writes no entry")
 	})
+}
+
+// refusingLog is a tessera log whose Append fails once refuse is set.
+type refusingLog struct {
+	*tessera.Log
+	refuse atomic.Bool
+}
+
+func (l *refusingLog) Append(ctx context.Context, entry []byte) (uint64, error) {
+	if l.refuse.Load() {
+		return 0, errors.New("the log refuses the entry")
+	}
+	return l.Log.Append(ctx, entry)
+}
+
+// TestGetAgentStatusKeyRotationPending: while a KEY_ROTATION is journaled
+// and the log refuses it, the status says key_rotation_pending, keeps the
+// ISSUANCE as the head with its event ID, and ku serves the old key.
+func TestGetAgentStatusKeyRotationPending(t *testing.T) {
+	l := &refusingLog{Log: openTLog(t)}
+	h, r, _ := issuanceServer(t, l)
+	activateAgent(t, h, r)
+	issued := agentStatus(t, h).ChainHead
+	l.refuse.Store(true)
+
+	resp, body := postEntry(t, h, issuanceFQDN, "events", "", signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", nil))
+	require.Equalf(t, http.StatusAccepted, resp.StatusCode, "body: %s", body)
+	detail := agentStatus(t, h)
+	assert.Equal(t, "key_rotation_pending", record(detail))
+	assert.Equal(t, generated.RegistryStatusREADY, detail.Status)
+	require.NotNil(t, detail.ChainHead)
+	assert.Equal(t, *issued, *detail.ChainHead, "the ISSUANCE stays the head")
+	assert.NotEmpty(t, detail.ChainHead.EventId)
+	agent, err := r.Get(context.Background(), issuanceFQDN)
+	require.NoError(t, err)
+	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), agent.OperationalKey.KID(), "ku serves the old key")
 }
 
 // record is the status's chain_record_status, empty when absent.

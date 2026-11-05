@@ -641,7 +641,7 @@ func TestRunWarns(t *testing.T) {
 	key, _ := publicJWK(t)
 	agent, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
-	require.NoError(t, pending.Put(ctx, &registry.PendingEntry{FQDN: agent.FQDN, Type: dnsidlog.LogEventKeyRotation, Entry: []byte("entry"), MarkedAt: t0.Add(-time.Hour)}))
+	require.NoError(t, pending.Put(ctx, &registry.PendingEntry{FQDN: agent.FQDN, Type: dnsidlog.LogEventMigration, Entry: []byte("entry"), MarkedAt: t0.Add(-time.Hour)}))
 
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -649,7 +649,7 @@ func TestRunWarns(t *testing.T) {
 		defer close(done)
 		r.Run(runCtx, time.Hour)
 	}()
-	want := `level=WARN msg="pending log entry" fqdn=` + agent.FQDN + ` seq=0 type=KEY_ROTATION age=1h0m0s attempts=1 last_error="registry: no finish for a KEY_ROTATION entry"`
+	want := `level=WARN msg="pending log entry" fqdn=` + agent.FQDN + ` seq=0 type=MIGRATION age=1h0m0s attempts=1 last_error="registry: no finish for a MIGRATION entry"`
 	assert.Eventually(t, func() bool { return strings.Contains(logs.String(), want) }, 5*time.Second, 10*time.Millisecond)
 	stop()
 	<-done

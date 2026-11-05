@@ -10,12 +10,13 @@ import (
 
 // Defines values for AgentDetailChainRecordStatus.
 const (
-	AgentDetailChainRecordStatusActive            AgentDetailChainRecordStatus = "active"
-	AgentDetailChainRecordStatusIssuancePending   AgentDetailChainRecordStatus = "issuance_pending"
-	AgentDetailChainRecordStatusRetired           AgentDetailChainRecordStatus = "retired"
-	AgentDetailChainRecordStatusRetirementPending AgentDetailChainRecordStatus = "retirement_pending"
-	AgentDetailChainRecordStatusRevocationPending AgentDetailChainRecordStatus = "revocation_pending"
-	AgentDetailChainRecordStatusRevoked           AgentDetailChainRecordStatus = "revoked"
+	AgentDetailChainRecordStatusActive             AgentDetailChainRecordStatus = "active"
+	AgentDetailChainRecordStatusIssuancePending    AgentDetailChainRecordStatus = "issuance_pending"
+	AgentDetailChainRecordStatusKeyRotationPending AgentDetailChainRecordStatus = "key_rotation_pending"
+	AgentDetailChainRecordStatusRetired            AgentDetailChainRecordStatus = "retired"
+	AgentDetailChainRecordStatusRetirementPending  AgentDetailChainRecordStatus = "retirement_pending"
+	AgentDetailChainRecordStatusRevocationPending  AgentDetailChainRecordStatus = "revocation_pending"
+	AgentDetailChainRecordStatusRevoked            AgentDetailChainRecordStatus = "revoked"
 )
 
 // Valid indicates whether the value is a known member of the AgentDetailChainRecordStatus enum.
@@ -24,6 +25,8 @@ func (e AgentDetailChainRecordStatus) Valid() bool {
 	case AgentDetailChainRecordStatusActive:
 		return true
 	case AgentDetailChainRecordStatusIssuancePending:
+		return true
+	case AgentDetailChainRecordStatusKeyRotationPending:
 		return true
 	case AgentDetailChainRecordStatusRetired:
 		return true
@@ -322,7 +325,8 @@ type AgentDetail struct {
 	ChainHead *ChainHead `json:"chain_head,omitempty"`
 
 	// ChainRecordStatus Where the agent's log entries stand: `issuance_pending`,
-	// `revocation_pending` or `retirement_pending` while the registry
+	// `key_rotation_pending`, `revocation_pending` or
+	// `retirement_pending` while the registry
 	// holds that entry and has not finished it, named for the last one
 	// when several wait; `active`, `revoked` or `retired` once
 	// `chain_head` is the agent's last entry; absent while the agent
@@ -378,7 +382,8 @@ type AgentDetail struct {
 }
 
 // AgentDetailChainRecordStatus Where the agent's log entries stand: `issuance_pending`,
-// `revocation_pending` or `retirement_pending` while the registry
+// `key_rotation_pending`, `revocation_pending` or
+// `retirement_pending` while the registry
 // holds that entry and has not finished it, named for the last one
 // when several wait; `active`, `revoked` or `retired` once
 // `chain_head` is the agent's last entry; absent while the agent
@@ -416,6 +421,9 @@ type AgentProtocolStatus struct {
 
 // ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
 type ChainHead struct {
+	// EventId The entry's logical event ID, which a client compares with its own entry's to tell when that entry is the head.
+	EventId string `json:"event_id"`
+
 	// Index The entry's index in the log.
 	Index uint64 `json:"index"`
 

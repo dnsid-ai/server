@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
@@ -28,6 +29,40 @@ type ChainHead struct {
 	StateHash string `json:"state_hash"`
 	// Index is the entry's index in the log.
 	Index uint64 `json:"index"`
+	// Timestamp is the entry's ts, which the next entry's may not
+	// precede; zero on a head finished before heads kept it.
+	Timestamp time.Time `json:"-"`
+}
+
+// chainHeadJSON is ChainHead as the store keeps it, with Timestamp as
+// Unix nanoseconds like the store's other times.
+type chainHeadJSON struct {
+	plainChainHead
+	TS int64 `json:"ts,omitempty"`
+}
+
+type plainChainHead ChainHead
+
+// MarshalJSON implements json.Marshaler.
+func (h ChainHead) MarshalJSON() ([]byte, error) {
+	v := chainHeadJSON{plainChainHead: plainChainHead(h)}
+	if !h.Timestamp.IsZero() {
+		v.TS = h.Timestamp.UnixNano()
+	}
+	return json.Marshal(v)
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (h *ChainHead) UnmarshalJSON(b []byte) error {
+	var v chainHeadJSON
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*h = ChainHead(v.plainChainHead)
+	if v.TS != 0 {
+		h.Timestamp = time.Unix(0, v.TS).UTC()
+	}
+	return nil
 }
 
 // stateHash is the log method's hash of a lifecycle state:
@@ -76,15 +111,17 @@ func entryChain(entry []byte) (id string, seq uint64, prev string, err error) {
 
 // impliedStates is the state each entry type leaves the agent in.
 var impliedStates = map[dnsidlog.LogEventType]dnsidlog.AgentState{
-	dnsidlog.LogEventIssuance:   dnsidlog.AgentStateActive,
-	dnsidlog.LogEventRevocation: dnsidlog.AgentStateRevoked,
-	dnsidlog.LogEventRetirement: dnsidlog.AgentStateRetired,
+	dnsidlog.LogEventIssuance:    dnsidlog.AgentStateActive,
+	dnsidlog.LogEventKeyRotation: dnsidlog.AgentStateActive,
+	dnsidlog.LogEventRevocation:  dnsidlog.AgentStateRevoked,
+	dnsidlog.LogEventRetirement:  dnsidlog.AgentStateRetired,
 }
 
 // link is the head the agent has once e is finished, Index aside. The
 // state hash is of the state e implies, whatever state the agent is in,
-// so a REVOCATION queued behind an ISSUANCE chains to its ACTIVE hash. It
-// also returns e's predecessor's event ID.
+// so a REVOCATION queued behind an ISSUANCE chains to its ACTIVE hash; its
+// key is a KEY_ROTATION's new_thumb and the agent's key otherwise. It also
+// returns e's predecessor's event ID.
 func (r *Registry) link(agent *Agent, e *PendingEntry) (head ChainHead, prev string, err error) {
 	state, ok := impliedStates[e.Type]
 	if !ok {
@@ -94,8 +131,16 @@ func (r *Registry) link(agent *Agent, e *PendingEntry) (head ChainHead, prev str
 	if err != nil {
 		return ChainHead{}, "", err
 	}
-	hash := stateHash(agent.FQDN, string(state), r.signer.PublicJWK().thumbprint(), agent.OperationalKey.thumbprint())
-	return ChainHead{Type: e.Type, Sequence: seq, EventID: id, StateHash: hash}, prev, nil
+	event, err := entryEvent(e.Entry)
+	if err != nil {
+		return ChainHead{}, "", err
+	}
+	key := agent.OperationalKey.thumbprint()
+	if e.Type == dnsidlog.LogEventKeyRotation {
+		key = event.NewOperationalThumbprint
+	}
+	hash := stateHash(agent.FQDN, string(state), r.signer.PublicJWK().thumbprint(), key)
+	return ChainHead{Type: e.Type, Sequence: seq, EventID: id, StateHash: hash, Timestamp: event.Timestamp.UTC()}, prev, nil
 }
 
 // errUnprepared reports an event dnsid-go refuses to prepare.

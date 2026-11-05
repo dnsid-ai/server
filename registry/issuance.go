@@ -18,22 +18,23 @@ import (
 )
 
 // ErrInvalidEntry reports a submitted entry the registry cannot take:
-// not a c2sp-tlog envelope for the agent's stream, not an ISSUANCE, not
-// in canonical form, or timestamped after the registry's clock. The error
+// not a c2sp-tlog envelope for the agent's stream, of a type it does not
+// take, not in canonical form, timestamped after the registry's clock or
+// before its predecessor, or carrying a new key it refuses. The error
 // wraps the reason.
 var ErrInvalidEntry = errors.New("registry: invalid entry")
 
 // ErrPreparationMismatch reports a submitted entry whose fields are not
 // this agent's (its domain, the entity as gi, the entity key or the
 // registered key), or that differs from the entry already submitted.
-var ErrPreparationMismatch = errors.New("registry: the entry is not this agent's ISSUANCE")
+var ErrPreparationMismatch = errors.New("registry: the entry is not this agent's")
 
 // ErrSignatureInvalid reports a submitted entry whose signatures do not
-// verify against the keys it names, or that lacks the countersignature.
+// verify against the keys it names, or that lacks one its type requires.
 // The error wraps the reason.
 var ErrSignatureInvalid = errors.New("registry: the entry's signatures do not verify")
 
-// SubmissionState is where a submitted ISSUANCE entry is.
+// SubmissionState is where a submitted entry is.
 type SubmissionState string
 
 const (
@@ -43,8 +44,8 @@ const (
 	SubmissionAccepted SubmissionState = "accepted"
 )
 
-// Submission is Activate's answer: the entry's hash, and once it is in
-// the log its index and final event reference, <lr>@<index>.
+// Submission is Submit's answer: the entry's hash, and once it is in the
+// log its index and final event reference, <lr>@<index>.
 type Submission struct {
 	State     SubmissionState
 	EntryHash string
@@ -109,6 +110,39 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent, at time.Ti
 		return nil, fmt.Errorf("registry: encoding the ISSUANCE entry of %s: %w", agent.FQDN, err)
 	}
 	return raw, nil
+}
+
+// Submit takes an entry the agent signed for its stream, by its type: an
+// ISSUANCE goes to Activate, and a KEY_ROTATION signed with the agent's
+// current key and its new one is checked and journaled, and Run appends
+// it and makes the new key current once it is in the log; any other entry
+// gets Activate's answer. A KEY_ROTATION answers as an ISSUANCE does:
+// SubmissionSubmitting while it is journaled and SubmissionAccepted once
+// it is the agent's head, for the same bytes sent again. For it Submit
+// returns ErrInvalidDomain, ErrAgentNotFound, ErrEntryBusy when ctx ends
+// while it waits for another call on the agent, ErrInvalidEntry for an
+// entry that does not parse for the agent's stream, is timestamped after
+// the registry's clock or before the entry it follows, is not in
+// canonical form, or whose new key is refused, is the current key or the
+// entity key, ErrPreparationMismatch for another agent's entry, a
+// *TransitionError for an agent that is not ACTIVE once its queue is
+// counted, ErrStaleKey when the key it replaces is not the current one,
+// ErrStaleChain when it does not follow the last entry submitted,
+// ErrSignatureInvalid for a missing or failing signature,
+// ErrLogUnavailable while an accepted entry is read back, and the
+// journal's or the store's error.
+func (r *Registry) Submit(ctx context.Context, fqdn string, entry []byte) (*Submission, error) {
+	var typed struct {
+		Type dnsidlog.LogEventType `json:"type"`
+	}
+	if json.Unmarshal(entry, &typed) != nil || typed.Type != dnsidlog.LogEventKeyRotation {
+		return r.Activate(ctx, fqdn, entry)
+	}
+	name, err := dnsid.NormalizeFQDN(fqdn)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
+	}
+	return r.rotate(ctx, name, entry)
 }
 
 // Activate checks the agent's countersigned ISSUANCE entry, its fields

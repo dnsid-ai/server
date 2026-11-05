@@ -1,7 +1,9 @@
 package registry
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -9,6 +11,7 @@ import (
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 )
 
@@ -94,4 +97,212 @@ func submittedState(agent *Agent, queue []*PendingEntry) dnsidlog.AgentState {
 		return dnsidlog.AgentStateActive
 	}
 	return agent.State
+}
+
+// ErrStaleChain reports a KEY_ROTATION that does not take the next place
+// in the agent's stream: its seq, prev_event_id or prev_state_hash is not
+// the one after the last entry submitted for the agent. The caller
+// prepares the rotation again.
+var ErrStaleChain = errors.New("registry: the entry does not follow the agent's last entry")
+
+// rotate journals a KEY_ROTATION under the claim, waiting for a call
+// that holds the agent, and hands it to Run as Activate does; the new key
+// becomes current when the entry is finished in the log.
+func (r *Registry) rotate(ctx context.Context, name string, entry []byte) (*Submission, error) {
+	if err := r.claimWait(ctx, name); err != nil {
+		return nil, err
+	}
+	result, err := r.rotateClaimed(ctx, name, entry)
+	r.release(name)
+	if err == nil && result.State == SubmissionSubmitting {
+		select {
+		case r.acknowledged <- name:
+		default:
+			// The resume pending process resumes it.
+		}
+	}
+	return result, err
+}
+
+// rotateClaimed answers bytes already submitted from the queue or from
+// the head, and otherwise checks the entry against the agent projected
+// through its queue and journals it at the next sequence. Nothing reads
+// the log before the journal write.
+func (r *Registry) rotateClaimed(ctx context.Context, name string, entry []byte) (*Submission, error) {
+	queue, err := r.journal.Pending(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	stored, err := r.store.GetAgent(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	queue = ownRows(stored, queue)
+	for _, e := range queue {
+		if bytes.Equal(e.Entry, entry) {
+			return &Submission{State: SubmissionSubmitting, EntryHash: hashHex(entry)}, nil
+		}
+	}
+	if result, ok, err := r.loggedHead(ctx, stored, entry); ok || err != nil {
+		return result, err
+	}
+	agent, err := project(stored, queue)
+	if err != nil {
+		return nil, err
+	}
+	state := submittedState(agent, queue)
+	var tail ChainHead
+	var bound uint64
+	if state == dnsidlog.AgentStateActive {
+		if tail, bound, err = r.queueTail(agent, queue); err != nil {
+			return nil, err
+		}
+	}
+	if err := r.checkRotation(agent, state, tail, entry); err != nil {
+		return nil, err
+	}
+	// As in appendEntry, the lookup starts at the higher of the bound and
+	// the size the log has shown, without a call.
+	from := max(bound, r.logSize.Load())
+	if err := r.journalEntry(ctx, name, tail.Sequence+1, dnsidlog.LogEventKeyRotation, entry, from); err != nil {
+		return nil, err
+	}
+	return &Submission{State: SubmissionSubmitting, EntryHash: hashHex(entry)}, nil
+}
+
+// loggedHead answers entry as accepted, with ok true, when it is the
+// agent's head: its event ID is the head's and the log holds its exact
+// bytes at the head's index. It reads the log only when the event IDs
+// match, and returns ErrLogUnavailable when that read fails.
+func (r *Registry) loggedHead(ctx context.Context, agent *Agent, entry []byte) (*Submission, bool, error) {
+	id, _, _, err := entryChain(entry)
+	if err != nil || agent.Head == nil || agent.Head.EventID != id {
+		return nil, false, nil
+	}
+	logged, err := r.tlog.Find(ctx, agent.FQDN, agent.Head.Index)
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: reading the head of %s: %w", ErrLogUnavailable, agent.FQDN, err)
+	}
+	if len(logged) == 0 || logged[0].Index != agent.Head.Index || !bytes.Equal(logged[0].Entry, entry) {
+		return nil, false, nil
+	}
+	ref := string(r.streamReference(agent).FinalEventRef(agent.Head.Index))
+	return &Submission{State: SubmissionAccepted, EntryHash: hashHex(entry), Index: agent.Head.Index, LogRef: ref}, true, nil
+}
+
+// checkRotation checks a submitted KEY_ROTATION against agent, projected
+// through its queue and in state, and tail, the entry it must follow: the
+// entry itself first, then whose it is, the agent's state, the key it
+// replaces and its chain, and the signatures last.
+func (r *Registry) checkRotation(agent *Agent, state dnsidlog.AgentState, tail ChainHead, entry []byte) error {
+	client, err := c2sptlog.New(r.streamReference(agent).String())
+	if err != nil {
+		return fmt.Errorf("registry: log reference of %s: %w", agent.FQDN, err)
+	}
+	submitted, err := client.ParsePreparedEvent(entry)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidEntry, err)
+	}
+	event, err := submitted.Event()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidEntry, err)
+	}
+	if event.Type != dnsidlog.LogEventKeyRotation {
+		return fmt.Errorf("%w: a %s entry, not a KEY_ROTATION", ErrInvalidEntry, event.Type)
+	}
+	switch {
+	case event.Timestamp.After(r.now()):
+		return fmt.Errorf("%w: the entry is timestamped %s, after the registry's clock", ErrInvalidEntry, event.Timestamp.UTC().Format(time.RFC3339))
+	case !tail.Timestamp.IsZero() && event.Timestamp.Before(tail.Timestamp):
+		return fmt.Errorf("%w: the entry is timestamped %s, before the entry it follows", ErrInvalidEntry, event.Timestamp.UTC().Format(time.RFC3339))
+	}
+	key, err := eventKey(event)
+	if err != nil {
+		return fmt.Errorf("%w: new_ku: %w", ErrInvalidEntry, err)
+	}
+	if key.thumbprint() != event.NewOperationalThumbprint {
+		return fmt.Errorf("%w: new_thumb is not the thumbprint of new_ku", ErrInvalidEntry)
+	}
+	switch key.thumbprint() {
+	case agent.OperationalKey.thumbprint():
+		return fmt.Errorf("%w: the new key is the current operational key of %s", ErrInvalidEntry, agent.FQDN)
+	case r.signer.PublicJWK().thumbprint():
+		return fmt.Errorf("%w: the new key is the entity key", ErrInvalidEntry)
+	}
+	canonical, err := submitted.Bytes()
+	if err != nil || !bytes.Equal(canonical, entry) {
+		return fmt.Errorf("%w: the entry is not in canonical form", ErrInvalidEntry)
+	}
+	if event.Domain != agent.FQDN {
+		return fmt.Errorf("%w: the entry names %s, not %s", ErrPreparationMismatch, event.Domain, agent.FQDN)
+	}
+	if state != dnsidlog.AgentStateActive {
+		return &TransitionError{From: state, To: dnsidlog.AgentStateActive}
+	}
+	if event.PreviousOperationalThumbprint != agent.OperationalKey.thumbprint() {
+		return fmt.Errorf("%w: prev_thumb %s is not the key of %s, whose kid is %s", ErrStaleKey, event.PreviousOperationalThumbprint, agent.FQDN, agent.OperationalKey.KID())
+	}
+	var chain struct {
+		Seq  uint64 `json:"seq"`
+		Prev string `json:"prev_event_id"`
+		Hash string `json:"prev_state_hash"`
+	}
+	if err := json.Unmarshal(entry, &chain); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidEntry, err)
+	}
+	if chain.Seq != tail.Sequence+1 || chain.Prev != tail.EventID || chain.Hash != tail.StateHash {
+		return fmt.Errorf("%w: the entry is seq %d after %s, and the last entry submitted for %s is seq %d, %s; prepare the rotation again",
+			ErrStaleChain, chain.Seq, chain.Prev, agent.FQDN, tail.Sequence, tail.EventID)
+	}
+	previous, err := jwk.ParseKey(agent.OperationalKey.raw)
+	if err != nil {
+		return fmt.Errorf("registry: operational key of %s: %w", agent.FQDN, err)
+	}
+	keys := map[c2sptlog.SignerRole]jwk.Key{
+		c2sptlog.SignerPreviousOperational: previous,
+		c2sptlog.SignerNewOperational:      event.NewOperationalPublicKey,
+	}
+	if err := verifySignatures(submitted, entry, keys); err != nil {
+		return fmt.Errorf("%w: %w", ErrSignatureInvalid, err)
+	}
+	return nil
+}
+
+// eventKey is a KEY_ROTATION's new_ku as ParseOperationalKey takes it.
+func eventKey(event dnsidlog.LogEvent) (OperationalKey, error) {
+	if event.NewOperationalPublicKey == nil {
+		return OperationalKey{}, fmt.Errorf("%w: no key", ErrInvalidOperationalKey)
+	}
+	raw, err := json.Marshal(event.NewOperationalPublicKey)
+	if err != nil {
+		return OperationalKey{}, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
+	}
+	return ParseOperationalKey(raw)
+}
+
+// rotatedKey is the new key of a journaled KEY_ROTATION.
+func rotatedKey(entry []byte) (OperationalKey, error) {
+	event, err := entryEvent(entry)
+	if err != nil {
+		return OperationalKey{}, err
+	}
+	return eventKey(event)
+}
+
+// rotateKey makes a KEY_ROTATION's new key the agent's, when the agent's
+// key is the one the entry replaces.
+func rotateKey(a *Agent, entry []byte) error {
+	event, err := entryEvent(entry)
+	if err != nil {
+		return err
+	}
+	if a.OperationalKey.thumbprint() != event.PreviousOperationalThumbprint {
+		return fmt.Errorf("registry: the key of %s is not the one its KEY_ROTATION replaces", a.FQDN)
+	}
+	key, err := eventKey(event)
+	if err != nil {
+		return err
+	}
+	a.OperationalKey = key
+	return nil
 }

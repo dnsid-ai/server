@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -264,55 +265,220 @@ func activeStateHash(fqdn, entityThumb, operationalThumb string) string {
 	return base64.RawURLEncoding.EncodeToString(digest.Sum(nil))
 }
 
-// signRotationAndSubmit adds the old key's prev_op and the new key's
-// new_op signatures over the prepared entry's signed bytes and submits
-// it. It signs through the event's fields, since dnsid-go's
-// SignPreparedEvent reads the stream's history to find the old key.
+// signRotation signs rotation, a prepared KEY_ROTATION, with previous
+// as prev_op and next as new_op, leaving out a role whose key is nil,
+// after edit changes the event. It signs through the event's fields,
+// since dnsid-go's SignPreparedEvent reads the stream's history to find
+// the old key.
+func (w *world) signRotation(rotation []byte, previous, next *dnsid.LocalKeyProvider, edit func(*dnsidlog.LogEvent)) ([]byte, error) {
+	if rotation == nil {
+		return nil, errors.New("the runner holds no prepared rotation: the scenario prepares one first")
+	}
+	client, err := c2sptlog.New(w.issuanceLR)
+	if err != nil {
+		return nil, fmt.Errorf("the log reference %q: %w", w.issuanceLR, err)
+	}
+	prepared, err := client.ParsePreparedEvent(rotation)
+	if err != nil {
+		return nil, fmt.Errorf("parsing the prepared rotation: %w", err)
+	}
+	event, err := prepared.Event()
+	if err != nil {
+		return nil, fmt.Errorf("reading the prepared rotation: %w", err)
+	}
+	var fields struct {
+		Seq  uint64 `json:"seq"`
+		Prev string `json:"prev_event_id"`
+		Hash string `json:"prev_state_hash"`
+	}
+	if err := json.Unmarshal(rotation, &fields); err != nil {
+		return nil, fmt.Errorf("reading the prepared rotation's chain: %w", err)
+	}
+	chain := c2sptlog.Chain{Sequence: fields.Seq, PreviousEventID: fields.Prev, PreviousStateHash: fields.Hash}
+	if edit != nil {
+		edit(&event)
+	}
+	unsigned, err := client.PrepareEventWithChain(event, chain)
+	if err != nil {
+		return nil, fmt.Errorf("preparing the changed rotation: %w", err)
+	}
+	if previous != nil {
+		sig, err := previous.Sign(unsigned.SignedBytes())
+		if err != nil {
+			return nil, fmt.Errorf("signing with the previous key: %w", err)
+		}
+		event.PreviousOperationalKid, event.PreviousOperationalSignature = sig.Kid, base64.RawURLEncoding.EncodeToString(sig.Signature)
+	}
+	if next != nil {
+		sig, err := next.Sign(unsigned.SignedBytes())
+		if err != nil {
+			return nil, fmt.Errorf("signing with the new key: %w", err)
+		}
+		event.NewOperationalKid, event.NewOperationalSignature = sig.Kid, base64.RawURLEncoding.EncodeToString(sig.Signature)
+	}
+	signed, err := client.PrepareEventWithChain(event, chain)
+	if err != nil {
+		return nil, fmt.Errorf("adding the signatures to the prepared rotation: %w", err)
+	}
+	if !bytes.Equal(signed.SignedBytes(), unsigned.SignedBytes()) {
+		return nil, errors.New("the signed bytes of the rotation changed when it was signed")
+	}
+	entry, err := signed.Bytes()
+	if err != nil {
+		return nil, fmt.Errorf("encoding the signed rotation: %w", err)
+	}
+	return entry, nil
+}
+
+// submitRotation signs the prepared rotation as signRotation does and
+// submits it for fqdn, keeping it as the entry submitted.
+func (w *world) submitRotation(ctx context.Context, fqdn string, previous, next *dnsid.LocalKeyProvider, edit func(*dnsidlog.LogEvent)) error {
+	entry, err := w.signRotation(w.rotation, previous, next, edit)
+	if err != nil {
+		return err
+	}
+	w.entry = entry
+	path := eventsPath(fqdn)
+	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, entry)
+	return w.sent("POST "+path, status, header, raw, err)
+}
+
 func (w *world) signRotationAndSubmit(ctx context.Context) error {
-	if w.rotation == nil {
-		return errors.New("the runner holds no prepared rotation: the scenario prepares one first")
+	return w.submitRotation(ctx, w.agent.domain, w.agent.keys, w.newKeys, nil)
+}
+
+func (w *world) signRotationAndSubmitFor(ctx context.Context, fqdn string) error {
+	return w.submitRotation(ctx, fqdn, w.agent.keys, w.newKeys, nil)
+}
+
+func (w *world) signRotationPreviousAlone(ctx context.Context) error {
+	return w.submitRotation(ctx, w.agent.domain, w.agent.keys, nil, nil)
+}
+
+// signRotationThirdPrevious makes prev_op with a fresh key that is
+// neither the agent's nor the new one.
+func (w *world) signRotationThirdPrevious(ctx context.Context) error {
+	return w.submitRotation(ctx, w.agent.domain, dnsid.GenerateEd25519KeyProvider(), w.newKeys, nil)
+}
+
+// signRotationBeforeIssuance moves ts a second before the ISSUANCE's.
+func (w *world) signRotationBeforeIssuance(ctx context.Context) error {
+	if w.prepared == nil {
+		return errors.New("the runner holds no ISSUANCE: the scenario activates the agent first")
+	}
+	event, _, err := w.checkPrepared("the ISSUANCE the runner holds", w.prepared)
+	if err != nil {
+		return err
+	}
+	return w.submitRotation(ctx, w.agent.domain, w.agent.keys, w.newKeys, func(e *dnsidlog.LogEvent) {
+		e.Timestamp = event.Timestamp.Add(-time.Second)
+	})
+}
+
+func (w *world) signRotationInFuture(ctx context.Context) error {
+	return w.submitRotation(ctx, w.agent.domain, w.agent.keys, w.newKeys, func(e *dnsidlog.LogEvent) {
+		e.Timestamp = time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	})
+}
+
+// signRotationSpaced signs the rotation and adds a space after its first
+// brace, which leaves the signed bytes alone and the entry not canonical.
+func (w *world) signRotationSpaced(ctx context.Context) error {
+	entry, err := w.signRotation(w.rotation, w.agent.keys, w.newKeys, nil)
+	if err != nil {
+		return err
+	}
+	if !bytes.HasPrefix(entry, []byte("{")) {
+		return errors.New("the signed rotation does not start with a brace")
+	}
+	w.entry = append([]byte("{ "), entry[1:]...)
+	return w.submit(ctx, w.entry)
+}
+
+// hasPreparedSecondRotation prepares a rotation to a third key from the
+// same head and keeps it apart from the first.
+func (w *world) hasPreparedSecondRotation(ctx context.Context) error {
+	firstKeys, first := w.newKeys, w.rotation
+	defer func() { w.newKeys, w.rotation = firstKeys, first }()
+	if err := w.holdNewKey(); err != nil {
+		return err
+	}
+	if err := w.hasPreparedRotation(ctx); err != nil {
+		return err
+	}
+	w.secondKeys, w.secondRotation = w.newKeys, w.rotation
+	return nil
+}
+
+func (w *world) signSecondRotationAndSubmit(ctx context.Context) error {
+	if w.secondRotation == nil {
+		return errors.New("the runner holds no second rotation: the scenario prepares one first")
+	}
+	entry, err := w.signRotation(w.secondRotation, w.agent.keys, w.secondKeys, nil)
+	if err != nil {
+		return err
+	}
+	w.entry = entry
+	return w.submit(ctx, entry)
+}
+
+// headNamesRotation is the Then that the status kept names, as
+// chain_head.event_id, the logical event ID of the rotation submitted.
+func (w *world) headNamesRotation() error {
+	if err := w.answers(http.StatusOK); err != nil {
+		return err
 	}
 	client, err := c2sptlog.New(w.issuanceLR)
 	if err != nil {
 		return fmt.Errorf("the log reference %q: %w", w.issuanceLR, err)
 	}
-	prepared, err := client.ParsePreparedEvent(w.rotation)
+	prepared, err := client.ParsePreparedEvent(w.entry)
 	if err != nil {
-		return fmt.Errorf("parsing the prepared rotation: %w", err)
+		return fmt.Errorf("parsing the rotation the runner submitted: %w", err)
 	}
-	event, err := prepared.Event()
+	want := c2sptlog.EventID(prepared.SignedBytes())
+	if got, _ := w.field("chain_head.event_id"); got != want {
+		return fmt.Errorf("%s returned chain_head.event_id %v, want the rotation's event ID %s", w.what, got, want)
+	}
+	return nil
+}
+
+// streamHoldsRotation is the Then, after headIsLastEntry read the
+// stream, that it holds the ISSUANCE and then the rotation's exact bytes,
+// naming the new key.
+func (w *world) streamHoldsRotation() error {
+	if err := w.verifiedHistory(); err != nil {
+		return err
+	}
+	if len(w.events) != 2 || w.events[0].Type != dnsidlog.LogEventIssuance || w.events[1].Type != dnsidlog.LogEventKeyRotation {
+		return fmt.Errorf("the stream under %s holds %s for %s, want ISSUANCE then KEY_ROTATION", w.tlog.LogPrefix, eventTypes(w.events), w.fqdn)
+	}
+	if last := w.history[len(w.history)-1]; !bytes.Equal(last.Entry, w.entry) {
+		return fmt.Errorf("the KEY_ROTATION at index %d under %s is not the entry the runner submitted", last.Index, w.tlog.LogPrefix)
+	}
+	next, err := jwkThumbprint(w.newKeys)
 	if err != nil {
-		return fmt.Errorf("reading the prepared rotation: %w", err)
+		return err
 	}
-	var chain struct {
-		Seq  uint64 `json:"seq"`
-		Prev string `json:"prev_event_id"`
-		Hash string `json:"prev_state_hash"`
+	if got := w.events[1].NewOperationalThumbprint; got != next {
+		return fmt.Errorf("the KEY_ROTATION under %s names new_thumb %s, want the new key's %s", w.tlog.LogPrefix, got, next)
 	}
-	if err := json.Unmarshal(w.rotation, &chain); err != nil {
-		return fmt.Errorf("reading the prepared rotation's chain: %w", err)
-	}
-	old, err := w.agent.keys.Sign(prepared.SignedBytes())
+	return nil
+}
+
+// answersNewKeyJWKS checks the operational key document as
+// answersSingleKeyJWKS reads it and that its one key is the new key.
+func (w *world) answersNewKeyJWKS(want int) error {
+	_, got, err := w.answersSingleKeyJWKS(want)
 	if err != nil {
-		return fmt.Errorf("signing with the current key: %w", err)
+		return err
 	}
-	next, err := w.newKeys.Sign(prepared.SignedBytes())
+	next, err := jwkThumbprint(w.newKeys)
 	if err != nil {
-		return fmt.Errorf("signing with the new key: %w", err)
+		return err
 	}
-	event.PreviousOperationalKid, event.PreviousOperationalSignature = old.Kid, base64.RawURLEncoding.EncodeToString(old.Signature)
-	event.NewOperationalKid, event.NewOperationalSignature = next.Kid, base64.RawURLEncoding.EncodeToString(next.Signature)
-	signed, err := client.PrepareEventWithChain(event, c2sptlog.Chain{Sequence: chain.Seq, PreviousEventID: chain.Prev, PreviousStateHash: chain.Hash})
-	if err != nil {
-		return fmt.Errorf("adding the signatures to the prepared rotation: %w", err)
+	if got != next {
+		return fmt.Errorf("%s returned a key with thumbprint %s, want the new key's %s", w.what, got, next)
 	}
-	if !bytes.Equal(signed.SignedBytes(), prepared.SignedBytes()) {
-		return errors.New("the signed bytes of the rotation changed when it was signed")
-	}
-	entry, err := signed.Bytes()
-	if err != nil {
-		return fmt.Errorf("encoding the signed rotation: %w", err)
-	}
-	w.entry = entry
-	return w.submit(ctx, entry)
+	return nil
 }

@@ -61,3 +61,9 @@ func IssuanceHead(fqdn string, l LoggedEntry) (*ChainHead, error) {
 func PrepareIssuance(ctx context.Context, r *Registry, agent *Agent, at time.Time) ([]byte, error) {
 	return r.prepareIssuance(ctx, agent, at)
 }
+
+// HashHex is how the registry hashes an entry it answers for.
+func HashHex(b []byte) string { return hashHex(b) }
+
+// Thumbprint is the key's RFC 7638 thumbprint.
+func (k PublicJWK) Thumbprint() string { return k.thumbprint() }

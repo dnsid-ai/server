@@ -144,7 +144,7 @@ func (s *server) agentDetail(ctx context.Context, status *registry.AgentStatus) 
 		detail.Name = &agent.Name
 	}
 	if h := status.Head; h != nil {
-		detail.ChainHead = &generated.ChainHead{Type: generated.LogEventType(h.Type), Index: h.Index, Lr: h.LogRef}
+		detail.ChainHead = &generated.ChainHead{Type: generated.LogEventType(h.Type), Index: h.Index, EventId: h.EventID, Lr: h.LogRef}
 	}
 	if record, ok := chainRecordStatus(status); ok {
 		detail.ChainRecordStatus = &record
@@ -207,14 +207,16 @@ func displayName(fqdn string) string {
 // queued entry, or after the head when nothing is queued.
 var (
 	pendingRecord = map[dnsidlog.LogEventType]generated.AgentDetailChainRecordStatus{
-		dnsidlog.LogEventIssuance:   generated.AgentDetailChainRecordStatusIssuancePending,
-		dnsidlog.LogEventRevocation: generated.AgentDetailChainRecordStatusRevocationPending,
-		dnsidlog.LogEventRetirement: generated.AgentDetailChainRecordStatusRetirementPending,
+		dnsidlog.LogEventIssuance:    generated.AgentDetailChainRecordStatusIssuancePending,
+		dnsidlog.LogEventKeyRotation: generated.AgentDetailChainRecordStatusKeyRotationPending,
+		dnsidlog.LogEventRevocation:  generated.AgentDetailChainRecordStatusRevocationPending,
+		dnsidlog.LogEventRetirement:  generated.AgentDetailChainRecordStatusRetirementPending,
 	}
 	settledRecord = map[dnsidlog.LogEventType]generated.AgentDetailChainRecordStatus{
-		dnsidlog.LogEventIssuance:   generated.AgentDetailChainRecordStatusActive,
-		dnsidlog.LogEventRevocation: generated.AgentDetailChainRecordStatusRevoked,
-		dnsidlog.LogEventRetirement: generated.AgentDetailChainRecordStatusRetired,
+		dnsidlog.LogEventIssuance:    generated.AgentDetailChainRecordStatusActive,
+		dnsidlog.LogEventKeyRotation: generated.AgentDetailChainRecordStatusActive,
+		dnsidlog.LogEventRevocation:  generated.AgentDetailChainRecordStatusRevoked,
+		dnsidlog.LogEventRetirement:  generated.AgentDetailChainRecordStatusRetired,
 	}
 )
 

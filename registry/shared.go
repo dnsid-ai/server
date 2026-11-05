@@ -28,7 +28,7 @@ func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus
 	status := &AgentStatus{Agent: agent}
 	h := agent.Head
 	if h != nil {
-		status.Head = &LogPosition{Type: h.Type, Index: h.Index, LogRef: string(r.streamReference(agent).FinalEventRef(h.Index))}
+		status.Head = &LogPosition{Type: h.Type, Index: h.Index, EventID: h.EventID, LogRef: string(r.streamReference(agent).FinalEventRef(h.Index))}
 	}
 	switch n := len(queue); {
 	case n > 0 && (h == nil || queue[n-1].Sequence > h.Sequence):

@@ -9,9 +9,8 @@ Feature: tlog-key-rotation-prepare
   agent sign it with both keys, the old one and the new one, and gives
   the entity no role in it. Preparing writes nothing: the agent's status,
   its operational key document and its stream are as they were, and the
-  registry stores no copy of the entry. Until the registry takes a
-  KEY_ROTATION at its events route, the signed entry submitted there is
-  refused with 422.
+  registry stores no copy of the entry. The tlog-key-rotation feature
+  submits the signed entry.
 
   The route is this server's reference contract, so the statuses and
   codes are its choices: 200 with the entry as the body, never cached;
@@ -45,8 +44,6 @@ Feature: tlog-key-rotation-prepare
     When it fetches the operational key document its status names
     Then the registry answers 200 with a JWKS holding exactly the key it registered
     And the stream its status names holds exactly one ISSUANCE entry for that agent
-    When it signs the prepared rotation with both keys and submits it
-    Then the registry refuses with 422
 
   @rotation-prepare-refused
   Scenario: an agent that is not active is refused

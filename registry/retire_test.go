@@ -63,7 +63,7 @@ func TestRetire(t *testing.T) {
 
 	stored := s.agent(t)
 	require.NotNil(t, stored.Head)
-	assert.Equal(t, registry.ChainHead{Type: dnsidlog.LogEventRetirement, Sequence: 1, EventID: found[0].EventID(), StateHash: stored.Head.StateHash, Index: 1}, *stored.Head)
+	assert.Equal(t, registry.ChainHead{Type: dnsidlog.LogEventRetirement, Sequence: 1, EventID: found[0].EventID(), StateHash: stored.Head.StateHash, Index: 1, Timestamp: t0}, *stored.Head)
 	assert.NotEqual(t, issued.StateHash, stored.Head.StateHash, "the state after is RETIRED")
 
 	t.Run("again", func(t *testing.T) {

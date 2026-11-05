@@ -14,6 +14,7 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
+	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -268,6 +269,260 @@ func TestPrepareKeyRotationRefused(t *testing.T) {
 				require.ErrorIs(t, err, c.want)
 			}
 			assert.Equal(t, before, s.agent(t), "the agent is unchanged")
+			assertLogSize(t, l, size)
+		})
+	}
+}
+
+// signRotation signs a prepared KEY_ROTATION with previous as prev_op and
+// next as new_op, leaving out a nil one, after edit changes the event and
+// chain.
+func signRotation(t *testing.T, entry []byte, previous, next *dnsid.LocalKeyProvider, edit func(*dnsidlog.LogEvent, *c2sptlog.Chain)) []byte {
+	t.Helper()
+	_, event, fields := parseRotation(t, entry)
+	chain := c2sptlog.Chain{Sequence: *fields.Seq, PreviousEventID: fields.Prev, PreviousStateHash: fields.Hash}
+	if edit != nil {
+		edit(&event, &chain)
+	}
+	client, err := c2sptlog.New(entryLR(t, entry))
+	require.NoError(t, err)
+	unsigned, err := client.PrepareEventWithChain(event, chain)
+	require.NoError(t, err)
+	if previous != nil {
+		sig, err := previous.Sign(unsigned.SignedBytes())
+		require.NoError(t, err)
+		event.PreviousOperationalKid, event.PreviousOperationalSignature = sig.Kid, base64.RawURLEncoding.EncodeToString(sig.Signature)
+	}
+	if next != nil {
+		sig, err := next.Sign(unsigned.SignedBytes())
+		require.NoError(t, err)
+		event.NewOperationalKid, event.NewOperationalSignature = sig.Kid, base64.RawURLEncoding.EncodeToString(sig.Signature)
+	}
+	signed, err := client.PrepareEventWithChain(event, chain)
+	require.NoError(t, err)
+	raw, err := signed.Bytes()
+	require.NoError(t, err)
+	return raw
+}
+
+// preparedRotation prepares the ACTIVE agent's rotation from ed25519-a to
+// ed25519-c and signs it with both.
+func preparedRotation(t *testing.T, s *revoking) []byte {
+	t.Helper()
+	entry, err := s.r.PrepareKeyRotation(context.Background(), recordFQDN, testkeys.Thumbprint(t, "ed25519-a"), newKey(t))
+	require.NoError(t, err)
+	return signRotation(t, entry, keyProvider(t, "ed25519-a-private"), keyProvider(t, "ed25519-c-private"), nil)
+}
+
+// TestSubmitKeyRotation: a signed KEY_ROTATION is journaled and answered
+// submitting with the old key still current; once the resume pending
+// process finishes it, the new key is the agent's, the head is the entry
+// and the agent stays ACTIVE. The same bytes answer from the queue, then
+// from the head.
+func TestSubmitKeyRotation(t *testing.T) {
+	ctx := context.Background()
+	l := openLog(t)
+	s := newRevoking(t, l, nil)
+	s.activate(t)
+	issued := s.agent(t).Head
+	s.elapsed.Store(int64(1500 * time.Millisecond))
+	entry := preparedRotation(t, s)
+	prepared, _, _ := parseRotation(t, entry)
+	id := c2sptlog.EventID(prepared.SignedBytes())
+
+	result, err := s.r.Submit(ctx, recordFQDN, entry)
+	require.NoError(t, err)
+	assert.Equal(t, &registry.Submission{State: registry.SubmissionSubmitting, EntryHash: registry.HashHex(entry)}, result)
+	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), s.agent(t).OperationalKey.Thumbprint(), "the old key until the log holds the entry")
+	status, err := s.r.Status(ctx, recordFQDN)
+	require.NoError(t, err)
+	assert.Equal(t, dnsidlog.LogEventKeyRotation, status.Pending)
+	assertLogSize(t, l, 1)
+
+	again, err := s.r.Submit(ctx, recordFQDN, entry)
+	require.NoError(t, err)
+	assert.Equal(t, registry.SubmissionSubmitting, again.State, "the same bytes while queued")
+
+	left, err := s.r.ResumePending(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, left)
+	stored := s.agent(t)
+	assert.Equal(t, dnsidlog.AgentStateActive, stored.State)
+	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), stored.OperationalKey.Thumbprint())
+	require.NotNil(t, stored.Head)
+	assert.Equal(t, dnsidlog.LogEventKeyRotation, stored.Head.Type)
+	assert.Equal(t, uint64(1), stored.Head.Sequence)
+	assert.Equal(t, id, stored.Head.EventID)
+	assert.Equal(t, uint64(1), stored.Head.Index)
+	assert.NotEqual(t, issued.StateHash, stored.Head.StateHash, "the state hash names the new key")
+	assert.True(t, stored.Head.Timestamp.Equal(t0.Add(time.Second)), "the entry's ts, got %s", stored.Head.Timestamp)
+	rotations := entriesOf(t, l, dnsidlog.LogEventKeyRotation)
+	require.Len(t, rotations, 1)
+	logged, err := rotations[0].Bytes()
+	require.NoError(t, err)
+	assert.Equal(t, entry, logged, "the exact bytes")
+	status, err = s.r.Status(ctx, recordFQDN)
+	require.NoError(t, err)
+	assert.Empty(t, status.Pending)
+	assert.Equal(t, id, status.Head.EventID)
+
+	accepted, err := s.r.Submit(ctx, recordFQDN, entry)
+	require.NoError(t, err)
+	assert.Equal(t, registry.SubmissionAccepted, accepted.State, "the same bytes at the head")
+	assert.Equal(t, uint64(1), accepted.Index)
+	assert.Equal(t, status.Head.LogRef, accepted.LogRef)
+}
+
+// TestSubmitKeyRotationLogRefuses: while the log refuses the append the
+// row stays and the stored key is the old one, while the projected key is
+// the new one, so a second prepare chains from the queued rotation.
+func TestSubmitKeyRotationLogRefuses(t *testing.T) {
+	ctx := context.Background()
+	l := &faultyLog{Log: openLog(t)}
+	s := newRevoking(t, l, nil)
+	s.activate(t)
+	l.appendErr = errors.New("the log refuses the entry")
+	entry := preparedRotation(t, s)
+
+	result, err := s.r.Submit(ctx, recordFQDN, entry)
+	require.NoError(t, err)
+	require.Equal(t, registry.SubmissionSubmitting, result.State)
+	left, err := s.r.ResumePending(ctx)
+	require.NoError(t, err)
+	require.Len(t, left, 1)
+	assert.Equal(t, dnsidlog.LogEventKeyRotation, left[0].Type)
+	stored := s.agent(t)
+	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), stored.OperationalKey.Thumbprint(), "the stored key is the old one")
+	assert.Equal(t, dnsidlog.LogEventIssuance, stored.Head.Type)
+	status, err := s.r.Status(ctx, recordFQDN)
+	require.NoError(t, err)
+	assert.Equal(t, dnsidlog.LogEventKeyRotation, status.Pending)
+
+	_, err = s.r.PrepareKeyRotation(ctx, recordFQDN, testkeys.Thumbprint(t, "ed25519-a"), registry.OperationalKey{})
+	require.ErrorIs(t, err, registry.ErrStaleKey, "the projected key is the new one")
+	b, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-b"))
+	require.NoError(t, err)
+	next, err := s.r.PrepareKeyRotation(ctx, recordFQDN, testkeys.Thumbprint(t, "ed25519-c"), b)
+	require.NoError(t, err)
+	queued, _, _ := parseRotation(t, entry)
+	_, event, chain := parseRotation(t, next)
+	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), event.PreviousOperationalThumbprint)
+	require.NotNil(t, chain.Seq)
+	assert.Equal(t, uint64(2), *chain.Seq)
+	assert.Equal(t, c2sptlog.EventID(queued.SignedBytes()), chain.Prev, "chained to the queued rotation")
+}
+
+// TestSubmitKeyRotationRefused: each refusal journals nothing, changes
+// nothing and names its error.
+func TestSubmitKeyRotationRefused(t *testing.T) {
+	ctx := context.Background()
+	a, c := func(t *testing.T) *dnsid.LocalKeyProvider { return keyProvider(t, "ed25519-a-private") }, func(t *testing.T) *dnsid.LocalKeyProvider { return keyProvider(t, "ed25519-c-private") }
+	withKey := func(t *testing.T, name string) func(*dnsidlog.LogEvent, *c2sptlog.Chain) {
+		key, err := jwk.ParseKey(testkeys.JWK(t, name))
+		require.NoError(t, err)
+		return func(e *dnsidlog.LogEvent, _ *c2sptlog.Chain) {
+			e.NewOperationalPublicKey, e.NewOperationalThumbprint = key, testkeys.Thumbprint(t, name)
+		}
+	}
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, s *revoking)
+		fqdn  string
+		entry func(t *testing.T, s *revoking, prepared []byte) []byte
+		want  error
+		from  dnsidlog.AgentState
+	}{
+		{name: "not an entry", entry: func(*testing.T, *revoking, []byte) []byte { return []byte(`{"type":"KEY_ROTATION"}`) }, want: registry.ErrInvalidEntry},
+		{name: "after the clock", entry: func(t *testing.T, _ *revoking, p []byte) []byte {
+			return signRotation(t, p, a(t), c(t), func(e *dnsidlog.LogEvent, _ *c2sptlog.Chain) { e.Timestamp = t0.Add(time.Hour) })
+		}, want: registry.ErrInvalidEntry},
+		{name: "before the ISSUANCE", entry: func(t *testing.T, _ *revoking, p []byte) []byte {
+			return signRotation(t, p, a(t), c(t), func(e *dnsidlog.LogEvent, _ *c2sptlog.Chain) { e.Timestamp = t0.Add(-time.Second) })
+		}, want: registry.ErrInvalidEntry},
+		{name: "the current key as the new key", entry: func(t *testing.T, _ *revoking, p []byte) []byte {
+			return signRotation(t, p, a(t), a(t), withKey(t, "ed25519-a"))
+		}, want: registry.ErrInvalidEntry},
+		{name: "the entity key as the new key", entry: func(t *testing.T, s *revoking, p []byte) []byte {
+			raw, err := json.Marshal(s.r.EntityKey())
+			require.NoError(t, err)
+			key, err := jwk.ParseKey(raw)
+			require.NoError(t, err)
+			thumb, err := registry.ParseOperationalKey(raw)
+			require.NoError(t, err)
+			return signRotation(t, p, a(t), c(t), func(e *dnsidlog.LogEvent, _ *c2sptlog.Chain) {
+				e.NewOperationalPublicKey, e.NewOperationalThumbprint = key, thumb.Thumbprint()
+			})
+		}, want: registry.ErrInvalidEntry},
+		{name: "a new key the registry refuses", entry: func(t *testing.T, _ *revoking, p []byte) []byte {
+			key, err := jwk.ParseKey(testkeys.JWK(t, "ed25519-c"))
+			require.NoError(t, err)
+			require.NoError(t, key.Set(jwk.KeyOpsKey, []string{"sign"}), "dnsid-go takes it; ParseOperationalKey wants verify")
+			return signRotation(t, p, a(t), c(t), func(e *dnsidlog.LogEvent, _ *c2sptlog.Chain) { e.NewOperationalPublicKey = key })
+		}, want: registry.ErrInvalidEntry},
+		{name: "not canonical", entry: func(t *testing.T, _ *revoking, p []byte) []byte {
+			signed := signRotation(t, p, a(t), c(t), nil)
+			return append([]byte("{ "), signed[1:]...)
+		}, want: registry.ErrInvalidEntry},
+		{name: "another agent's", entry: func(t *testing.T, _ *revoking, p []byte) []byte {
+			return signRotation(t, p, a(t), c(t), func(e *dnsidlog.LogEvent, _ *c2sptlog.Chain) { e.Domain = "efefefefefefefef.agents.example.test" })
+		}, want: registry.ErrPreparationMismatch},
+		{name: "revoked since it was prepared", setup: func(t *testing.T, s *revoking) {
+			_, _, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+			require.NoError(t, err)
+		}, from: dnsidlog.AgentStateRevoked},
+		{name: "a stale key", entry: func(t *testing.T, _ *revoking, p []byte) []byte {
+			return signRotation(t, p, a(t), c(t), func(e *dnsidlog.LogEvent, _ *c2sptlog.Chain) {
+				e.PreviousOperationalThumbprint = testkeys.Thumbprint(t, "ed25519-b")
+			})
+		}, want: registry.ErrStaleKey},
+		{name: "a stale chain", entry: func(t *testing.T, _ *revoking, p []byte) []byte {
+			return signRotation(t, p, a(t), c(t), func(_ *dnsidlog.LogEvent, ch *c2sptlog.Chain) { ch.Sequence = 2 })
+		}, want: registry.ErrStaleChain},
+		{name: "the previous key alone", entry: func(t *testing.T, _ *revoking, p []byte) []byte { return signRotation(t, p, a(t), nil, nil) }, want: registry.ErrSignatureInvalid},
+		{name: "prev_op by another key", entry: func(t *testing.T, _ *revoking, p []byte) []byte {
+			return signRotation(t, p, keyProvider(t, "ed25519-c-private"), c(t), nil)
+		}, want: registry.ErrSignatureInvalid},
+		{name: "unknown name", fqdn: "cdcdcdcdcdcdcdcd.agents.example.test", want: registry.ErrAgentNotFound},
+		{name: "not a name", fqdn: "not a name", want: registry.ErrInvalidDomain},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			l := openLog(t)
+			j := registry.NewMemoryJournal()
+			s := newRevoking(t, l, j)
+			s.activate(t)
+			prepared, err := s.r.PrepareKeyRotation(ctx, recordFQDN, testkeys.Thumbprint(t, "ed25519-a"), newKey(t))
+			require.NoError(t, err)
+			entry := signRotation(t, prepared, a(t), c(t), nil)
+			if tc.entry != nil {
+				entry = tc.entry(t, s, prepared)
+			}
+			if tc.setup != nil {
+				tc.setup(t, s)
+			}
+			before := s.agent(t)
+			queued, err := j.List(ctx)
+			require.NoError(t, err)
+			size, err := l.Size(ctx)
+			require.NoError(t, err)
+			fqdn := recordFQDN
+			if tc.fqdn != "" {
+				fqdn = tc.fqdn
+			}
+
+			result, err := s.r.Submit(ctx, fqdn, entry)
+			assert.Nil(t, result)
+			if tc.from != "" {
+				var refused *registry.TransitionError
+				require.ErrorAs(t, err, &refused)
+				assert.Equal(t, tc.from, refused.From)
+			} else {
+				require.ErrorIs(t, err, tc.want)
+			}
+			assert.Equal(t, before, s.agent(t), "the agent is unchanged")
+			after, err := j.List(ctx)
+			require.NoError(t, err)
+			assert.Len(t, after, len(queued), "nothing journaled")
 			assertLogSize(t, l, size)
 		})
 	}
