@@ -407,8 +407,8 @@ func TestActivateRecovers(t *testing.T) {
 
 	// The finish lands between a reader's two reads. A submit reads the
 	// queue first, so the row's removal cannot hide an entry the store has
-	// not accepted yet; a status read answers the agent from before the
-	// finish with nothing queued, the answer it gave before the submit.
+	// not accepted yet, and a status read answers the agent as it was
+	// before the submit.
 	for _, read := range []struct {
 		name string
 		read func(t *testing.T, r *registry.Registry, entry []byte)
