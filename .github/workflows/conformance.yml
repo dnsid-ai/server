@@ -55,8 +55,8 @@ jobs:
       # zonefile plugin writing under the volume and CoreDNS serving the
       # files, as a developer runs it with make up. The first two publish
       # into the memory provider, which no resolver serves, so they run the
-      # reference suites; the compose stack runs the spec suite as well,
-      # with CoreDNS as the runner's resolver.
+      # reference suites; both compose profiles run the spec suite as well,
+      # with CoreDNS as the runner's resolver, one using a separate tlog.
       - name: Run every suite against the image, local profile
         run: scripts/conformance-image.sh dnsid-server:dev bin/conformance-report-local.md
 
@@ -71,6 +71,28 @@ jobs:
         env:
           DNSID_CONFORMANCE_COMPOSE: "1"
         run: scripts/conformance-image.sh dnsid-server:dev bin/conformance-report-zonefile.md
+
+      - name: Check out the remote tlog
+        id: tlog
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dnsid-ai/tlog
+          ref: 88883579e57a2a6f86aa3aadbf568ad3df1a24a2
+          path: bin/tlog
+          token: ${{ secrets.TLOG_READ_TOKEN }}
+          persist-credentials: false
+
+      - name: Run every suite against the compose stack, remote tlog and witness
+        if: always() && steps.tlog.outcome == 'success'
+        env:
+          DNSID_CONFORMANCE_REMOTE_TLOG: "1"
+          DNSID_TLOG_SOURCE: ./bin/tlog
+        run: scripts/conformance-image.sh dnsid-server:dev bin/conformance-report-remote-tlog.md
+
+      - name: Report the remote-tlog skip for fork pull requests
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: echo 'Remote-tlog profile skipped because fork pull requests cannot access the private tlog checkout token.' >> "$GITHUB_STEP_SUMMARY"
 
       # The token is read-only for a pull request from a fork, so the
       # comment is posted only for branches of this repository. The comment
@@ -89,7 +111,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           MARKER: "<!-- dnsid-conformance-report -->"
         run: |
-          scripts/conformance-comment.sh bin local sqlite zonefile > comment.md
+          scripts/conformance-comment.sh bin local sqlite zonefile remote-tlog > comment.md
           id="$(gh api "repos/${REPO}/issues/${PR}/comments" --paginate \
             --jq "[.[] | select(.body | startswith(\"${MARKER}\"))][0].id // empty")"
           if [ -n "$id" ]; then

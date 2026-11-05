@@ -17,7 +17,9 @@
 # runner's resolver, so the spec suite runs too; the other profiles
 # publish into the memory provider, which no resolver serves, so they run
 # the reference suites alone. CI runs each way, so every profile is
-# exercised.
+# exercised. DNSID_CONFORMANCE_REMOTE_TLOG adds
+# compose.remote-tlog.yaml, generates fresh keys (refusing existing state),
+# and builds tlog and witness from DNSID_TLOG_SOURCE.
 
 set -euo pipefail
 
@@ -31,24 +33,43 @@ cd "$REPO_ROOT"
 
 go build -o bin/dnsid-conformance ./cmd/dnsid-conformance
 
+cleanup() {
+  local rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "--- server logs ---" >&2
+    logs >&2 || true
+  fi
+  "${stop[@]}" >/dev/null 2>&1 || true
+}
+
 runner_args=(--base-url "http://localhost:$PORT" --no-colors --format "dnsid-pretty,dnsid-markdown:$REPORT")
-if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
+if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ] || [ -n "${DNSID_CONFORMANCE_REMOTE_TLOG:-}" ]; then
   export DNSID_SERVER_IMAGE="$IMAGE" DNSID_PORT="$PORT" DNSID_DNS_PORT="${DNSID_CONFORMANCE_DNS_PORT:-15353}"
   # The compose server holds a second zone, apex.example.test, and its
   # external URL is an IP literal, so the apex scenarios can run too.
   runner_args+=(--resolver "127.0.0.1:$DNSID_DNS_PORT" --apex-zone apex.example.test)
-  docker compose up -d --no-build >/dev/null
-  trap 'docker compose down -v >/dev/null 2>&1 || true' EXIT
-  logs() { docker compose logs --no-color; }
+  compose=(docker compose -p "$NAME" -f compose.yaml)
+  if [ -n "${DNSID_CONFORMANCE_REMOTE_TLOG:-}" ]; then
+    compose+=(-f compose.remote-tlog.yaml)
+  fi
+  logs() { "${compose[@]}" logs --no-color; }
+  stop=("${compose[@]}" down -v)
+  trap 'cleanup' EXIT
+  if [ -n "${DNSID_CONFORMANCE_REMOTE_TLOG:-}" ]; then
+    go run ./dev/remote-tlog "https://127.0.0.1:$PORT/tlog"
+    "${compose[@]}" build tlog witness
+  fi
+  "${compose[@]}" up -d --no-build >/dev/null
 else
   run_args=(-d --rm --name "$NAME" -p "$PORT:8080")
   if [ -n "${DNSID_CONFORMANCE_CONFIG:-}" ]; then
     config="$(cd "$(dirname "$DNSID_CONFORMANCE_CONFIG")" && pwd)/$(basename "$DNSID_CONFORMANCE_CONFIG")"
     run_args+=(-v "$config:/etc/dnsid/config.yaml:ro" -e DNSID_CONFIG=/etc/dnsid/config.yaml)
   fi
-  docker run "${run_args[@]}" "$IMAGE" >/dev/null
-  trap 'docker stop "$NAME" >/dev/null 2>&1 || true' EXIT
   logs() { docker logs "$NAME"; }
+  stop=(docker stop "$NAME")
+  trap 'cleanup' EXIT
+  docker run "${run_args[@]}" "$IMAGE" >/dev/null
 fi
 
 # Wait for the server to answer health, the earliest answer it gives.
@@ -76,9 +97,5 @@ set -e
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   cat "$REPORT" >>"$GITHUB_STEP_SUMMARY"
-fi
-if [ "$rc" -ne 0 ]; then
-  echo "--- server logs ---" >&2
-  logs >&2 || true
 fi
 exit "$rc"
