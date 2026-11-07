@@ -222,7 +222,7 @@ func (r *Registry) validateRotation(agent *Agent, state dnsidlog.AgentState, tai
 		return fmt.Errorf("%w: %w", ErrInvalidEntry, err)
 	}
 	if chain.Seq != tail.Sequence+1 || chain.Prev != tail.EventID || chain.Hash != tail.StateHash {
-		return fmt.Errorf("%w; it may already be in the log, so read the status route's chain_head before preparing it again", ErrStaleChain)
+		return fmt.Errorf("%w; it might already be in the log, so read the status route's chain_head before preparing it again", ErrStaleChain)
 	}
 	// A head finished before heads kept ts is the ISSUANCE, which is
 	// timestamped at the registration.

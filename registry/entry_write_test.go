@@ -1487,6 +1487,24 @@ func TestRotationRecovers(t *testing.T) {
 		var refused *registry.TransitionError
 		assert.ErrorAs(t, err, &refused, "the stream has moved past the rotation")
 	})
+	t.Run("a REVOCATION queued behind it as the head", func(t *testing.T) {
+		j := registry.NewMemoryJournal()
+		s, l, entry := rotating(t, j)
+		submitted(t, s, entry)
+		left, err := s.r.ResumePending(ctx)
+		require.NoError(t, err)
+		require.Empty(t, left)
+		l.broken = errors.New("the log is down")
+		_, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		require.NoError(t, err)
+		require.True(t, pending)
+		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j))
+
+		result, err := s.r.Submit(ctx, recordFQDN, entry)
+		require.NoError(t, err)
+		assert.Equal(t, registry.SubmissionAccepted, result.State, "the head answers before the queue behind it")
+		assert.Equal(t, uint64(1), result.Index)
+	})
 }
 
 // TestResumeKeyRotationOnStart: a KEY_ROTATION row whose append landed
