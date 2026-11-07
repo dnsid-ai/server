@@ -182,7 +182,7 @@ func TestPrepareKeyRotationKID(t *testing.T) {
 	}
 	_, err = r.PrepareKeyRotation(ctx, agent.FQDN, "agent-key-2", newKey(t))
 	require.ErrorIs(t, err, registry.ErrStaleKey)
-	assert.Contains(t, err.Error(), "the ku document serves the current one", "the message says where the current key is")
+	assert.Contains(t, err.Error(), "the key the ku document serves", "the message says where the current key is")
 }
 
 // renamed is the fixture with its kid replaced.
@@ -415,6 +415,7 @@ func TestSubmitKeyRotationLogRefuses(t *testing.T) {
 
 	_, err = s.r.PrepareKeyRotation(ctx, recordFQDN, testkeys.Thumbprint(t, "ed25519-a"), registry.OperationalKey{})
 	require.ErrorIs(t, err, registry.ErrStaleKey, "the projected key is the new one")
+	assert.Contains(t, err.Error(), "the new key of a rotation still pending", "ku serves the old key until the rotation is in the log")
 	b, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-b"))
 	require.NoError(t, err)
 	next, err := s.r.PrepareKeyRotation(ctx, recordFQDN, testkeys.Thumbprint(t, "ed25519-c"), b)

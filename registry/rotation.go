@@ -54,7 +54,7 @@ func (r *Registry) PrepareKeyRotation(ctx context.Context, fqdn, previousKeyID s
 	}
 	current := agent.OperationalKey
 	if previousKeyID != current.thumbprint() && previousKeyID != current.KID() {
-		return nil, fmt.Errorf("%w; the ku document serves the current one", ErrStaleKey)
+		return nil, fmt.Errorf("%w; that is the key the ku document serves, or the new key of a rotation still pending", ErrStaleKey)
 	}
 	switch key.thumbprint() {
 	case current.thumbprint():
