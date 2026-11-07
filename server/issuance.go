@@ -104,9 +104,7 @@ func (s *server) refuseSubmit(err error, fqdn string) (generated.SubmitPreparedE
 		return wrongState("the agent's stream has moved past this entry; read the status route's chain_head")
 	case errors.As(err, &transition):
 		return wrongState(fmt.Sprintf("the agent is %s; an ISSUANCE entry activates an agent in PROVISIONING, and a KEY_ROTATION needs one that is ACTIVE", transition.From))
-	case errors.Is(err, registry.ErrStaleKey):
-		return wrongState(err.Error() + "; prepare the rotation again")
-	case errors.Is(err, registry.ErrStaleChain):
+	case errors.Is(err, registry.ErrStaleKey), errors.Is(err, registry.ErrStaleChain):
 		return wrongState(err.Error())
 	case errors.Is(err, registry.ErrInvalidEntry):
 		return unprocessable(keyInvalidEntry)

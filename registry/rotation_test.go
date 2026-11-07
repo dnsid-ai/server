@@ -182,7 +182,7 @@ func TestPrepareKeyRotationKID(t *testing.T) {
 	}
 	_, err = r.PrepareKeyRotation(ctx, agent.FQDN, "agent-key-2", newKey(t))
 	require.ErrorIs(t, err, registry.ErrStaleKey)
-	assert.Contains(t, err.Error(), "agent-key-1", "the message names the current kid")
+	assert.Contains(t, err.Error(), "the key the ku document serves", "the message says where the current key is")
 }
 
 // renamed is the fixture with its kid replaced.
@@ -384,7 +384,7 @@ func TestSubmitKeyRotation(t *testing.T) {
 	} {
 		result, err := s.r.Submit(ctx, recordFQDN, copied)
 		assert.Nil(t, result, name)
-		assert.ErrorIs(t, err, registry.ErrInvalidEntry, "%s: the head's event ID, not its bytes", name)
+		assert.ErrorIs(t, err, registry.ErrStaleChain, "%s: the head's event ID, not its bytes, checked as a new rotation", name)
 	}
 }
 
@@ -415,6 +415,7 @@ func TestSubmitKeyRotationLogRefuses(t *testing.T) {
 
 	_, err = s.r.PrepareKeyRotation(ctx, recordFQDN, testkeys.Thumbprint(t, "ed25519-a"), registry.OperationalKey{})
 	require.ErrorIs(t, err, registry.ErrStaleKey, "the projected key is the new one")
+	assert.Contains(t, err.Error(), "the new key of a rotation still pending", "ku serves the old key until the rotation is in the log")
 	b, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-b"))
 	require.NoError(t, err)
 	next, err := s.r.PrepareKeyRotation(ctx, recordFQDN, testkeys.Thumbprint(t, "ed25519-c"), b)
@@ -588,4 +589,97 @@ func TestSubmitKeyRotationRefused(t *testing.T) {
 			assertLogSize(t, l, size)
 		})
 	}
+}
+
+// TestKeyRotationsInARow: a second rotation chains from the first, one
+// after the other or both queued, and the first's bytes are ErrStaleChain
+// once the second is the head, whatever the clock.
+func TestKeyRotationsInARow(t *testing.T) {
+	ctx := context.Background()
+	d, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-d"))
+	require.NoError(t, err)
+	submit := func(t *testing.T, s *revoking, entry []byte) {
+		t.Helper()
+		result, err := s.r.Submit(ctx, recordFQDN, entry)
+		require.NoError(t, err)
+		require.Equal(t, registry.SubmissionSubmitting, result.State)
+	}
+	resume := func(t *testing.T, s *revoking) {
+		t.Helper()
+		left, err := s.r.ResumePending(ctx)
+		require.NoError(t, err)
+		require.Empty(t, left)
+	}
+	second := func(t *testing.T, s *revoking) []byte {
+		t.Helper()
+		unsigned, err := s.r.PrepareKeyRotation(ctx, recordFQDN, testkeys.Thumbprint(t, "ed25519-c"), d)
+		require.NoError(t, err)
+		return signRotation(t, unsigned, keyProvider(t, "ed25519-c-private"), keyProvider(t, "ed25519-d-private"), nil)
+	}
+	assertSecondIsHead := func(t *testing.T, s *revoking, entry []byte) {
+		t.Helper()
+		agent := s.agent(t)
+		assert.Equal(t, testkeys.Public(t, "ed25519-d"), agent.OperationalKey.Public())
+		require.NotNil(t, agent.Head)
+		assert.Equal(t, dnsidlog.LogEventKeyRotation, agent.Head.Type)
+		assert.Equal(t, uint64(2), agent.Head.Sequence)
+		assert.Equal(t, uint64(2), agent.Head.Index)
+		assert.Equal(t, dnsidcrypto.EntryHash(entry), agent.Head.EntryHash)
+		entity := dnsidcrypto.Thumbprint(s.r.EntityKey().Public())
+		assert.Equal(t, dnsidcrypto.StateHash(recordFQDN, string(dnsidlog.AgentStateActive), entity, testkeys.Thumbprint(t, "ed25519-d")), agent.Head.StateHash)
+	}
+	oneAfterTheOther := func(t *testing.T, advance time.Duration) (*revoking, []byte, []byte) {
+		t.Helper()
+		l := openLog(t)
+		s := newRevoking(t, l, registry.NewMemoryJournal())
+		s.activate(t)
+		first := preparedRotation(t, s)
+		submit(t, s, first)
+		resume(t, s)
+		s.elapsed.Store(int64(advance))
+
+		next := second(t, s)
+		_, event, chain := parseRotation(t, next)
+		firstPrepared, _, _ := parseRotation(t, first)
+		require.NotNil(t, chain.Seq)
+		assert.Equal(t, uint64(2), *chain.Seq)
+		assert.Equal(t, c2sptlog.EventID(firstPrepared.SignedBytes()), chain.Prev, "chained to the first")
+		assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), event.PreviousOperationalThumbprint)
+		submit(t, s, next)
+		resume(t, s)
+		assertSecondIsHead(t, s, next)
+		assertLogSize(t, l, 3)
+		return s, first, next
+	}
+
+	t.Run("one after the other", func(t *testing.T) {
+		s, first, next := oneAfterTheOther(t, 2*time.Second)
+		result, err := s.r.Submit(ctx, recordFQDN, first)
+		assert.Nil(t, result)
+		assert.ErrorIs(t, err, registry.ErrStaleChain, "the stream has moved past the first")
+		accepted, err := s.r.Submit(ctx, recordFQDN, next)
+		require.NoError(t, err)
+		assert.Equal(t, registry.SubmissionAccepted, accepted.State)
+		assert.Equal(t, uint64(2), accepted.Index)
+	})
+	t.Run("the same second", func(t *testing.T) {
+		s, first, _ := oneAfterTheOther(t, 0)
+		_, err := s.r.Submit(ctx, recordFQDN, first)
+		assert.ErrorIs(t, err, registry.ErrStaleChain, "the answer does not depend on the clock")
+	})
+	t.Run("both queued, then one pass", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t)}
+		s := newRevoking(t, l, registry.NewMemoryJournal())
+		s.activate(t)
+		l.broken = errors.New("the log is down")
+		submit(t, s, preparedRotation(t, s))
+		next := second(t, s)
+		submit(t, s, next)
+		assert.Equal(t, testkeys.Public(t, "ed25519-a"), s.agent(t).OperationalKey.Public(), "the old key while both are queued")
+
+		l.broken = nil
+		resume(t, s)
+		assertSecondIsHead(t, s, next)
+		assertLogSize(t, l, 3)
+	})
 }

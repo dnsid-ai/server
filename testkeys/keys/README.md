@@ -8,6 +8,7 @@ Pre-generated JWKs the tests load by file name through the `testkeys` package. N
 | `ed25519-a-private.json` | The same key with its seed in `d`, for a test that signs or that sends a private key by mistake. |
 | `ed25519-b.json` | A second key in the same shape, for a rotation or a key that is not the agent's. |
 | `ed25519-c.json`, `ed25519-c-private.json` | A third key in the same shape, public and private, for a test that signs as a party other than the registry's entity and the agent. |
+| `ed25519-d.json`, `ed25519-d-private.json` | A fourth key in the same shape, public and private, for an agent's second rotation. |
 | `ed25519-bare.json` | A public Ed25519 key with only `kty`, `crv` and `x`, which the registry completes with a `kid` and an `alg`. |
 | `rfc8037-public.json`, `rfc8037-private.json` | The example key of RFC 8037 appendix A, public and private. |
 | `ed25519-identity.json` | The identity point, a small-order key for which a zero signature verifies over any message. |

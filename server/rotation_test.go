@@ -67,7 +67,7 @@ func TestPrepareKeyRotationRefused(t *testing.T) {
 		contains string
 	}{
 		{name: "not active", body: rotationBody(t, current, "ed25519-c"), status: http.StatusConflict, code: "wrong_state", contains: "PROVISIONING"},
-		{name: "another previous key", active: true, body: rotationBody(t, testkeys.Thumbprint(t, "ed25519-b"), "ed25519-c"), status: http.StatusConflict, code: "wrong_state", contains: current},
+		{name: "another previous key", active: true, body: rotationBody(t, testkeys.Thumbprint(t, "ed25519-b"), "ed25519-c"), status: http.StatusConflict, code: "wrong_state", contains: "the key the ku document serves"},
 		{name: "the current key", active: true, body: rotationBody(t, current, "ed25519-a"), status: http.StatusBadRequest, code: "invalid_public_key"},
 		{name: "X25519", active: true, body: rotationBody(t, current, "x25519"), status: http.StatusBadRequest, code: "invalid_public_key"},
 		{name: "P-256", active: true, body: rotationBody(t, current, "p256"), status: http.StatusBadRequest, code: "invalid_public_key"},

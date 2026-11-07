@@ -573,10 +573,10 @@ func TestSubmitKeyRotationRefused(t *testing.T) {
 			return signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", func(e *dnsidlog.LogEvent, _ *c2sptlog.Chain) {
 				e.PreviousOperationalThumbprint = testkeys.Thumbprint(t, "ed25519-b")
 			})
-		}, status: http.StatusConflict, code: "wrong_state", contains: "prepare the rotation again"},
+		}, status: http.StatusConflict, code: "wrong_state", contains: "prepare the rotation again from the current key"},
 		{name: "a stale chain", entry: func(t *testing.T, h http.Handler, _ *registry.Registry) []byte {
 			return signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", func(_ *dnsidlog.LogEvent, c *c2sptlog.Chain) { c.Sequence = 2 })
-		}, status: http.StatusConflict, code: "wrong_state", contains: "prepare the rotation again"},
+		}, status: http.StatusConflict, code: "wrong_state", contains: "before preparing it again"},
 		{name: "unknown name", fqdn: "cdcdcdcdcdcdcdcd.agents.example.test", entry: func(t *testing.T, h http.Handler, _ *registry.Registry) []byte {
 			return signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", nil)
 		}, status: http.StatusNotFound, code: "not_found"},
