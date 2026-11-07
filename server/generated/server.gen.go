@@ -1809,6 +1809,20 @@ func (response PrepareIssuance404JSONResponse) VisitPrepareIssuanceResponse(w ht
 	return err
 }
 
+type PrepareIssuance409JSONResponse struct{ WrongStateJSONResponse }
+
+func (response PrepareIssuance409JSONResponse) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PrepareIssuancedefaultJSONResponse struct {
 	Body       ErrorResponse
 	StatusCode int

@@ -297,10 +297,10 @@ func TestIssuanceRoutes(t *testing.T) {
 		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
 		assert.Equal(t, "preparation_mismatch", errorBody(t, body).Error)
 	})
-	t.Run("prepare after acceptance replays too", func(t *testing.T) {
-		resp, again := getPrepared(t, h, issuanceFQDN)
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-		assert.Equal(t, prepared, again)
+	t.Run("prepare after acceptance is refused", func(t *testing.T) {
+		resp, body := getPrepared(t, h, issuanceFQDN)
+		assert.Equal(t, http.StatusConflict, resp.StatusCode)
+		assert.Equal(t, "wrong_state", errorBody(t, body).Error)
 	})
 	t.Run("the stored agent", func(t *testing.T) {
 		agent, err := store.GetAgent(context.Background(), issuanceFQDN)

@@ -175,7 +175,8 @@ func (r *Registry) rotateClaimed(ctx context.Context, name string, entry []byte)
 // acceptedHead answers entry as accepted, with ok true, when its event ID
 // is the head's: the same rotation sent again after its finish. The event
 // ID covers the signed bytes and Ed25519 signs deterministically, so the
-// log is not read to compare the bytes.
+// log is not read to compare the bytes; entryChain refuses bytes that are
+// not canonical JCS.
 func (r *Registry) acceptedHead(agent *Agent, entry []byte) (*Submission, bool) {
 	id, _, _, err := entryChain(entry)
 	if err != nil || agent.Head == nil || agent.Head.EventID != id {
@@ -205,10 +206,16 @@ func (r *Registry) validateRotation(agent *Agent, state dnsidlog.AgentState, tai
 	if event.Type != dnsidlog.LogEventKeyRotation {
 		return fmt.Errorf("%w: a %s entry, not a KEY_ROTATION", ErrInvalidEntry, event.Type)
 	}
+	// A head finished before heads kept ts is the ISSUANCE, which is
+	// timestamped at the registration.
+	after := tail.Timestamp
+	if after.IsZero() {
+		after = agent.CreatedAt.UTC().Truncate(time.Second)
+	}
 	switch {
 	case event.Timestamp.After(r.now()):
 		return fmt.Errorf("%w: the entry is timestamped %s, after the registry's clock", ErrInvalidEntry, event.Timestamp.UTC().Format(time.RFC3339))
-	case !tail.Timestamp.IsZero() && event.Timestamp.Before(tail.Timestamp):
+	case event.Timestamp.Before(after):
 		return fmt.Errorf("%w: the entry is timestamped %s, before the entry it follows", ErrInvalidEntry, event.Timestamp.UTC().Format(time.RFC3339))
 	}
 	key, err := eventKey(event)
@@ -223,10 +230,6 @@ func (r *Registry) validateRotation(agent *Agent, state dnsidlog.AgentState, tai
 		return fmt.Errorf("%w: the new key is the current operational key of %s", ErrInvalidEntry, agent.FQDN)
 	case r.signer.PublicJWK().thumbprint():
 		return fmt.Errorf("%w: the new key is the entity key", ErrInvalidEntry)
-	}
-	canonical, err := submitted.Bytes()
-	if err != nil || !bytes.Equal(canonical, entry) {
-		return fmt.Errorf("%w: the entry is not in canonical form", ErrInvalidEntry)
 	}
 	if event.Domain != agent.FQDN {
 		return fmt.Errorf("%w: the entry names %s, not %s", ErrPreparationMismatch, event.Domain, agent.FQDN)

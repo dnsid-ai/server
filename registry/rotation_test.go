@@ -372,6 +372,9 @@ func TestSubmitKeyRotation(t *testing.T) {
 	assert.Equal(t, registry.SubmissionAccepted, accepted.State, "the same bytes at the head")
 	assert.Equal(t, uint64(1), accepted.Index)
 	assert.Equal(t, status.Head.LogRef, accepted.LogRef)
+
+	_, err = s.r.Submit(ctx, recordFQDN, append([]byte("{ "), entry[1:]...))
+	assert.ErrorIs(t, err, registry.ErrInvalidEntry, "a copy not in canonical form is not the entry at the head")
 }
 
 // TestSubmitKeyRotationLogRefuses: while the log refuses the append the
@@ -438,6 +441,13 @@ func TestSubmitKeyRotationRefused(t *testing.T) {
 			return signRotation(t, p, a(t), c(t), func(e *dnsidlog.LogEvent, _ *c2sptlog.Chain) { e.Timestamp = t0.Add(time.Hour) })
 		}, want: registry.ErrInvalidEntry},
 		{name: "before the ISSUANCE", entry: func(t *testing.T, _ *revoking, p []byte) []byte {
+			return signRotation(t, p, a(t), c(t), func(e *dnsidlog.LogEvent, _ *c2sptlog.Chain) { e.Timestamp = t0.Add(-time.Second) })
+		}, want: registry.ErrInvalidEntry},
+		{name: "before the ISSUANCE, under a head stored without ts", setup: func(t *testing.T, s *revoking) {
+			agent := s.agent(t)
+			agent.Head.Timestamp = time.Time{}
+			require.NoError(t, s.store.UpdateAgent(ctx, agent))
+		}, entry: func(t *testing.T, _ *revoking, p []byte) []byte {
 			return signRotation(t, p, a(t), c(t), func(e *dnsidlog.LogEvent, _ *c2sptlog.Chain) { e.Timestamp = t0.Add(-time.Second) })
 		}, want: registry.ErrInvalidEntry},
 		{name: "the current key as the new key", entry: func(t *testing.T, _ *revoking, p []byte) []byte {

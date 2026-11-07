@@ -18,7 +18,8 @@ const maxEntryBytes = math.MaxUint16
 // PrepareIssuance answers GET /api/v1/agent/{fqdn}/tlog/issuance/prepare
 // with the agent's ISSUANCE entry as the registry prepared and signed it
 // at the registration, for the agent to countersign and submit unchanged.
-// It creates nothing. A name the registry does not hold is 404 not_found.
+// It creates nothing. A name the registry does not hold is 404 not_found,
+// and an agent whose ISSUANCE is in the log is 409 wrong_state.
 func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssuanceRequestObject) (generated.PrepareIssuanceResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -29,6 +30,9 @@ func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssua
 		return issuanceEntry(entry), nil
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
 		return generated.PrepareIssuance404JSONResponse{NotFoundJSONResponse: s.noAgent(req.Fqdn)}, nil
+	case errors.Is(err, registry.ErrIssuanceLogged):
+		message := "the agent's ISSUANCE is in the transparency log; a new ISSUANCE is prepared only for a new registration of the name"
+		return generated.PrepareIssuance409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyWrongState, message))}, nil
 	default:
 		return nil, err
 	}

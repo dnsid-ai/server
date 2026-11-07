@@ -446,6 +446,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/WrongState"
         default:
           $ref: "#/components/responses/Error"
 

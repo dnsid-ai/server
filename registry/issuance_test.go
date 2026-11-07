@@ -235,6 +235,9 @@ func TestSubmitIssuance(t *testing.T) {
 	default:
 		t.Fatal("the acknowledged name is not on the channel Run reads")
 	}
+	again, err := r.PreparedIssuance(ctx, recordFQDN)
+	require.NoError(t, err, "the stream has no head while the ISSUANCE is journaled")
+	assert.Equal(t, prepared, again)
 
 	pending, err := registry.ResumeAcknowledged(ctx, r, recordFQDN)
 	require.NoError(t, err)
@@ -263,6 +266,10 @@ func TestSubmitIssuance(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, append(binary.BigEndian.AppendUint16(nil, uint16(len(entry))), entry...), bundle, "the entry is in the log as submitted")
 
+	t.Run("prepared once logged", func(t *testing.T) {
+		_, err := r.PreparedIssuance(ctx, recordFQDN)
+		assert.ErrorIs(t, err, registry.ErrIssuanceLogged)
+	})
 	t.Run("submitted again", func(t *testing.T) {
 		again, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
@@ -274,11 +281,6 @@ func TestSubmitIssuance(t *testing.T) {
 	t.Run("another entry after acceptance", func(t *testing.T) {
 		_, err := activate(ctx, r, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrPreparationMismatch)
-	})
-	t.Run("the preparation is unchanged", func(t *testing.T) {
-		again, err := r.PreparedIssuance(ctx, recordFQDN)
-		require.NoError(t, err)
-		assert.Equal(t, prepared, again)
 	})
 	t.Run("after a revoke", func(t *testing.T) {
 		_, _, err := r.Revoke(ctx, recordFQDN, "keyCompromise")

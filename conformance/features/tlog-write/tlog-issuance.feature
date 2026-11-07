@@ -74,6 +74,12 @@ Feature: tlog-issuance
     When it countersigns the entry and submits it
     Then the registry answers 202 with the entry submitting
 
+  @tlog-issuance-prepare-logged
+  Scenario: the prepare route refuses once the ISSUANCE is in the log
+    Given it has activated that agent through its ISSUANCE entry
+    When it reads its prepared ISSUANCE entry
+    Then the registry refuses with 409 "wrong_state"
+
   @tlog-issuance-replay
   Scenario: submitting the accepted entry again answers the same result
     Given it has activated that agent through its ISSUANCE entry

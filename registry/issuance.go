@@ -34,6 +34,10 @@ var ErrPreparationMismatch = errors.New("registry: the entry is not this agent's
 // The error wraps the reason.
 var ErrSignatureInvalid = errors.New("registry: the entry's signatures do not verify")
 
+// ErrIssuanceLogged reports an agent whose ISSUANCE is in the log, so its
+// stream has a head and the ISSUANCE is not prepared again.
+var ErrIssuanceLogged = errors.New("registry: the agent's ISSUANCE is in the log")
+
 // SubmissionState is where a submitted entry is.
 type SubmissionState string
 
@@ -54,13 +58,17 @@ type Submission struct {
 }
 
 // PreparedIssuance builds and entity-signs the agent's ISSUANCE entry,
-// timestamped at its registration, for the agent to countersign; the same
-// agent always gets the same bytes, and it writes nothing. It returns
-// Get's errors and the signer's.
+// timestamped at its registration, for the agent to countersign, while its
+// stream has no head; the same agent always gets the same bytes, and it
+// writes nothing. It returns Get's errors, ErrIssuanceLogged once the
+// stream has a head, and the signer's.
 func (r *Registry) PreparedIssuance(ctx context.Context, fqdn string) ([]byte, error) {
 	agent, err := r.Get(ctx, fqdn)
 	if err != nil {
 		return nil, err
+	}
+	if agent.Head != nil {
+		return nil, fmt.Errorf("%w: %s", ErrIssuanceLogged, agent.FQDN)
 	}
 	return r.prepareIssuance(ctx, agent, agent.CreatedAt)
 }
