@@ -189,8 +189,8 @@ func (r *Registry) acceptedHead(agent *Agent, entry []byte) (*Submission, bool) 
 // through its queue and in state, and tail, the entry it must follow: the
 // entry itself first, then whose it is, the agent's state, its chain, its
 // ts and new key, the key it replaces, and the signatures last. The chain
-// comes before ts and the new key so that an entry the stream has moved
-// past is refused for its place, whatever the clock.
+// comes early so that an entry the stream has moved past is refused for its
+// place, whatever the clock.
 func (r *Registry) validateRotation(agent *Agent, state dnsidlog.AgentState, tail ChainHead, entry []byte) error {
 	client, err := c2sptlog.New(r.streamReference(agent).String())
 	if err != nil {
@@ -222,7 +222,7 @@ func (r *Registry) validateRotation(agent *Agent, state dnsidlog.AgentState, tai
 		return fmt.Errorf("%w: %w", ErrInvalidEntry, err)
 	}
 	if chain.Seq != tail.Sequence+1 || chain.Prev != tail.EventID || chain.Hash != tail.StateHash {
-		return fmt.Errorf("%w; read the status route's chain_head: if it names this rotation's event_id, the rotation is done, otherwise prepare it again", ErrStaleChain)
+		return fmt.Errorf("%w; the rotation is done if the status route's chain_head names its event_id, and needs preparing again if not", ErrStaleChain)
 	}
 	// A head finished before heads kept ts is the ISSUANCE, which is
 	// timestamped at the registration.
