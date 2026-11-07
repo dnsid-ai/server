@@ -1250,6 +1250,7 @@ components:
           description: The entry's index in the log; present when `state` is `accepted`.
         key_id:
           type: string
+          description: The new key's `kid`; present when an accepted entry is a KEY_ROTATION.
         lr:
           type: string
           description: The entry's final event reference; present when `state` is `accepted`.

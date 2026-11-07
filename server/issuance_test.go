@@ -274,6 +274,7 @@ func TestIssuanceRoutes(t *testing.T) {
 	require.NotNil(t, result.Index)
 	assert.Equal(t, uint64(0), *result.Index)
 	assert.Equal(t, lr+"@0", result.LogRef)
+	assert.Empty(t, result.KeyID, "an ISSUANCE names no key_id")
 
 	detail := agentStatus(t, h)
 	assert.Equal(t, generated.RegistryStatusREADY, detail.Status)
@@ -513,8 +514,8 @@ func otherEntity(t *testing.T, entry []byte) []byte {
 
 // TestSubmitKeyRotationRoute: a signed KEY_ROTATION answers 202, and once
 // the registry has appended it the status names it as the head with its
-// event ID, the agent is still READY and ku serves the new key alone; the
-// ISSUANCE sent again is then 409 wrong_state.
+// event ID, the agent is still READY with the new key, and the same bytes
+// answer 200 naming it as key_id; the ISSUANCE sent again is then 409.
 func TestSubmitKeyRotationRoute(t *testing.T) {
 	h, r, _ := issuanceServer(t, openTLog(t))
 	issuance := activateAgent(t, h, r)
@@ -536,6 +537,13 @@ func TestSubmitKeyRotationRoute(t *testing.T) {
 	agent, err := r.Get(context.Background(), issuanceFQDN)
 	require.NoError(t, err)
 	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), agent.OperationalKey.KID(), "the new key, whose kid is its thumbprint")
+
+	resp, body = postEntry(t, h, issuanceFQDN, "events", "", entry)
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
+	var accepted dnsid.SubmissionResult
+	require.NoError(t, json.Unmarshal(body, &accepted), "dnsid-go reads the result")
+	assert.Equal(t, dnsid.SubmissionStateAccepted, accepted.State)
+	assert.Equal(t, agent.OperationalKey.KID(), accepted.KeyID, "the new key's kid")
 
 	resp, body = postEntry(t, h, issuanceFQDN, "events", "", issuance)
 	assert.Equal(t, http.StatusConflict, resp.StatusCode, "the ISSUANCE once the stream has moved past it")

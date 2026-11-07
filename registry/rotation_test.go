@@ -375,6 +375,7 @@ func TestSubmitKeyRotation(t *testing.T) {
 	assert.Equal(t, registry.SubmissionAccepted, accepted.State, "the same bytes at the head")
 	assert.Equal(t, uint64(1), accepted.Index)
 	assert.Equal(t, status.Head.LogRef, accepted.LogRef)
+	assert.Equal(t, stored.OperationalKey.KID(), accepted.KeyID, "the new key's kid")
 
 	_, err = s.r.Submit(ctx, recordFQDN, append([]byte("{ "), entry[1:]...))
 	assert.ErrorIs(t, err, registry.ErrInvalidEntry, "a copy not in canonical form is not the entry at the head")
