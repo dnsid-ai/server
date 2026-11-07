@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 	"github.com/dnsid-ai/server/registry"
 )
 
@@ -163,7 +164,7 @@ func TestRevoke(t *testing.T) {
 
 	stored := s.agent(t)
 	require.NotNil(t, stored.Head)
-	assert.Equal(t, registry.ChainHead{Type: dnsidlog.LogEventRevocation, Sequence: 1, EventID: found[0].EventID(), StateHash: stored.Head.StateHash, Index: 1}, *stored.Head)
+	assert.Equal(t, registry.ChainHead{Type: dnsidlog.LogEventRevocation, Sequence: 1, EventID: found[0].EventID(), EntryHash: dnsidcrypto.EntryHash(raw), StateHash: stored.Head.StateHash, Index: 1, Timestamp: t0}, *stored.Head)
 	assert.NotEqual(t, issued.StateHash, stored.Head.StateHash, "the state after is REVOKED")
 
 	t.Run("the same reason again", func(t *testing.T) {
@@ -251,7 +252,7 @@ func TestCancel(t *testing.T) {
 	t.Run("revoke with the ISSUANCE queued", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), lookupErr: context.DeadlineExceeded}
 		s := newRevoking(t, l, nil)
-		_, err := s.r.Activate(ctx, recordFQDN, s.entry)
+		_, err := s.r.Submit(ctx, recordFQDN, s.entry)
 		require.NoError(t, err)
 		agent, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
 		require.NoError(t, err)

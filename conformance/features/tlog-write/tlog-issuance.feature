@@ -16,10 +16,12 @@ Feature: tlog-issuance
   this agent's (its domain, the entity as gi, the entity key and the
   registered operational key), its timestamp no later than the
   registry's clock, and both signatures must verify. The prepare route
-  rebuilds the entry the registration carried, so a GET answers the same
-  bytes however often and changes nothing the submit checks; submitting
-  the same entry again answers the same result, and the log takes the
-  entry once. The submit does not wait for the log: the registry answers
+  rebuilds the entry the registration carried, so until the ISSUANCE is
+  in the log a GET answers the same bytes however often and changes
+  nothing the submit checks. Once it is, the route refuses with 409
+  wrong_state, because a later rotation would change the key the rebuilt
+  entry names. Submitting the same entry again answers the same result,
+  and the log takes the entry once. The submit does not wait for the log: the registry answers
   202 with the entry submitting, its hash and no index, and appends the
   entry on its own. The agent polls its status until its chain head is
   the ISSUANCE and chain_record_status is active: the head carries the
@@ -73,6 +75,12 @@ Feature: tlog-issuance
     Then the registry answers 200 with the same prepared entry
     When it countersigns the entry and submits it
     Then the registry answers 202 with the entry submitting
+
+  @tlog-issuance-prepare-logged
+  Scenario: the prepare route refuses once the ISSUANCE is in the log
+    Given it has activated that agent through its ISSUANCE entry
+    When it reads its prepared ISSUANCE entry
+    Then the registry refuses with 409 "wrong_state"
 
   @tlog-issuance-replay
   Scenario: submitting the accepted entry again answers the same result

@@ -1,10 +1,14 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
+	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/stretchr/testify/assert"
@@ -89,4 +93,57 @@ func TestPrepareKeyRotationRefused(t *testing.T) {
 			assert.Contains(t, got.Message, c.contains)
 		})
 	}
+}
+
+// fixtureProvider is a key provider over the private fixture of that name.
+func fixtureProvider(t *testing.T, name string) *dnsid.LocalKeyProvider {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name+".json")
+	require.NoError(t, os.WriteFile(path, testkeys.JWK(t, name), 0o600))
+	kp, err := dnsid.NewLocalKeyProvider(path)
+	require.NoError(t, err)
+	return kp
+}
+
+// signedRotation prepares the active agent's rotation from ed25519-a to
+// ed25519-c through the route and signs it with the private fixtures
+// named, an empty name leaving its role out, after edit changes the event
+// and chain.
+func signedRotation(t *testing.T, h http.Handler, previous, next string, edit func(*dnsidlog.LogEvent, *c2sptlog.Chain)) []byte {
+	t.Helper()
+	resp, prepared := postEntry(t, h, issuanceFQDN, "key-rotation/prepare", "", rotationBody(t, testkeys.Thumbprint(t, "ed25519-a"), "ed25519-c"))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", prepared)
+	client, err := c2sptlog.New(entryLR(t, prepared))
+	require.NoError(t, err)
+	parsed, err := client.ParsePreparedEvent(prepared)
+	require.NoError(t, err)
+	event, err := parsed.Event()
+	require.NoError(t, err)
+	var fields struct {
+		Seq  uint64 `json:"seq"`
+		Prev string `json:"prev_event_id"`
+		Hash string `json:"prev_state_hash"`
+	}
+	require.NoError(t, json.Unmarshal(prepared, &fields))
+	chain := c2sptlog.Chain{Sequence: fields.Seq, PreviousEventID: fields.Prev, PreviousStateHash: fields.Hash}
+	if edit != nil {
+		edit(&event, &chain)
+	}
+	unsigned, err := client.PrepareEventWithChain(event, chain)
+	require.NoError(t, err)
+	if previous != "" {
+		sig, err := fixtureProvider(t, previous).Sign(unsigned.SignedBytes())
+		require.NoError(t, err)
+		event.PreviousOperationalKid, event.PreviousOperationalSignature = sig.Kid, base64.RawURLEncoding.EncodeToString(sig.Signature)
+	}
+	if next != "" {
+		sig, err := fixtureProvider(t, next).Sign(unsigned.SignedBytes())
+		require.NoError(t, err)
+		event.NewOperationalKid, event.NewOperationalSignature = sig.Kid, base64.RawURLEncoding.EncodeToString(sig.Signature)
+	}
+	signed, err := client.PrepareEventWithChain(event, chain)
+	require.NoError(t, err)
+	raw, err := signed.Bytes()
+	require.NoError(t, err)
+	return raw
 }

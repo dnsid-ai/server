@@ -3,8 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -23,6 +21,7 @@ import (
 
 	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
 	"github.com/dnsid-ai/server/testkeys"
@@ -169,6 +168,16 @@ func countersign(t *testing.T, lr string, prepared []byte) []byte {
 	return entry
 }
 
+// eventID is the logical event ID of entry, an entry of the stream lr.
+func eventID(t *testing.T, lr string, entry []byte) string {
+	t.Helper()
+	client, err := c2sptlog.New(lr)
+	require.NoError(t, err)
+	prepared, err := client.ParsePreparedEvent(entry)
+	require.NoError(t, err)
+	return c2sptlog.EventID(prepared.SignedBytes())
+}
+
 // runRegistry runs r's background appends until the test ends.
 func runRegistry(t *testing.T, r *registry.Registry) {
 	t.Helper()
@@ -247,9 +256,8 @@ func TestIssuanceRoutes(t *testing.T) {
 	require.Equalf(t, http.StatusAccepted, resp.StatusCode, "body: %s", body)
 	var submitting dnsid.SubmissionResult
 	require.NoError(t, json.Unmarshal(body, &submitting), "dnsid-go reads the acknowledgement")
-	sum := sha256.Sum256(entry)
 	assert.Equal(t, dnsid.SubmissionStateSubmitting, submitting.State)
-	assert.Equal(t, hex.EncodeToString(sum[:]), submitting.EntryHash)
+	assert.Equal(t, dnsidcrypto.EntryHash(entry), submitting.EntryHash)
 	assert.Nil(t, submitting.Index)
 	assert.NotContains(t, string(body), `"index"`)
 	assert.NotContains(t, string(body), `"lr"`)
@@ -262,7 +270,7 @@ func TestIssuanceRoutes(t *testing.T) {
 	var result dnsid.SubmissionResult
 	require.NoError(t, json.Unmarshal(body, &result), "dnsid-go reads the result")
 	assert.Equal(t, dnsid.SubmissionStateAccepted, result.State)
-	assert.Equal(t, hex.EncodeToString(sum[:]), result.EntryHash)
+	assert.Equal(t, dnsidcrypto.EntryHash(entry), result.EntryHash)
 	require.NotNil(t, result.Index)
 	assert.Equal(t, uint64(0), *result.Index)
 	assert.Equal(t, lr+"@0", result.LogRef)
@@ -289,10 +297,10 @@ func TestIssuanceRoutes(t *testing.T) {
 		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
 		assert.Equal(t, "preparation_mismatch", errorBody(t, body).Error)
 	})
-	t.Run("prepare after acceptance replays too", func(t *testing.T) {
-		resp, again := getPrepared(t, h, issuanceFQDN)
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-		assert.Equal(t, prepared, again)
+	t.Run("prepare after acceptance is refused", func(t *testing.T) {
+		resp, body := getPrepared(t, h, issuanceFQDN)
+		assert.Equal(t, http.StatusConflict, resp.StatusCode)
+		assert.Equal(t, "wrong_state", errorBody(t, body).Error)
 	})
 	t.Run("the stored agent", func(t *testing.T) {
 		agent, err := store.GetAgent(context.Background(), issuanceFQDN)
@@ -501,4 +509,92 @@ func otherEntity(t *testing.T, entry []byte) []byte {
 	other, err := json.Marshal(envelope)
 	require.NoError(t, err)
 	return other
+}
+
+// TestSubmitKeyRotationRoute: a signed KEY_ROTATION answers 202, and once
+// the registry has appended it the status names it as the head with its
+// event ID, the agent is still READY and ku serves the new key alone; the
+// ISSUANCE sent again is then 409 wrong_state.
+func TestSubmitKeyRotationRoute(t *testing.T) {
+	h, r, _ := issuanceServer(t, openTLog(t))
+	issuance := activateAgent(t, h, r)
+	entry := signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", nil)
+
+	resp, body := postEntry(t, h, issuanceFQDN, "events", "", entry)
+	require.Equalf(t, http.StatusAccepted, resp.StatusCode, "body: %s", body)
+	var result generated.SubmissionResult
+	require.NoError(t, json.Unmarshal(body, &result))
+	assert.Equal(t, generated.SubmissionStateSubmitting, result.State)
+	require.Eventually(t, func() bool {
+		head := agentStatus(t, h).ChainHead
+		return head != nil && head.Type == generated.LogEventTypeKEYROTATION
+	}, 5*time.Second, 10*time.Millisecond)
+	detail := agentStatus(t, h)
+	assert.Equal(t, eventID(t, entryLR(t, entry), entry), detail.ChainHead.EventId)
+	assert.Equal(t, "active", record(detail))
+	assert.Equal(t, generated.RegistryStatusREADY, detail.Status)
+	agent, err := r.Get(context.Background(), issuanceFQDN)
+	require.NoError(t, err)
+	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), agent.OperationalKey.KID(), "the new key, whose kid is its thumbprint")
+
+	resp, body = postEntry(t, h, issuanceFQDN, "events", "", issuance)
+	assert.Equal(t, http.StatusConflict, resp.StatusCode, "the ISSUANCE once the stream has moved past it")
+	assert.Equal(t, "wrong_state", errorCode(t, body))
+	assert.Contains(t, errorBody(t, body).Message, "moved past this entry")
+}
+
+// TestSubmitKeyRotationRefused maps each refusal of a KEY_ROTATION to its
+// status, code and message.
+func TestSubmitKeyRotationRefused(t *testing.T) {
+	cases := []struct {
+		name     string
+		entry    func(t *testing.T, h http.Handler, r *registry.Registry) []byte
+		fqdn     string
+		status   int
+		code     string
+		contains string
+	}{
+		{name: "the previous key alone", entry: func(t *testing.T, h http.Handler, _ *registry.Registry) []byte {
+			return signedRotation(t, h, "ed25519-a-private", "", nil)
+		}, status: http.StatusUnprocessableEntity, code: "signature_invalid"},
+		{name: "before the ISSUANCE", entry: func(t *testing.T, h http.Handler, _ *registry.Registry) []byte {
+			return signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", func(e *dnsidlog.LogEvent, _ *c2sptlog.Chain) { e.Timestamp = t0.Add(-time.Hour) })
+		}, status: http.StatusUnprocessableEntity, code: "invalid_entry"},
+		{name: "another agent's", entry: func(t *testing.T, h http.Handler, _ *registry.Registry) []byte {
+			return signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", func(e *dnsidlog.LogEvent, _ *c2sptlog.Chain) { e.Domain = "cdcdcdcdcdcdcdcd.agents.example.test" })
+		}, status: http.StatusUnprocessableEntity, code: "preparation_mismatch"},
+		{name: "revoked", entry: func(t *testing.T, h http.Handler, r *registry.Registry) []byte {
+			entry := signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", nil)
+			_, _, err := r.Revoke(context.Background(), issuanceFQDN, "keyCompromise")
+			require.NoError(t, err)
+			return entry
+		}, status: http.StatusConflict, code: "wrong_state", contains: "REVOKED"},
+		{name: "a stale key", entry: func(t *testing.T, h http.Handler, _ *registry.Registry) []byte {
+			return signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", func(e *dnsidlog.LogEvent, _ *c2sptlog.Chain) {
+				e.PreviousOperationalThumbprint = testkeys.Thumbprint(t, "ed25519-b")
+			})
+		}, status: http.StatusConflict, code: "wrong_state", contains: "prepare the rotation again"},
+		{name: "a stale chain", entry: func(t *testing.T, h http.Handler, _ *registry.Registry) []byte {
+			return signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", func(_ *dnsidlog.LogEvent, c *c2sptlog.Chain) { c.Sequence = 2 })
+		}, status: http.StatusConflict, code: "wrong_state", contains: "prepare the rotation again"},
+		{name: "unknown name", fqdn: "cdcdcdcdcdcdcdcd.agents.example.test", entry: func(t *testing.T, h http.Handler, _ *registry.Registry) []byte {
+			return signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", nil)
+		}, status: http.StatusNotFound, code: "not_found"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h, r, _ := issuanceServer(t, openTLog(t))
+			activateAgent(t, h, r)
+			entry := c.entry(t, h, r)
+			fqdn := issuanceFQDN
+			if c.fqdn != "" {
+				fqdn = c.fqdn
+			}
+			resp, body := postEntry(t, h, fqdn, "events", "", entry)
+			require.Equalf(t, c.status, resp.StatusCode, "body: %s", body)
+			got := errorBody(t, body)
+			assert.Equal(t, c.code, got.Error)
+			assert.Contains(t, got.Message, c.contains)
+		})
+	}
 }

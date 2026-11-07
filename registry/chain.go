@@ -2,14 +2,16 @@ package registry
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
+
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
 // ChainHead is the last entry of the agent's stream the registry
@@ -23,32 +25,17 @@ type ChainHead struct {
 	Sequence uint64 `json:"seq"`
 	// EventID is the entry's logical event ID (log method Section 8.1).
 	EventID string `json:"event_id"`
+	// EntryHash is the SHA-256 of the entry's exact bytes in hex, which a
+	// resend must match; empty on a head finished before heads kept it.
+	EntryHash string `json:"entry_hash,omitempty"`
 	// StateHash is the hash of the state after the entry, the next
 	// entry's prev_state_hash (log method Section 13.1).
 	StateHash string `json:"state_hash"`
 	// Index is the entry's index in the log.
 	Index uint64 `json:"index"`
-}
-
-// stateHash is the log method's hash of a lifecycle state:
-// base64url-no-pad(SHA-256("dnsid-c2sp-state-v1" || JCS(state))), the
-// state being exactly these four members, all strings.
-func stateHash(fqdn, status, entityThumb, operationalThumb string) string {
-	// The members in JCS order, encoded without HTML escaping as JCS does.
-	state := struct {
-		EntityThumb      string `json:"entity_thumb"`
-		FQDN             string `json:"fqdn"`
-		OperationalThumb string `json:"operational_thumb"`
-		Status           string `json:"status"`
-	}{entityThumb, fqdn, operationalThumb, status}
-	var canonical bytes.Buffer
-	enc := json.NewEncoder(&canonical)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(state) // four strings always encode
-	digest := sha256.New()
-	digest.Write([]byte("dnsid-c2sp-state-v1"))
-	digest.Write(bytes.TrimSuffix(canonical.Bytes(), []byte("\n")))
-	return base64.RawURLEncoding.EncodeToString(digest.Sum(nil))
+	// Timestamp is the entry's ts, which the next entry's may not
+	// precede; zero on a head finished before heads kept it.
+	Timestamp time.Time `json:"ts,omitzero"`
 }
 
 // entryChain reads an entry as the registry built it: its logical event
@@ -76,15 +63,17 @@ func entryChain(entry []byte) (id string, seq uint64, prev string, err error) {
 
 // impliedStates is the state each entry type leaves the agent in.
 var impliedStates = map[dnsidlog.LogEventType]dnsidlog.AgentState{
-	dnsidlog.LogEventIssuance:   dnsidlog.AgentStateActive,
-	dnsidlog.LogEventRevocation: dnsidlog.AgentStateRevoked,
-	dnsidlog.LogEventRetirement: dnsidlog.AgentStateRetired,
+	dnsidlog.LogEventIssuance:    dnsidlog.AgentStateActive,
+	dnsidlog.LogEventKeyRotation: dnsidlog.AgentStateActive,
+	dnsidlog.LogEventRevocation:  dnsidlog.AgentStateRevoked,
+	dnsidlog.LogEventRetirement:  dnsidlog.AgentStateRetired,
 }
 
 // link is the head the agent has once e is finished, Index aside. The
 // state hash is of the state e implies, whatever state the agent is in,
-// so a REVOCATION queued behind an ISSUANCE chains to its ACTIVE hash. It
-// also returns e's predecessor's event ID.
+// so a REVOCATION queued behind an ISSUANCE chains to its ACTIVE hash; its
+// key is a KEY_ROTATION's new_thumb and the agent's key otherwise. It also
+// returns e's predecessor's event ID.
 func (r *Registry) link(agent *Agent, e *PendingEntry) (head ChainHead, prev string, err error) {
 	state, ok := impliedStates[e.Type]
 	if !ok {
@@ -94,8 +83,16 @@ func (r *Registry) link(agent *Agent, e *PendingEntry) (head ChainHead, prev str
 	if err != nil {
 		return ChainHead{}, "", err
 	}
-	hash := stateHash(agent.FQDN, string(state), r.signer.PublicJWK().thumbprint(), agent.OperationalKey.thumbprint())
-	return ChainHead{Type: e.Type, Sequence: seq, EventID: id, StateHash: hash}, prev, nil
+	event, err := entryEvent(e.Entry)
+	if err != nil {
+		return ChainHead{}, "", err
+	}
+	key := agent.OperationalKey.thumbprint()
+	if e.Type == dnsidlog.LogEventKeyRotation {
+		key = event.NewOperationalThumbprint
+	}
+	hash := dnsidcrypto.StateHash(agent.FQDN, string(state), r.signer.PublicJWK().thumbprint(), key)
+	return ChainHead{Type: e.Type, Sequence: seq, EventID: id, EntryHash: dnsidcrypto.EntryHash(e.Entry), StateHash: hash, Timestamp: event.Timestamp.UTC()}, prev, nil
 }
 
 // errUnprepared reports an event dnsid-go refuses to prepare.

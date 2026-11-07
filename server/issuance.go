@@ -18,7 +18,8 @@ const maxEntryBytes = math.MaxUint16
 // PrepareIssuance answers GET /api/v1/agent/{fqdn}/tlog/issuance/prepare
 // with the agent's ISSUANCE entry as the registry prepared and signed it
 // at the registration, for the agent to countersign and submit unchanged.
-// It creates nothing. A name the registry does not hold is 404 not_found.
+// It creates nothing. A name the registry does not hold is 404 not_found,
+// and an agent whose ISSUANCE is in the log is 409 wrong_state.
 func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssuanceRequestObject) (generated.PrepareIssuanceResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -29,6 +30,9 @@ func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssua
 		return issuanceEntry(entry), nil
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
 		return generated.PrepareIssuance404JSONResponse{NotFoundJSONResponse: s.noAgent(req.Fqdn)}, nil
+	case errors.Is(err, registry.ErrIssuanceLogged):
+		message := "the agent's ISSUANCE is in the transparency log; a new ISSUANCE is prepared only for a new registration of the name"
+		return generated.PrepareIssuance409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyWrongState, message))}, nil
 	default:
 		return nil, err
 	}
@@ -42,20 +46,19 @@ func (e issuanceEntry) VisitPrepareIssuanceResponse(w http.ResponseWriter) error
 }
 
 // SubmitPreparedEvent answers POST /api/v1/agent/{fqdn}/tlog/events:
-// the body is the prepared entry with the agent's countersignature
-// added, which the registry journals and appends on its own, moving the
-// agent to ACTIVE. It answers 202 submitting with the entry's hash
-// until the entry is in the log, and 200 accepted with its index and
-// reference after; the client reads the index from the status route's
-// chain_head, or gets it by sending the same bytes again. The
-// deprecated Idempotency-Key is ignored. A body over the entry size is
-// 400; what the registry refuses is 404 not_found, 409 wrong_state, or
-// submission_busy while another call holds the agent before the entry
-// is journaled, 422 invalid_entry, preparation_mismatch or
-// signature_invalid, and 503 tlog_unavailable when the log did not
-// answer, with nothing submitted or, for an accepted entry, while it is
-// read back. A KEY_ROTATION entry is invalid_entry until rotation
-// lands.
+// the body is a prepared entry the agent signed, an ISSUANCE with its
+// countersignature or a KEY_ROTATION with its previous and new keys'
+// signatures, which the registry journals and appends on its own. It
+// answers 202 submitting with the entry's hash until the entry is in the
+// log, and 200 accepted with its index and reference after; the client
+// reads the index from the status route's chain_head, or gets it by
+// sending the same bytes again. The deprecated Idempotency-Key is
+// ignored. A body over the entry size is 400; what the registry refuses
+// is 404 not_found, 409 wrong_state, or submission_busy while another
+// call holds the agent before the entry is journaled, 422 invalid_entry,
+// preparation_mismatch or signature_invalid, and 503 tlog_unavailable
+// when the log did not answer, with nothing submitted or, for an
+// accepted entry, while it is read back.
 func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPreparedEventRequestObject) (generated.SubmitPreparedEventResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -68,7 +71,7 @@ func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPr
 		return generated.SubmitPreparedEvent400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(s.codes.body(keyBadRequest,
 			fmt.Sprintf("the entry is %d bytes; an entry is at most %d", len(entry), maxEntryBytes)))}, nil
 	}
-	result, err := s.deps.Registry.Activate(ctx, req.Fqdn, entry)
+	result, err := s.deps.Registry.Submit(ctx, req.Fqdn, entry)
 	if err != nil {
 		return s.refuseSubmit(err, req.Fqdn)
 	}
@@ -90,12 +93,21 @@ func (s *server) refuseSubmit(err error, fqdn string) (generated.SubmitPreparedE
 	unprocessable := func(key errorKey) (generated.SubmitPreparedEventResponseObject, error) {
 		return generated.SubmitPreparedEvent422JSONResponse(s.codes.body(key, err.Error())), nil
 	}
+	wrongState := func(message string) (generated.SubmitPreparedEventResponseObject, error) {
+		return generated.SubmitPreparedEvent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyWrongState, message))}, nil
+	}
 	switch {
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
 		return generated.SubmitPreparedEvent404JSONResponse{NotFoundJSONResponse: s.noAgent(fqdn)}, nil
+	case errors.As(err, &transition) && transition.From == transition.To:
+		// An ACTIVE agent refuses only an ISSUANCE whose stream moved on.
+		return wrongState("the agent's stream has moved past this entry; read the status route's chain_head")
 	case errors.As(err, &transition):
-		return generated.SubmitPreparedEvent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyWrongState,
-			fmt.Sprintf("the agent is %s; an ISSUANCE entry activates an agent in PROVISIONING", transition.From)))}, nil
+		return wrongState(fmt.Sprintf("the agent is %s; an ISSUANCE entry activates an agent in PROVISIONING, and a KEY_ROTATION needs one that is ACTIVE", transition.From))
+	case errors.Is(err, registry.ErrStaleKey):
+		return wrongState(err.Error() + "; prepare the rotation again")
+	case errors.Is(err, registry.ErrStaleChain):
+		return wrongState(err.Error())
 	case errors.Is(err, registry.ErrInvalidEntry):
 		return unprocessable(keyInvalidEntry)
 	case errors.Is(err, registry.ErrPreparationMismatch):

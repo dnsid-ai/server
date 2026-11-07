@@ -3,12 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -25,7 +23,6 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/edwards25519"
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
@@ -38,6 +35,8 @@ import (
 	formatnote "github.com/transparency-dev/formats/note"
 	"golang.org/x/mod/sumdb/note"
 	"golang.org/x/mod/sumdb/tlog"
+
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
 // The stub's zone, the name it registers every agent under, the stream
@@ -91,8 +90,7 @@ func refuseRegistration(raw []byte) int {
 	if !ok || crv != jwa.Ed25519() || (use != "" && use != string(jwk.ForSignature)) || jwk.Export(key, &pub) != nil {
 		return http.StatusBadRequest
 	}
-	point, err := new(edwards25519.Point).SetBytes(pub)
-	if err != nil || !bytes.Equal(point.Bytes(), pub) || new(edwards25519.Point).MultByCofactor(point).Equal(edwards25519.NewIdentityPoint()) == 1 {
+	if dnsidcrypto.CheckEd25519Point(pub) != nil {
 		return http.StatusBadRequest
 	}
 	return 0
@@ -191,8 +189,8 @@ func stub(t *testing.T, healthy bool) string {
 		}
 		if kid, _ := out["kid"].(string); kid == "" {
 			x, _ := out["x"].(string)
-			sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + x + `"}`))
-			out["kid"] = base64.RawURLEncoding.EncodeToString(sum[:])
+			pub, _ := base64.RawURLEncoding.DecodeString(x)
+			out["kid"] = dnsidcrypto.Thumbprint(pub)
 		}
 		if _, ok := out["alg"]; !ok {
 			out["alg"] = "EdDSA"
@@ -269,6 +267,9 @@ func stub(t *testing.T, healthy bool) string {
 		revoked   string
 		retired   bool
 		lifecycle []byte
+		// rotated is the KEY_ROTATION the stub took, at rotatedAt.
+		rotated   []byte
+		rotatedAt uint64
 	)
 	// closing is the stub's REVOCATION or RETIREMENT entry for the
 	// accepted ISSUANCE: chained to it and signed by the entity key alone.
@@ -287,12 +288,8 @@ func stub(t *testing.T, healthy bool) string {
 		if err != nil {
 			return nil, c2sptlog.Chain{}, err
 		}
-		state, err := json.Marshal(map[string]string{"fqdn": fqdn, "status": "ACTIVE", "entity_thumb": event.InitialEntityThumbprint, "operational_thumb": event.InitialOperationalThumbprint})
-		if err != nil {
-			return nil, c2sptlog.Chain{}, err
-		}
-		sum := sha256.Sum256(append([]byte("dnsid-c2sp-state-v1"), state...))
-		return client, c2sptlog.Chain{Sequence: 1, PreviousEventID: c2sptlog.EventID(issued.SignedBytes()), PreviousStateHash: base64.RawURLEncoding.EncodeToString(sum[:])}, nil
+		hash := dnsidcrypto.StateHash(fqdn, "ACTIVE", event.InitialEntityThumbprint, event.InitialOperationalThumbprint)
+		return client, c2sptlog.Chain{Sequence: 1, PreviousEventID: c2sptlog.EventID(issued.SignedBytes()), PreviousStateHash: hash}, nil
 	}
 	closing := func(typ dnsidlog.LogEventType, reason string) ([]byte, error) {
 		client, chain, err := afterIssuance()
@@ -376,7 +373,7 @@ func stub(t *testing.T, healthy bool) string {
 			ref = strings.TrimSuffix(logRef, stream) + next
 		}
 		key, held = req.PublicKey, true
-		activated, accepted, revoked, retired, lifecycle = false, nil, "", false, nil
+		activated, accepted, revoked, retired, lifecycle, rotated = false, nil, "", false, nil, nil
 		log.reset()
 		createdAt = time.Now().UTC().Truncate(time.Second)
 		if prepared, err = issue(nil); !assert.NoError(t, err) {
@@ -449,8 +446,10 @@ func stub(t *testing.T, healthy bool) string {
 				head, record = "RETIREMENT", "retired"
 			case revoked != "":
 				head, record = "REVOCATION", "revoked"
+			case rotated != nil:
+				head = "KEY_ROTATION"
 			}
-			body["chain_head"] = map[string]any{"type": head, "index": index, "lr": ref + "@" + strconv.Itoa(index)}
+			body["chain_head"] = map[string]any{"type": head, "index": index, "event_id": eventID(entries[index]), "lr": ref + "@" + strconv.Itoa(index)}
 			body["chain_record_status"] = record
 		}
 		body["status"], body["protocolStatus"] = status, protocol
@@ -462,6 +461,8 @@ func stub(t *testing.T, healthy bool) string {
 			refuse(w, http.StatusNotFound, "not_found")
 		case prepared == nil:
 			refuse(w, http.StatusNotFound, "preparation_not_found")
+		case activated:
+			refuse(w, http.StatusConflict, "wrong_state")
 		default:
 			_, _ = w.Write(prepared)
 		}
@@ -481,9 +482,30 @@ func stub(t *testing.T, healthy bool) string {
 			return
 		}
 		result := func(status int) {
-			sum := sha256.Sum256(entry)
 			w.WriteHeader(status)
-			_, _ = fmt.Fprintf(w, `{"state":"accepted","entry_hash":%q,"index":%d,"lr":%q}`, hex.EncodeToString(sum[:]), index, ref+"@"+strconv.FormatUint(index, 10))
+			_, _ = fmt.Fprintf(w, `{"state":"accepted","entry_hash":%q,"index":%d,"lr":%q}`, dnsidcrypto.EntryHash(entry), index, ref+"@"+strconv.FormatUint(index, 10))
+		}
+		var typed struct {
+			Type dnsidlog.LogEventType `json:"type"`
+		}
+		if json.Unmarshal(entry, &typed) == nil && typed.Type == dnsidlog.LogEventKeyRotation {
+			if rotated != nil && bytes.Equal(entry, rotated) {
+				index = rotatedAt
+				result(http.StatusOK)
+				return
+			}
+			status, code, next := checkRotation(ref, entry, createdAt, served())
+			switch {
+			case status != 0:
+				refuse(w, status, code)
+			case !activated || revoked != "" || retired || rotated != nil:
+				refuse(w, http.StatusConflict, "wrong_state")
+			default:
+				key, rotated, rotatedAt = next, entry, log.append(entry)
+				w.WriteHeader(http.StatusAccepted)
+				_, _ = fmt.Fprintf(w, `{"state":"submitting","entry_hash":%q}`, dnsidcrypto.EntryHash(entry))
+			}
+			return
 		}
 		if accepted != nil {
 			if bytes.Equal(entry, accepted) {
@@ -508,9 +530,8 @@ func stub(t *testing.T, healthy bool) string {
 			return
 		}
 		accepted, index, activated = entry, log.append(entry), true
-		sum := sha256.Sum256(entry)
 		w.WriteHeader(http.StatusAccepted)
-		_, _ = fmt.Fprintf(w, `{"state":"submitting","entry_hash":%q}`, hex.EncodeToString(sum[:]))
+		_, _ = fmt.Fprintf(w, `{"state":"submitting","entry_hash":%q}`, dnsidcrypto.EntryHash(entry))
 	})
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -521,10 +542,9 @@ func stub(t *testing.T, healthy bool) string {
 		current, _ := served()["kid"].(string)
 		next, err := jwk.ParseKey(req.Key)
 		var thumb string
-		if err == nil {
-			if sum, err := next.Thumbprint(crypto.SHA256); err == nil {
-				thumb = base64.RawURLEncoding.EncodeToString(sum)
-			}
+		var pub ed25519.PublicKey
+		if err == nil && jwk.Export(next, &pub) == nil {
+			thumb = dnsidcrypto.Thumbprint(pub)
 		}
 		okp, ok := next.(jwk.OKPPublicKey)
 		crv, _ := okp.Crv()
@@ -686,6 +706,74 @@ func stub(t *testing.T, healthy bool) string {
 	srv := httptest.NewServer(byHost)
 	t.Cleanup(srv.Close)
 	return srv.URL
+}
+
+// eventID is a logged entry's logical event ID, empty when it does not
+// parse.
+func eventID(entry []byte) string {
+	var named struct {
+		LR string `json:"lr"`
+	}
+	if json.Unmarshal(entry, &named) != nil {
+		return ""
+	}
+	client, err := c2sptlog.New(named.LR)
+	if err != nil {
+		return ""
+	}
+	prepared, err := client.ParsePreparedEvent(entry)
+	if err != nil {
+		return ""
+	}
+	return c2sptlog.EventID(prepared.SignedBytes())
+}
+
+// checkRotation is the stub's check of a submitted KEY_ROTATION for the
+// stream ref, whose ISSUANCE is timestamped issued and whose current key
+// is current: a refusal's status and code, or 0 and the new key as sent.
+func checkRotation(ref string, entry []byte, issued time.Time, current map[string]any) (int, string, map[string]any) {
+	client, err := c2sptlog.New(ref)
+	if err != nil {
+		return http.StatusInternalServerError, "internal", nil
+	}
+	submitted, err := client.ParsePreparedEvent(entry)
+	if err != nil {
+		return http.StatusUnprocessableEntity, "invalid_entry", nil
+	}
+	event, err := submitted.Event()
+	if err != nil || event.NewOperationalPublicKey == nil {
+		return http.StatusUnprocessableEntity, "invalid_entry", nil
+	}
+	if canonical, err := submitted.Bytes(); err != nil || !bytes.Equal(canonical, entry) {
+		return http.StatusUnprocessableEntity, "invalid_entry", nil
+	}
+	if event.Timestamp.Before(issued) || event.Timestamp.After(time.Now()) {
+		return http.StatusUnprocessableEntity, "invalid_entry", nil
+	}
+	if kid, _ := current["kid"].(string); event.PreviousOperationalThumbprint != kid {
+		return http.StatusConflict, "wrong_state", nil
+	}
+	raw, err := json.Marshal(event.NewOperationalPublicKey)
+	if err != nil {
+		return http.StatusUnprocessableEntity, "invalid_entry", nil
+	}
+	var next map[string]any
+	if json.Unmarshal(raw, &next) != nil {
+		return http.StatusUnprocessableEntity, "invalid_entry", nil
+	}
+	served, err := json.Marshal(current)
+	if err != nil {
+		return http.StatusInternalServerError, "internal", nil
+	}
+	previous, err := jwk.ParseKey(served)
+	if err != nil {
+		return http.StatusInternalServerError, "internal", nil
+	}
+	keys := map[c2sptlog.SignerRole]jwk.Key{c2sptlog.SignerPreviousOperational: previous, c2sptlog.SignerNewOperational: event.NewOperationalPublicKey}
+	if dnsidcrypto.VerifySignatures(submitted, entry, keys) != nil {
+		return http.StatusUnprocessableEntity, "signature_invalid", nil
+	}
+	return 0, "", next
 }
 
 // stubLog is the stub's log: the entries it holds, fewer than a tile's
@@ -909,14 +997,14 @@ func TestReport(t *testing.T) {
 		assert.Contains(t, stdout, "    jwks-host: the zone apex                                PASS\n  agent-list\n    list-agents-bad-cursor                                  PASS\n    list-agents-bad-limit                                   PASS\n    list-agents                                             PASS\n    list-agents-page                                        PASS\n  agent-register\n    register                                                PASS\n")
 		assert.Contains(t, stdout, "    register-malformed: a private key                       PASS\n")
 		assert.Contains(t, stdout, "  server-health\n    health                                                  PASS\n    version                                                 PASS\n  status-service\n    status-service                                          PASS\n    status-service-unknown                                  PASS\n    status-service-active                                   PASS\n")
-		assert.Contains(t, stdout, "\ntlog-write\n  tlog-issuance\n    tlog-issuance                                           PASS\n    tlog-issuance-acknowledged                              PASS\n    tlog-issuance-prepare                                   PASS\n    tlog-issuance-replay                                    PASS\n    tlog-issuance-tampered                                  PASS\n    tlog-issuance-not-an-entry                              PASS\n    tlog-issuance-not-prepared                              PASS\n")
-		assert.Contains(t, stdout, "\n91 passed, 0 failed, 0 skipped\n")
+		assert.Contains(t, stdout, "\ntlog-write\n  tlog-issuance\n    tlog-issuance                                           PASS\n    tlog-issuance-acknowledged                              PASS\n    tlog-issuance-prepare                                   PASS\n    tlog-issuance-prepare-logged                            PASS\n    tlog-issuance-replay                                    PASS\n    tlog-issuance-tampered                                  PASS\n    tlog-issuance-not-an-entry                              PASS\n    tlog-issuance-not-prepared                              PASS\n")
+		assert.Contains(t, stdout, "\n102 passed, 0 failed, 0 skipped\n")
 	})
 
 	t.Run("the apex scenario is skipped without --apex-zone", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", url)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "90 passed, 0 failed, 1 skipped")
+		assert.Contains(t, stdout, "101 passed, 0 failed, 1 skipped")
 	})
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
@@ -950,7 +1038,7 @@ func TestReport(t *testing.T) {
 			} `json:"elements"`
 		}
 		require.NoErrorf(t, json.Unmarshal([]byte(stdout), &features), "stdout:\n%s", stdout)
-		require.Len(t, features, 11)
+		require.Len(t, features, 12)
 		assert.Equal(t, "agent-jwks", features[0].Name)
 		assert.Len(t, features[0].Elements, 7, "two scenarios and the five rows of the host outline")
 		assert.Equal(t, "agent-list", features[1].Name)
@@ -966,21 +1054,23 @@ func TestReport(t *testing.T) {
 		assert.Equal(t, "status-service", features[7].Name)
 		assert.Len(t, features[7].Elements, 4)
 		assert.Equal(t, "tlog-issuance", features[8].Name)
-		assert.Len(t, features[8].Elements, 7)
-		assert.Equal(t, "tlog-key-rotation-prepare", features[9].Name)
-		assert.Len(t, features[9].Elements, 9, "the prepare, the read it is, five refusals and the two rows of the key outline")
-		assert.Equal(t, "tlog-read-surface", features[10].Name)
-		assert.Len(t, features[10].Elements, 8, "the four refused paths and the four read-only routes")
+		assert.Len(t, features[8].Elements, 8)
+		assert.Equal(t, "tlog-key-rotation", features[9].Name)
+		assert.Len(t, features[9].Elements, 10, "the submit, the same bytes again and eight refusals")
+		assert.Equal(t, "tlog-key-rotation-prepare", features[10].Name)
+		assert.Len(t, features[10].Elements, 9, "the prepare, the read it is, five refusals and the two rows of the key outline")
+		assert.Equal(t, "tlog-read-surface", features[11].Name)
+		assert.Len(t, features[11].Elements, 8, "the four refused paths and the four read-only routes")
 	})
 
 	t.Run("dnsid-markdown beside dnsid-pretty", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
 		code, stdout, _ := runArgs(t, "--base-url", url, "--apex-zone", fqdn, "--format", "dnsid-pretty,dnsid-markdown:"+path)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "91 passed, 0 failed, 0 skipped")
+		assert.Contains(t, stdout, "102 passed, 0 failed, 0 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Contains(t, string(md), "91 scenarios: 91 passed, 0 failed, 0 skipped")
+		assert.Contains(t, string(md), "102 scenarios: 102 passed, 0 failed, 0 skipped")
 		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 		assert.Contains(t, string(md), "| agent-register | a malformed registration is refused: a private key | PASS | - | - |")
 	})
@@ -1027,14 +1117,14 @@ func TestSpecSuite(t *testing.T) {
 		code, stdout, stderr := runArgs(t, "--base-url", stub(t, true), "--resolver", resolver)
 		require.Equalf(t, 0, code, "stderr: %s\nstdout:\n%s", stderr, stdout)
 		assert.Contains(t, stdout, specReport)
-		assert.Contains(t, stdout, "\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n97 passed, 0 failed, 1 skipped\n")
+		assert.Contains(t, stdout, "\nscenarios that did not pass\n  apex                                                    SKIPPED\n\n108 passed, 0 failed, 1 skipped\n")
 	})
 
 	t.Run("without a resolver the spec suite is left out", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", stub(t, true))
 		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "spec\n")
-		assert.Contains(t, stdout, "\n90 passed, 0 failed, 1 skipped\n")
+		assert.Contains(t, stdout, "\n101 passed, 0 failed, 1 skipped\n")
 	})
 
 	t.Run("the hand-over registers one agent and activates it", func(t *testing.T) {

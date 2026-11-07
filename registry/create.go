@@ -66,7 +66,7 @@ const labelBytes = 8
 // records are published by the resume after its ISSUANCE is journaled.
 // The entry is not stored; PreparedIssuance builds it from the agent. The
 // agent stays PROVISIONING until the ISSUANCE entry it countersigns
-// (Activate) makes it ACTIVE; nothing else moves it there.
+// (Submit) makes it ACTIVE; nothing else moves it there.
 //
 // A name is free when the store holds no agent there, or its agent is
 // REVOKED or RETIRED with nothing left in the pending-entry journal; the

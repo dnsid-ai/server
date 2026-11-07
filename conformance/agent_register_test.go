@@ -5,9 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/edwards25519"
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
@@ -32,6 +29,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dnsid-ai/server/conformance"
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
 // createRequest is the registration body as the stub sees it.
@@ -194,9 +192,7 @@ func registrationStatus(raw []byte) int {
 	if err := jwk.Export(key, &pub); err != nil {
 		return http.StatusBadRequest
 	}
-	point, err := new(edwards25519.Point).SetBytes(pub)
-	if err != nil || !bytes.Equal(point.Bytes(), pub) ||
-		new(edwards25519.Point).MultByCofactor(point).Equal(edwards25519.NewIdentityPoint()) == 1 {
+	if dnsidcrypto.CheckEd25519Point(pub) != nil {
 		return http.StatusBadRequest
 	}
 	return 0
@@ -221,8 +217,8 @@ func (s *stubRegistrar) servedJWKS() (string, error) {
 	}
 	if kid, _ := key["kid"].(string); kid == "" {
 		x, _ := key["x"].(string)
-		sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + x + `"}`))
-		key["kid"] = base64.RawURLEncoding.EncodeToString(sum[:])
+		pub, _ := base64.RawURLEncoding.DecodeString(x)
+		key["kid"] = dnsidcrypto.Thumbprint(pub)
 	}
 	if _, ok := key["alg"]; !ok {
 		key["alg"] = "EdDSA"
@@ -965,12 +961,11 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 			write(w, answer{http.StatusBadRequest, badRequest})
 			return
 		}
-		sum := sha256.Sum256(entry)
 		result := func(status int, index uint64) {
-			write(w, answer{status, `{"state":"accepted","entry_hash":"` + hex.EncodeToString(sum[:]) + `","index":` + strconv.FormatUint(index, 10) + `,"lr":"` + lr + `@` + strconv.FormatUint(index, 10) + `"}`})
+			write(w, answer{status, `{"state":"accepted","entry_hash":"` + dnsidcrypto.EntryHash(entry) + `","index":` + strconv.FormatUint(index, 10) + `,"lr":"` + lr + `@` + strconv.FormatUint(index, 10) + `"}`})
 		}
 		submitting := func() {
-			write(w, answer{http.StatusAccepted, `{"state":"submitting","entry_hash":"` + hex.EncodeToString(sum[:]) + `"}`})
+			write(w, answer{http.StatusAccepted, `{"state":"submitting","entry_hash":"` + dnsidcrypto.EntryHash(entry) + `"}`})
 		}
 		if s.issuance == nil {
 			write(w, answer{http.StatusNotFound, preparationNotFound})

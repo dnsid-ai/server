@@ -87,6 +87,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Given(`^it has retired that agent$`, w.hasRetired)
 	sc.Given(`^the runner holds a second fresh operational key as the new key$`, w.holdNewKey)
 	sc.Given(`^it has prepared a rotation to the new key$`, w.hasPreparedRotation)
+	sc.Given(`^it has prepared a second rotation to a third key$`, w.hasPreparedSecondRotation)
 
 	sc.When(`^the runner reads (/\S+)$`, w.read)
 	sc.When(`^it registers a managed agent with that key and no domain$`, w.register)
@@ -95,7 +96,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it registers that agent's domain again with a fresh key(, waiting for the name to free)?$`, w.registerAgain)
 	sc.When(`^it registers a managed agent with that key named as that zone$`, w.registerApex)
 	sc.When(`^it reads the status of that agent$`, w.readOwnStatus)
-	sc.When(`^it reads the status of that agent until its chain head is the (ISSUANCE|REVOCATION|RETIREMENT)$`, w.readStatusUntilHead)
+	sc.When(`^it reads the status of that agent until its chain head is the (ISSUANCE|KEY_ROTATION|REVOCATION|RETIREMENT)$`, w.readStatusUntilHead)
 	sc.When(`^it reads the status of "([^"]+)"$`, w.readStatus)
 	sc.When(`^it fetches the operational key document its status names$`, w.fetchOperationalKey)
 	sc.When(`^it fetches the operational key document its status names on the host "([^"]+)"$`, w.fetchOperationalKeyOn)
@@ -131,6 +132,13 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it prepares a rotation to the key "([^"]+)"$`, w.prepareRotationToFixture)
 	sc.When(`^it prepares a rotation to the new key for "([^"]+)"$`, w.prepareRotationFor)
 	sc.When(`^it signs the prepared rotation with both keys and submits it$`, w.signRotationAndSubmit)
+	sc.When(`^it signs the prepared rotation with both keys and submits it for "([^"]+)"$`, w.signRotationAndSubmitFor)
+	sc.When(`^it signs the prepared rotation with the key it holds now alone and submits it$`, w.signRotationPreviousAlone)
+	sc.When(`^it signs the prepared rotation with a third key in place of the key it holds now and submits it$`, w.signRotationThirdPrevious)
+	sc.When(`^it signs the prepared rotation with both keys, timestamped before its ISSUANCE, and submits it$`, w.signRotationBeforeIssuance)
+	sc.When(`^it signs the prepared rotation with both keys, timestamped an hour from now, and submits it$`, w.signRotationInFuture)
+	sc.When(`^it signs the prepared rotation with both keys, adds a space after its first brace, and submits it$`, w.signRotationSpaced)
+	sc.When(`^it signs the second prepared rotation with both keys and submits it$`, w.signSecondRotationAndSubmit)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)
@@ -166,6 +174,9 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^it holds a RETIREMENT entry for the agent after its ISSUANCE, with an inclusion proof the policy accepts$`, w.holdsRetirementEntry)
 	sc.Then(`^the stream its status names holds exactly one RETIREMENT entry for that agent$`, w.streamHoldsOneRetirement)
 	sc.Then(`^the registry answers (\d+) with the KEY_ROTATION entry chained to its ISSUANCE$`, w.answersRotation)
+	sc.Then(`^its chain head names the event ID of the rotation it submitted$`, w.headNamesRotation)
+	sc.Then(`^the stream holds its ISSUANCE, then the rotation it submitted$`, w.streamHoldsRotation)
+	sc.Then(`^the registry answers (\d+) with a JWKS holding exactly the new key$`, w.answersNewKeyJWKS)
 }
 
 // RegisterAgent registers a managed agent with a fresh operational key

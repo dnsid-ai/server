@@ -3,8 +3,6 @@ package conformance
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +14,8 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
+
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
 // The tlog-write suite's steps: the runner plays the agent through its
@@ -315,8 +315,7 @@ func (w *world) answersAccepted(want int) error {
 	if result.State != dnsid.SubmissionStateAccepted {
 		return fmt.Errorf("%s returned state %q, want %q", w.what, result.State, dnsid.SubmissionStateAccepted)
 	}
-	sum := sha256.Sum256(w.entry)
-	if hash := hex.EncodeToString(sum[:]); result.EntryHash != hash {
+	if hash := dnsidcrypto.EntryHash(w.entry); result.EntryHash != hash {
 		return fmt.Errorf("%s returned entry_hash %q, want %s, the SHA-256 of the entry submitted", w.what, result.EntryHash, hash)
 	}
 	if result.Index == nil {
@@ -367,8 +366,7 @@ func (w *world) answersSubmitting(want int) error {
 	if result.State != dnsid.SubmissionStateSubmitting {
 		return fmt.Errorf("%s returned state %q, want %q", w.what, result.State, dnsid.SubmissionStateSubmitting)
 	}
-	sum := sha256.Sum256(w.entry)
-	if hash := hex.EncodeToString(sum[:]); result.EntryHash != hash {
+	if hash := dnsidcrypto.EntryHash(w.entry); result.EntryHash != hash {
 		return fmt.Errorf("%s returned entry_hash %q, want %s, the SHA-256 of the entry submitted", w.what, result.EntryHash, hash)
 	}
 	if result.Index != nil || result.LogRef != "" {
@@ -413,9 +411,9 @@ func (w *world) readStatusUntilHead(ctx context.Context, typ string) error {
 
 // headIsLastEntry is the Then that the status the poll kept names in
 // chain_head the last entry the stream holds for the agent, by type, index
-// and final event reference. For the ISSUANCE the runner submitted it also
-// checks the bytes and keeps the position as the accepted result a
-// resubmit repeats.
+// and final event reference. When the runner last submitted an entry of
+// that type it also checks the bytes and keeps the position as the
+// accepted result a resubmit repeats.
 func (w *world) headIsLastEntry(ctx context.Context) error {
 	if err := w.answers(http.StatusOK); err != nil {
 		return err
@@ -448,15 +446,24 @@ func (w *world) headIsLastEntry(ctx context.Context) error {
 	if err := finalRef(what, "chain_head.lr", head.LR, w.tlog, last.Index); err != nil {
 		return err
 	}
-	if head.Type != dnsidlog.LogEventIssuance || w.entry == nil {
+	if w.entry == nil || entryType(w.entry) != head.Type {
 		return nil
 	}
 	if !bytes.Equal(last.Entry, w.entry) {
-		return fmt.Errorf("the ISSUANCE at index %d under %s is not the entry the runner submitted", last.Index, w.tlog.LogPrefix)
+		return fmt.Errorf("the %s at index %d under %s is not the entry the runner submitted", head.Type, last.Index, w.tlog.LogPrefix)
 	}
-	sum := sha256.Sum256(w.entry)
-	w.submission = &dnsid.SubmissionResult{State: dnsid.SubmissionStateAccepted, EntryHash: hex.EncodeToString(sum[:]), Index: head.Index, LogRef: head.LR}
+	w.submission = &dnsid.SubmissionResult{State: dnsid.SubmissionStateAccepted, EntryHash: dnsidcrypto.EntryHash(w.entry), Index: head.Index, LogRef: head.LR}
 	return nil
+}
+
+// entryType is the type an entry's envelope names, empty when it names
+// none.
+func entryType(entry []byte) dnsidlog.LogEventType {
+	var typed struct {
+		Type dnsidlog.LogEventType `json:"type"`
+	}
+	_ = json.Unmarshal(entry, &typed)
+	return typed.Type
 }
 
 // answersSameResult checks the answer as answersAccepted does and that it

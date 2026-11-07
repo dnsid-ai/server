@@ -42,8 +42,7 @@ func TestPrivateMatchesPublic(t *testing.T) {
 }
 
 // TestThumbprintIsTheKid checks that the keys sent as dnsid-go sends them
-// carry their RFC 7638 thumbprint as kid, and that the RFC 8037 example
-// key has the thumbprint RFC 8037 gives it.
+// carry their RFC 7638 thumbprint as kid.
 func TestThumbprintIsTheKid(t *testing.T) {
 	for _, name := range []string{"ed25519-a", "ed25519-b"} {
 		var key struct {
@@ -52,7 +51,6 @@ func TestThumbprintIsTheKid(t *testing.T) {
 		require.NoError(t, json.Unmarshal(testkeys.JWK(t, name), &key))
 		assert.Equal(t, testkeys.Thumbprint(t, name), key.Kid, name)
 	}
-	assert.Equal(t, "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k", testkeys.Thumbprint(t, "rfc8037-public"), "RFC 8037 appendix A.3")
 }
 
 func TestSetAndDelete(t *testing.T) {

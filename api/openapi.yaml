@@ -423,7 +423,10 @@ paths:
         operational signature and submits the bytes unchanged to the events
         route. The registry rebuilds the entry from the agent rather than
         storing it, so every call answers the same bytes and creates
-        nothing.
+        nothing until the ISSUANCE is in the log. From then the route
+        answers 409 `wrong_state`, because a later KEY_ROTATION would change
+        the key the rebuilt entry names. A name registered again is a new
+        agent with a new stream, so the route prepares its ISSUANCE.
       tags: [log]
       security:
         - apiKeyAuth: []
@@ -446,6 +449,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/WrongState"
         default:
           $ref: "#/components/responses/Error"
 
@@ -505,11 +510,19 @@ paths:
       operationId: submitPreparedEvent
       summary: Submit a signed log entry
       description: |
-        The body is a signed log entry, usually the exact bytes returned by
-        a prepare route with only the required operational signature
-        added. The registry checks the entry itself: its fields must be the
-        agent's, its timestamp not after the registry's clock, and its
-        signatures must verify. A retry sends an identical body.
+        The body is a signed log entry, the exact bytes a prepare route
+        returned with only the agent's signatures added: an ISSUANCE with
+        its operational countersignature, or a KEY_ROTATION with `prev_op`
+        by the current key and `new_op` by the new one. The registry checks
+        the entry itself: its fields must be the agent's, its timestamp not
+        after the registry's clock nor before the entry it follows, and its
+        signatures must verify. A KEY_ROTATION's new key becomes the one
+        key at `ku` once the entry is in the log; until then the status
+        route reports `chain_record_status` `key_rotation_pending`. A
+        KEY_ROTATION is 409 `wrong_state` for an agent that is not ACTIVE,
+        when the key it replaces is no longer current, or when it does not
+        follow the last entry submitted for the agent; prepare it again. A
+        retry sends an identical body.
       tags: [log]
       security:
         - apiKeyAuth: []
@@ -1004,10 +1017,11 @@ components:
           $ref: "#/components/schemas/ChainHead"
         chain_record_status:
           type: string
-          enum: [issuance_pending, active, revocation_pending, revoked, retirement_pending, retired]
+          enum: [issuance_pending, key_rotation_pending, active, revocation_pending, revoked, retirement_pending, retired]
           description: |
             Where the agent's log entries stand: `issuance_pending`,
-            `revocation_pending` or `retirement_pending` while the registry
+            `key_rotation_pending`, `revocation_pending` or
+            `retirement_pending` while the registry
             holds that entry and has not finished it, named for the last one
             when several wait; `active`, `revoked` or `retired` once
             `chain_head` is the agent's last entry; absent while the agent
@@ -1196,10 +1210,13 @@ components:
           type: integer
           format: uint64
           description: The entry's index in the log.
+        event_id:
+          type: string
+          description: The entry's logical event ID, which a client compares with its own entry's to tell when that entry is the head.
         lr:
           type: string
           description: The entry's final event reference, `<lr>@<index>`.
-      required: [type, index, lr]
+      required: [type, index, event_id, lr]
 
     PreparedEntry:
       type: string

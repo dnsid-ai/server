@@ -1,5 +1,7 @@
-// Package crypto holds the check on a curve point that the standard
-// library leaves to its caller. It isolates filippo.io/edwards25519.
+// Package crypto holds the protocol's hashes, the check of a log entry's
+// signatures, and the check on a curve point that the standard library
+// leaves to its caller. The server and the conformance runner share it, so
+// it imports nothing else of ours; it isolates filippo.io/edwards25519.
 package crypto
 
 import (

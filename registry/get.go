@@ -37,6 +37,9 @@ type AgentStatus struct {
 type LogPosition struct {
 	Type  dnsidlog.LogEventType
 	Index uint64
+	// EventID is the entry's logical event ID, which a client compares
+	// with its own entry's.
+	EventID string
 	// LogRef is the final event reference, <lr>@<index>.
 	LogRef string
 }

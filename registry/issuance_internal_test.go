@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 	"github.com/dnsid-ai/server/testkeys"
 )
 
@@ -82,10 +83,10 @@ func TestCheckCountersigned(t *testing.T) {
 	t.Run("a new timestamp signed by the entity", func(t *testing.T) {
 		entry := signedIssuance(t, r, r.signer, agent, t0.Add(30*time.Minute))
 		assert.NoError(t, r.checkCountersigned(ctx, agent, entry))
-		result, err := r.Activate(ctx, fqdn, entry)
+		result, err := r.Submit(ctx, fqdn, entry)
 		require.NoError(t, err)
 		assert.Equal(t, SubmissionSubmitting, result.State)
-		assert.Equal(t, hashHex(entry), result.EntryHash)
+		assert.Equal(t, dnsidcrypto.EntryHash(entry), result.EntryHash)
 	})
 	t.Run("after the registry's clock", func(t *testing.T) {
 		err := r.checkCountersigned(ctx, agent, signedIssuance(t, r, r.signer, agent, clock.Add(time.Second)))

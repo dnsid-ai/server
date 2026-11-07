@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,25 +13,32 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/lestrrat-go/jwx/v3/jwk"
+
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
 // ErrInvalidEntry reports a submitted entry the registry cannot take:
-// not a c2sp-tlog envelope for the agent's stream, not an ISSUANCE, not
-// in canonical form, or timestamped after the registry's clock. The error
+// not a c2sp-tlog envelope for the agent's stream, of a type it does not
+// take, not in canonical form, timestamped after the registry's clock or
+// before its predecessor, or carrying a new key it refuses. The error
 // wraps the reason.
 var ErrInvalidEntry = errors.New("registry: invalid entry")
 
 // ErrPreparationMismatch reports a submitted entry whose fields are not
 // this agent's (its domain, the entity as gi, the entity key or the
 // registered key), or that differs from the entry already submitted.
-var ErrPreparationMismatch = errors.New("registry: the entry is not this agent's ISSUANCE")
+var ErrPreparationMismatch = errors.New("registry: the entry is not this agent's")
 
 // ErrSignatureInvalid reports a submitted entry whose signatures do not
-// verify against the keys it names, or that lacks the countersignature.
+// verify against the keys it names, or that lacks one its type requires.
 // The error wraps the reason.
 var ErrSignatureInvalid = errors.New("registry: the entry's signatures do not verify")
 
-// SubmissionState is where a submitted ISSUANCE entry is.
+// ErrIssuanceLogged reports an agent whose ISSUANCE is in the log, so its
+// stream has a head and the ISSUANCE is not prepared again.
+var ErrIssuanceLogged = errors.New("registry: the agent's ISSUANCE is in the log")
+
+// SubmissionState is where a submitted entry is.
 type SubmissionState string
 
 const (
@@ -43,8 +48,8 @@ const (
 	SubmissionAccepted SubmissionState = "accepted"
 )
 
-// Submission is Activate's answer: the entry's hash, and once it is in
-// the log its index and final event reference, <lr>@<index>.
+// Submission is Submit's answer: the entry's hash, and once it is in the
+// log its index and final event reference, <lr>@<index>.
 type Submission struct {
 	State     SubmissionState
 	EntryHash string
@@ -52,20 +57,18 @@ type Submission struct {
 	LogRef    string
 }
 
-// hashHex is the SHA-256 of b in hex: how an entry is kept and compared.
-func hashHex(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
-}
-
 // PreparedIssuance builds and entity-signs the agent's ISSUANCE entry,
-// timestamped at its registration, for the agent to countersign; the same
-// agent always gets the same bytes, and it writes nothing. It returns
-// Get's errors and the signer's.
+// timestamped at its registration, for the agent to countersign, while its
+// stream has no head; the same agent always gets the same bytes, and it
+// writes nothing. It returns Get's errors, ErrIssuanceLogged once the
+// stream has a head, and the signer's.
 func (r *Registry) PreparedIssuance(ctx context.Context, fqdn string) ([]byte, error) {
 	agent, err := r.Get(ctx, fqdn)
 	if err != nil {
 		return nil, err
+	}
+	if agent.Head != nil {
+		return nil, fmt.Errorf("%w: %s", ErrIssuanceLogged, agent.FQDN)
 	}
 	return r.prepareIssuance(ctx, agent, agent.CreatedAt)
 }
@@ -111,27 +114,54 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent, at time.Ti
 	return raw, nil
 }
 
-// Activate checks the agent's countersigned ISSUANCE entry, its fields
-// and both signatures, and journals it; from then on it counts as
-// submitted, and Run appends it and moves the agent to ACTIVE (ADR 0001,
-// ADR 0008). It returns SubmissionSubmitting with the entry's hash until
-// the entry is in the log, then SubmissionAccepted with its index and
-// final reference; the same bytes sent again answer whichever holds,
-// until a later entry is the agent's head. It returns ErrInvalidDomain,
-// ErrAgentNotFound, ErrEntryBusy while another call holds the agent
-// before its entry is journaled, ErrLogUnavailable when the log did not
-// answer before anything was journaled or, once the entry is accepted,
-// while it is read back, a *TransitionError for an agent that left
-// PROVISIONING other than through this entry, or whose head has moved
-// past it, and ErrInvalidEntry, ErrPreparationMismatch and
-// ErrSignatureInvalid for the entry.
-func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (*Submission, error) {
+// Submit takes an entry the agent signed for its stream, checks it and
+// journals it; from then on it counts as submitted, and Run appends it
+// (ADR 0001, ADR 0008). An ISSUANCE the agent countersigned moves it to
+// ACTIVE once it is in the log, and a KEY_ROTATION signed with the
+// agent's current key and its new one makes the new key current then.
+// Any entry that is not a KEY_ROTATION is checked as an ISSUANCE. Submit
+// returns SubmissionSubmitting with the entry's hash until the entry is
+// in the log, then SubmissionAccepted with its index and final reference;
+// the same bytes sent again answer whichever holds, until a later entry
+// is the agent's head.
+//
+// For either type it returns ErrInvalidDomain, ErrAgentNotFound, and the
+// journal's or the store's error. For an ISSUANCE it also returns
+// ErrEntryBusy while another call holds the agent before its entry is
+// journaled, ErrLogUnavailable when the log did not answer before
+// anything was journaled or, once the entry is accepted, while it is read
+// back, a *TransitionError for an agent that left PROVISIONING other than
+// through this entry, or whose head has moved past it, and
+// ErrInvalidEntry, ErrPreparationMismatch and ErrSignatureInvalid for the
+// entry. For a KEY_ROTATION it also returns ErrEntryBusy when ctx ends
+// while it waits for another call on the agent, ErrInvalidEntry for an
+// entry that does not parse for the agent's stream, is timestamped after
+// the registry's clock or before the entry it follows, is not in
+// canonical form, or whose new key is refused, is the current key or the
+// entity key, ErrPreparationMismatch for another agent's entry, a
+// *TransitionError for an agent that is not ACTIVE once its queue is
+// counted, ErrStaleKey when the key it replaces is not the current one,
+// ErrStaleChain when it does not follow the last entry submitted, and
+// ErrSignatureInvalid for a missing or failing signature.
+func (r *Registry) Submit(ctx context.Context, fqdn string, entry []byte) (*Submission, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
 	}
+	var typed struct {
+		Type dnsidlog.LogEventType `json:"type"`
+	}
+	if json.Unmarshal(entry, &typed) != nil || typed.Type != dnsidlog.LogEventKeyRotation {
+		return r.activate(ctx, name, entry)
+	}
+	return r.rotate(ctx, name, entry)
+}
+
+// activate submits an ISSUANCE: it waits for nothing, so a call that
+// cannot take the claim answers only bytes already submitted.
+func (r *Registry) activate(ctx context.Context, name string, entry []byte) (*Submission, error) {
 	claimed := r.claim(name)
-	result, err := r.activate(ctx, name, entry, claimed)
+	result, err := r.activateEntry(ctx, name, entry, claimed)
 	if !claimed {
 		return result, err
 	}
@@ -146,11 +176,11 @@ func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (*Su
 	return result, err
 }
 
-// activate answers bytes already submitted. Without the claim anything
+// activateEntry answers bytes already submitted. Without the claim anything
 // else is busy; with it, a first submission is checked and journaled at
 // sequence 0. Nothing is written to the store, so nothing can fail after
 // the journal write.
-func (r *Registry) activate(ctx context.Context, name string, entry []byte, claimed bool) (*Submission, error) {
+func (r *Registry) activateEntry(ctx context.Context, name string, entry []byte, claimed bool) (*Submission, error) {
 	queue, err := r.journal.Pending(ctx, name)
 	if err != nil {
 		return nil, err
@@ -179,7 +209,7 @@ func (r *Registry) activate(ctx context.Context, name string, entry []byte, clai
 	if err := r.journalEntry(ctx, name, 0, dnsidlog.LogEventIssuance, entry, from); err != nil {
 		return nil, err
 	}
-	return &Submission{State: SubmissionSubmitting, EntryHash: hashHex(entry)}, nil
+	return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, nil
 }
 
 // submitted answers entry when the agent's ISSUANCE was submitted
@@ -194,7 +224,7 @@ func (r *Registry) submitted(ctx context.Context, agent *Agent, queue []*Pending
 			return nil, true, err
 		}
 		ref := string(r.streamReference(agent).FinalEventRef(index))
-		return &Submission{State: SubmissionAccepted, EntryHash: hashHex(entry), Index: index, LogRef: ref}, true, nil
+		return &Submission{State: SubmissionAccepted, EntryHash: dnsidcrypto.EntryHash(entry), Index: index, LogRef: ref}, true, nil
 	}
 	for _, e := range queue {
 		if e.Type != dnsidlog.LogEventIssuance {
@@ -203,7 +233,7 @@ func (r *Registry) submitted(ctx context.Context, agent *Agent, queue []*Pending
 		if !bytes.Equal(e.Entry, entry) {
 			return nil, true, fmt.Errorf("%w: the entry submitted for %s has another hash", ErrPreparationMismatch, agent.FQDN)
 		}
-		return &Submission{State: SubmissionSubmitting, EntryHash: hashHex(entry)}, true, nil
+		return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, true, nil
 	}
 	return nil, false, nil
 }
@@ -235,8 +265,9 @@ func (r *Registry) loggedIssuance(ctx context.Context, agent *Agent, entry []byt
 
 // checkCountersigned checks a submitted ISSUANCE by itself, not against
 // a stored copy: its fields are this agent's, its ts is not after the
-// registry's clock, both signatures verify, and the bytes are canonical.
-// An ISSUANCE starts its stream, so no earlier ts exists to regress from.
+// registry's clock, and both signatures verify; the parse refuses bytes
+// that are not canonical JCS. An ISSUANCE starts its stream, so no earlier
+// ts exists to regress from.
 func (r *Registry) checkCountersigned(ctx context.Context, agent *Agent, entry []byte) error {
 	client, err := c2sptlog.New(r.streamReference(agent).String())
 	if err != nil {
@@ -265,12 +296,8 @@ func (r *Registry) checkCountersigned(ctx context.Context, agent *Agent, entry [
 	case event.Timestamp.After(r.now()):
 		return fmt.Errorf("%w: the entry is timestamped %s, after the registry's clock", ErrInvalidEntry, event.Timestamp.UTC().Format(time.RFC3339))
 	}
-	canonical, err := client.PreparedEntryBytes(ctx, submitted)
-	if err != nil {
+	if _, err := client.PreparedEntryBytes(ctx, submitted); err != nil {
 		return fmt.Errorf("%w: %w", ErrSignatureInvalid, err)
-	}
-	if !bytes.Equal(canonical, entry) {
-		return fmt.Errorf("%w: the entry is not in canonical form", ErrInvalidEntry)
 	}
 	return nil
 }

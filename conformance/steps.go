@@ -74,9 +74,12 @@ type world struct {
 	entry      []byte
 	submission *dnsid.SubmissionResult
 	// newKeys holds the key the agent rotates to, and rotation the
-	// KEY_ROTATION entry the registry last prepared.
-	newKeys  *dnsid.LocalKeyProvider
-	rotation []byte
+	// KEY_ROTATION entry the registry last prepared; secondKeys and
+	// secondRotation are a second rotation prepared from the same head.
+	newKeys        *dnsid.LocalKeyProvider
+	rotation       []byte
+	secondKeys     *dnsid.LocalKeyProvider
+	secondRotation []byte
 	// listed is the list entry found for the agent, pageIDs the ids of
 	// the last page checked, cursor its next_cursor and limit the page
 	// size the list is being read with.

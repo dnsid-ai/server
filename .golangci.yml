@@ -15,7 +15,7 @@ linters:
   default: standard # errcheck, govet, ineffassign, staticcheck, unused
   enable:
     - bodyclose # HTTP response bodies must be closed
-    - depguard # nothing under conformance imports server code
+    - depguard # nothing under conformance imports server code but crypto
     - errorlint # %w / errors.Is / errors.As correctness
     - misspell
     - noctx # HTTP requests must carry a context
@@ -26,17 +26,28 @@ linters:
     depguard:
       rules:
         # The conformance runner is a black-box test: nothing under
-        # conformance imports the server's own packages. Third-party
-        # dependencies are not constrained here.
+        # conformance imports the server's own packages but crypto, the
+        # hashes and checks the protocol defines, which import nothing of
+        # ours. Third-party dependencies are not constrained here.
         conformance-is-a-black-box:
           list-mode: lax
           files:
             - "**/conformance/**"
           allow:
             - github.com/dnsid-ai/server/conformance
+            - github.com/dnsid-ai/server/crypto
           deny:
             - pkg: github.com/dnsid-ai/server/
-              desc: the conformance runner never imports server code
+              desc: the conformance runner imports no server code but crypto
+        # What the runner imports must not bring server code with it.
+        crypto-imports-nothing-of-ours:
+          list-mode: lax
+          files:
+            - "**/crypto/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/dnsid-ai/server/
+              desc: crypto is shared with the conformance runner, so it imports no server code
     errcheck:
       check-type-assertions: true
 

@@ -562,7 +562,7 @@ func testAgentHead(t *testing.T, s registry.Store) {
 	assert.Nil(t, mustGet(t, s, want.FQDN).Head, "an agent stored without a head has none")
 
 	changed := mustGet(t, s, want.FQDN)
-	changed.Head = &registry.ChainHead{Type: dnsidlog.LogEventRevocation, Sequence: 1, EventID: "J-odfRVwktq5YRgXEesz663r5AYJbYgT6qhwmfnyjxQ", StateHash: "ookppISqCyyMne2rBNZ5doa2ULLu1zBG74iGCx7UAC8", Index: 9}
+	changed.Head = &registry.ChainHead{Type: dnsidlog.LogEventRevocation, Sequence: 1, EventID: "J-odfRVwktq5YRgXEesz663r5AYJbYgT6qhwmfnyjxQ", EntryHash: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", StateHash: "ookppISqCyyMne2rBNZ5doa2ULLu1zBG74iGCx7UAC8", Index: 9}
 	require.NoError(t, s.UpdateAgent(context.Background(), changed))
 	wantEqual(t, mustGet(t, s, want.FQDN), changed)
 	mustGet(t, s, want.FQDN).Head.Index = 0

@@ -2,9 +2,7 @@ package registry
 
 import (
 	"bytes"
-	"crypto"
 	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,11 +38,7 @@ type PublicJWK struct {
 // where key lacks them, since the draft requires both of a served key.
 // The thumbprint is kept for the log's state hash.
 func newPublicJWK(key jwk.Key, pub ed25519.PublicKey) (PublicJWK, error) {
-	sum, err := key.Thumbprint(crypto.SHA256)
-	if err != nil {
-		return PublicJWK{}, err
-	}
-	thumb := base64.RawURLEncoding.EncodeToString(sum)
+	thumb := dnsidcrypto.Thumbprint(pub)
 	kid, ok := key.KeyID()
 	if !ok || kid == "" {
 		kid = thumb

@@ -79,14 +79,16 @@ func revokeBody(reason string) string {
 }
 
 // activateAgent takes the agent through its ISSUANCE entry, with r's Run
-// appending it as serve's does.
-func activateAgent(t *testing.T, h http.Handler, r *registry.Registry) {
+// appending it as serve's does, and returns the entry.
+func activateAgent(t *testing.T, h http.Handler, r *registry.Registry) []byte {
 	t.Helper()
 	prepared, lr := prepare(t, h)
-	resp, body := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+	entry := countersign(t, lr, prepared)
+	resp, body := postEntry(t, h, issuanceFQDN, "events", "", entry)
 	require.Equalf(t, http.StatusAccepted, resp.StatusCode, "body: %s", body)
 	runRegistry(t, r)
 	waitAccepted(t, h)
+	return entry
 }
 
 func errorCode(t *testing.T, raw []byte) string {
