@@ -3,8 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -23,6 +21,7 @@ import (
 
 	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
 	"github.com/dnsid-ai/server/testkeys"
@@ -257,9 +256,8 @@ func TestIssuanceRoutes(t *testing.T) {
 	require.Equalf(t, http.StatusAccepted, resp.StatusCode, "body: %s", body)
 	var submitting dnsid.SubmissionResult
 	require.NoError(t, json.Unmarshal(body, &submitting), "dnsid-go reads the acknowledgement")
-	sum := sha256.Sum256(entry)
 	assert.Equal(t, dnsid.SubmissionStateSubmitting, submitting.State)
-	assert.Equal(t, hex.EncodeToString(sum[:]), submitting.EntryHash)
+	assert.Equal(t, dnsidcrypto.EntryHash(entry), submitting.EntryHash)
 	assert.Nil(t, submitting.Index)
 	assert.NotContains(t, string(body), `"index"`)
 	assert.NotContains(t, string(body), `"lr"`)
@@ -272,7 +270,7 @@ func TestIssuanceRoutes(t *testing.T) {
 	var result dnsid.SubmissionResult
 	require.NoError(t, json.Unmarshal(body, &result), "dnsid-go reads the result")
 	assert.Equal(t, dnsid.SubmissionStateAccepted, result.State)
-	assert.Equal(t, hex.EncodeToString(sum[:]), result.EntryHash)
+	assert.Equal(t, dnsidcrypto.EntryHash(entry), result.EntryHash)
 	require.NotNil(t, result.Index)
 	assert.Equal(t, uint64(0), *result.Index)
 	assert.Equal(t, lr+"@0", result.LogRef)

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
 // SetResumeTimeout shortens r's resume timeout for a test.
@@ -53,7 +55,7 @@ func IssuanceHead(fqdn string, l LoggedEntry) (*ChainHead, error) {
 	if err != nil {
 		return nil, fmt.Errorf("registry: the operational key of the ISSUANCE of %s: %w", fqdn, err)
 	}
-	return &ChainHead{Type: dnsidlog.LogEventIssuance, Sequence: 0, EventID: id, StateHash: stateHash(fqdn, string(dnsidlog.AgentStateActive), ek.thumbprint(), ku.thumbprint()), Index: l.Index}, nil
+	return &ChainHead{Type: dnsidlog.LogEventIssuance, Sequence: 0, EventID: id, StateHash: dnsidcrypto.StateHash(fqdn, string(dnsidlog.AgentStateActive), ek.thumbprint(), ku.thumbprint()), Index: l.Index}, nil
 }
 
 // PrepareIssuance builds and entity-signs the agent's ISSUANCE timestamped
@@ -61,9 +63,3 @@ func IssuanceHead(fqdn string, l LoggedEntry) (*ChainHead, error) {
 func PrepareIssuance(ctx context.Context, r *Registry, agent *Agent, at time.Time) ([]byte, error) {
 	return r.prepareIssuance(ctx, agent, at)
 }
-
-// HashHex is how the registry hashes an entry it answers for.
-func HashHex(b []byte) string { return hashHex(b) }
-
-// Thumbprint is the key's RFC 7638 thumbprint.
-func (k PublicJWK) Thumbprint() string { return k.thumbprint() }

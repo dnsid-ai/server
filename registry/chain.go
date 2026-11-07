@@ -2,7 +2,6 @@ package registry
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,6 +10,8 @@ import (
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
+
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
 // ChainHead is the last entry of the agent's stream the registry
@@ -63,27 +64,6 @@ func (h *ChainHead) UnmarshalJSON(b []byte) error {
 		h.Timestamp = time.Unix(0, v.TS).UTC()
 	}
 	return nil
-}
-
-// stateHash is the log method's hash of a lifecycle state:
-// base64url-no-pad(SHA-256("dnsid-c2sp-state-v1" || JCS(state))), the
-// state being exactly these four members, all strings.
-func stateHash(fqdn, status, entityThumb, operationalThumb string) string {
-	// The members in JCS order, encoded without HTML escaping as JCS does.
-	state := struct {
-		EntityThumb      string `json:"entity_thumb"`
-		FQDN             string `json:"fqdn"`
-		OperationalThumb string `json:"operational_thumb"`
-		Status           string `json:"status"`
-	}{entityThumb, fqdn, operationalThumb, status}
-	var canonical bytes.Buffer
-	enc := json.NewEncoder(&canonical)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(state) // four strings always encode
-	digest := sha256.New()
-	digest.Write([]byte("dnsid-c2sp-state-v1"))
-	digest.Write(bytes.TrimSuffix(canonical.Bytes(), []byte("\n")))
-	return base64.RawURLEncoding.EncodeToString(digest.Sum(nil))
 }
 
 // entryChain reads an entry as the registry built it: its logical event
@@ -139,7 +119,7 @@ func (r *Registry) link(agent *Agent, e *PendingEntry) (head ChainHead, prev str
 	if e.Type == dnsidlog.LogEventKeyRotation {
 		key = event.NewOperationalThumbprint
 	}
-	hash := stateHash(agent.FQDN, string(state), r.signer.PublicJWK().thumbprint(), key)
+	hash := dnsidcrypto.StateHash(agent.FQDN, string(state), r.signer.PublicJWK().thumbprint(), key)
 	return ChainHead{Type: e.Type, Sequence: seq, EventID: id, StateHash: hash, Timestamp: event.Timestamp.UTC()}, prev, nil
 }
 

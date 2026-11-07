@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/testkeys"
 )
@@ -332,8 +333,8 @@ func TestSubmitKeyRotation(t *testing.T) {
 
 	result, err := s.r.Submit(ctx, recordFQDN, entry)
 	require.NoError(t, err)
-	assert.Equal(t, &registry.Submission{State: registry.SubmissionSubmitting, EntryHash: registry.HashHex(entry)}, result)
-	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), s.agent(t).OperationalKey.Thumbprint(), "the old key until the log holds the entry")
+	assert.Equal(t, &registry.Submission{State: registry.SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, result)
+	assert.Equal(t, testkeys.Public(t, "ed25519-a"), s.agent(t).OperationalKey.Public(), "the old key until the log holds the entry")
 	status, err := s.r.Status(ctx, recordFQDN)
 	require.NoError(t, err)
 	assert.Equal(t, dnsidlog.LogEventKeyRotation, status.Pending)
@@ -348,7 +349,7 @@ func TestSubmitKeyRotation(t *testing.T) {
 	assert.Empty(t, left)
 	stored := s.agent(t)
 	assert.Equal(t, dnsidlog.AgentStateActive, stored.State)
-	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), stored.OperationalKey.Thumbprint())
+	assert.Equal(t, testkeys.Public(t, "ed25519-c"), stored.OperationalKey.Public())
 	require.NotNil(t, stored.Head)
 	assert.Equal(t, dnsidlog.LogEventKeyRotation, stored.Head.Type)
 	assert.Equal(t, uint64(1), stored.Head.Sequence)
@@ -392,7 +393,7 @@ func TestSubmitKeyRotationLogRefuses(t *testing.T) {
 	require.Len(t, left, 1)
 	assert.Equal(t, dnsidlog.LogEventKeyRotation, left[0].Type)
 	stored := s.agent(t)
-	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), stored.OperationalKey.Thumbprint(), "the stored key is the old one")
+	assert.Equal(t, testkeys.Public(t, "ed25519-a"), stored.OperationalKey.Public(), "the stored key is the old one")
 	assert.Equal(t, dnsidlog.LogEventIssuance, stored.Head.Type)
 	status, err := s.r.Status(ctx, recordFQDN)
 	require.NoError(t, err)
@@ -447,10 +448,8 @@ func TestSubmitKeyRotationRefused(t *testing.T) {
 			require.NoError(t, err)
 			key, err := jwk.ParseKey(raw)
 			require.NoError(t, err)
-			thumb, err := registry.ParseOperationalKey(raw)
-			require.NoError(t, err)
 			return signRotation(t, p, a(t), c(t), func(e *dnsidlog.LogEvent, _ *c2sptlog.Chain) {
-				e.NewOperationalPublicKey, e.NewOperationalThumbprint = key, thumb.Thumbprint()
+				e.NewOperationalPublicKey, e.NewOperationalThumbprint = key, dnsidcrypto.Thumbprint(s.r.EntityKey().Public())
 			})
 		}, want: registry.ErrInvalidEntry},
 		{name: "a new key the registry refuses", entry: func(t *testing.T, _ *revoking, p []byte) []byte {

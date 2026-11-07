@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +13,8 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/lestrrat-go/jwx/v3/jwk"
+
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
 // ErrInvalidEntry reports a submitted entry the registry cannot take:
@@ -51,12 +51,6 @@ type Submission struct {
 	EntryHash string
 	Index     uint64
 	LogRef    string
-}
-
-// hashHex is the SHA-256 of b in hex: how an entry is kept and compared.
-func hashHex(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
 }
 
 // PreparedIssuance builds and entity-signs the agent's ISSUANCE entry,
@@ -213,7 +207,7 @@ func (r *Registry) activate(ctx context.Context, name string, entry []byte, clai
 	if err := r.journalEntry(ctx, name, 0, dnsidlog.LogEventIssuance, entry, from); err != nil {
 		return nil, err
 	}
-	return &Submission{State: SubmissionSubmitting, EntryHash: hashHex(entry)}, nil
+	return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, nil
 }
 
 // submitted answers entry when the agent's ISSUANCE was submitted
@@ -228,7 +222,7 @@ func (r *Registry) submitted(ctx context.Context, agent *Agent, queue []*Pending
 			return nil, true, err
 		}
 		ref := string(r.streamReference(agent).FinalEventRef(index))
-		return &Submission{State: SubmissionAccepted, EntryHash: hashHex(entry), Index: index, LogRef: ref}, true, nil
+		return &Submission{State: SubmissionAccepted, EntryHash: dnsidcrypto.EntryHash(entry), Index: index, LogRef: ref}, true, nil
 	}
 	for _, e := range queue {
 		if e.Type != dnsidlog.LogEventIssuance {
@@ -237,7 +231,7 @@ func (r *Registry) submitted(ctx context.Context, agent *Agent, queue []*Pending
 		if !bytes.Equal(e.Entry, entry) {
 			return nil, true, fmt.Errorf("%w: the entry submitted for %s has another hash", ErrPreparationMismatch, agent.FQDN)
 		}
-		return &Submission{State: SubmissionSubmitting, EntryHash: hashHex(entry)}, true, nil
+		return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, true, nil
 	}
 	return nil, false, nil
 }

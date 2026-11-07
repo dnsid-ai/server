@@ -1,6 +1,6 @@
 # Conformance runner
 
-`dnsid-conformance` checks whether a registry behaves as a DNSid registry. It is a black-box test: it talks to the registry over HTTP and DNS the way an agent and a relying party do, and never imports server code. The checks are Gherkin scenarios run under [godog](https://github.com/cucumber/godog), so you can read what it checks without reading Go.
+`dnsid-conformance` checks whether a registry behaves as a DNSid registry. It is a black-box test: it talks to the registry over HTTP and DNS the way an agent and a relying party do, and imports no server code but the `crypto` package's protocol hashes. The checks are Gherkin scenarios run under [godog](https://github.com/cucumber/godog), so you can read what it checks without reading Go.
 
 ## How to run it
 

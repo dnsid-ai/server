@@ -1,13 +1,16 @@
 package conformance
 
 import (
-	"crypto"
-	"encoding/base64"
+	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
 // codeSelfManagedDisabled is the registry's stable code for a registration
@@ -84,19 +87,19 @@ func (a *agent) publicJWK() (json.RawMessage, error) {
 	return raw, nil
 }
 
-// thumbprint is the RFC 7638 SHA-256 thumbprint of the operational key,
-// base64url without padding: how a served key is matched to the one the
-// agent holds, whatever kid either carries.
-func (a *agent) thumbprint() (string, error) {
-	key := a.keys.JWK()
+// jwkThumbprint is the RFC 7638 thumbprint of kp's active key: how a
+// served key is matched to the one the runner holds, whatever kid either
+// carries.
+func jwkThumbprint(kp *dnsid.LocalKeyProvider) (string, error) {
+	key := kp.JWK()
 	if key == nil {
-		return "", fmt.Errorf("the key provider has no active key")
+		return "", errors.New("the key provider has no active key")
 	}
-	sum, err := key.Thumbprint(crypto.SHA256)
-	if err != nil {
-		return "", fmt.Errorf("computing the operational key's thumbprint: %w", err)
+	var pub ed25519.PublicKey
+	if err := jwk.Export(key, &pub); err != nil {
+		return "", fmt.Errorf("exporting the active key: %w", err)
 	}
-	return base64.RawURLEncoding.EncodeToString(sum), nil
+	return dnsidcrypto.Thumbprint(pub), nil
 }
 
 // registerBody is the registration request the way dnsid-go sends it:

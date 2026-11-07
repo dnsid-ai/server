@@ -2,10 +2,8 @@ package registry_test
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -21,6 +19,7 @@ import (
 
 	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
 	"github.com/dnsid-ai/server/components/store/sqlite"
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/testkeys"
 )
@@ -62,11 +61,6 @@ func countersign(t *testing.T, lr string, prepared []byte, kp dnsid.KeyProvider)
 	entry, err := client.PreparedEntryBytes(context.Background(), event)
 	require.NoError(t, err)
 	return entry
-}
-
-func sha256Hex(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
 }
 
 // entryLR is the lr member of an entry: the stream it names.
@@ -230,7 +224,7 @@ func TestActivate(t *testing.T) {
 	submitting, err := r.Activate(ctx, recordFQDN, entry)
 	require.NoError(t, err)
 	assert.Equal(t, registry.SubmissionSubmitting, submitting.State)
-	assert.Equal(t, sha256Hex(entry), submitting.EntryHash)
+	assert.Equal(t, dnsidcrypto.EntryHash(entry), submitting.EntryHash)
 	stored, err := store.GetAgent(ctx, recordFQDN)
 	require.NoError(t, err)
 	assert.Equal(t, dnsidlog.AgentStateProvisioning, stored.State)
@@ -248,7 +242,7 @@ func TestActivate(t *testing.T) {
 	result, err := r.Activate(ctx, recordFQDN, entry)
 	require.NoError(t, err)
 	assert.Equal(t, registry.SubmissionAccepted, result.State)
-	assert.Equal(t, sha256Hex(entry), result.EntryHash)
+	assert.Equal(t, dnsidcrypto.EntryHash(entry), result.EntryHash)
 	assert.Equal(t, uint64(0), result.Index)
 	assert.Equal(t, lr+"@0", result.LogRef)
 	ref, index, err := c2sptlog.ParseFinalEventRef(dnsidlog.LogRef(result.LogRef))

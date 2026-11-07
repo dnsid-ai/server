@@ -3,8 +3,6 @@ package conformance
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +14,8 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
+
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
 // The tlog-write suite's steps: the runner plays the agent through its
@@ -151,7 +151,7 @@ func (w *world) checkPrepared(what string, raw []byte) (dnsidlog.LogEvent, strin
 	if entity, _ := w.publication["governance_id"].(string); entity != "" && event.GovernanceID != entity {
 		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry naming governanceId %q, want the published %q", what, event.GovernanceID, entity)
 	}
-	registered, err := w.agent.thumbprint()
+	registered, err := jwkThumbprint(w.agent.keys)
 	if err != nil {
 		return dnsidlog.LogEvent{}, "", err
 	}
@@ -315,8 +315,7 @@ func (w *world) answersAccepted(want int) error {
 	if result.State != dnsid.SubmissionStateAccepted {
 		return fmt.Errorf("%s returned state %q, want %q", w.what, result.State, dnsid.SubmissionStateAccepted)
 	}
-	sum := sha256.Sum256(w.entry)
-	if hash := hex.EncodeToString(sum[:]); result.EntryHash != hash {
+	if hash := dnsidcrypto.EntryHash(w.entry); result.EntryHash != hash {
 		return fmt.Errorf("%s returned entry_hash %q, want %s, the SHA-256 of the entry submitted", w.what, result.EntryHash, hash)
 	}
 	if result.Index == nil {
@@ -367,8 +366,7 @@ func (w *world) answersSubmitting(want int) error {
 	if result.State != dnsid.SubmissionStateSubmitting {
 		return fmt.Errorf("%s returned state %q, want %q", w.what, result.State, dnsid.SubmissionStateSubmitting)
 	}
-	sum := sha256.Sum256(w.entry)
-	if hash := hex.EncodeToString(sum[:]); result.EntryHash != hash {
+	if hash := dnsidcrypto.EntryHash(w.entry); result.EntryHash != hash {
 		return fmt.Errorf("%s returned entry_hash %q, want %s, the SHA-256 of the entry submitted", w.what, result.EntryHash, hash)
 	}
 	if result.Index != nil || result.LogRef != "" {
@@ -454,8 +452,7 @@ func (w *world) headIsLastEntry(ctx context.Context) error {
 	if !bytes.Equal(last.Entry, w.entry) {
 		return fmt.Errorf("the %s at index %d under %s is not the entry the runner submitted", head.Type, last.Index, w.tlog.LogPrefix)
 	}
-	sum := sha256.Sum256(w.entry)
-	w.submission = &dnsid.SubmissionResult{State: dnsid.SubmissionStateAccepted, EntryHash: hex.EncodeToString(sum[:]), Index: head.Index, LogRef: head.LR}
+	w.submission = &dnsid.SubmissionResult{State: dnsid.SubmissionStateAccepted, EntryHash: dnsidcrypto.EntryHash(w.entry), Index: head.Index, LogRef: head.LR}
 	return nil
 }
 

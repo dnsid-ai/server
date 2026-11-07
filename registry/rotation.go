@@ -13,6 +13,8 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/lestrrat-go/jwx/v3/jwk"
+
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
 // ErrStaleKey reports a key rotation that names, as the key it replaces,
@@ -140,7 +142,7 @@ func (r *Registry) rotateClaimed(ctx context.Context, name string, entry []byte)
 	queue = ownRows(stored, queue)
 	for _, e := range queue {
 		if bytes.Equal(e.Entry, entry) {
-			return &Submission{State: SubmissionSubmitting, EntryHash: hashHex(entry)}, nil
+			return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, nil
 		}
 	}
 	if result, ok, err := r.loggedHead(ctx, stored, entry); ok || err != nil {
@@ -167,7 +169,7 @@ func (r *Registry) rotateClaimed(ctx context.Context, name string, entry []byte)
 	if err := r.journalEntry(ctx, name, tail.Sequence+1, dnsidlog.LogEventKeyRotation, entry, from); err != nil {
 		return nil, err
 	}
-	return &Submission{State: SubmissionSubmitting, EntryHash: hashHex(entry)}, nil
+	return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, nil
 }
 
 // loggedHead answers entry as accepted, with ok true, when it is the
@@ -187,7 +189,7 @@ func (r *Registry) loggedHead(ctx context.Context, agent *Agent, entry []byte) (
 		return nil, false, nil
 	}
 	ref := string(r.streamReference(agent).FinalEventRef(agent.Head.Index))
-	return &Submission{State: SubmissionAccepted, EntryHash: hashHex(entry), Index: agent.Head.Index, LogRef: ref}, true, nil
+	return &Submission{State: SubmissionAccepted, EntryHash: dnsidcrypto.EntryHash(entry), Index: agent.Head.Index, LogRef: ref}, true, nil
 }
 
 // checkRotation checks a submitted KEY_ROTATION against agent, projected

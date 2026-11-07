@@ -48,7 +48,7 @@ func (w *world) registerAgain(ctx context.Context, wait string) error {
 	if w.status == http.StatusCreated {
 		w.previous, w.agent = w.agent, next
 		w.keepRegistration()
-		thumbprint, err := next.thumbprint()
+		thumbprint, err := jwkThumbprint(next.keys)
 		if err != nil {
 			return err
 		}

@@ -20,6 +20,7 @@ import (
 
 	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/registry/journal"
 )
@@ -249,7 +250,7 @@ func TestActivateRecovers(t *testing.T) {
 		result, err := r.Activate(ctx, recordFQDN, entry)
 		require.NoError(t, err)
 		assert.Equal(t, registry.SubmissionSubmitting, result.State)
-		assert.Equal(t, sha256Hex(entry), result.EntryHash)
+		assert.Equal(t, dnsidcrypto.EntryHash(entry), result.EntryHash)
 		state, issued := agentState(t, store)
 		assert.Equal(t, dnsidlog.AgentStateProvisioning, state)
 		assert.False(t, issued)
@@ -262,7 +263,7 @@ func TestActivateRecovers(t *testing.T) {
 		again, err := r.Activate(ctx, recordFQDN, entry)
 		require.NoError(t, err)
 		assert.Equal(t, registry.SubmissionSubmitting, again.State, "answered from the queue")
-		assert.Equal(t, sha256Hex(entry), again.EntryHash)
+		assert.Equal(t, dnsidcrypto.EntryHash(entry), again.EntryHash)
 		_, err = r.Activate(ctx, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrPreparationMismatch)
 	})

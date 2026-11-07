@@ -3,8 +3,6 @@ package conformance
 import (
 	"bytes"
 	"context"
-	"crypto"
-	"crypto/sha256"
 	"embed"
 	"encoding/base64"
 	"encoding/json"
@@ -18,6 +16,8 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
+
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
 // The tlog-key-rotation-prepare feature's steps: the runner, holding a
@@ -38,19 +38,6 @@ func keyRotationPreparePath(fqdn string) string {
 func (w *world) holdNewKey() error {
 	w.newKeys = dnsid.GenerateEd25519KeyProvider()
 	return nil
-}
-
-// jwkThumbprint is the RFC 7638 thumbprint of kp's active key.
-func jwkThumbprint(kp *dnsid.LocalKeyProvider) (string, error) {
-	key := kp.JWK()
-	if key == nil {
-		return "", errors.New("the key provider has no active key")
-	}
-	sum, err := key.Thumbprint(crypto.SHA256)
-	if err != nil {
-		return "", fmt.Errorf("computing a key's thumbprint: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(sum), nil
 }
 
 // newPublicJWK is the new key's public JWK as dnsid-go sends it.
@@ -80,7 +67,7 @@ func (w *world) postRotation(ctx context.Context, fqdn, previous string, key jso
 // prepareRotationTo posts the prepare route for the agent, naming its
 // current key by thumbprint, as dnsid-go does, and sending key.
 func (w *world) prepareRotationTo(ctx context.Context, key json.RawMessage) error {
-	previous, err := w.agent.thumbprint()
+	previous, err := jwkThumbprint(w.agent.keys)
 	if err != nil {
 		return err
 	}
@@ -133,7 +120,7 @@ func (w *world) prepareRotationFor(ctx context.Context, fqdn string) error {
 	if err != nil {
 		return err
 	}
-	previous, err := w.agent.thumbprint()
+	previous, err := jwkThumbprint(w.agent.keys)
 	if err != nil {
 		return err
 	}
@@ -198,7 +185,7 @@ func (w *world) answersRotation(want int) error {
 	if err != nil {
 		return fmt.Errorf("reading the ISSUANCE the runner submitted: %w", err)
 	}
-	current, err := w.agent.thumbprint()
+	current, err := jwkThumbprint(w.agent.keys)
 	if err != nil {
 		return err
 	}
@@ -232,7 +219,7 @@ func (w *world) answersRotation(want int) error {
 	if id := c2sptlog.EventID(issuance.SignedBytes()); envelope.Prev != id {
 		return fmt.Errorf("%s returned prev_event_id %q, want the ISSUANCE's event ID %q", w.what, envelope.Prev, id)
 	}
-	if hash := activeStateHash(w.agent.domain, issued.InitialEntityThumbprint, current); envelope.Hash != hash {
+	if hash := dnsidcrypto.StateHash(w.agent.domain, string(dnsidlog.AgentStateActive), issued.InitialEntityThumbprint, current); envelope.Hash != hash {
 		return fmt.Errorf("%s returned prev_state_hash %q, want the hash of the ACTIVE state the ISSUANCE leaves, %q", w.what, envelope.Hash, hash)
 	}
 	if envelope.Sigs != nil {
@@ -244,25 +231,6 @@ func (w *world) answersRotation(want int) error {
 	}
 	w.rotation = bytes.Clone(w.raw)
 	return nil
-}
-
-// activeStateHash is the log method's hash of the ACTIVE state (Section
-// 13.1): base64url(SHA-256("dnsid-c2sp-state-v1" || JCS(state))).
-func activeStateHash(fqdn, entityThumb, operationalThumb string) string {
-	state := struct {
-		EntityThumb      string `json:"entity_thumb"`
-		FQDN             string `json:"fqdn"`
-		OperationalThumb string `json:"operational_thumb"`
-		Status           string `json:"status"`
-	}{entityThumb, fqdn, operationalThumb, string(dnsidlog.AgentStateActive)}
-	var canonical bytes.Buffer
-	enc := json.NewEncoder(&canonical)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(state)
-	digest := sha256.New()
-	digest.Write([]byte("dnsid-c2sp-state-v1"))
-	digest.Write(bytes.TrimSuffix(canonical.Bytes(), []byte("\n")))
-	return base64.RawURLEncoding.EncodeToString(digest.Sum(nil))
 }
 
 // signRotation signs rotation, a prepared KEY_ROTATION, with previous

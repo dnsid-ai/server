@@ -3,12 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -25,7 +23,6 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/edwards25519"
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
@@ -38,6 +35,8 @@ import (
 	formatnote "github.com/transparency-dev/formats/note"
 	"golang.org/x/mod/sumdb/note"
 	"golang.org/x/mod/sumdb/tlog"
+
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
 // The stub's zone, the name it registers every agent under, the stream
@@ -91,8 +90,7 @@ func refuseRegistration(raw []byte) int {
 	if !ok || crv != jwa.Ed25519() || (use != "" && use != string(jwk.ForSignature)) || jwk.Export(key, &pub) != nil {
 		return http.StatusBadRequest
 	}
-	point, err := new(edwards25519.Point).SetBytes(pub)
-	if err != nil || !bytes.Equal(point.Bytes(), pub) || new(edwards25519.Point).MultByCofactor(point).Equal(edwards25519.NewIdentityPoint()) == 1 {
+	if dnsidcrypto.CheckEd25519Point(pub) != nil {
 		return http.StatusBadRequest
 	}
 	return 0
@@ -191,8 +189,8 @@ func stub(t *testing.T, healthy bool) string {
 		}
 		if kid, _ := out["kid"].(string); kid == "" {
 			x, _ := out["x"].(string)
-			sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + x + `"}`))
-			out["kid"] = base64.RawURLEncoding.EncodeToString(sum[:])
+			pub, _ := base64.RawURLEncoding.DecodeString(x)
+			out["kid"] = dnsidcrypto.Thumbprint(pub)
 		}
 		if _, ok := out["alg"]; !ok {
 			out["alg"] = "EdDSA"
@@ -290,12 +288,8 @@ func stub(t *testing.T, healthy bool) string {
 		if err != nil {
 			return nil, c2sptlog.Chain{}, err
 		}
-		state, err := json.Marshal(map[string]string{"fqdn": fqdn, "status": "ACTIVE", "entity_thumb": event.InitialEntityThumbprint, "operational_thumb": event.InitialOperationalThumbprint})
-		if err != nil {
-			return nil, c2sptlog.Chain{}, err
-		}
-		sum := sha256.Sum256(append([]byte("dnsid-c2sp-state-v1"), state...))
-		return client, c2sptlog.Chain{Sequence: 1, PreviousEventID: c2sptlog.EventID(issued.SignedBytes()), PreviousStateHash: base64.RawURLEncoding.EncodeToString(sum[:])}, nil
+		hash := dnsidcrypto.StateHash(fqdn, "ACTIVE", event.InitialEntityThumbprint, event.InitialOperationalThumbprint)
+		return client, c2sptlog.Chain{Sequence: 1, PreviousEventID: c2sptlog.EventID(issued.SignedBytes()), PreviousStateHash: hash}, nil
 	}
 	closing := func(typ dnsidlog.LogEventType, reason string) ([]byte, error) {
 		client, chain, err := afterIssuance()
@@ -486,9 +480,8 @@ func stub(t *testing.T, healthy bool) string {
 			return
 		}
 		result := func(status int) {
-			sum := sha256.Sum256(entry)
 			w.WriteHeader(status)
-			_, _ = fmt.Fprintf(w, `{"state":"accepted","entry_hash":%q,"index":%d,"lr":%q}`, hex.EncodeToString(sum[:]), index, ref+"@"+strconv.FormatUint(index, 10))
+			_, _ = fmt.Fprintf(w, `{"state":"accepted","entry_hash":%q,"index":%d,"lr":%q}`, dnsidcrypto.EntryHash(entry), index, ref+"@"+strconv.FormatUint(index, 10))
 		}
 		var typed struct {
 			Type dnsidlog.LogEventType `json:"type"`
@@ -507,9 +500,8 @@ func stub(t *testing.T, healthy bool) string {
 				refuse(w, http.StatusConflict, "wrong_state")
 			default:
 				key, rotated, rotatedAt = next, entry, log.append(entry)
-				sum := sha256.Sum256(entry)
 				w.WriteHeader(http.StatusAccepted)
-				_, _ = fmt.Fprintf(w, `{"state":"submitting","entry_hash":%q}`, hex.EncodeToString(sum[:]))
+				_, _ = fmt.Fprintf(w, `{"state":"submitting","entry_hash":%q}`, dnsidcrypto.EntryHash(entry))
 			}
 			return
 		}
@@ -536,9 +528,8 @@ func stub(t *testing.T, healthy bool) string {
 			return
 		}
 		accepted, index, activated = entry, log.append(entry), true
-		sum := sha256.Sum256(entry)
 		w.WriteHeader(http.StatusAccepted)
-		_, _ = fmt.Fprintf(w, `{"state":"submitting","entry_hash":%q}`, hex.EncodeToString(sum[:]))
+		_, _ = fmt.Fprintf(w, `{"state":"submitting","entry_hash":%q}`, dnsidcrypto.EntryHash(entry))
 	})
 	mux.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -549,10 +540,9 @@ func stub(t *testing.T, healthy bool) string {
 		current, _ := served()["kid"].(string)
 		next, err := jwk.ParseKey(req.Key)
 		var thumb string
-		if err == nil {
-			if sum, err := next.Thumbprint(crypto.SHA256); err == nil {
-				thumb = base64.RawURLEncoding.EncodeToString(sum)
-			}
+		var pub ed25519.PublicKey
+		if err == nil && jwk.Export(next, &pub) == nil {
+			thumb = dnsidcrypto.Thumbprint(pub)
 		}
 		okp, ok := next.(jwk.OKPPublicKey)
 		crv, _ := okp.Crv()

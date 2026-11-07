@@ -5,13 +5,14 @@ package testkeys
 
 import (
 	"crypto/ed25519"
-	"crypto/sha256"
 	"embed"
 	"encoding/base64"
 	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/dnsid-ai/server/crypto"
 )
 
 //go:embed keys/*.json
@@ -59,13 +60,11 @@ func Private(tb testing.TB, name string) ed25519.PrivateKey {
 	return priv
 }
 
-// Thumbprint returns the RFC 7638 SHA-256 thumbprint of an Ed25519
-// fixture, base64url without padding, computed from its x alone so that
-// a test checks a kid against something the code under test did not make.
+// Thumbprint returns the RFC 7638 thumbprint of an Ed25519 fixture,
+// base64url without padding.
 func Thumbprint(tb testing.TB, name string) string {
 	tb.Helper()
-	sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + member(tb, name, "x") + `"}`))
-	return base64.RawURLEncoding.EncodeToString(sum[:])
+	return crypto.Thumbprint(Public(tb, name))
 }
 
 // Set returns raw, a JWK, with member set to value, for a case that

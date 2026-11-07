@@ -119,7 +119,7 @@ func (w *world) sent(what string, status int, header http.Header, raw []byte, er
 
 func (w *world) freshKey() error {
 	w.agent = newAgent()
-	thumbprint, err := w.agent.thumbprint()
+	thumbprint, err := jwkThumbprint(w.agent.keys)
 	if err != nil {
 		return err
 	}
@@ -427,7 +427,7 @@ func (w *world) answersJWKS(want int) error {
 	if err != nil {
 		return err
 	}
-	registered, err := w.agent.thumbprint()
+	registered, err := jwkThumbprint(w.agent.keys)
 	if err != nil {
 		return err
 	}
