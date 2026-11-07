@@ -319,7 +319,7 @@ func preparedRotation(t *testing.T, s *revoking) []byte {
 // submitting with the old key still current; once the resume pending
 // process finishes it, the new key is the agent's, the head is the entry
 // and the agent stays ACTIVE. The same bytes answer from the queue, then
-// from the head.
+// from the head, and a copy signed otherwise is refused.
 func TestSubmitKeyRotation(t *testing.T) {
 	ctx := context.Background()
 	l := openLog(t)

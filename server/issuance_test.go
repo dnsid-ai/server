@@ -513,7 +513,8 @@ func otherEntity(t *testing.T, entry []byte) []byte {
 
 // TestSubmitKeyRotationRoute: a signed KEY_ROTATION answers 202, and once
 // the registry has appended it the status names it as the head with its
-// event ID, the agent is still READY and ku serves the new key alone.
+// event ID, the agent is still READY and ku serves the new key alone; the
+// ISSUANCE sent again is then 409 wrong_state.
 func TestSubmitKeyRotationRoute(t *testing.T) {
 	h, r, _ := issuanceServer(t, openTLog(t))
 	issuance := activateAgent(t, h, r)
