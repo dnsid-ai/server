@@ -35,6 +35,7 @@ The files of `testkeys/keys/`, copied as they are. That directory's README says 
 | `ed25519-a.json` | A public Ed25519 key as dnsid-go sends it: `kid` is its RFC 7638 thumbprint, `alg` is `EdDSA`, `use` is `sig`. |
 | `ed25519-a-private.json` | The same key with its seed in `d`. |
 | `ed25519-b.json` | A second key in the same shape. |
+| `ed25519-d.json`, `ed25519-d-private.json` | A fourth key in the same shape, public and private. |
 | `ed25519-bare.json` | A public Ed25519 key with only `kty`, `crv` and `x`. |
 | `rfc8037-public.json`, `rfc8037-private.json` | The example key of RFC 8037 appendix A, public and private. The JWKS tests serve the public one as a key that is not the runner's. |
 | `ed25519-identity.json` | The identity point, a small-order key for which a zero signature verifies over any message. |

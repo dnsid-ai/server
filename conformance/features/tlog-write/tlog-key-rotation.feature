@@ -15,8 +15,8 @@ Feature: tlog-key-rotation
   codes are its choices: 422 signature_invalid for a missing or wrong
   signature, 422 invalid_entry for an entry that is not well formed for
   the agent's stream, its timestamps included, 409 wrong_state for an
-  agent that is not ACTIVE or an entry prepared from a chain that has
-  moved on, and 404 not_found for a name it does not hold. The codes are
+  agent that is not ACTIVE, an entry prepared from a chain that has
+  moved on or one the stream has moved past, and 404 not_found for a name it does not hold. The codes are
   the server's default profile; a server configured with another
   error_codes profile fails the scenarios whose codes it respells, on
   purpose.
@@ -105,6 +105,18 @@ Feature: tlog-key-rotation
     Then the registry answers 202 with the entry submitting
     When it reads the status of that agent until its chain head is the KEY_ROTATION
     And it signs the second prepared rotation with both keys and submits it
+    Then the registry refuses with 409 "wrong_state"
+
+  @rotation-submit-refused
+  Scenario: a rotation submitted again after the agent was revoked is refused
+    Given it has activated that agent through its ISSUANCE entry
+    And it has prepared a rotation to the new key
+    When it signs the prepared rotation with both keys and submits it
+    Then the registry answers 202 with the entry submitting
+    When it reads the status of that agent until its chain head is the KEY_ROTATION
+    And it revokes that agent with the reason "owner_request"
+    And it reads the status of that agent until its chain head is the REVOCATION
+    And it submits the same entry again
     Then the registry refuses with 409 "wrong_state"
 
   @rotation-submit-refused

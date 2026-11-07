@@ -23,6 +23,7 @@ import (
 	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/registry/journal"
+	"github.com/dnsid-ai/server/testkeys"
 )
 
 // faultyLog wraps a real log: Append fails with appendErr instead of
@@ -1362,4 +1363,171 @@ func TestResumeRetirementOnStart(t *testing.T) {
 	assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRetirement), 1)
 	assert.Equal(t, uint64(1), s.agent(t).Head.Index)
 	assert.Equal(t, dnsidlog.AgentStateRetired, s.agent(t).State)
+}
+
+// loggedTypes is the types of the agent's entries in the log, in order.
+func loggedTypes(t *testing.T, l registry.TransparencyLog) []dnsidlog.LogEventType {
+	t.Helper()
+	logged, err := l.Find(context.Background(), recordFQDN, 0)
+	require.NoError(t, err)
+	var types []dnsidlog.LogEventType
+	for _, e := range logged {
+		var typed struct {
+			Type dnsidlog.LogEventType `json:"type"`
+		}
+		require.NoError(t, json.Unmarshal(e.Entry, &typed))
+		types = append(types, typed.Type)
+	}
+	return types
+}
+
+// TestRotationRecovers: a KEY_ROTATION takes the journal's paths as any
+// entry does. A pass finishes one whose append or complete failed without
+// appending it twice, and a REVOCATION queued behind one finishes after it.
+func TestRotationRecovers(t *testing.T) {
+	ctx := context.Background()
+	rotating := func(t *testing.T, j registry.Journal) (*revoking, *faultyLog, []byte) {
+		t.Helper()
+		l := &faultyLog{Log: openLog(t)}
+		s := newRevoking(t, l, j)
+		s.activate(t)
+		return s, l, preparedRotation(t, s)
+	}
+	submitted := func(t *testing.T, s *revoking, entry []byte) {
+		t.Helper()
+		result, err := s.r.Submit(ctx, recordFQDN, entry)
+		require.NoError(t, err)
+		require.Equal(t, registry.SubmissionSubmitting, result.State)
+	}
+	assertRotated := func(t *testing.T, s *revoking) {
+		t.Helper()
+		agent := s.agent(t)
+		assert.Equal(t, testkeys.Public(t, "ed25519-c"), agent.OperationalKey.Public())
+		require.NotNil(t, agent.Head)
+		assert.Equal(t, dnsidlog.LogEventKeyRotation, agent.Head.Type)
+		assert.Equal(t, uint64(1), agent.Head.Sequence)
+		assert.Equal(t, uint64(1), agent.Head.Index)
+	}
+	t.Run("the append lands and reports an error", func(t *testing.T) {
+		j := registry.NewMemoryJournal()
+		s, l, entry := rotating(t, j)
+		l.afterErr = assert.AnError
+		submitted(t, s, entry)
+
+		left, err := s.r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Len(t, left, 1)
+		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventKeyRotation}, queueTypes(t, j), "the row stays")
+		agent := s.agent(t)
+		assert.Equal(t, testkeys.Public(t, "ed25519-a"), agent.OperationalKey.Public(), "the old key")
+		assert.Equal(t, dnsidlog.LogEventIssuance, agent.Head.Type)
+
+		left, err = s.r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, left)
+		assert.Empty(t, queueOf(t, j))
+		assertRotated(t, s)
+		assert.Equal(t, int32(2), l.appends.Load(), "the ISSUANCE and the rotation, once each")
+		assertLogSize(t, l, 2)
+	})
+	t.Run("the finish lands and the complete fails", func(t *testing.T) {
+		j := &faultyJournal{Journal: registry.NewMemoryJournal()}
+		s, l, entry := rotating(t, j)
+		j.completeFails.Store(1)
+		submitted(t, s, entry)
+
+		left, err := s.r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Len(t, left, 1)
+		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventKeyRotation}, queueTypes(t, j), "the row stays")
+		assertRotated(t, s)
+		again, err := s.r.Submit(ctx, recordFQDN, entry)
+		require.NoError(t, err)
+		assert.Equal(t, registry.SubmissionSubmitting, again.State, "the queue is read before the head")
+
+		left, err = s.r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, left)
+		assert.Empty(t, queueOf(t, j))
+		assertRotated(t, s)
+		assert.Equal(t, int32(2), l.appends.Load(), "no append for the finished row")
+		assertLogSize(t, l, 2)
+	})
+	t.Run("a REVOCATION queued behind it", func(t *testing.T) {
+		j := registry.NewMemoryJournal()
+		s, l, entry := rotating(t, j)
+		l.broken = errors.New("the log is down")
+		submitted(t, s, entry)
+		_, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		require.NoError(t, err)
+		assert.True(t, pending)
+		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventKeyRotation, dnsidlog.LogEventRevocation}, queueTypes(t, j))
+		agent := s.agent(t)
+		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
+		assert.Equal(t, testkeys.Public(t, "ed25519-a"), agent.OperationalKey.Public(), "the old key until the rotation is in the log")
+
+		l.broken = nil
+		left, err := s.r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, left)
+		assert.Empty(t, queueOf(t, j))
+		agent = s.agent(t)
+		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
+		assert.Equal(t, testkeys.Public(t, "ed25519-c"), agent.OperationalKey.Public())
+		require.NotNil(t, agent.Head)
+		assert.Equal(t, dnsidlog.LogEventRevocation, agent.Head.Type)
+		assert.Equal(t, uint64(2), agent.Head.Sequence)
+		assert.Equal(t, uint64(2), agent.Head.Index)
+		entity := dnsidcrypto.Thumbprint(s.r.EntityKey().Public())
+		assert.Equal(t, dnsidcrypto.StateHash(recordFQDN, string(dnsidlog.AgentStateRevoked), entity, testkeys.Thumbprint(t, "ed25519-c")), agent.Head.StateHash, "REVOKED over the new key")
+		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance, dnsidlog.LogEventKeyRotation, dnsidlog.LogEventRevocation}, loggedTypes(t, l))
+
+		result, err := s.r.Submit(ctx, recordFQDN, entry)
+		assert.Nil(t, result)
+		var refused *registry.TransitionError
+		assert.ErrorAs(t, err, &refused, "the stream has moved past the rotation")
+	})
+}
+
+// TestResumeKeyRotationOnStart: a KEY_ROTATION row whose append landed
+// unanswered is finished by the pass of a server reopened over the same
+// files.
+func TestResumeKeyRotationOnStart(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	dir, keyFile, witnessFile, journalFile := filepath.Join(data, "log"), filepath.Join(data, "log.key"), filepath.Join(data, "log-witness.key"), filepath.Join(data, journal.File)
+	openFiles := func() (*tessera.Log, *journal.Journal) {
+		l, err := tessera.Open(ctx, tessera.Options{Dir: dir, Prefix: issuancePrefix, Scope: "public", LogKeyFile: keyFile, WitnessKeyFile: witnessFile})
+		require.NoError(t, err)
+		j, err := journal.Open(journalFile)
+		require.NoError(t, err)
+		return l, j
+	}
+	first, firstJournal := openFiles()
+	faulty := &faultyLog{Log: first}
+	s := newRevoking(t, faulty, firstJournal)
+	s.activate(t)
+	entry := preparedRotation(t, s)
+	faulty.afterErr = assert.AnError
+	result, err := s.r.Submit(ctx, recordFQDN, entry)
+	require.NoError(t, err)
+	require.Equal(t, registry.SubmissionSubmitting, result.State)
+	left, err := s.r.ResumePending(ctx)
+	require.NoError(t, err)
+	require.Len(t, left, 1, "the append landed and reported an error")
+	require.NoError(t, first.Close(ctx))
+	require.NoError(t, firstJournal.Close())
+
+	l, j := openFiles()
+	t.Cleanup(func() { _ = l.Close(ctx); _ = j.Close() })
+	r := newRegistry(t, s.store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: s.provider, TransparencyLog: l, Journal: j})
+	left, err = r.ResumePending(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, left)
+	assertLogSize(t, l, 2)
+	agent := s.agent(t)
+	require.NotNil(t, agent.Head)
+	assert.Equal(t, dnsidlog.LogEventKeyRotation, agent.Head.Type)
+	assert.Equal(t, uint64(1), agent.Head.Index)
+	assert.Equal(t, testkeys.Public(t, "ed25519-c"), agent.OperationalKey.Public())
 }

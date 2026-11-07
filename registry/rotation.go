@@ -187,8 +187,10 @@ func (r *Registry) acceptedHead(agent *Agent, entry []byte) (*Submission, bool) 
 
 // validateRotation validates a submitted KEY_ROTATION against agent, projected
 // through its queue and in state, and tail, the entry it must follow: the
-// entry itself first, then whose it is, the agent's state, the key it
-// replaces and its chain, and the signatures last.
+// entry itself first, then whose it is, the agent's state, its chain, its
+// ts and new key, the key it replaces, and the signatures last. The chain
+// comes before ts and the new key so that an entry the stream has moved
+// past is refused for its place, whatever the clock.
 func (r *Registry) validateRotation(agent *Agent, state dnsidlog.AgentState, tail ChainHead, entry []byte) error {
 	client, err := c2sptlog.New(r.streamReference(agent).String())
 	if err != nil {
@@ -204,6 +206,24 @@ func (r *Registry) validateRotation(agent *Agent, state dnsidlog.AgentState, tai
 	}
 	if event.Type != dnsidlog.LogEventKeyRotation {
 		return fmt.Errorf("%w: a %s entry, not a KEY_ROTATION", ErrInvalidEntry, event.Type)
+	}
+	if event.Domain != agent.FQDN {
+		return fmt.Errorf("%w: the entry names %s, not %s", ErrPreparationMismatch, event.Domain, agent.FQDN)
+	}
+	if state != dnsidlog.AgentStateActive {
+		return &TransitionError{From: state, To: dnsidlog.AgentStateActive}
+	}
+	var chain struct {
+		Seq  uint64 `json:"seq"`
+		Prev string `json:"prev_event_id"`
+		Hash string `json:"prev_state_hash"`
+	}
+	if err := json.Unmarshal(entry, &chain); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidEntry, err)
+	}
+	if chain.Seq != tail.Sequence+1 || chain.Prev != tail.EventID || chain.Hash != tail.StateHash {
+		return fmt.Errorf("%w: the entry is seq %d after %s, and the last entry submitted for %s is seq %d, %s; prepare the rotation again",
+			ErrStaleChain, chain.Seq, chain.Prev, agent.FQDN, tail.Sequence, tail.EventID)
 	}
 	// A head finished before heads kept ts is the ISSUANCE, which is
 	// timestamped at the registration.
@@ -230,26 +250,8 @@ func (r *Registry) validateRotation(agent *Agent, state dnsidlog.AgentState, tai
 	case r.signer.PublicJWK().thumbprint():
 		return fmt.Errorf("%w: the new key is the entity key", ErrInvalidEntry)
 	}
-	if event.Domain != agent.FQDN {
-		return fmt.Errorf("%w: the entry names %s, not %s", ErrPreparationMismatch, event.Domain, agent.FQDN)
-	}
-	if state != dnsidlog.AgentStateActive {
-		return &TransitionError{From: state, To: dnsidlog.AgentStateActive}
-	}
 	if event.PreviousOperationalThumbprint != agent.OperationalKey.thumbprint() {
 		return fmt.Errorf("%w: prev_thumb %s is not the key of %s, whose kid is %s", ErrStaleKey, event.PreviousOperationalThumbprint, agent.FQDN, agent.OperationalKey.KID())
-	}
-	var chain struct {
-		Seq  uint64 `json:"seq"`
-		Prev string `json:"prev_event_id"`
-		Hash string `json:"prev_state_hash"`
-	}
-	if err := json.Unmarshal(entry, &chain); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidEntry, err)
-	}
-	if chain.Seq != tail.Sequence+1 || chain.Prev != tail.EventID || chain.Hash != tail.StateHash {
-		return fmt.Errorf("%w: the entry is seq %d after %s, and the last entry submitted for %s is seq %d, %s; prepare the rotation again",
-			ErrStaleChain, chain.Seq, chain.Prev, agent.FQDN, tail.Sequence, tail.EventID)
 	}
 	previous, err := jwk.ParseKey(agent.OperationalKey.raw)
 	if err != nil {
