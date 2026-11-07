@@ -13,12 +13,14 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/transparency-dev/tessera"
 	"github.com/transparency-dev/tessera/api"
 	"github.com/transparency-dev/tessera/api/layout"
 	"github.com/transparency-dev/tessera/storage/posix"
+	"golang.org/x/mod/sumdb/note"
 
 	"github.com/dnsid-ai/server/components/tlog"
 )
@@ -83,7 +85,26 @@ type Log struct {
 	awaiter  *tessera.PublicationAwaiter
 	shutdown func(context.Context) error
 	cancel   context.CancelFunc
+	signer   *closingSigner
 	logger   *slog.Logger
+}
+
+// errClosed is the log key's answer to a checkpoint signed after Close.
+var errClosed = errors.New("tlog: the log is closed")
+
+// closingSigner is the log key's signer, refusing once the log is closed.
+// Tessera's checkpoint publisher outlives Close, and a checkpoint it wrote
+// then would land in a directory its owner may be removing.
+type closingSigner struct {
+	note.Signer
+	closed atomic.Bool
+}
+
+func (s *closingSigner) Sign(msg []byte) ([]byte, error) {
+	if s.closed.Load() {
+		return nil, errClosed
+	}
+	return s.Signer.Sign(msg)
 }
 
 // Open opens the log in opts.Dir, creating it when the directory is
@@ -110,8 +131,9 @@ func Open(ctx context.Context, opts Options) (*Log, error) {
 		cancel()
 		return nil, fmt.Errorf("tlog: opening %s: %w", opts.Dir, err)
 	}
+	signer := &closingSigner{Signer: keys.LogSigner()}
 	appendOpts := tessera.NewAppendOptions().
-		WithCheckpointSigner(keys.LogSigner()).
+		WithCheckpointSigner(signer).
 		WithBatching(batchMaxSize, batchMaxAge).
 		WithCheckpointInterval(checkpointInterval).
 		WithCheckpointRepublishInterval(checkpointRepublishInterval)
@@ -131,6 +153,7 @@ func Open(ctx context.Context, opts Options) (*Log, error) {
 		awaiter:  tessera.NewPublicationAwaiter(lifecycleCtx, reader.ReadCheckpoint, checkpointPoll),
 		shutdown: shutdown,
 		cancel:   cancel,
+		signer:   signer,
 	}, nil
 }
 
@@ -139,9 +162,10 @@ func Open(ctx context.Context, opts Options) (*Log, error) {
 func (l *Log) ApplyLogger(logger *slog.Logger) { l.logger = logger }
 
 // Close shuts tessera down, waiting for queued entries within ctx, then
-// cancels the log's context.
+// stops the log key signing and cancels the log's context.
 func (l *Log) Close(ctx context.Context) error {
 	err := l.shutdown(ctx)
+	l.signer.closed.Store(true)
 	l.cancel()
 	if err != nil {
 		return fmt.Errorf("tlog: closing: %w", err)
