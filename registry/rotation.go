@@ -105,7 +105,7 @@ func submittedState(agent *Agent, queue []*PendingEntry) dnsidlog.AgentState {
 // in the agent's stream: its seq, prev_event_id or prev_state_hash is not
 // the one after the last entry submitted for the agent. A rotation already
 // in the log gets it too, so the caller reads the head before preparing again.
-var ErrStaleChain = errors.New("registry: another entry has taken this rotation's place in the agent's stream")
+var ErrStaleChain = errors.New("registry: the rotation does not take the next place in the agent's stream")
 
 // rotate journals a KEY_ROTATION under the claim, waiting for a call
 // that holds the agent, and hands it to Run as activate does; the new key
@@ -222,7 +222,7 @@ func (r *Registry) validateRotation(agent *Agent, state dnsidlog.AgentState, tai
 		return fmt.Errorf("%w: %w", ErrInvalidEntry, err)
 	}
 	if chain.Seq != tail.Sequence+1 || chain.Prev != tail.EventID || chain.Hash != tail.StateHash {
-		return fmt.Errorf("%w; the rotation is done if the status route's chain_head names its event_id, and needs preparing again if not", ErrStaleChain)
+		return fmt.Errorf("%w; it may already be in the log, so read the status route's chain_head before preparing it again", ErrStaleChain)
 	}
 	// A head finished before heads kept ts is the ISSUANCE, which is
 	// timestamped at the registration.
