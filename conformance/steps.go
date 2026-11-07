@@ -80,6 +80,8 @@ type world struct {
 	rotation       []byte
 	secondKeys     *dnsid.LocalKeyProvider
 	secondRotation []byte
+	// managed is the rotation dnsid-go last persisted.
+	managed *c2sptlog.ManagedKeyRotationState
 	// listed is the list entry found for the agent, pageIDs the ids of
 	// the last page checked, cursor its next_cursor and limit the page
 	// size the list is being read with.
