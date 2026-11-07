@@ -54,7 +54,7 @@ func (r *Registry) PrepareKeyRotation(ctx context.Context, fqdn, previousKeyID s
 	}
 	current := agent.OperationalKey
 	if previousKeyID != current.thumbprint() && previousKeyID != current.KID() {
-		return nil, fmt.Errorf("%w: %q names neither the thumbprint nor the kid of the key of %s, whose kid is %s", ErrStaleKey, previousKeyID, name, current.KID())
+		return nil, fmt.Errorf("%w; the ku document serves the current one", ErrStaleKey)
 	}
 	switch key.thumbprint() {
 	case current.thumbprint():
@@ -103,9 +103,9 @@ func submittedState(agent *Agent, queue []*PendingEntry) dnsidlog.AgentState {
 
 // ErrStaleChain reports a KEY_ROTATION that does not take the next place
 // in the agent's stream: its seq, prev_event_id or prev_state_hash is not
-// the one after the last entry submitted for the agent. The caller
-// prepares the rotation again.
-var ErrStaleChain = errors.New("registry: the entry does not follow the agent's last entry")
+// the one after the last entry submitted for the agent. A rotation already
+// in the log gets it too, so the caller reads the head before preparing again.
+var ErrStaleChain = errors.New("registry: another entry has taken this rotation's place in the agent's stream")
 
 // rotate journals a KEY_ROTATION under the claim, waiting for a call
 // that holds the agent, and hands it to Run as activate does; the new key
@@ -222,8 +222,7 @@ func (r *Registry) validateRotation(agent *Agent, state dnsidlog.AgentState, tai
 		return fmt.Errorf("%w: %w", ErrInvalidEntry, err)
 	}
 	if chain.Seq != tail.Sequence+1 || chain.Prev != tail.EventID || chain.Hash != tail.StateHash {
-		return fmt.Errorf("%w: the entry is seq %d after %s, and the last entry submitted for %s is seq %d, %s; prepare the rotation again",
-			ErrStaleChain, chain.Seq, chain.Prev, agent.FQDN, tail.Sequence, tail.EventID)
+		return fmt.Errorf("%w; read the status route's chain_head: if it names this rotation's event_id, the rotation is done, otherwise prepare it again", ErrStaleChain)
 	}
 	// A head finished before heads kept ts is the ISSUANCE, which is
 	// timestamped at the registration.
@@ -251,7 +250,7 @@ func (r *Registry) validateRotation(agent *Agent, state dnsidlog.AgentState, tai
 		return fmt.Errorf("%w: the new key is the entity key", ErrInvalidEntry)
 	}
 	if event.PreviousOperationalThumbprint != agent.OperationalKey.thumbprint() {
-		return fmt.Errorf("%w: prev_thumb %s is not the key of %s, whose kid is %s", ErrStaleKey, event.PreviousOperationalThumbprint, agent.FQDN, agent.OperationalKey.KID())
+		return fmt.Errorf("%w; prepare the rotation again from the current key", ErrStaleKey)
 	}
 	previous, err := jwk.ParseKey(agent.OperationalKey.raw)
 	if err != nil {

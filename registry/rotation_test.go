@@ -182,7 +182,7 @@ func TestPrepareKeyRotationKID(t *testing.T) {
 	}
 	_, err = r.PrepareKeyRotation(ctx, agent.FQDN, "agent-key-2", newKey(t))
 	require.ErrorIs(t, err, registry.ErrStaleKey)
-	assert.Contains(t, err.Error(), "agent-key-1", "the message names the current kid")
+	assert.Contains(t, err.Error(), "the ku document serves the current one", "the message says where the current key is")
 }
 
 // renamed is the fixture with its kid replaced.

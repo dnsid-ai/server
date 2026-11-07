@@ -521,7 +521,9 @@ paths:
         route reports `chain_record_status` `key_rotation_pending`. A
         KEY_ROTATION is 409 `wrong_state` for an agent that is not ACTIVE,
         when the key it replaces is no longer current, or when it does not
-        follow the last entry submitted for the agent; prepare it again.
+        follow the last entry submitted for the agent. Prepare it again,
+        unless the status route's `chain_head` names its `event_id`, which
+        means it is in the log.
         The same KEY_ROTATION bytes answer 202 while the entry is queued,
         200 once it is the head, and 409 `wrong_state` once a later entry
         is the head or queued. A retry sends an identical body.
