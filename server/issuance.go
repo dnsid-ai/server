@@ -99,6 +99,9 @@ func (s *server) refuseSubmit(err error, fqdn string) (generated.SubmitPreparedE
 	switch {
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
 		return generated.SubmitPreparedEvent404JSONResponse{NotFoundJSONResponse: s.noAgent(fqdn)}, nil
+	case errors.As(err, &transition) && transition.From == transition.To:
+		// An ACTIVE agent refuses only an ISSUANCE whose stream moved on.
+		return wrongState("the agent's stream has moved past this entry; read the status route's chain_head")
 	case errors.As(err, &transition):
 		return wrongState(fmt.Sprintf("the agent is %s; an ISSUANCE entry activates an agent in PROVISIONING, and a KEY_ROTATION needs one that is ACTIVE", transition.From))
 	case errors.Is(err, registry.ErrStaleKey):

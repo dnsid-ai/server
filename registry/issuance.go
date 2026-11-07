@@ -265,8 +265,9 @@ func (r *Registry) loggedIssuance(ctx context.Context, agent *Agent, entry []byt
 
 // checkCountersigned checks a submitted ISSUANCE by itself, not against
 // a stored copy: its fields are this agent's, its ts is not after the
-// registry's clock, both signatures verify, and the bytes are canonical.
-// An ISSUANCE starts its stream, so no earlier ts exists to regress from.
+// registry's clock, and both signatures verify; the parse refuses bytes
+// that are not canonical JCS. An ISSUANCE starts its stream, so no earlier
+// ts exists to regress from.
 func (r *Registry) checkCountersigned(ctx context.Context, agent *Agent, entry []byte) error {
 	client, err := c2sptlog.New(r.streamReference(agent).String())
 	if err != nil {
@@ -295,12 +296,8 @@ func (r *Registry) checkCountersigned(ctx context.Context, agent *Agent, entry [
 	case event.Timestamp.After(r.now()):
 		return fmt.Errorf("%w: the entry is timestamped %s, after the registry's clock", ErrInvalidEntry, event.Timestamp.UTC().Format(time.RFC3339))
 	}
-	canonical, err := client.PreparedEntryBytes(ctx, submitted)
-	if err != nil {
+	if _, err := client.PreparedEntryBytes(ctx, submitted); err != nil {
 		return fmt.Errorf("%w: %w", ErrSignatureInvalid, err)
-	}
-	if !bytes.Equal(canonical, entry) {
-		return fmt.Errorf("%w: the entry is not in canonical form", ErrInvalidEntry)
 	}
 	return nil
 }

@@ -25,6 +25,9 @@ type ChainHead struct {
 	Sequence uint64 `json:"seq"`
 	// EventID is the entry's logical event ID (log method Section 8.1).
 	EventID string `json:"event_id"`
+	// EntryHash is the SHA-256 of the entry's exact bytes in hex, which a
+	// resend must match; empty on a head finished before heads kept it.
+	EntryHash string `json:"entry_hash,omitempty"`
 	// StateHash is the hash of the state after the entry, the next
 	// entry's prev_state_hash (log method Section 13.1).
 	StateHash string `json:"state_hash"`
@@ -89,7 +92,7 @@ func (r *Registry) link(agent *Agent, e *PendingEntry) (head ChainHead, prev str
 		key = event.NewOperationalThumbprint
 	}
 	hash := dnsidcrypto.StateHash(agent.FQDN, string(state), r.signer.PublicJWK().thumbprint(), key)
-	return ChainHead{Type: e.Type, Sequence: seq, EventID: id, StateHash: hash, Timestamp: event.Timestamp.UTC()}, prev, nil
+	return ChainHead{Type: e.Type, Sequence: seq, EventID: id, EntryHash: dnsidcrypto.EntryHash(e.Entry), StateHash: hash, Timestamp: event.Timestamp.UTC()}, prev, nil
 }
 
 // errUnprepared reports an event dnsid-go refuses to prepare.

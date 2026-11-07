@@ -33,8 +33,8 @@ func ResumeNext(ctx context.Context, r *Registry) (pending bool, err error) {
 }
 
 // IssuanceHead is the chain head an ISSUANCE read back from the log
-// leaves: sequence zero, its event ID, and the ACTIVE state's hash over
-// the keys it names.
+// leaves: sequence zero, its event ID and hash, and the ACTIVE state's hash
+// over the keys it names.
 func IssuanceHead(fqdn string, l LoggedEntry) (*ChainHead, error) {
 	id, _, _, err := entryChain(l.Entry)
 	if err != nil {
@@ -55,7 +55,7 @@ func IssuanceHead(fqdn string, l LoggedEntry) (*ChainHead, error) {
 	if err != nil {
 		return nil, fmt.Errorf("registry: the operational key of the ISSUANCE of %s: %w", fqdn, err)
 	}
-	return &ChainHead{Type: dnsidlog.LogEventIssuance, Sequence: 0, EventID: id, StateHash: dnsidcrypto.StateHash(fqdn, string(dnsidlog.AgentStateActive), ek.thumbprint(), ku.thumbprint()), Index: l.Index}, nil
+	return &ChainHead{Type: dnsidlog.LogEventIssuance, Sequence: 0, EventID: id, EntryHash: dnsidcrypto.EntryHash(l.Entry), StateHash: dnsidcrypto.StateHash(fqdn, string(dnsidlog.AgentStateActive), ek.thumbprint(), ku.thumbprint()), Index: l.Index}, nil
 }
 
 // PrepareIssuance builds and entity-signs the agent's ISSUANCE timestamped

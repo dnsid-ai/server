@@ -327,7 +327,9 @@ func TestSubmitKeyRotation(t *testing.T) {
 	s.activate(t)
 	issued := s.agent(t).Head
 	s.elapsed.Store(int64(1500 * time.Millisecond))
-	entry := preparedRotation(t, s)
+	unsigned, err := s.r.PrepareKeyRotation(ctx, recordFQDN, testkeys.Thumbprint(t, "ed25519-a"), newKey(t))
+	require.NoError(t, err)
+	entry := signRotation(t, unsigned, keyProvider(t, "ed25519-a-private"), keyProvider(t, "ed25519-c-private"), nil)
 	prepared, _, _ := parseRotation(t, entry)
 	id := c2sptlog.EventID(prepared.SignedBytes())
 
@@ -354,6 +356,7 @@ func TestSubmitKeyRotation(t *testing.T) {
 	assert.Equal(t, dnsidlog.LogEventKeyRotation, stored.Head.Type)
 	assert.Equal(t, uint64(1), stored.Head.Sequence)
 	assert.Equal(t, id, stored.Head.EventID)
+	assert.Equal(t, dnsidcrypto.EntryHash(entry), stored.Head.EntryHash)
 	assert.Equal(t, uint64(1), stored.Head.Index)
 	assert.NotEqual(t, issued.StateHash, stored.Head.StateHash, "the state hash names the new key")
 	assert.True(t, stored.Head.Timestamp.Equal(t0.Add(time.Second)), "the entry's ts, got %s", stored.Head.Timestamp)
@@ -375,6 +378,14 @@ func TestSubmitKeyRotation(t *testing.T) {
 
 	_, err = s.r.Submit(ctx, recordFQDN, append([]byte("{ "), entry[1:]...))
 	assert.ErrorIs(t, err, registry.ErrInvalidEntry, "a copy not in canonical form is not the entry at the head")
+	for name, copied := range map[string][]byte{
+		"unsigned":                         unsigned,
+		"signed by the previous key alone": signRotation(t, unsigned, keyProvider(t, "ed25519-a-private"), nil, nil),
+	} {
+		result, err := s.r.Submit(ctx, recordFQDN, copied)
+		assert.Nil(t, result, name)
+		assert.ErrorIs(t, err, registry.ErrInvalidEntry, "%s: the head's event ID, not its bytes", name)
+	}
 }
 
 // TestSubmitKeyRotationLogRefuses: while the log refuses the append the
@@ -414,6 +425,48 @@ func TestSubmitKeyRotationLogRefuses(t *testing.T) {
 	require.NotNil(t, chain.Seq)
 	assert.Equal(t, uint64(2), *chain.Seq)
 	assert.Equal(t, c2sptlog.EventID(queued.SignedBytes()), chain.Prev, "chained to the queued rotation")
+}
+
+// TestSubmitKeyRotationWaitsForTheClaim: a rotation sent while the
+// ISSUANCE's append holds the agent waits for the claim instead of
+// answering ErrEntryBusy, then journals behind the ISSUANCE.
+func TestSubmitKeyRotationWaitsForTheClaim(t *testing.T) {
+	ctx := context.Background()
+	l := &faultyLog{Log: openLog(t), started: make(chan struct{}, 1), release: make(chan struct{})}
+	s := newRevoking(t, l, nil)
+	issued, err := s.r.Submit(ctx, recordFQDN, s.entry)
+	require.NoError(t, err)
+	require.Equal(t, registry.SubmissionSubmitting, issued.State)
+	entry := preparedRotation(t, s)
+
+	resumed := make(chan error, 1)
+	go func() {
+		_, err := registry.ResumeNext(ctx, s.r)
+		resumed <- err
+	}()
+	<-l.started
+	type answer struct {
+		result *registry.Submission
+		err    error
+	}
+	submitted := make(chan answer, 1)
+	go func() {
+		result, err := s.r.Submit(ctx, recordFQDN, entry)
+		submitted <- answer{result, err}
+	}()
+	select {
+	case got := <-submitted:
+		t.Fatalf("the rotation answered while the ISSUANCE's append held the agent: %+v", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(l.release)
+	require.NoError(t, <-resumed)
+	got := <-submitted
+	require.NoError(t, got.err)
+	assert.Equal(t, registry.SubmissionSubmitting, got.result.State)
+	status, err := s.r.Status(ctx, recordFQDN)
+	require.NoError(t, err)
+	assert.Equal(t, dnsidlog.LogEventKeyRotation, status.Pending, "journaled behind the ISSUANCE")
 }
 
 // TestSubmitKeyRotationRefused: each refusal journals nothing, changes

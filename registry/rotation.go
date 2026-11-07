@@ -172,18 +172,17 @@ func (r *Registry) rotateClaimed(ctx context.Context, name string, entry []byte)
 	return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, nil
 }
 
-// acceptedHead answers entry as accepted, with ok true, when its event ID
-// is the head's: the same rotation sent again after its finish. The event
-// ID covers the signed bytes and Ed25519 signs deterministically, so the
-// log is not read to compare the bytes; entryChain refuses bytes that are
-// not canonical JCS.
+// acceptedHead answers entry as accepted, with ok true, when its exact
+// bytes are the head's: the same rotation sent again after its finish. A
+// copy signed otherwise shares the head's event ID but not its hash, and
+// goes on to validation (log method Section 11.1).
 func (r *Registry) acceptedHead(agent *Agent, entry []byte) (*Submission, bool) {
-	id, _, _, err := entryChain(entry)
-	if err != nil || agent.Head == nil || agent.Head.EventID != id {
+	hash := dnsidcrypto.EntryHash(entry)
+	if agent.Head == nil || agent.Head.EntryHash != hash {
 		return nil, false
 	}
 	ref := string(r.streamReference(agent).FinalEventRef(agent.Head.Index))
-	return &Submission{State: SubmissionAccepted, EntryHash: dnsidcrypto.EntryHash(entry), Index: agent.Head.Index, LogRef: ref}, true
+	return &Submission{State: SubmissionAccepted, EntryHash: hash, Index: agent.Head.Index, LogRef: ref}, true
 }
 
 // validateRotation validates a submitted KEY_ROTATION against agent, projected

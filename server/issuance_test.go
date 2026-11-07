@@ -516,7 +516,7 @@ func otherEntity(t *testing.T, entry []byte) []byte {
 // event ID, the agent is still READY and ku serves the new key alone.
 func TestSubmitKeyRotationRoute(t *testing.T) {
 	h, r, _ := issuanceServer(t, openTLog(t))
-	activateAgent(t, h, r)
+	issuance := activateAgent(t, h, r)
 	entry := signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", nil)
 
 	resp, body := postEntry(t, h, issuanceFQDN, "events", "", entry)
@@ -535,6 +535,11 @@ func TestSubmitKeyRotationRoute(t *testing.T) {
 	agent, err := r.Get(context.Background(), issuanceFQDN)
 	require.NoError(t, err)
 	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), agent.OperationalKey.KID(), "the new key, whose kid is its thumbprint")
+
+	resp, body = postEntry(t, h, issuanceFQDN, "events", "", issuance)
+	assert.Equal(t, http.StatusConflict, resp.StatusCode, "the ISSUANCE once the stream has moved past it")
+	assert.Equal(t, "wrong_state", errorCode(t, body))
+	assert.Contains(t, errorBody(t, body).Message, "moved past this entry")
 }
 
 // TestSubmitKeyRotationRefused maps each refusal of a KEY_ROTATION to its
