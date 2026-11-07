@@ -145,8 +145,8 @@ func (r *Registry) rotateClaimed(ctx context.Context, name string, entry []byte)
 			return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, nil
 		}
 	}
-	if result, ok, err := r.loggedHead(ctx, stored, entry); ok || err != nil {
-		return result, err
+	if result, ok := r.acceptedHead(stored, entry); ok {
+		return result, nil
 	}
 	agent, err := project(stored, queue)
 	if err != nil {
@@ -172,24 +172,17 @@ func (r *Registry) rotateClaimed(ctx context.Context, name string, entry []byte)
 	return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, nil
 }
 
-// loggedHead answers entry as accepted, with ok true, when it is the
-// agent's head: its event ID is the head's and the log holds its exact
-// bytes at the head's index. It reads the log only when the event IDs
-// match, and returns ErrLogUnavailable when that read fails.
-func (r *Registry) loggedHead(ctx context.Context, agent *Agent, entry []byte) (*Submission, bool, error) {
+// acceptedHead answers entry as accepted, with ok true, when its event ID
+// is the head's: the same rotation sent again after its finish. The event
+// ID covers the signed bytes and Ed25519 signs deterministically, so the
+// log is not read to compare the bytes.
+func (r *Registry) acceptedHead(agent *Agent, entry []byte) (*Submission, bool) {
 	id, _, _, err := entryChain(entry)
 	if err != nil || agent.Head == nil || agent.Head.EventID != id {
-		return nil, false, nil
-	}
-	logged, err := r.tlog.Find(ctx, agent.FQDN, agent.Head.Index)
-	if err != nil {
-		return nil, false, fmt.Errorf("%w: reading the head of %s: %w", ErrLogUnavailable, agent.FQDN, err)
-	}
-	if len(logged) == 0 || logged[0].Index != agent.Head.Index || !bytes.Equal(logged[0].Entry, entry) {
-		return nil, false, nil
+		return nil, false
 	}
 	ref := string(r.streamReference(agent).FinalEventRef(agent.Head.Index))
-	return &Submission{State: SubmissionAccepted, EntryHash: dnsidcrypto.EntryHash(entry), Index: agent.Head.Index, LogRef: ref}, true, nil
+	return &Submission{State: SubmissionAccepted, EntryHash: dnsidcrypto.EntryHash(entry), Index: agent.Head.Index, LogRef: ref}, true
 }
 
 // validateRotation validates a submitted KEY_ROTATION against agent, projected

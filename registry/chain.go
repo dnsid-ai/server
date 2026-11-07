@@ -32,38 +32,7 @@ type ChainHead struct {
 	Index uint64 `json:"index"`
 	// Timestamp is the entry's ts, which the next entry's may not
 	// precede; zero on a head finished before heads kept it.
-	Timestamp time.Time `json:"-"`
-}
-
-// chainHeadJSON is ChainHead as the store keeps it, with Timestamp as
-// Unix nanoseconds like the store's other times.
-type chainHeadJSON struct {
-	plainChainHead
-	TS int64 `json:"ts,omitempty"`
-}
-
-type plainChainHead ChainHead
-
-// MarshalJSON implements json.Marshaler.
-func (h ChainHead) MarshalJSON() ([]byte, error) {
-	v := chainHeadJSON{plainChainHead: plainChainHead(h)}
-	if !h.Timestamp.IsZero() {
-		v.TS = h.Timestamp.UnixNano()
-	}
-	return json.Marshal(v)
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (h *ChainHead) UnmarshalJSON(b []byte) error {
-	var v chainHeadJSON
-	if err := json.Unmarshal(b, &v); err != nil {
-		return err
-	}
-	*h = ChainHead(v.plainChainHead)
-	if v.TS != 0 {
-		h.Timestamp = time.Unix(0, v.TS).UTC()
-	}
-	return nil
+	Timestamp time.Time `json:"ts,omitzero"`
 }
 
 // entryChain reads an entry as the registry built it: its logical event

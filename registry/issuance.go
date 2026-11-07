@@ -117,24 +117,24 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent, at time.Ti
 // the same bytes sent again answer whichever holds, until a later entry
 // is the agent's head.
 //
-// For either type it returns ErrInvalidDomain, ErrAgentNotFound,
-// ErrLogUnavailable while an accepted entry is read back, and the
+// For either type it returns ErrInvalidDomain, ErrAgentNotFound, and the
 // journal's or the store's error. For an ISSUANCE it also returns
 // ErrEntryBusy while another call holds the agent before its entry is
 // journaled, ErrLogUnavailable when the log did not answer before
-// anything was journaled, a *TransitionError for an agent that left
-// PROVISIONING other than through this entry, or whose head has moved
-// past it, and ErrInvalidEntry, ErrPreparationMismatch and
-// ErrSignatureInvalid for the entry. For a KEY_ROTATION it also returns
-// ErrEntryBusy when ctx ends while it waits for another call on the
-// agent, ErrInvalidEntry for an entry that does not parse for the agent's
-// stream, is timestamped after the registry's clock or before the entry
-// it follows, is not in canonical form, or whose new key is refused, is
-// the current key or the entity key, ErrPreparationMismatch for another
-// agent's entry, a *TransitionError for an agent that is not ACTIVE once
-// its queue is counted, ErrStaleKey when the key it replaces is not the
-// current one, ErrStaleChain when it does not follow the last entry
-// submitted, and ErrSignatureInvalid for a missing or failing signature.
+// anything was journaled or, once the entry is accepted, while it is read
+// back, a *TransitionError for an agent that left PROVISIONING other than
+// through this entry, or whose head has moved past it, and
+// ErrInvalidEntry, ErrPreparationMismatch and ErrSignatureInvalid for the
+// entry. For a KEY_ROTATION it also returns ErrEntryBusy when ctx ends
+// while it waits for another call on the agent, ErrInvalidEntry for an
+// entry that does not parse for the agent's stream, is timestamped after
+// the registry's clock or before the entry it follows, is not in
+// canonical form, or whose new key is refused, is the current key or the
+// entity key, ErrPreparationMismatch for another agent's entry, a
+// *TransitionError for an agent that is not ACTIVE once its queue is
+// counted, ErrStaleKey when the key it replaces is not the current one,
+// ErrStaleChain when it does not follow the last entry submitted, and
+// ErrSignatureInvalid for a missing or failing signature.
 func (r *Registry) Submit(ctx context.Context, fqdn string, entry []byte) (*Submission, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {
