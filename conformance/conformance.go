@@ -139,6 +139,8 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it signs the prepared rotation with both keys, timestamped an hour from now, and submits it$`, w.signRotationInFuture)
 	sc.When(`^it signs the prepared rotation with both keys, adds a space after its first brace, and submits it$`, w.signRotationSpaced)
 	sc.When(`^it signs the second prepared rotation with both keys and submits it$`, w.signSecondRotationAndSubmit)
+	sc.When(`^it rotates the agent's key with dnsid-go$`, w.rotateWithSDK)
+	sc.When(`^it resumes the rotation with dnsid-go$`, w.resumeWithSDK)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)
@@ -177,6 +179,10 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^its chain head names the event ID of the rotation it submitted$`, w.headNamesRotation)
 	sc.Then(`^the stream holds its ISSUANCE, then the rotation it submitted$`, w.streamHoldsRotation)
 	sc.Then(`^the registry answers (\d+) with a JWKS holding exactly the new key$`, w.answersNewKeyJWKS)
+	sc.Then(`^dnsid-go holds the rotation as submitting, with the key it held still active$`, w.holdsRotationSubmitting)
+	sc.Then(`^dnsid-go holds the rotation as accepted at the chain head, naming the new key, with the new key active$`, w.holdsRotationAccepted)
+	sc.Then(`^a payload the agent signs with its active key verifies against that key$`, w.signedPayloadVerifies)
+	sc.Then(`^dnsid-go verifies the agent's history as its ISSUANCE, then a KEY_ROTATION to the key the operational key document serves$`, w.historyEndsInRotation)
 }
 
 // RegisterAgent registers a managed agent with a fresh operational key

@@ -145,8 +145,8 @@ func (r *Registry) rotateClaimed(ctx context.Context, name string, entry []byte)
 			return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, nil
 		}
 	}
-	if result, ok := r.acceptedHead(stored, entry); ok {
-		return result, nil
+	if result, ok, err := r.acceptedHead(stored, entry); ok || err != nil {
+		return result, err
 	}
 	agent, err := project(stored, queue)
 	if err != nil {
@@ -172,17 +172,21 @@ func (r *Registry) rotateClaimed(ctx context.Context, name string, entry []byte)
 	return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, nil
 }
 
-// acceptedHead answers entry as accepted, with ok true, when its exact
-// bytes are the head's: the same rotation sent again after its finish. A
-// copy signed otherwise shares the head's event ID but not its hash, and
-// goes on to validation (log method Section 11.1).
-func (r *Registry) acceptedHead(agent *Agent, entry []byte) (*Submission, bool) {
+// acceptedHead answers entry as accepted, naming its new key, with ok true,
+// when its exact bytes are the head's: the same rotation sent again after
+// its finish. A copy signed otherwise shares the head's event ID but not
+// its hash, and goes on to validation (log method Section 11.1).
+func (r *Registry) acceptedHead(agent *Agent, entry []byte) (*Submission, bool, error) {
 	hash := dnsidcrypto.EntryHash(entry)
 	if agent.Head == nil || agent.Head.EntryHash != hash {
-		return nil, false
+		return nil, false, nil
+	}
+	key, err := rotatedKey(entry)
+	if err != nil {
+		return nil, false, err
 	}
 	ref := string(r.streamReference(agent).FinalEventRef(agent.Head.Index))
-	return &Submission{State: SubmissionAccepted, EntryHash: hash, Index: agent.Head.Index, LogRef: ref}, true
+	return &Submission{State: SubmissionAccepted, EntryHash: hash, Index: agent.Head.Index, LogRef: ref, KeyID: key.KID()}, true, nil
 }
 
 // validateRotation validates a submitted KEY_ROTATION against agent, projected

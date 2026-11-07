@@ -678,6 +678,8 @@ type SubmissionResult struct {
 
 	// Index The entry's index in the log; present when `state` is `accepted`.
 	Index *uint64 `json:"index,omitempty"`
+
+	// KeyId The new key's `kid`; present when an accepted entry is a KEY_ROTATION.
 	KeyId *string `json:"key_id,omitempty"`
 
 	// Lr The entry's final event reference; present when `state` is `accepted`.

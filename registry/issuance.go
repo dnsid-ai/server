@@ -49,12 +49,14 @@ const (
 )
 
 // Submission is Submit's answer: the entry's hash, and once it is in the
-// log its index and final event reference, <lr>@<index>.
+// log its index and final event reference, <lr>@<index>. KeyID is the
+// new key's kid for an accepted KEY_ROTATION, and "" otherwise.
 type Submission struct {
 	State     SubmissionState
 	EntryHash string
 	Index     uint64
 	LogRef    string
+	KeyID     string
 }
 
 // PreparedIssuance builds and entity-signs the agent's ISSUANCE entry,

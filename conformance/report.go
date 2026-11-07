@@ -46,7 +46,9 @@ type row struct {
 }
 
 // rows reads every scenario of the run from the base formatter's store,
-// in run order, and tallies the statuses.
+// in the order its feature file lists them, and tallies the statuses. The
+// store's own order is by pickle ID as a string, which puts "100" before
+// "99".
 func rows(f *godog.BaseFmt) (out []row, tally map[string]int) {
 	tally = map[string]int{}
 	for _, feat := range f.Storage.MustGetFeatures() {
@@ -72,7 +74,7 @@ func rows(f *godog.BaseFmt) (out []row, tally map[string]int) {
 			}
 			return ""
 		}
-		for _, pickle := range f.Storage.MustGetPickles(feat.Uri) {
+		for _, pickle := range feat.Pickles {
 			r := row{suite: path.Base(path.Dir(feat.Uri)), feature: feat.Feature.Name, name: pickle.Name, title: pickle.Name, status: "PASS"}
 			if len(pickle.Tags) > 0 {
 				r.name = strings.TrimPrefix(pickle.Tags[0].Name, "@")

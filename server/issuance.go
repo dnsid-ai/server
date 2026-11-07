@@ -78,12 +78,16 @@ func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPr
 	if result.State != registry.SubmissionAccepted {
 		return generated.SubmitPreparedEvent202JSONResponse{State: generated.SubmissionStateSubmitting, EntryHash: result.EntryHash}, nil
 	}
-	return generated.SubmitPreparedEvent200JSONResponse{
+	accepted := generated.SubmitPreparedEvent200JSONResponse{
 		State:     generated.SubmissionStateAccepted,
 		EntryHash: result.EntryHash,
 		Index:     &result.Index,
 		Lr:        &result.LogRef,
-	}, nil
+	}
+	if result.KeyID != "" {
+		accepted.KeyId = &result.KeyID
+	}
+	return accepted, nil
 }
 
 // refuseSubmit maps a refused submission to the route's answers, or
