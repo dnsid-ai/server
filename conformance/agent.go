@@ -102,6 +102,9 @@ func jwkThumbprint(kp *dnsid.LocalKeyProvider) (string, error) {
 	return dnsidcrypto.Thumbprint(pub), nil
 }
 
+// thumbprint is the RFC 7638 thumbprint of the agent's operational key.
+func (a *agent) thumbprint() (string, error) { return jwkThumbprint(a.keys) }
+
 // registerBody is the registration request the way dnsid-go sends it:
 // managed, with the operational public key, and no domain, so the
 // registry assigns a name under its zone.

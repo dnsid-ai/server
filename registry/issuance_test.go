@@ -192,7 +192,7 @@ var errStillPending = errors.New("the entry is still pending")
 // activate submits entry, resumes it as Run does and submits the
 // same bytes again: a synchronous activation, for tests that start from it.
 func activate(ctx context.Context, r *registry.Registry, fqdn string, entry []byte) (*registry.Submission, error) {
-	result, err := r.Activate(ctx, fqdn, entry)
+	result, err := r.Submit(ctx, fqdn, entry)
 	if err != nil || result.State != registry.SubmissionSubmitting {
 		return result, err
 	}
@@ -203,16 +203,16 @@ func activate(ctx context.Context, r *registry.Registry, fqdn string, entry []by
 	if pending {
 		return nil, errStillPending
 	}
-	return r.Activate(ctx, fqdn, entry)
+	return r.Submit(ctx, fqdn, entry)
 }
 
-// TestActivate is the done-when check on the registry side: the submit
+// TestSubmitIssuance is the done-when check on the registry side: the submit
 // is acknowledged as submitting with the agent still PROVISIONING and its
 // name handed to Run; resuming it publishes the agent's records and
 // appends the entry to a real log, the agent moves to ACTIVE, and the
 // same bytes then answer the accepted entry, read back from the log,
 // without appending again.
-func TestActivate(t *testing.T) {
+func TestSubmitIssuance(t *testing.T) {
 	l := openLog(t)
 	r, provider, store, _ := issuanceRegistry(t, l)
 	ctx := context.Background()
@@ -221,7 +221,7 @@ func TestActivate(t *testing.T) {
 	lr := entryLR(t, prepared)
 	entry := countersign(t, lr, prepared, operationalProvider(t))
 
-	submitting, err := r.Activate(ctx, recordFQDN, entry)
+	submitting, err := r.Submit(ctx, recordFQDN, entry)
 	require.NoError(t, err)
 	assert.Equal(t, registry.SubmissionSubmitting, submitting.State)
 	assert.Equal(t, dnsidcrypto.EntryHash(entry), submitting.EntryHash)
@@ -239,7 +239,7 @@ func TestActivate(t *testing.T) {
 	pending, err := registry.ResumeAcknowledged(ctx, r, recordFQDN)
 	require.NoError(t, err)
 	require.False(t, pending)
-	result, err := r.Activate(ctx, recordFQDN, entry)
+	result, err := r.Submit(ctx, recordFQDN, entry)
 	require.NoError(t, err)
 	assert.Equal(t, registry.SubmissionAccepted, result.State)
 	assert.Equal(t, dnsidcrypto.EntryHash(entry), result.EntryHash)
@@ -264,7 +264,7 @@ func TestActivate(t *testing.T) {
 	assert.Equal(t, append(binary.BigEndian.AppendUint16(nil, uint16(len(entry))), entry...), bundle, "the entry is in the log as submitted")
 
 	t.Run("submitted again", func(t *testing.T) {
-		again, err := r.Activate(ctx, recordFQDN, entry)
+		again, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
 		assert.Equal(t, result, again)
 		assert.Equal(t, 1, provider.publishes, "nothing happened again")
@@ -287,7 +287,7 @@ func TestActivate(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, logged, 2)
 		for name, sent := range map[string][]byte{"the ISSUANCE": entry, "the logged REVOCATION": logged[1].Entry} {
-			_, err := r.Activate(ctx, recordFQDN, sent)
+			_, err := r.Submit(ctx, recordFQDN, sent)
 			var refused *registry.TransitionError
 			require.ErrorAs(t, err, &refused, name)
 			assert.Equal(t, dnsidlog.AgentStateRevoked, refused.From, name)

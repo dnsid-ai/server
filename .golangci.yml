@@ -27,8 +27,8 @@ linters:
       rules:
         # The conformance runner is a black-box test: nothing under
         # conformance imports the server's own packages but crypto, the
-        # hashes and the point check the protocol defines, which import
-        # nothing of ours. Third-party dependencies are not constrained here.
+        # hashes and checks the protocol defines, which import nothing of
+        # ours. Third-party dependencies are not constrained here.
         conformance-is-a-black-box:
           list-mode: lax
           files:

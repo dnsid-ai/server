@@ -83,7 +83,7 @@ func TestCheckCountersigned(t *testing.T) {
 	t.Run("a new timestamp signed by the entity", func(t *testing.T) {
 		entry := signedIssuance(t, r, r.signer, agent, t0.Add(30*time.Minute))
 		assert.NoError(t, r.checkCountersigned(ctx, agent, entry))
-		result, err := r.Activate(ctx, fqdn, entry)
+		result, err := r.Submit(ctx, fqdn, entry)
 		require.NoError(t, err)
 		assert.Equal(t, SubmissionSubmitting, result.State)
 		assert.Equal(t, dnsidcrypto.EntryHash(entry), result.EntryHash)

@@ -64,7 +64,7 @@ func TestStatusAndListRevokedWithIssuanceQueued(t *testing.T) {
 	ctx := context.Background()
 	l := &faultyLog{Log: openLog(t), lookupErr: context.DeadlineExceeded}
 	r, _, _, entry := recovering(t, l, registry.NewMemoryJournal())
-	_, err := r.Activate(ctx, recordFQDN, entry)
+	_, err := r.Submit(ctx, recordFQDN, entry)
 	require.NoError(t, err)
 	_, pending, err := r.Revoke(ctx, recordFQDN, "keyCompromise")
 	require.NoError(t, err)
@@ -133,7 +133,7 @@ func TestStatusAndListStraddleAReregistration(t *testing.T) {
 				var entry []byte
 				agent, entry, err = s.reregister(t)
 				require.NoError(t, err)
-				_, err = s.r.Activate(ctx, recordFQDN, entry)
+				_, err = s.r.Submit(ctx, recordFQDN, entry)
 				require.NoError(t, err)
 			}
 			j.after.Store(&reregistered)

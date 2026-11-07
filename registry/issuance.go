@@ -106,60 +106,54 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent, at time.Ti
 	return raw, nil
 }
 
-// Submit takes an entry the agent signed for its stream, by its type: an
-// ISSUANCE goes to Activate, and a KEY_ROTATION signed with the agent's
-// current key and its new one is checked and journaled, and Run appends
-// it and makes the new key current once it is in the log; any other entry
-// gets Activate's answer. A KEY_ROTATION answers as an ISSUANCE does:
-// SubmissionSubmitting while it is journaled and SubmissionAccepted once
-// it is the agent's head, for the same bytes sent again. For it Submit
-// returns ErrInvalidDomain, ErrAgentNotFound, ErrEntryBusy when ctx ends
-// while it waits for another call on the agent, ErrInvalidEntry for an
-// entry that does not parse for the agent's stream, is timestamped after
-// the registry's clock or before the entry it follows, is not in
-// canonical form, or whose new key is refused, is the current key or the
-// entity key, ErrPreparationMismatch for another agent's entry, a
-// *TransitionError for an agent that is not ACTIVE once its queue is
-// counted, ErrStaleKey when the key it replaces is not the current one,
-// ErrStaleChain when it does not follow the last entry submitted,
-// ErrSignatureInvalid for a missing or failing signature,
+// Submit takes an entry the agent signed for its stream, checks it and
+// journals it; from then on it counts as submitted, and Run appends it
+// (ADR 0001, ADR 0008). An ISSUANCE the agent countersigned moves it to
+// ACTIVE once it is in the log, and a KEY_ROTATION signed with the
+// agent's current key and its new one makes the new key current then.
+// Any entry that is not a KEY_ROTATION is checked as an ISSUANCE. Submit
+// returns SubmissionSubmitting with the entry's hash until the entry is
+// in the log, then SubmissionAccepted with its index and final reference;
+// the same bytes sent again answer whichever holds, until a later entry
+// is the agent's head.
+//
+// For either type it returns ErrInvalidDomain, ErrAgentNotFound,
 // ErrLogUnavailable while an accepted entry is read back, and the
-// journal's or the store's error.
+// journal's or the store's error. For an ISSUANCE it also returns
+// ErrEntryBusy while another call holds the agent before its entry is
+// journaled, ErrLogUnavailable when the log did not answer before
+// anything was journaled, a *TransitionError for an agent that left
+// PROVISIONING other than through this entry, or whose head has moved
+// past it, and ErrInvalidEntry, ErrPreparationMismatch and
+// ErrSignatureInvalid for the entry. For a KEY_ROTATION it also returns
+// ErrEntryBusy when ctx ends while it waits for another call on the
+// agent, ErrInvalidEntry for an entry that does not parse for the agent's
+// stream, is timestamped after the registry's clock or before the entry
+// it follows, is not in canonical form, or whose new key is refused, is
+// the current key or the entity key, ErrPreparationMismatch for another
+// agent's entry, a *TransitionError for an agent that is not ACTIVE once
+// its queue is counted, ErrStaleKey when the key it replaces is not the
+// current one, ErrStaleChain when it does not follow the last entry
+// submitted, and ErrSignatureInvalid for a missing or failing signature.
 func (r *Registry) Submit(ctx context.Context, fqdn string, entry []byte) (*Submission, error) {
+	name, err := dnsid.NormalizeFQDN(fqdn)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
+	}
 	var typed struct {
 		Type dnsidlog.LogEventType `json:"type"`
 	}
 	if json.Unmarshal(entry, &typed) != nil || typed.Type != dnsidlog.LogEventKeyRotation {
-		return r.Activate(ctx, fqdn, entry)
-	}
-	name, err := dnsid.NormalizeFQDN(fqdn)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
+		return r.activate(ctx, name, entry)
 	}
 	return r.rotate(ctx, name, entry)
 }
 
-// Activate checks the agent's countersigned ISSUANCE entry, its fields
-// and both signatures, and journals it; from then on it counts as
-// submitted, and Run appends it and moves the agent to ACTIVE (ADR 0001,
-// ADR 0008). It returns SubmissionSubmitting with the entry's hash until
-// the entry is in the log, then SubmissionAccepted with its index and
-// final reference; the same bytes sent again answer whichever holds,
-// until a later entry is the agent's head. It returns ErrInvalidDomain,
-// ErrAgentNotFound, ErrEntryBusy while another call holds the agent
-// before its entry is journaled, ErrLogUnavailable when the log did not
-// answer before anything was journaled or, once the entry is accepted,
-// while it is read back, a *TransitionError for an agent that left
-// PROVISIONING other than through this entry, or whose head has moved
-// past it, and ErrInvalidEntry, ErrPreparationMismatch and
-// ErrSignatureInvalid for the entry.
-func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (*Submission, error) {
-	name, err := dnsid.NormalizeFQDN(fqdn)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidDomain, err)
-	}
+// activate submits an ISSUANCE: it waits for nothing, so a call that
+// cannot take the claim answers only bytes already submitted.
+func (r *Registry) activate(ctx context.Context, name string, entry []byte) (*Submission, error) {
 	claimed := r.claim(name)
-	result, err := r.activate(ctx, name, entry, claimed)
+	result, err := r.activateEntry(ctx, name, entry, claimed)
 	if !claimed {
 		return result, err
 	}
@@ -174,11 +168,11 @@ func (r *Registry) Activate(ctx context.Context, fqdn string, entry []byte) (*Su
 	return result, err
 }
 
-// activate answers bytes already submitted. Without the claim anything
+// activateEntry answers bytes already submitted. Without the claim anything
 // else is busy; with it, a first submission is checked and journaled at
 // sequence 0. Nothing is written to the store, so nothing can fail after
 // the journal write.
-func (r *Registry) activate(ctx context.Context, name string, entry []byte, claimed bool) (*Submission, error) {
+func (r *Registry) activateEntry(ctx context.Context, name string, entry []byte, claimed bool) (*Submission, error) {
 	queue, err := r.journal.Pending(ctx, name)
 	if err != nil {
 		return nil, err

@@ -230,13 +230,13 @@ func TestActivateRecovers(t *testing.T) {
 	ctx := context.Background()
 	finishedByPass := func(t *testing.T, r *registry.Registry, entry []byte) {
 		t.Helper()
-		again, err := r.Activate(ctx, recordFQDN, entry)
+		again, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
 		assert.Equal(t, registry.SubmissionSubmitting, again.State, "the same bytes before the pass")
 		left, err := r.ResumePending(ctx)
 		require.NoError(t, err)
 		assert.Empty(t, left, "the pass finishes the entry")
-		result, err := r.Activate(ctx, recordFQDN, entry)
+		result, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
 		assert.Equal(t, registry.SubmissionAccepted, result.State)
 		assert.Equal(t, uint64(0), result.Index)
@@ -247,7 +247,7 @@ func TestActivateRecovers(t *testing.T) {
 		j := registry.NewMemoryJournal()
 		r, _, _, entry := recoveringOn(t, store, openLog(t), j)
 		store.fails.Store(1 << 30)
-		result, err := r.Activate(ctx, recordFQDN, entry)
+		result, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
 		assert.Equal(t, registry.SubmissionSubmitting, result.State)
 		assert.Equal(t, dnsidcrypto.EntryHash(entry), result.EntryHash)
@@ -258,13 +258,13 @@ func TestActivateRecovers(t *testing.T) {
 	})
 	t.Run("the same bytes before the append", func(t *testing.T) {
 		r, _, _, entry := recovering(t, openLog(t), nil)
-		_, err := r.Activate(ctx, recordFQDN, entry)
+		_, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		again, err := r.Activate(ctx, recordFQDN, entry)
+		again, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
 		assert.Equal(t, registry.SubmissionSubmitting, again.State, "answered from the queue")
 		assert.Equal(t, dnsidcrypto.EntryHash(entry), again.EntryHash)
-		_, err = r.Activate(ctx, recordFQDN, []byte(`{}`))
+		_, err = r.Submit(ctx, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrPreparationMismatch)
 	})
 	t.Run("the finish fails, then a restart", func(t *testing.T) {
@@ -272,7 +272,7 @@ func TestActivateRecovers(t *testing.T) {
 		l := &faultyLog{Log: openLog(t)}
 		j := registry.NewMemoryJournal()
 		r, provider, _, entry := recoveringOn(t, store, l, j)
-		_, err := r.Activate(ctx, recordFQDN, entry)
+		_, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
 		store.fails.Store(1)
 		pending, err := registry.ResumeNext(ctx, r)
@@ -372,7 +372,7 @@ func TestActivateRecovers(t *testing.T) {
 	t.Run("slow append", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), started: make(chan struct{}, 1), release: make(chan struct{})}
 		r, _, _, entry := recovering(t, l, nil)
-		result, err := r.Activate(ctx, recordFQDN, entry)
+		result, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
 		require.Equal(t, registry.SubmissionSubmitting, result.State)
 		done := make(chan error)
@@ -381,10 +381,10 @@ func TestActivateRecovers(t *testing.T) {
 			done <- err
 		}()
 		<-l.started
-		again, err := r.Activate(ctx, recordFQDN, entry)
+		again, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err, "a duplicate during the append is not busy")
 		assert.Equal(t, registry.SubmissionSubmitting, again.State)
-		_, err = r.Activate(ctx, recordFQDN, []byte(`{}`))
+		_, err = r.Submit(ctx, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrPreparationMismatch, "other bytes meanwhile")
 		waitCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
 		defer cancel()
@@ -414,7 +414,7 @@ func TestActivateRecovers(t *testing.T) {
 		read func(t *testing.T, r *registry.Registry, entry []byte)
 	}{
 		{"a duplicate as the entry finishes", func(t *testing.T, r *registry.Registry, entry []byte) {
-			result, err := r.Activate(ctx, recordFQDN, entry)
+			result, err := r.Submit(ctx, recordFQDN, entry)
 			require.NoError(t, err, "not busy")
 			assert.Equal(t, registry.SubmissionAccepted, result.State)
 		}},
@@ -431,7 +431,7 @@ func TestActivateRecovers(t *testing.T) {
 			l := &faultyLog{Log: openLog(t), started: make(chan struct{}, 1), release: make(chan struct{})}
 			j := &racingJournal{Journal: registry.NewMemoryJournal()}
 			r, _, _, entry := recovering(t, l, j)
-			_, err := r.Activate(ctx, recordFQDN, entry)
+			_, err := r.Submit(ctx, recordFQDN, entry)
 			require.NoError(t, err)
 			done := make(chan error)
 			go func() {
@@ -453,11 +453,11 @@ func TestActivateRecovers(t *testing.T) {
 		r, _, _, entry := recovering(t, l, nil)
 		done := make(chan error)
 		go func() {
-			_, err := r.Activate(ctx, recordFQDN, entry)
+			_, err := r.Submit(ctx, recordFQDN, entry)
 			done <- err
 		}()
 		<-l.sizeStarted
-		_, err := r.Activate(ctx, recordFQDN, entry)
+		_, err := r.Submit(ctx, recordFQDN, entry)
 		assert.ErrorIs(t, err, registry.ErrEntryBusy)
 		l.sizeStarted = nil
 		close(l.sizeRelease)
@@ -467,7 +467,7 @@ func TestActivateRecovers(t *testing.T) {
 		l := openLog(t)
 		r, _, _, entry := recovering(t, l, nil)
 		registry.DropAcknowledged(r)
-		result, err := r.Activate(ctx, recordFQDN, entry)
+		result, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
 		require.Equal(t, registry.SubmissionSubmitting, result.State)
 		finishedByPass(t, r, entry)
@@ -509,7 +509,7 @@ func TestActivateRecovers(t *testing.T) {
 		r, _, _, entry := recovering(t, l, nil)
 		_, err := activate(ctx, r, recordFQDN, entry)
 		require.ErrorIs(t, err, errStillPending)
-		_, err = r.Activate(ctx, recordFQDN, []byte(`{}`))
+		_, err = r.Submit(ctx, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrPreparationMismatch)
 	})
 	t.Run("lookup fails", func(t *testing.T) {
@@ -618,7 +618,7 @@ func TestRun(t *testing.T) {
 		r.Run(runCtx, time.Hour)
 	}()
 
-	result, err := r.Activate(ctx, recordFQDN, entry)
+	result, err := r.Submit(ctx, recordFQDN, entry)
 	require.NoError(t, err)
 	require.Equal(t, registry.SubmissionSubmitting, result.State)
 	assert.Eventually(t, func() bool {
@@ -924,7 +924,7 @@ func TestRevokeRecovers(t *testing.T) {
 	t.Run("revoke after the 202 with the withdrawal refused", func(t *testing.T) {
 		l, j := openLog(t), registry.NewMemoryJournal()
 		s := newRevoking(t, l, j)
-		result, err := s.r.Activate(ctx, recordFQDN, s.entry)
+		result, err := s.r.Submit(ctx, recordFQDN, s.entry)
 		require.NoError(t, err)
 		require.Equal(t, registry.SubmissionSubmitting, result.State)
 		s.provider.refuse = errors.New("provider down")
@@ -958,7 +958,7 @@ func TestRevokeRecovers(t *testing.T) {
 		s := newRevoking(t, l, j)
 		broken := l.broken
 		l.broken = nil
-		result, err := s.r.Activate(ctx, recordFQDN, s.entry)
+		result, err := s.r.Submit(ctx, recordFQDN, s.entry)
 		require.NoError(t, err)
 		require.Equal(t, registry.SubmissionSubmitting, result.State)
 		l.broken = broken
@@ -1034,7 +1034,7 @@ func TestRevokeRecovers(t *testing.T) {
 		l := &faultyLog{Log: openLog(t)}
 		j := &faultyJournal{Journal: registry.NewMemoryJournal()}
 		s := newRevoking(t, l, j)
-		_, err := s.r.Activate(ctx, recordFQDN, s.entry)
+		_, err := s.r.Submit(ctx, recordFQDN, s.entry)
 		require.NoError(t, err)
 		j.completeFails.Store(2)
 		pending, err := registry.ResumeNext(ctx, s.r)
@@ -1059,7 +1059,7 @@ func TestRevokeRecovers(t *testing.T) {
 		l := &faultyLog{Log: openLog(t)}
 		j := registry.NewMemoryJournal()
 		s := newRevoking(t, l, j)
-		_, err := s.r.Activate(ctx, recordFQDN, s.entry)
+		_, err := s.r.Submit(ctx, recordFQDN, s.entry)
 		require.NoError(t, err)
 		_, _, err = s.r.Cancel(ctx, recordFQDN)
 		var refused *registry.TransitionError

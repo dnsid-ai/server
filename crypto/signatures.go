@@ -1,4 +1,4 @@
-package registry
+package crypto
 
 import (
 	"crypto/ed25519"
@@ -15,12 +15,12 @@ import (
 // Copied from dnsid-go v0.40.0 log/c2sptlog (verifyPresentSignatures,
 // verifyEventSignature, parseSig), which checks a KEY_ROTATION only against
 // the stream's history; Ed25519 alone is kept, the one operational key
-// this registry takes.
+// this server takes.
 
-// verifySignatures checks each signature the entry's type requires against
+// VerifySignatures checks each signature the entry's type requires against
 // the key keys holds for its role. Unlike dnsid-go's copy, a missing
 // signature is an error.
-func verifySignatures(prepared *c2sptlog.PreparedEvent, entry []byte, keys map[c2sptlog.SignerRole]jwk.Key) error {
+func VerifySignatures(prepared *c2sptlog.PreparedEvent, entry []byte, keys map[c2sptlog.SignerRole]jwk.Key) error {
 	var envelope struct {
 		Sigs map[string]any `json:"sigs"`
 	}

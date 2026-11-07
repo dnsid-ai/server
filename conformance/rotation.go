@@ -67,7 +67,7 @@ func (w *world) postRotation(ctx context.Context, fqdn, previous string, key jso
 // prepareRotationTo posts the prepare route for the agent, naming its
 // current key by thumbprint, as dnsid-go does, and sending key.
 func (w *world) prepareRotationTo(ctx context.Context, key json.RawMessage) error {
-	previous, err := jwkThumbprint(w.agent.keys)
+	previous, err := w.agent.thumbprint()
 	if err != nil {
 		return err
 	}
@@ -120,7 +120,7 @@ func (w *world) prepareRotationFor(ctx context.Context, fqdn string) error {
 	if err != nil {
 		return err
 	}
-	previous, err := jwkThumbprint(w.agent.keys)
+	previous, err := w.agent.thumbprint()
 	if err != nil {
 		return err
 	}
@@ -185,7 +185,7 @@ func (w *world) answersRotation(want int) error {
 	if err != nil {
 		return fmt.Errorf("reading the ISSUANCE the runner submitted: %w", err)
 	}
-	current, err := jwkThumbprint(w.agent.keys)
+	current, err := w.agent.thumbprint()
 	if err != nil {
 		return err
 	}

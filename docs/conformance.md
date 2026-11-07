@@ -1,6 +1,6 @@
 # Server conformance
 
-`dnsid-conformance` is a black-box runner that exercises a registry over HTTP and DNS and reports whether it behaves as a DNSid registry. It is the acceptance gate for this server and the compatibility test for any other implementation. It imports no server code but `crypto`, the hashes and the Ed25519 point check the protocol defines. The scenarios are Gherkin feature files run under [godog](https://github.com/cucumber/godog) (ADR 0004), so you can read what the runner checks without reading Go. The runner's flags, formats and exit codes are godog's.
+`dnsid-conformance` is a black-box runner that exercises a registry over HTTP and DNS and reports whether it behaves as a DNSid registry. It is the acceptance gate for this server and the compatibility test for any other implementation. It imports no server code but `crypto`, the hashes and checks the protocol defines. The scenarios are Gherkin feature files run under [godog](https://github.com/cucumber/godog) (ADR 0004), so you can read what the runner checks without reading Go. The runner's flags, formats and exit codes are godog's.
 
 ## Two kinds of behaviour
 

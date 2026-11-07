@@ -10,7 +10,7 @@ The runner reaches the target the way a client does: over HTTP and DNS, with not
 - `cmd/dnsid-conformance`, this directory, hands `Features` and `Steps` to [godog](https://github.com/cucumber/godog) with the target in the context, and exposes godog's flags as its own.
 - `conformance/tui` is the `--tui` flag: it attaches to godog's scenario and step hooks to pause before each step, records every exchange through an `http.RoundTripper` on the `Target`, and reads the server's state through a `StateSource`, whose default is the server's own HTTP surface. The terminal library lives only there, so a program that imports `conformance` does not pull it in.
 
-A depguard rule in `.golangci.yml` refuses an import of any other package of ours from under `conformance`, so a step cannot borrow a type from the server. That is what makes the runner a black-box test. The one exception is `crypto`: its thumbprint, state hash, entry hash and point check are the protocol's, pinned to the specification's vectors, and a second rule keeps it free of server code.
+A depguard rule in `.golangci.yml` refuses an import of any other package of ours from under `conformance`, so a step cannot borrow a type from the server. That is what makes the runner a black-box test. The one exception is `crypto`: its hashes, its entry signature check and its point check are the protocol's, pinned to the specification's vectors, and a second rule keeps it free of server code.
 
 A run goes like this:
 

@@ -115,15 +115,15 @@ func entryEvent(entry []byte) (dnsidlog.LogEvent, error) {
 	return event, nil
 }
 
-// queuedMove is the store move e implies, at the entry's own reason and
-// time: a REVOCATION's revoke and a RETIREMENT's retire. An ISSUANCE or a
-// KEY_ROTATION moves nothing until its finish, so its move is nil.
-func queuedMove(e *PendingEntry) (func(*Agent) error, error) {
+// terminalMove is the store move a terminal entry makes once it is queued,
+// at the entry's own reason and time: a REVOCATION's revoke and a
+// RETIREMENT's retire. Any other entry moves nothing until its finish.
+func terminalMove(e *PendingEntry) (func(*Agent) error, error) {
 	state, ok := impliedStates[e.Type]
 	if !ok {
 		return nil, fmt.Errorf("registry: no finish for a %s entry", e.Type)
 	}
-	if e.Type == dnsidlog.LogEventIssuance || e.Type == dnsidlog.LogEventKeyRotation {
+	if !terminal(e.Type) {
 		return nil, nil
 	}
 	event, err := entryEvent(e.Entry)
@@ -161,7 +161,7 @@ func project(agent *Agent, queue []*PendingEntry) (*Agent, error) {
 			}
 			projected.OperationalKey = key
 		}
-		move, err := queuedMove(e)
+		move, err := terminalMove(e)
 		if err != nil {
 			return nil, err
 		}
@@ -220,7 +220,7 @@ func (r *Registry) resume(ctx context.Context, fqdn string) (*Agent, bool, error
 	var moveErr error
 	stop := len(queue)
 	for i, e := range queue {
-		m, err := queuedMove(e)
+		m, err := terminalMove(e)
 		if err == nil {
 			agent, err = r.move(ctx, agent, e, m)
 		}
@@ -249,7 +249,7 @@ func (r *Registry) resume(ctx context.Context, fqdn string) (*Agent, bool, error
 			pending = true
 			break
 		}
-		if synced != nil || movesState(e.Type) && agent.State != impliedStates[e.Type] {
+		if synced != nil || terminal(e.Type) && agent.State != impliedStates[e.Type] {
 			pending = true
 			continue
 		}
@@ -265,10 +265,10 @@ func (r *Registry) resume(ctx context.Context, fqdn string) (*Agent, bool, error
 	return agent, pending, nil
 }
 
-// movesState reports whether an entry of typ has a store move that
-// resume makes before its finish: a REVOCATION's or a RETIREMENT's.
-func movesState(typ dnsidlog.LogEventType) bool {
-	return typ != dnsidlog.LogEventIssuance && typ != dnsidlog.LogEventKeyRotation
+// terminal reports whether an entry of typ ends the agent: a REVOCATION or
+// a RETIREMENT, whose store move is made before its finish.
+func terminal(typ dnsidlog.LogEventType) bool {
+	return typ == dnsidlog.LogEventRevocation || typ == dnsidlog.LogEventRetirement
 }
 
 // walk puts e in the log when the head does not cover it yet: the chain
@@ -349,21 +349,30 @@ func (r *Registry) finish(ctx context.Context, e *PendingEntry, link ChainHead, 
 		if err != nil {
 			return err
 		}
-		if e.Type == dnsidlog.LogEventIssuance {
+		// The store must still hold the head the entry was chained to, or
+		// another writer moved the stream while the entry was appended.
+		follows := a.Head != nil && a.Head.EventID == prev && a.Head.Sequence+1 == link.Sequence
+		moved := fmt.Errorf("registry: the stream of %s moved while its %s entry was appended", a.FQDN, e.Type)
+		switch e.Type {
+		case dnsidlog.LogEventIssuance:
 			if a.Head != nil {
-				return fmt.Errorf("registry: the stream of %s gained a head while its ISSUANCE was appended", a.FQDN)
+				return moved
 			}
 			if activate && a.State == dnsidlog.AgentStateProvisioning {
 				if err := a.Transition(dnsidlog.AgentStateActive, r.now()); err != nil {
 					return err
 				}
 			}
-		} else if a.Head == nil || a.Head.EventID != prev || a.Head.Sequence+1 != link.Sequence {
-			return fmt.Errorf("registry: the stream of %s moved while its %s entry was appended", a.FQDN, e.Type)
-		}
-		if e.Type == dnsidlog.LogEventKeyRotation {
+		case dnsidlog.LogEventKeyRotation:
+			if !follows {
+				return moved
+			}
 			if err := rotateKey(a, e.Entry); err != nil {
 				return err
+			}
+		default:
+			if !follows {
+				return moved
 			}
 		}
 		a.Head = &link
@@ -422,7 +431,7 @@ func (r *Registry) ResumePending(ctx context.Context) ([]*PendingEntry, error) {
 	return left, nil
 }
 
-// Run appends each entry Activate acknowledges in its own goroutine, and
+// Run appends each entry Submit acknowledges in its own goroutine, and
 // drives the resume pending process at once and every interval, until ctx
 // ends; it then waits for those appends and returns. Each run while ctx is
 // live writes one warning per entry it could not finish. Without Run, an

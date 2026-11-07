@@ -151,7 +151,7 @@ func (w *world) checkPrepared(what string, raw []byte) (dnsidlog.LogEvent, strin
 	if entity, _ := w.publication["governance_id"].(string); entity != "" && event.GovernanceID != entity {
 		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry naming governanceId %q, want the published %q", what, event.GovernanceID, entity)
 	}
-	registered, err := jwkThumbprint(w.agent.keys)
+	registered, err := w.agent.thumbprint()
 	if err != nil {
 		return dnsidlog.LogEvent{}, "", err
 	}

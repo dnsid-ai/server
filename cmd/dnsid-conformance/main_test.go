@@ -751,14 +751,6 @@ func checkRotation(ref string, entry []byte, issued time.Time, current map[strin
 	if kid, _ := current["kid"].(string); event.PreviousOperationalThumbprint != kid {
 		return http.StatusConflict, "wrong_state", nil
 	}
-	var sigs struct {
-		Sigs map[string]struct {
-			Sig string `json:"sig"`
-		} `json:"sigs"`
-	}
-	if json.Unmarshal(entry, &sigs) != nil {
-		return http.StatusUnprocessableEntity, "invalid_entry", nil
-	}
 	raw, err := json.Marshal(event.NewOperationalPublicKey)
 	if err != nil {
 		return http.StatusUnprocessableEntity, "invalid_entry", nil
@@ -767,16 +759,17 @@ func checkRotation(ref string, entry []byte, issued time.Time, current map[strin
 	if json.Unmarshal(raw, &next) != nil {
 		return http.StatusUnprocessableEntity, "invalid_entry", nil
 	}
-	for role, key := range map[string]map[string]any{"prev_op": current, "new_op": next} {
-		x, _ := key["x"].(string)
-		public, err := base64.RawURLEncoding.DecodeString(x)
-		if err != nil || len(public) != ed25519.PublicKeySize {
-			return http.StatusUnprocessableEntity, "signature_invalid", nil
-		}
-		sig, err := base64.RawURLEncoding.DecodeString(sigs.Sigs[role].Sig)
-		if err != nil || !ed25519.Verify(public, submitted.SignedBytes(), sig) {
-			return http.StatusUnprocessableEntity, "signature_invalid", nil
-		}
+	served, err := json.Marshal(current)
+	if err != nil {
+		return http.StatusInternalServerError, "internal", nil
+	}
+	previous, err := jwk.ParseKey(served)
+	if err != nil {
+		return http.StatusInternalServerError, "internal", nil
+	}
+	keys := map[c2sptlog.SignerRole]jwk.Key{c2sptlog.SignerPreviousOperational: previous, c2sptlog.SignerNewOperational: event.NewOperationalPublicKey}
+	if dnsidcrypto.VerifySignatures(submitted, entry, keys) != nil {
+		return http.StatusUnprocessableEntity, "signature_invalid", nil
 	}
 	return 0, "", next
 }

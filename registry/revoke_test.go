@@ -251,7 +251,7 @@ func TestCancel(t *testing.T) {
 	t.Run("revoke with the ISSUANCE queued", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), lookupErr: context.DeadlineExceeded}
 		s := newRevoking(t, l, nil)
-		_, err := s.r.Activate(ctx, recordFQDN, s.entry)
+		_, err := s.r.Submit(ctx, recordFQDN, s.entry)
 		require.NoError(t, err)
 		agent, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
 		require.NoError(t, err)

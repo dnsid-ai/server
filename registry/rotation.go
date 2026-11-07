@@ -108,7 +108,7 @@ func submittedState(agent *Agent, queue []*PendingEntry) dnsidlog.AgentState {
 var ErrStaleChain = errors.New("registry: the entry does not follow the agent's last entry")
 
 // rotate journals a KEY_ROTATION under the claim, waiting for a call
-// that holds the agent, and hands it to Run as Activate does; the new key
+// that holds the agent, and hands it to Run as activate does; the new key
 // becomes current when the entry is finished in the log.
 func (r *Registry) rotate(ctx context.Context, name string, entry []byte) (*Submission, error) {
 	if err := r.claimWait(ctx, name); err != nil {
@@ -160,7 +160,7 @@ func (r *Registry) rotateClaimed(ctx context.Context, name string, entry []byte)
 			return nil, err
 		}
 	}
-	if err := r.checkRotation(agent, state, tail, entry); err != nil {
+	if err := r.validateRotation(agent, state, tail, entry); err != nil {
 		return nil, err
 	}
 	// As in appendEntry, the lookup starts at the higher of the bound and
@@ -192,11 +192,11 @@ func (r *Registry) loggedHead(ctx context.Context, agent *Agent, entry []byte) (
 	return &Submission{State: SubmissionAccepted, EntryHash: dnsidcrypto.EntryHash(entry), Index: agent.Head.Index, LogRef: ref}, true, nil
 }
 
-// checkRotation checks a submitted KEY_ROTATION against agent, projected
+// validateRotation validates a submitted KEY_ROTATION against agent, projected
 // through its queue and in state, and tail, the entry it must follow: the
 // entry itself first, then whose it is, the agent's state, the key it
 // replaces and its chain, and the signatures last.
-func (r *Registry) checkRotation(agent *Agent, state dnsidlog.AgentState, tail ChainHead, entry []byte) error {
+func (r *Registry) validateRotation(agent *Agent, state dnsidlog.AgentState, tail ChainHead, entry []byte) error {
 	client, err := c2sptlog.New(r.streamReference(agent).String())
 	if err != nil {
 		return fmt.Errorf("registry: log reference of %s: %w", agent.FQDN, err)
@@ -264,7 +264,7 @@ func (r *Registry) checkRotation(agent *Agent, state dnsidlog.AgentState, tail C
 		c2sptlog.SignerPreviousOperational: previous,
 		c2sptlog.SignerNewOperational:      event.NewOperationalPublicKey,
 	}
-	if err := verifySignatures(submitted, entry, keys); err != nil {
+	if err := dnsidcrypto.VerifySignatures(submitted, entry, keys); err != nil {
 		return fmt.Errorf("%w: %w", ErrSignatureInvalid, err)
 	}
 	return nil

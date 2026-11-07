@@ -132,7 +132,7 @@ func TestPrepareKeyRotationBehindJournaledIssuance(t *testing.T) {
 	ctx := context.Background()
 	l := &faultyLog{Log: openLog(t), appendErr: errors.New("the log refuses the entry")}
 	s := newRevoking(t, l, nil)
-	submitted, err := s.r.Activate(ctx, recordFQDN, s.entry)
+	submitted, err := s.r.Submit(ctx, recordFQDN, s.entry)
 	require.NoError(t, err)
 	require.Equal(t, registry.SubmissionSubmitting, submitted.State)
 	pending, err := registry.ResumeAcknowledged(ctx, s.r, recordFQDN)

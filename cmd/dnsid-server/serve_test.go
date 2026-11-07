@@ -1039,7 +1039,7 @@ func TestShutdownWaitsForBackgroundAppend(t *testing.T) {
 		defer close(run.resumePendingDone)
 		reg.Run(loopCtx, time.Hour)
 	}()
-	result, err := reg.Activate(ctx, agent.FQDN, countersigned(t, prepared))
+	result, err := reg.Submit(ctx, agent.FQDN, countersigned(t, prepared))
 	require.NoError(t, err)
 	require.Equal(t, registry.SubmissionSubmitting, result.State)
 	<-l.started
