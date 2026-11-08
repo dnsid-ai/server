@@ -48,10 +48,9 @@ type TokenConfig struct{}
 
 // OpenToken reads AdminTokenFile and UserTokenFile under dir, first
 // generating either that is missing with mode 0600. It returns an error
-// naming the file for one whose mode lets group or other access it, one
-// it cannot read and one holding fewer than 32 characters, and leaves
-// such a file as it is; and an error when both files hold the same
-// token.
+// naming the file, and leaves the file as it is, when the file's mode lets
+// group or other access it, when it cannot be read, or when it holds fewer
+// than 32 characters; and an error when both files hold the same token.
 func OpenToken(dir string) (*Token, error) {
 	t := &Token{}
 	for _, f := range []struct {

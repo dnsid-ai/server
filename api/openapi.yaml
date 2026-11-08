@@ -4,8 +4,8 @@ info:
   version: 0.1.0
   description: |
     The HTTP API this server defines beyond the spec surface: agent
-    registration and lifecycle under `/api/v1`, API keys for the one tenant,
-    and the health and version routes. A second implementation of the
+    registration and lifecycle under `/api/v1`, and the health and version
+    routes. A second implementation of the
     registry role may adopt it for compatibility; the DNSid specification
     does not require it.
 

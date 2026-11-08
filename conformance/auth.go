@@ -39,8 +39,7 @@ func (w *world) readWithAdminToken(ctx context.Context, path string) error {
 	return w.read(withAuthorization(ctx, "Bearer "+TargetFrom(ctx).AdminToken), path)
 }
 
-// notTheToken is token with its last four characters changed: the
-// registry's token with its last group replaced.
+// notTheToken is token with its last four characters replaced.
 func notTheToken(token string) string {
 	const n = 4
 	if len(token) < n {
