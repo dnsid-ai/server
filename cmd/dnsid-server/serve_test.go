@@ -28,6 +28,7 @@ import (
 	"github.com/dnsid-ai/server/config"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/registry/journal"
+	"github.com/dnsid-ai/server/server"
 	"github.com/dnsid-ai/server/server/generated"
 	"github.com/dnsid-ai/server/testkeys"
 )
@@ -64,7 +65,19 @@ func waitHealthy(t *testing.T, addr string) {
 // status and the error body the server answered with.
 func getAPI(t *testing.T, addr, path string) (int, generated.ErrorResponse) {
 	t.Helper()
-	resp, err := http.Get("http://" + addr + path)
+	return getAPIWithToken(t, addr, path, "")
+}
+
+// getAPIWithToken is getAPI sending token as Authorization: Bearer, or
+// no Authorization when token is empty.
+func getAPIWithToken(t *testing.T, addr, path, token string) (int, generated.ErrorResponse) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, "http://"+addr+path, nil)
+	require.NoError(t, err)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	var body generated.ErrorResponse
@@ -127,7 +140,7 @@ func TestServeRejectsUnknownAuthenticator(t *testing.T) {
 	file.Auth = config.Plugin{Name: "oidc"}
 	err := serve(context.Background(), file, true)
 	require.Error(t, err)
-	assert.Equal(t, `unknown auth.name "oidc" (known: anonymous)`, err.Error())
+	assert.Equal(t, `unknown auth.name "oidc" (known: anonymous, token)`, err.Error())
 }
 
 func TestServeRejectsUnknownAuthField(t *testing.T) {
@@ -215,7 +228,7 @@ func getStatus(t *testing.T, addr, fqdn string) (int, generated.AgentDetail) {
 
 // TestServeWithoutFile runs the command with no file: the local profile
 // answers health, its anonymous authenticator lets a request reach the
-// contract's stub, with the warning logged at start, and an agent can be
+// agent list, with the warning logged at start, and an agent can be
 // registered under the local zone without choosing one and read back in
 // PROVISIONING.
 func TestServeWithoutFile(t *testing.T) {
@@ -227,13 +240,13 @@ func TestServeWithoutFile(t *testing.T) {
 		done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--listen", addr})
 	}()
 	waitHealthy(t, addr)
-	status, body := getAPI(t, addr, "/api/v1/api-keys")
+	status, body := getAPI(t, addr, "/api/v1/agent")
 	createStatus, created := createAgent(t, addr)
 	detailStatus, detail := getStatus(t, addr, created.Domain)
 	cancel()
 	require.NoError(t, <-done)
-	assert.Equal(t, http.StatusNotImplemented, status)
-	assert.Equal(t, "not_implemented", body.Error)
+	assert.Equal(t, http.StatusOK, status)
+	assert.Empty(t, body.Error)
 	assert.Equal(t, http.StatusCreated, createStatus)
 	assert.True(t, strings.HasSuffix(created.Domain, "."+localZone), "domain %q is not under the local zone", created.Domain)
 	assert.Equal(t, generated.RegistryStatusVERIFICATION, created.Status)
@@ -373,7 +386,7 @@ func TestServeWithFileRefusesAPIWithoutAuth(t *testing.T) {
 		done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--config", path})
 	}()
 	waitHealthy(t, addr)
-	status, body := getAPI(t, addr, "/api/v1/api-keys")
+	status, body := getAPI(t, addr, "/api/v1/agent")
 	cancel()
 	require.NoError(t, <-done)
 	assert.Equal(t, http.StatusUnauthorized, status)
@@ -383,7 +396,7 @@ func TestServeWithFileRefusesAPIWithoutAuth(t *testing.T) {
 }
 
 // TestServeWithAnonymousFile is the other half: a file selecting the
-// anonymous authenticator lets the request reach the stub and warns, and
+// anonymous authenticator lets the request reach the agent list and warns, and
 // an agent registers under the file's zone with the file's entity.
 func TestServeWithAnonymousFile(t *testing.T) {
 	logs := captureLog(t)
@@ -395,17 +408,57 @@ func TestServeWithAnonymousFile(t *testing.T) {
 		done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--config", path})
 	}()
 	waitHealthy(t, addr)
-	status, body := getAPI(t, addr, "/api/v1/api-keys")
+	status, body := getAPI(t, addr, "/api/v1/agent")
 	createStatus, created := createAgent(t, addr)
 	cancel()
 	require.NoError(t, <-done)
-	assert.Equal(t, http.StatusNotImplemented, status)
-	assert.Equal(t, "not_implemented", body.Error)
+	assert.Equal(t, http.StatusOK, status)
+	assert.Empty(t, body.Error)
 	assert.Equal(t, http.StatusCreated, createStatus)
 	assert.True(t, strings.HasSuffix(created.Domain, ".agents.example.test"), "domain %q is not under the file's zone", created.Domain)
 	assert.Equal(t, "example.test", created.PublicationConfig.GovernanceId)
 	assert.Contains(t, logs.String(), "WARN auth is anonymous")
 	assert.Contains(t, logs.String(), "zone=agents.example.test entity=example.test")
+}
+
+// TestServeWithTokenFile: a file selecting the token authenticator writes
+// both token files under data at its first start, logs their paths and
+// neither token, and lets a request reach the agent list with either
+// token and not without one.
+func TestServeWithTokenFile(t *testing.T) {
+	addr := freeAddr(t)
+	data := t.TempDir()
+	path := writeConfig(t, "listen: "+addr+"\ndata: "+data+"\nzone: agents.example.test\nauth:\n  name: token\n")
+	var tokens [2]string
+	var none, wrong int
+	var withToken [2]int
+	logs := serveFile(t, path, func(*syncBuffer) {
+		waitHealthy(t, addr)
+		for i, name := range []string{server.AdminTokenFile, server.UserTokenFile} {
+			raw, err := os.ReadFile(filepath.Join(data, name))
+			require.NoError(t, err)
+			tokens[i] = strings.TrimSpace(string(raw))
+			withToken[i], _ = getAPIWithToken(t, addr, "/api/v1/agent", tokens[i])
+		}
+		none, _ = getAPI(t, addr, "/api/v1/agent")
+		wrong, _ = getAPIWithToken(t, addr, "/api/v1/agent", tokens[0]+"x")
+	})
+	assert.Equal(t, [2]int{http.StatusOK, http.StatusOK}, withToken)
+	assert.Equal(t, http.StatusUnauthorized, none)
+	assert.Equal(t, http.StatusUnauthorized, wrong)
+	assert.Contains(t, logs.String(), "auth: generated the token file "+filepath.Join(data, server.AdminTokenFile))
+	assert.Contains(t, logs.String(), "auth: generated the token file "+filepath.Join(data, server.UserTokenFile))
+	for _, token := range tokens {
+		assert.NotContains(t, logs.String(), token)
+	}
+}
+
+func TestServeRejectsTokenField(t *testing.T) {
+	path := writeConfig(t, "listen: "+freeAddr(t)+"\ndata: "+t.TempDir()+"\nzone: agents.example.test\nauth:\n  name: token\n  config:\n    path: x\n")
+	err := newApp().Run(context.Background(), []string{"dnsid-server", "serve", "--config", path})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "auth: ")
+	assert.Contains(t, err.Error(), "field path not found")
 }
 
 // TestServeWithSQLiteFile runs the command with a file selecting the
@@ -467,7 +520,7 @@ func TestUnknownAuthNameFromFile(t *testing.T) {
 	path := writeConfig(t, "data: "+t.TempDir()+"\nzone: agents.example.test\nauth:\n  name: oidc\n")
 	err := newApp().Run(context.Background(), []string{"dnsid-server", "serve", "--config", path})
 	require.Error(t, err)
-	assert.Equal(t, `unknown auth.name "oidc" (known: anonymous)`, err.Error())
+	assert.Equal(t, `unknown auth.name "oidc" (known: anonymous, token)`, err.Error())
 }
 
 func TestUnknownTopLevelFieldFromFile(t *testing.T) {
@@ -960,16 +1013,16 @@ func TestServeWithErrorCodesFile(t *testing.T) {
 	addr := freeAddr(t)
 	data := t.TempDir()
 	codes := filepath.Join(data, "error-codes.yaml")
-	require.NoError(t, os.WriteFile(codes, []byte("not_implemented: NOT_YET\n"), 0o600))
+	require.NoError(t, os.WriteFile(codes, []byte("bad_request: BAD\n"), 0o600))
 	path := writeConfig(t, "listen: "+addr+"\ndata: "+data+"\nzone: agents.example.test\nauth:\n  name: anonymous\nerror_codes: error-codes.yaml\n")
 	var status int
 	var body generated.ErrorResponse
 	logs := serveFile(t, path, func(*syncBuffer) {
 		waitHealthy(t, addr)
-		status, body = getAPI(t, addr, "/api/v1/api-keys")
+		status, body = getAPI(t, addr, "/api/v1/agent?limit=abc")
 	})
-	assert.Equal(t, http.StatusNotImplemented, status)
-	assert.Equal(t, "NOT_YET", body.Error)
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Equal(t, "BAD", body.Error)
 	assert.Contains(t, logs.String(), "WARN error_codes "+codes+" leaves out self_managed_disabled, invalid_domain,")
 	assert.Contains(t, logs.String(), "error_codes="+codes+"\n")
 }

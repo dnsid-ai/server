@@ -9,13 +9,15 @@
 # a curl smoke test and posts the Markdown report on the pull request.
 #
 # With DNSID_CONFORMANCE_CONFIG naming a configuration file, the file is
-# mounted into the container and the server runs with it; otherwise the
-# server runs the local profile. With DNSID_CONFORMANCE_COMPOSE set, the
-# image runs under compose.yaml instead, beside CoreDNS, with the zonefile
-# plugin, and CoreDNS is the runner's resolver, so the spec suite runs
-# too; the other profiles publish into the memory provider, which no
-# resolver serves, so they run the reference suites alone. CI runs each
-# way, so every profile is exercised.
+# mounted into the container and the server runs with it, and when the
+# file selects the token authenticator the runner gets the tokens the
+# server wrote under /data; otherwise the server runs the local profile.
+# With DNSID_CONFORMANCE_COMPOSE set, the image runs under compose.yaml
+# instead, beside CoreDNS, with the zonefile plugin, and CoreDNS is the
+# runner's resolver, so the spec suite runs too; the other profiles
+# publish into the memory provider, which no resolver serves, so they run
+# the reference suites alone. CI runs each way, so every profile is
+# exercised.
 
 set -euo pipefail
 
@@ -59,6 +61,13 @@ for _ in $(seq 1 40); do
   fi
   sleep 0.5
 done
+
+# A server running the token authenticator has written both tokens by
+# the time it answers health.
+if [ -n "${DNSID_CONFORMANCE_CONFIG:-}" ] && [ -z "${DNSID_CONFORMANCE_COMPOSE:-}" ] &&
+  docker exec "$NAME" test -f /data/api.token; then
+  runner_args+=(--token "$(docker exec "$NAME" cat /data/api.token)" --admin-token "$(docker exec "$NAME" cat /data/admin.token)")
+fi
 
 set +e
 bin/dnsid-conformance "${runner_args[@]}"

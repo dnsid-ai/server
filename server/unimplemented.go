@@ -27,18 +27,3 @@ func (u unimplemented) RejectAgent(context.Context, generated.RejectAgentRequest
 func (u unimplemented) SubmitSignature(context.Context, generated.SubmitSignatureRequestObject) (generated.SubmitSignatureResponseObject, error) {
 	return generated.SubmitSignaturedefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: u.notImplemented}, nil
 }
-
-// ListAPIKeys answers GET /api/v1/api-keys with 501.
-func (u unimplemented) ListAPIKeys(context.Context, generated.ListAPIKeysRequestObject) (generated.ListAPIKeysResponseObject, error) {
-	return generated.ListAPIKeysdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: u.notImplemented}, nil
-}
-
-// CreateAPIKey answers POST /api/v1/api-keys with 501.
-func (u unimplemented) CreateAPIKey(context.Context, generated.CreateAPIKeyRequestObject) (generated.CreateAPIKeyResponseObject, error) {
-	return generated.CreateAPIKeydefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: u.notImplemented}, nil
-}
-
-// RevokeAPIKey answers DELETE /api/v1/api-keys/{key_id} with 501.
-func (u unimplemented) RevokeAPIKey(context.Context, generated.RevokeAPIKeyRequestObject) (generated.RevokeAPIKeyResponseObject, error) {
-	return generated.RevokeAPIKeydefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: u.notImplemented}, nil
-}

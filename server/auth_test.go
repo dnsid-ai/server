@@ -24,7 +24,9 @@ func (f authenticatorFunc) Authenticate(r *http.Request) (*Principal, error) { r
 // shape, with the anonymous one it reaches the stub, and health and
 // version answer either way.
 func TestRequireAuth(t *testing.T) {
-	contract := httptest.NewRequest(http.MethodGet, "/api/v1/api-keys", nil)
+	contract := func() *http.Request {
+		return httptest.NewRequest(http.MethodPost, "/api/v1/agent/a.example.test/signature", strings.NewReader(`{"signature":"x"}`))
+	}
 	tests := []struct {
 		name       string
 		deps       Deps
@@ -32,20 +34,20 @@ func TestRequireAuth(t *testing.T) {
 		wantStatus int
 		wantError  string
 	}{
-		{"no authenticator refuses a contract route", Deps{}, contract, http.StatusUnauthorized, "unauthorized"},
+		{"no authenticator refuses a contract route", Deps{}, contract(), http.StatusUnauthorized, "unauthorized"},
 		{"no authenticator refuses the prefix itself", Deps{},
 			httptest.NewRequest(http.MethodGet, "/api/v1", nil), http.StatusUnauthorized, "unauthorized"},
 		{"no authenticator refuses an unknown route under the prefix", Deps{},
 			httptest.NewRequest(http.MethodGet, "/api/v1/nope", nil), http.StatusUnauthorized, "unauthorized"},
 		{"no authenticator refuses before the validator answers", Deps{},
-			httptest.NewRequest(http.MethodPost, "/api/v1/api-keys", strings.NewReader(`{"name":123}`)), http.StatusUnauthorized, "unauthorized"},
-		{"anonymous reaches the stub", Deps{Authenticator: Anonymous{}}, contract, http.StatusNotImplemented, "not_implemented"},
+			httptest.NewRequest(http.MethodPost, "/api/v1/agent/a.example.test/signature", strings.NewReader(`{"signature":123}`)), http.StatusUnauthorized, "unauthorized"},
+		{"anonymous reaches the stub", Deps{Authenticator: Anonymous{}}, contract(), http.StatusNotImplemented, "not_implemented"},
 		{"anonymous leaves a malformed request to the validator", Deps{Authenticator: Anonymous{}},
-			httptest.NewRequest(http.MethodPost, "/api/v1/api-keys", strings.NewReader(`{"name":123}`)), http.StatusBadRequest, "bad_request"},
+			httptest.NewRequest(http.MethodPost, "/api/v1/agent/a.example.test/signature", strings.NewReader(`{"signature":123}`)), http.StatusBadRequest, "bad_request"},
 		{"an authenticator that yields nothing refuses", Deps{Authenticator: authenticatorFunc(func(*http.Request) (*Principal, error) { return nil, nil })},
-			contract, http.StatusUnauthorized, "unauthorized"},
+			contract(), http.StatusUnauthorized, "unauthorized"},
 		{"an authenticator that fails is an internal error", Deps{Authenticator: authenticatorFunc(func(*http.Request) (*Principal, error) { return nil, errors.New("store down") })},
-			contract, http.StatusInternalServerError, "internal"},
+			contract(), http.StatusInternalServerError, "internal"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

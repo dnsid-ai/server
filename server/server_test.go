@@ -37,7 +37,7 @@ func TestHealthAndVersion(t *testing.T) {
 	})
 
 	t.Run("contract route not implemented yet", func(t *testing.T) {
-		resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/api/v1/api-keys", nil))
+		resp := serve(t, h, httptest.NewRequest(http.MethodPost, "/api/v1/agent/a.example.test/signature", strings.NewReader(`{"signature":"x"}`)))
 		defer resp.Body.Close()
 		require.Equal(t, http.StatusNotImplemented, resp.StatusCode)
 		var body generated.ErrorResponse
@@ -63,13 +63,13 @@ func TestRequestValidation(t *testing.T) {
 		wantStatus  int
 		wantMessage string
 	}{
-		{"body that matches reaches the handler", http.MethodPost, "/api/v1/api-keys", "application/json", `{"name":"ci"}`, http.StatusNotImplemented, ""},
-		{"body with no Content-Type is taken as JSON", http.MethodPost, "/api/v1/api-keys", "", `{"name":"ci"}`, http.StatusNotImplemented, ""},
-		{"unknown field is allowed", http.MethodPost, "/api/v1/api-keys", "application/json", `{"name":"ci","bogus":1}`, http.StatusNotImplemented, ""},
-		{"wrong field type", http.MethodPost, "/api/v1/api-keys", "application/json", `{"name":123}`, http.StatusBadRequest, "name"},
-		{"missing required field", http.MethodPost, "/api/v1/api-keys", "application/json", `{}`, http.StatusBadRequest, "name"},
-		{"empty body", http.MethodPost, "/api/v1/api-keys", "application/json", ``, http.StatusBadRequest, "required"},
-		{"body of another type", http.MethodPost, "/api/v1/api-keys", "text/plain", `{"name":"ci"}`, http.StatusBadRequest, "Content-Type"},
+		{"body that matches reaches the handler", http.MethodPost, "/api/v1/agent/a.example.test/signature", "application/json", `{"signature":"x"}`, http.StatusNotImplemented, ""},
+		{"body with no Content-Type is taken as JSON", http.MethodPost, "/api/v1/agent/a.example.test/signature", "", `{"signature":"x"}`, http.StatusNotImplemented, ""},
+		{"unknown field is allowed", http.MethodPost, "/api/v1/agent/a.example.test/signature", "application/json", `{"signature":"x","bogus":1}`, http.StatusNotImplemented, ""},
+		{"wrong field type", http.MethodPost, "/api/v1/agent/a.example.test/signature", "application/json", `{"signature":123}`, http.StatusBadRequest, "signature"},
+		{"missing required field", http.MethodPost, "/api/v1/agent/a.example.test/signature", "application/json", `{}`, http.StatusBadRequest, "signature"},
+		{"empty body", http.MethodPost, "/api/v1/agent/a.example.test/signature", "application/json", ``, http.StatusBadRequest, "required"},
+		{"body of another type", http.MethodPost, "/api/v1/agent/a.example.test/signature", "text/plain", `{"signature":"x"}`, http.StatusBadRequest, "Content-Type"},
 		{"query parameter outside the document", http.MethodGet, "/api/v1/agent?limit=abc", "", ``, http.StatusBadRequest, "limit"},
 	}
 	for _, tt := range tests {

@@ -42,8 +42,9 @@ func main() {
 }
 
 // run executes the command and returns its exit code, so main and tests
-// share one path. Flags are godog's, plus --base-url, --apex-zone,
-// --agent-fqdn, --resolver, --tui and --version.
+// share one path. Flags are godog's, plus --base-url, --token,
+// --admin-token, --apex-zone, --agent-fqdn, --resolver, --tui and
+// --version.
 func run(args []string, stdout, stderr io.Writer) int {
 	opts := godog.Options{Format: conformance.FormatPretty, Output: colors.Colored(stdout), FS: conformance.Features, Strict: true}
 	set := flag.NewFlagSet("dnsid-conformance", flag.ContinueOnError)
@@ -54,6 +55,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	godog.BindFlags("", set, &opts)
 	baseURL := set.String("base-url", "", "origin of the reference API, such as http://localhost:8080")
+	token := set.String("token", "", "the registry's token, sent as Authorization: Bearer on every request to --base-url")
+	adminToken := set.String("admin-token", "", "the registry's admin token, sent only by the scenarios that need admin; absent, they are skipped")
 	apexZone := set.String("apex-zone", "", "a zone the registry holds whose own name the apex scenarios register; absent, they are skipped")
 	agentFQDN := set.String("agent-fqdn", "", "an agent the registry has published, for the spec suite; without it the runner registers one through --base-url")
 	resolver := set.String("resolver", "", "nameserver the runner resolves through, as host:port, such as 127.0.0.1:15353")
@@ -81,7 +84,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	opts.Paths = paths
-	target := &conformance.Target{BaseURL: *baseURL, ApexZone: *apexZone, Resolver: *resolver}
+	target := &conformance.Target{BaseURL: *baseURL, Token: *token, AdminToken: *adminToken, ApexZone: *apexZone, Resolver: *resolver}
 	if slices.Contains(paths, conformance.SuiteSpec.Path()) && !opts.ShowStepDefinitions {
 		target.Record = specRecord(context.Background(), target, *agentFQDN)
 	}

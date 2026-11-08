@@ -35,6 +35,8 @@ The flags that matter:
 | Flag | What it does |
 |---|---|
 | `--base-url` | Names the registry's HTTP API. The reference suites need it. |
+| `--token` | The registry's token, which the runner sends as `Authorization: Bearer` on every request to `--base-url` and on no other host. A target running this server's `token` authenticator needs it; the `auth` suite's scenarios are skipped without it. |
+| `--admin-token` | The registry's admin token, which only the scenarios that need admin send. They are skipped without it. |
 | `--resolver` | Names a nameserver, as `host:port`, that serves the registry's zones. The spec suite needs it. |
 | `--agent-fqdn` | Names the agent the spec suite checks. Without it, the runner registers one through `--base-url`. |
 | `--apex-zone` | Names a zone the registry holds, which turns on the scenario that registers an agent at the zone's own name. |

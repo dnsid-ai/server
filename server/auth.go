@@ -8,15 +8,20 @@ import (
 )
 
 // Role is what a Principal may do. There is one tenant, so a role is the
-// whole of a principal's authority. The roles themselves, admin and
-// member, land with API keys in slice 6, together with the table naming
-// the role each route needs; until then nothing reads the field.
+// whole of a principal's authority: RoleAdmin or RoleUser from the token
+// authenticator, or none from Anonymous.
 type Role string
+
+// The roles of the token authenticator's two tokens.
+const (
+	RoleAdmin Role = "admin"
+	RoleUser  Role = "user"
+)
 
 // Principal is who a request comes from, as the Authenticator established
 // it. Every handler under /api/v1 runs with one in its context.
 type Principal struct {
-	// Name says who the principal is in a log line: a key's name, or
+	// Name says who the principal is in a log line, such as "admin" or
 	// "anonymous". It is not a secret.
 	Name string
 	// Role is the principal's authority.
@@ -24,8 +29,8 @@ type Principal struct {
 }
 
 // Authenticator turns a request into a Principal. It is a replaceable
-// part: Anonymous is the one plugin today, and API keys join it in slice
-// 6. This package is its only consumer, so it is defined here.
+// part whose plugins are Anonymous and Token. This package is its only
+// consumer, so it is defined here.
 //
 // A nil Principal with a nil error means the request carries nothing the
 // authenticator accepts, and the server answers 401. An error means the

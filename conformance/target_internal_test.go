@@ -5,11 +5,14 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type timeoutErr struct{}
@@ -49,4 +52,44 @@ func TestFetchNeedsAURL(t *testing.T) {
 		_, _, _, err := target.Fetch(context.Background(), raw)
 		assert.ErrorContainsf(t, err, "not a URL", "Fetch(%q)", raw)
 	}
+}
+
+// TestTokenGoesToBaseURLAlone: the token rides on every request to the
+// base URL's origin, a published URL fetched through it included, can be
+// replaced or left out per request, and never reaches another host.
+func TestTokenGoesToBaseURLAlone(t *testing.T) {
+	seen := func() (*httptest.Server, *[]string) {
+		var got []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = append(got, r.Header.Get("Authorization"))
+		}))
+		t.Cleanup(srv.Close)
+		return srv, &got
+	}
+	base, atBase := seen()
+	other, atOther := seen()
+	target := &Target{BaseURL: base.URL, Token: "the-token"}
+	ctx := context.Background()
+
+	_, _, _, err := target.Get(ctx, "/api/v1/agent")
+	require.NoError(t, err)
+	_, _, _, err = target.Fetch(ctx, "https://agent.example.test/.well-known/jwks.json")
+	require.NoError(t, err)
+	_, _, _, err = target.Get(withAuthorization(ctx, ""), "/api/v1/agent")
+	require.NoError(t, err)
+	_, _, _, err = target.Get(withAuthorization(ctx, "Bearer admin"), "/api/v1/agent")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Bearer the-token", "Bearer the-token", "", "Bearer admin"}, *atBase)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, other.URL, nil)
+	require.NoError(t, err)
+	resp, err := (&http.Client{Transport: target.Transport()}).Do(req)
+	require.NoError(t, err)
+	resp.Body.Close()
+	assert.Equal(t, []string{""}, *atOther)
+}
+
+func TestNotTheToken(t *testing.T) {
+	assert.Equal(t, "abcd-efgh-zzzz", notTheToken("abcd-efgh-ijkl"))
+	assert.Equal(t, "abcd-efgh-aaaa", notTheToken("abcd-efgh-zzzz"))
 }
