@@ -157,7 +157,7 @@ The authenticator establishes the principal of every request under `/api/v1`; `/
 
 A file with no `auth` block configures no authenticator, and the server refuses every `/api/v1` request. This is the deployment default, for the same reason the `store` block's default is a file: a file means a deployment, and a deployment does not accept anonymous callers by omission. A block with `config` but no `name` fails the start.
 
-The `anonymous` plugin accepts every request as the principal named `anonymous`, so anyone who can reach the server has the whole of the API. It is what the no-file profile runs, and `serve` logs a warning at start whenever it is selected. Select it in a file only behind something that has already decided who can reach the server, such as the conformance workflow's [sqlite profile](../.github/conformance/sqlite.yaml). The API key authenticator lands with slice 6 of the implementation plan.
+The `anonymous` plugin accepts every request as the principal named `anonymous`, so anyone who can reach the server has the whole of the API. It is what the no-file profile runs, and `serve` logs a warning at start whenever it is selected. Select it in a file only behind something that has already decided who can reach the server, such as the conformance workflow's [sqlite profile](../.github/conformance/sqlite.yaml). The token authenticator, an admin and a user token in files under `data`, lands with step 6.1 of the implementation plan.
 
 ### The `signer` block
 

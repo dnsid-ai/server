@@ -81,10 +81,10 @@ The log comes first because activation is an ISSUANCE entry appended to it: unti
 
 ### Slice 6: API keys and roles
 
-Scenarios: `api-keys` (auth), `agent-reject` (auth).
+Scenarios: `auth-token` (auth), `agent-reject` (auth).
 
-- [ ] **6.1 Bootstrap admin key.** A `bootstrap-key` in the API key authenticator's `config` block, or a key generated and printed once on first start, stored hashed. The API key authenticator joins the chain ahead of anonymous. Done when a request with the key is an admin principal and the anonymous authenticator is no longer needed for the suite.
-- [ ] **6.2 Key management.** `/api/v1/api-keys` create, list, revoke, with roles admin and member and a route table that names the role each route needs. Done when `api-keys` passes and a member gets 403 on an admin route.
+- [ ] **6.1 Tokens.** The `token` authenticator. On first start it writes two tokens under `data`, `admin.token` and `api.token`, in plaintext with mode `0600`, and reads them back at every later start; the process keeps only their SHA-256. A request with `Authorization: Bearer <token>` is the principal of that token's role, admin or user. To replace a token, the operator deletes its file and restarts. The `/api/v1/api-keys` routes, never built, leave the contract. Done when `auth-token` passes and the conformance workflow's sqlite profile runs every suite with the token instead of the anonymous authenticator.
+- [ ] **6.2 Roles.** A route table naming the role each route needs, and 403 `forbidden` for the user token on a route that needs admin. There are no key-management routes and no key store. Done when the user token gets 403 on an admin route a test mounts, and the admin token reaches it.
 - [ ] **6.3 Reject.** `POST .../reject` for an admin on a PROVISIONING agent. Done when `agent-reject` passes.
 
 ### Slice 7: Transparency log
