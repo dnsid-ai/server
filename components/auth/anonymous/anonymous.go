@@ -1,0 +1,33 @@
+// Package anonymous is the authenticator plugin that accepts every
+// request.
+package anonymous
+
+import (
+	"log/slog"
+	"net/http"
+
+	"github.com/dnsid-ai/server/server"
+)
+
+// Anonymous is the authenticator that accepts every request as the
+// principal named "anonymous". It is the plugin selected by
+// auth: {name: anonymous} in the configuration file and what the local
+// profile runs with. It gives everyone who can reach the server the whole
+// of /api/v1, so a deployment selects it only behind something that has
+// already decided who can reach the server.
+type Anonymous struct{}
+
+// Config is the anonymous block of the configuration file (ADR 0003). It
+// has no settings yet; it exists so that a key under the block is refused
+// the way every plugin's unknown key is.
+type Config struct{}
+
+// ApplyLogger warns on logger that every request is accepted.
+func (Anonymous) ApplyLogger(logger *slog.Logger) {
+	logger.Warn("auth is anonymous: every request under /api/v1 is accepted without a credential")
+}
+
+// Authenticate implements server.Authenticator.
+func (Anonymous) Authenticate(*http.Request) (*server.Principal, error) {
+	return &server.Principal{Name: "anonymous"}, nil
+}

@@ -2,14 +2,13 @@ package server
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"strings"
 )
 
 // Role is what a Principal may do. There is one tenant, so a role is the
 // whole of a principal's authority: RoleAdmin or RoleUser from the token
-// authenticator, or none from Anonymous.
+// authenticator, or none from the anonymous one.
 type Role string
 
 // The roles of the token authenticator's two tokens.
@@ -29,8 +28,9 @@ type Principal struct {
 }
 
 // Authenticator turns a request into a Principal. It is a replaceable
-// part whose plugins are Anonymous and Token. This package is its only
-// consumer, so it is defined here.
+// part whose plugins are in components/auth/anonymous and
+// components/auth/token. This package is its only consumer, so it is
+// defined here.
 //
 // A nil Principal with a nil error means the request carries nothing the
 // authenticator accepts, and the server answers 401. An error means the
@@ -38,29 +38,6 @@ type Principal struct {
 // the server answers 500.
 type Authenticator interface {
 	Authenticate(r *http.Request) (*Principal, error)
-}
-
-// Anonymous is the authenticator that accepts every request as the
-// principal named "anonymous". It is the plugin selected by
-// auth: {name: anonymous} in the configuration file and what the local
-// profile runs with. It gives everyone who can reach the server the whole
-// of /api/v1, so a deployment selects it only behind something that has
-// already decided who can reach the server.
-type Anonymous struct{}
-
-// AnonymousConfig is the anonymous block of the configuration file (ADR
-// 0003). It has no settings yet; it exists so that a key under the block
-// is refused the way every plugin's unknown key is.
-type AnonymousConfig struct{}
-
-// ApplyLogger warns on logger that every request is accepted.
-func (Anonymous) ApplyLogger(logger *slog.Logger) {
-	logger.Warn("auth is anonymous: every request under /api/v1 is accepted without a credential")
-}
-
-// Authenticate implements Authenticator.
-func (Anonymous) Authenticate(*http.Request) (*Principal, error) {
-	return &Principal{Name: "anonymous"}, nil
 }
 
 // denyAll is the authenticator a server with none configured runs with:

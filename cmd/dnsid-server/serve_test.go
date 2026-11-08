@@ -22,13 +22,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dnsid-ai/server/components/auth/token"
 	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
 	signermemory "github.com/dnsid-ai/server/components/signer/memory"
 	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/config"
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/registry/journal"
-	"github.com/dnsid-ai/server/server"
 	"github.com/dnsid-ai/server/server/generated"
 	"github.com/dnsid-ai/server/testkeys"
 )
@@ -434,7 +434,7 @@ func TestServeWithTokenFile(t *testing.T) {
 	var withToken [2]int
 	logs := serveFile(t, path, func(*syncBuffer) {
 		waitHealthy(t, addr)
-		for i, name := range []string{server.AdminTokenFile, server.UserTokenFile} {
+		for i, name := range []string{token.AdminFile, token.UserFile} {
 			raw, err := os.ReadFile(filepath.Join(data, name))
 			require.NoError(t, err)
 			tokens[i] = strings.TrimSpace(string(raw))
@@ -446,8 +446,8 @@ func TestServeWithTokenFile(t *testing.T) {
 	assert.Equal(t, [2]int{http.StatusOK, http.StatusOK}, withToken)
 	assert.Equal(t, http.StatusUnauthorized, none)
 	assert.Equal(t, http.StatusUnauthorized, wrong)
-	assert.Contains(t, logs.String(), "auth: generated the token file "+filepath.Join(data, server.AdminTokenFile))
-	assert.Contains(t, logs.String(), "auth: generated the token file "+filepath.Join(data, server.UserTokenFile))
+	assert.Contains(t, logs.String(), "auth: generated the token file "+filepath.Join(data, token.AdminFile))
+	assert.Contains(t, logs.String(), "auth: generated the token file "+filepath.Join(data, token.UserFile))
 	for _, token := range tokens {
 		assert.NotContains(t, logs.String(), token)
 	}

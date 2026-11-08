@@ -1,4 +1,6 @@
-package server
+// Package token is the authenticator plugin that holds an admin token and
+// a user token, each in a file under the data directory.
+package token
 
 import (
 	"crypto/rand"
@@ -14,22 +16,23 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/dnsid-ai/server/server"
 )
 
-// The token authenticator's files under the data directory: the admin
-// token and the user token.
+// The plugin's files under the data directory: the admin token and the
+// user token.
 const (
-	AdminTokenFile = "admin.token"
-	UserTokenFile  = "api.token"
+	AdminFile = "admin.token"
+	UserFile  = "api.token"
 )
 
-// minTokenLength is the shortest token a file may hold, the length of a
+// minLength is the shortest token a file may hold, the length of a
 // generated one without its dashes.
-const minTokenLength = 32
+const minLength = 32
 
 // Token is the authenticator selected by auth: {name: token}. It keeps
-// the SHA-256 of the admin token and of the user token, each read from
-// its file under the data directory, and nothing else.
+// the SHA-256 of the admin token and of the user token and nothing else.
 type Token struct {
 	tokens    []tokenHash
 	generated []string
@@ -38,25 +41,25 @@ type Token struct {
 // tokenHash is one token's SHA-256 and the principal it authenticates as.
 type tokenHash struct {
 	sum       [sha256.Size]byte
-	principal Principal
+	principal server.Principal
 }
 
-// TokenConfig is the token block of the configuration file (ADR 0003).
-// It has no settings; it exists so that a key under the block is refused
-// the way every plugin's unknown key is.
-type TokenConfig struct{}
+// Config is the token block of the configuration file (ADR 0003). It has
+// no settings; it exists so that a key under the block is refused the way
+// every plugin's unknown key is.
+type Config struct{}
 
-// OpenToken reads AdminTokenFile and UserTokenFile under dir, first
+// Open reads AdminFile and UserFile under dir, first
 // generating either that is missing with mode 0600. It returns an error
 // naming the file, and leaves the file as it is, when the file's mode lets
 // group or other access it, when it cannot be read, or when it holds fewer
 // than 32 characters; and an error when both files hold the same token.
-func OpenToken(dir string) (*Token, error) {
+func Open(dir string) (*Token, error) {
 	t := &Token{}
 	for _, f := range []struct {
 		name string
-		role Role
-	}{{AdminTokenFile, RoleAdmin}, {UserTokenFile, RoleUser}} {
+		role server.Role
+	}{{AdminFile, server.RoleAdmin}, {UserFile, server.RoleUser}} {
 		path := filepath.Join(dir, f.name)
 		created, err := createToken(path)
 		if err != nil {
@@ -72,10 +75,10 @@ func OpenToken(dir string) (*Token, error) {
 		sum := sha256.Sum256([]byte(token))
 		for _, other := range t.tokens {
 			if sum == other.sum {
-				return nil, fmt.Errorf("token files %s and %s hold the same token", filepath.Join(dir, AdminTokenFile), path)
+				return nil, fmt.Errorf("token files %s and %s hold the same token", filepath.Join(dir, AdminFile), path)
 			}
 		}
-		t.tokens = append(t.tokens, tokenHash{sum: sum, principal: Principal{Name: string(f.role), Role: f.role}})
+		t.tokens = append(t.tokens, tokenHash{sum: sum, principal: server.Principal{Name: string(f.role), Role: f.role}})
 	}
 	return t, nil
 }
@@ -145,29 +148,29 @@ func readToken(path string) (string, error) {
 		return "", fmt.Errorf("token file %s: %w", path, err)
 	}
 	token := strings.TrimSpace(string(raw))
-	if len(token) < minTokenLength {
-		return "", fmt.Errorf("token file %s holds %d characters, want at least %d", path, len(token), minTokenLength)
+	if len(token) < minLength {
+		return "", fmt.Errorf("token file %s holds %d characters, want at least %d", path, len(token), minLength)
 	}
 	return token, nil
 }
 
-// ApplyLogger logs each token file OpenToken generated, never a token.
+// ApplyLogger logs each token file Open generated, never a token.
 func (t *Token) ApplyLogger(logger *slog.Logger) {
 	for _, path := range t.generated {
 		logger.Info("auth: generated the token file " + path)
 	}
 }
 
-// Authenticate implements Authenticator. A request whose Authorization
+// Authenticate implements server.Authenticator. A request whose Authorization
 // is Bearer, in any case, and a token whose SHA-256 is one of the two
 // held gets that token's principal; any other request gets nil.
-func (t *Token) Authenticate(r *http.Request) (*Principal, error) {
+func (t *Token) Authenticate(r *http.Request) (*server.Principal, error) {
 	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
 		return nil, nil
 	}
 	sum := sha256.Sum256([]byte(strings.TrimSpace(token)))
-	var found *Principal
+	var found *server.Principal
 	for i := range t.tokens {
 		if subtle.ConstantTimeCompare(sum[:], t.tokens[i].sum[:]) == 1 {
 			found = &t.tokens[i].principal

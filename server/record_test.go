@@ -34,7 +34,7 @@ func recordServer(t *testing.T) (http.Handler, *registry.Registry, *sqlite.Store
 		Signer: fixtureSigner(t), Rand: strings.NewReader(strings.Repeat("\xab", 1024)),
 	})
 	require.NoError(t, err)
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 	// The agent's key is the ed25519-b fixture, since the entity key is ed25519-a.
 	resp := create(t, h, `{"managed":true,"public_key":`+string(testkeys.JWK(t, "ed25519-b"))+`,"capabilities_url":"https://alice.example.test/caps"}`)
 	resp.Body.Close()
@@ -149,7 +149,7 @@ func TestRecordRoutesNeedAPrincipal(t *testing.T) {
 // TestRecordRoutesWithoutRegistry checks that a server built without a
 // registry answers the record route 500.
 func TestRecordRoutesWithoutRegistry(t *testing.T) {
-	h := New(Deps{Authenticator: Anonymous{}})
+	h := New(Deps{Authenticator: anonymous{}})
 	for route, body := range map[string]string{"record": `{"signingKid":"k"}`} {
 		resp := post(t, h, recordFQDN, route, body)
 		raw, _ := io.ReadAll(resp.Body)

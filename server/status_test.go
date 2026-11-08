@@ -43,7 +43,7 @@ func fetchStatus(t *testing.T, h http.Handler, host, fqdn string) (*http.Respons
 // is REVOKED, and is cacheable once the agent is settled.
 func TestStatusService(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 	fqdn := registerAgent(t, h)
 
 	for name, host := range map[string]string{
@@ -131,7 +131,7 @@ func TestStatusServiceCacheControl(t *testing.T) {
 // lives on the API.
 func TestStatusServiceRefusals(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 	fqdn := registerAgent(t, h)
 
 	t.Run("unknown or invalid name", func(t *testing.T) {
@@ -170,14 +170,14 @@ func TestStatusServiceRefusals(t *testing.T) {
 		require.NoError(t, err)
 		// An IP literal skips the host lookup, so the failure is the
 		// handler's own.
-		resp := serveOn(t, New(Deps{Authenticator: Anonymous{}, Registry: broken}), "127.0.0.1", registry.StatusDocumentPath+fqdn)
+		resp := serveOn(t, New(Deps{Authenticator: anonymous{}, Registry: broken}), "127.0.0.1", registry.StatusDocumentPath+fqdn)
 		defer resp.Body.Close()
 		require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 		assert.Equal(t, "internal", decodeError(t, resp).Error)
 	})
 
 	t.Run("no registry", func(t *testing.T) {
-		resp := serveOn(t, New(Deps{Authenticator: Anonymous{}}), "registry.example.com", registry.StatusDocumentPath+fqdn)
+		resp := serveOn(t, New(Deps{Authenticator: anonymous{}}), "registry.example.com", registry.StatusDocumentPath+fqdn)
 		defer resp.Body.Close()
 		require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 		assert.Equal(t, "internal", decodeError(t, resp).Error)

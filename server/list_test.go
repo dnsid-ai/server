@@ -55,7 +55,7 @@ func pageNames(page generated.AgentListResponse) []string {
 // as a list and not null, with no cursor.
 func TestListAgentsEmpty(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 	page, raw := decodePage(t, list(t, h, nil))
 	assert.Empty(t, page.Agents)
 	assert.Equal(t, []any{}, raw["agents"], "agents is an empty list, not absent or null")
@@ -68,7 +68,7 @@ func TestListAgentsEmpty(t *testing.T) {
 // and a cursor, the cursor gives the third and no cursor.
 func TestListAgentsPages(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 	for _, fqdn := range []string{"c.agents.example.test", "a.agents.example.test", "xn--bcher-kva.agents.example.test"} {
 		require.NoError(t, store.CreateAgent(t.Context(), registry.NewAgent(fqdn, t0)))
 	}
@@ -108,7 +108,7 @@ func TestListAgentsPages(t *testing.T) {
 func TestListAgentsItem(t *testing.T) {
 	now := t0
 	r, store := newRegistryWithClock(t, "agents.example.test", "example.test", func() time.Time { return now })
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 	created := create(t, h, `{"managed":true,"name":"Alice's agent","public_key":`+string(publicJWK(t))+`}`)
 	created.Body.Close()
 	require.Equal(t, http.StatusCreated, created.StatusCode)
@@ -148,7 +148,7 @@ func TestListAgentsItem(t *testing.T) {
 
 func TestListAgentsRefusals(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 
 	for name, tc := range map[string]struct {
 		query url.Values
@@ -181,7 +181,7 @@ func TestListAgentsRefusals(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	})
 	t.Run("no registry", func(t *testing.T) {
-		resp := list(t, New(Deps{Authenticator: Anonymous{}}), nil)
+		resp := list(t, New(Deps{Authenticator: anonymous{}}), nil)
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 		assert.Equal(t, "internal", decodeError(t, resp).Error)
@@ -192,7 +192,7 @@ func TestListAgentsRefusals(t *testing.T) {
 // the way the CLI's agent list does, and sees every agent once.
 func TestListAgentsWithSDK(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "example.test")
-	srv := httptest.NewServer(New(Deps{Authenticator: Anonymous{}, Registry: r}))
+	srv := httptest.NewServer(New(Deps{Authenticator: anonymous{}, Registry: r}))
 	defer srv.Close()
 	for _, fqdn := range []string{"b.agents.example.test", "a.agents.example.test", "c.agents.example.test"} {
 		require.NoError(t, store.CreateAgent(t.Context(), registry.NewAgent(fqdn, t0)))

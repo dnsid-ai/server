@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dnsid-ai/server/components/auth/anonymous"
+	"github.com/dnsid-ai/server/components/auth/token"
 	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
 	"github.com/dnsid-ai/server/components/dns/zonefile"
 	signerfile "github.com/dnsid-ai/server/components/signer/file"
@@ -94,19 +96,19 @@ var authenticators = map[string]authenticatorConstructor{
 }
 
 func newAnonymous(plugin config.Plugin, _ string) (server.Authenticator, error) {
-	var c server.AnonymousConfig
+	var c anonymous.Config
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
 	}
-	return server.Anonymous{}, nil
+	return anonymous.Anonymous{}, nil
 }
 
 func openToken(plugin config.Plugin, dataDir string) (server.Authenticator, error) {
-	var c server.TokenConfig
+	var c token.Config
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
 	}
-	return server.OpenToken(dataDir)
+	return token.Open(dataDir)
 }
 
 // openAuthenticator builds the authenticator the block selects. A file

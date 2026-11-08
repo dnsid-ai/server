@@ -107,7 +107,7 @@ func decodeError(t *testing.T, resp *http.Response) generated.ErrorResponse {
 // URLs derived from the zone, the entity and the request.
 func TestCreateAgent(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "example.test")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 	key := publicJWK(t)
 
 	resp := create(t, h, `{"managed":true,"name":"Alice's agent","public_key":`+string(key)+`,"capabilities_url":"https://alice.example.test/caps"}`)
@@ -170,7 +170,7 @@ func (s downSigner) Sign(msg []byte) ([]byte, error) {
 func TestCreateAgentSignerDown(t *testing.T) {
 	down := new(atomic.Bool)
 	r := newRegistryWithSigner(t, "agents.example.test", "example.test", "", downSigner{EntitySigner: fileSigner(t, "ed25519-c-private"), down: down})
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 	const fqdn = "alice.agents.example.test"
 	body := `{"domain":"` + fqdn + `","public_key":` + string(publicJWK(t)) + `}`
 
@@ -193,7 +193,7 @@ func TestCreateAgentSignerDown(t *testing.T) {
 // stored.
 func TestCreateAgentKeyTheEntryCannotCarry(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 	const fqdn = "alice.agents.example.test"
 	key := strings.TrimSuffix(strings.TrimSpace(string(publicJWK(t))), "}") + `,"foo":1.5}`
 	resp := create(t, h, `{"domain":"`+fqdn+`","public_key":`+key+`}`)
@@ -213,7 +213,7 @@ func TestCreateAgentPublicationWithExternalURL(t *testing.T) {
 	signer, err := signermemory.New()
 	require.NoError(t, err)
 	r := newRegistryWithSigner(t, "agents.example.test", "example.test", "https://registry.example.test", signer)
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 	resp := create(t, h, `{"managed":true,"domain":"alice.agents.example.test","public_key":`+string(publicJWK(t))+`}`)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
@@ -235,7 +235,7 @@ func TestCreateAgentPublicationWithExternalURL(t *testing.T) {
 // and a key. The name is absent from the answer, not empty.
 func TestCreateAgentMinimal(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 	resp := create(t, h, `{"managed":true,"public_key":`+string(publicJWK(t))+`}`)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
@@ -248,7 +248,7 @@ func TestCreateAgentMinimal(t *testing.T) {
 
 func TestCreateAgentRefusals(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 	key := string(publicJWK(t))
 	p256 := string(testkeys.JWK(t, "p256"))
 	taken := create(t, h, `{"domain":"taken.agents.example.test","public_key":`+key+`}`)
@@ -302,7 +302,7 @@ func TestCreateAgentRefusals(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	})
 	t.Run("no registry", func(t *testing.T) {
-		resp := create(t, New(Deps{Authenticator: Anonymous{}}), `{"public_key":`+key+`}`)
+		resp := create(t, New(Deps{Authenticator: anonymous{}}), `{"public_key":`+key+`}`)
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 		assert.Equal(t, "internal", decodeError(t, resp).Error)
@@ -314,7 +314,7 @@ func TestCreateAgentRefusals(t *testing.T) {
 // X-Forwarded-Proto.
 func TestCreateAgentStatusURL(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 	key := string(publicJWK(t))
 	statusURL := func(resp *http.Response) string {
 		t.Helper()
@@ -340,7 +340,7 @@ func TestCreateAgentStatusURL(t *testing.T) {
 // back in its Unicode form as domain_display and its ASCII form as domain.
 func TestCreateAgentDisplayName(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 	resp := create(t, h, `{"domain":"bücher.agents.example.test","public_key":`+string(publicJWK(t))+`}`)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
@@ -355,7 +355,7 @@ func TestCreateAgentDisplayName(t *testing.T) {
 // and the publication configuration must satisfy it.
 func TestCreateAgentWithSDK(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
-	srv := httptest.NewServer(New(Deps{Authenticator: Anonymous{}, Registry: r}))
+	srv := httptest.NewServer(New(Deps{Authenticator: anonymous{}, Registry: r}))
 	defer srv.Close()
 	client, err := dnsid.NewRegistryClientWithOptions(srv.URL, dnsid.WithRegistryHTTPClient(srv.Client()))
 	require.NoError(t, err)
@@ -420,7 +420,7 @@ func decodeDetail(t *testing.T, resp *http.Response) (generated.AgentDetail, map
 // under any spelling of its name.
 func TestGetAgentStatus(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 	created := create(t, h, `{"managed":true,"name":"Alice's agent","public_key":`+string(publicJWK(t))+`,"capabilities_url":"https://alice.example.test/caps"}`)
 	created.Body.Close()
 	require.Equal(t, http.StatusCreated, created.StatusCode)
@@ -586,7 +586,7 @@ func record(detail generated.AgentDetail) string {
 // the transition. A revoked agent then carries its reason.
 func TestGetAgentStatusAfterTransition(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 	created := create(t, h, `{"domain":"alice.agents.example.test","public_key":`+string(publicJWK(t))+`}`)
 	created.Body.Close()
 	require.Equal(t, http.StatusCreated, created.StatusCode)
@@ -633,7 +633,7 @@ func TestGetAgentStatusAfterTransition(t *testing.T) {
 
 func TestGetAgentStatusRefusals(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous{}, Registry: r})
 
 	for name, fqdn := range map[string]string{
 		"unknown agent":        "nobody.agents.example.test",
@@ -657,7 +657,7 @@ func TestGetAgentStatusRefusals(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	})
 	t.Run("no registry", func(t *testing.T) {
-		resp := getStatus(t, New(Deps{Authenticator: Anonymous{}}), "nobody.agents.example.test")
+		resp := getStatus(t, New(Deps{Authenticator: anonymous{}}), "nobody.agents.example.test")
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 		assert.Equal(t, "internal", decodeError(t, resp).Error)
@@ -669,7 +669,7 @@ func TestGetAgentStatusRefusals(t *testing.T) {
 // reports it.
 func TestGetAgentStatusWithSDK(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
-	srv := httptest.NewServer(New(Deps{Authenticator: Anonymous{}, Registry: r}))
+	srv := httptest.NewServer(New(Deps{Authenticator: anonymous{}, Registry: r}))
 	defer srv.Close()
 	client, err := dnsid.NewRegistryClientWithOptions(srv.URL, dnsid.WithRegistryHTTPClient(srv.Client()))
 	require.NoError(t, err)

@@ -1,4 +1,4 @@
-package server
+package token
 
 import (
 	"bytes"
@@ -13,25 +13,27 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dnsid-ai/server/server"
 )
 
-// generatedToken is the shape of a token OpenToken writes: 32 lowercase
+// generatedToken is the shape of a token Open writes: 32 lowercase
 // base32 characters in groups of four, and a newline.
 var generatedToken = regexp.MustCompile(`^[a-z2-7]{4}(-[a-z2-7]{4}){7}\n$`)
 
 // readTokenFiles returns the admin and user token files' contents.
 func readTokenFiles(t *testing.T, dir string) (admin, user string) {
 	t.Helper()
-	a, err := os.ReadFile(filepath.Join(dir, AdminTokenFile))
+	a, err := os.ReadFile(filepath.Join(dir, AdminFile))
 	require.NoError(t, err)
-	u, err := os.ReadFile(filepath.Join(dir, UserTokenFile))
+	u, err := os.ReadFile(filepath.Join(dir, UserFile))
 	require.NoError(t, err)
 	return string(a), string(u)
 }
 
 // authenticateWith runs tok on a request carrying authorization, or no
 // Authorization header when it is empty.
-func authenticateWith(t *testing.T, tok *Token, authorization string) *Principal {
+func authenticateWith(t *testing.T, tok *Token, authorization string) *server.Principal {
 	t.Helper()
 	r := httptest.NewRequest(http.MethodGet, "/api/v1/agent", nil)
 	if authorization != "" {
@@ -42,16 +44,16 @@ func authenticateWith(t *testing.T, tok *Token, authorization string) *Principal
 	return p
 }
 
-func TestOpenTokenGenerates(t *testing.T) {
+func TestOpenGenerates(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
-	tok, err := OpenToken(dir)
+	tok, err := Open(dir)
 	require.NoError(t, err)
 
 	admin, user := readTokenFiles(t, dir)
 	assert.Regexp(t, generatedToken, admin)
 	assert.Regexp(t, generatedToken, user)
 	assert.NotEqual(t, admin, user)
-	for _, name := range []string{AdminTokenFile, UserTokenFile} {
+	for _, name := range []string{AdminFile, UserFile} {
 		info, err := os.Stat(filepath.Join(dir, name))
 		require.NoError(t, err)
 		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), name)
@@ -59,96 +61,96 @@ func TestOpenTokenGenerates(t *testing.T) {
 
 	var logs bytes.Buffer
 	tok.ApplyLogger(slog.New(slog.NewTextHandler(&logs, nil)))
-	assert.Contains(t, logs.String(), filepath.Join(dir, AdminTokenFile))
-	assert.Contains(t, logs.String(), filepath.Join(dir, UserTokenFile))
+	assert.Contains(t, logs.String(), filepath.Join(dir, AdminFile))
+	assert.Contains(t, logs.String(), filepath.Join(dir, UserFile))
 	assert.NotContains(t, logs.String(), strings.TrimSpace(admin))
 	assert.NotContains(t, logs.String(), strings.TrimSpace(user))
 }
 
-func TestOpenTokenReusesFiles(t *testing.T) {
+func TestOpenReusesFiles(t *testing.T) {
 	dir := t.TempDir()
-	_, err := OpenToken(dir)
+	_, err := Open(dir)
 	require.NoError(t, err)
 	admin, user := readTokenFiles(t, dir)
 
-	tok, err := OpenToken(dir)
+	tok, err := Open(dir)
 	require.NoError(t, err)
 	againAdmin, againUser := readTokenFiles(t, dir)
 	assert.Equal(t, admin, againAdmin)
 	assert.Equal(t, user, againUser)
-	assert.Equal(t, &Principal{Name: "admin", Role: RoleAdmin}, authenticateWith(t, tok, "Bearer "+strings.TrimSpace(admin)))
+	assert.Equal(t, &server.Principal{Name: "admin", Role: server.RoleAdmin}, authenticateWith(t, tok, "Bearer "+strings.TrimSpace(admin)))
 
 	var logs bytes.Buffer
 	tok.ApplyLogger(slog.New(slog.NewTextHandler(&logs, nil)))
 	assert.Empty(t, logs.String(), "a start that generated nothing logs nothing")
 }
 
-func TestOpenTokenGeneratesOnlyTheMissingFile(t *testing.T) {
+func TestOpenGeneratesOnlyTheMissingFile(t *testing.T) {
 	dir := t.TempDir()
-	_, err := OpenToken(dir)
+	_, err := Open(dir)
 	require.NoError(t, err)
 	admin, _ := readTokenFiles(t, dir)
-	require.NoError(t, os.Remove(filepath.Join(dir, UserTokenFile)))
+	require.NoError(t, os.Remove(filepath.Join(dir, UserFile)))
 
-	tok, err := OpenToken(dir)
+	tok, err := Open(dir)
 	require.NoError(t, err)
 	againAdmin, user := readTokenFiles(t, dir)
 	assert.Equal(t, admin, againAdmin)
 	assert.Regexp(t, generatedToken, user)
-	assert.Equal(t, []string{filepath.Join(dir, UserTokenFile)}, tok.generated)
+	assert.Equal(t, []string{filepath.Join(dir, UserFile)}, tok.generated)
 }
 
-func TestOpenTokenTakesTheOperatorsToken(t *testing.T) {
+func TestOpenTakesTheOperatorsToken(t *testing.T) {
 	dir := t.TempDir()
 	own := strings.Repeat("operator", 5)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, UserTokenFile), []byte("  "+own+"\n\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, UserFile), []byte("  "+own+"\n\n"), 0o600))
 
-	tok, err := OpenToken(dir)
+	tok, err := Open(dir)
 	require.NoError(t, err)
-	assert.Equal(t, &Principal{Name: "user", Role: RoleUser}, authenticateWith(t, tok, "Bearer "+own))
+	assert.Equal(t, &server.Principal{Name: "user", Role: server.RoleUser}, authenticateWith(t, tok, "Bearer "+own))
 	_, user := readTokenFiles(t, dir)
 	assert.Equal(t, "  "+own+"\n\n", user, "the file is left as the operator wrote it")
 }
 
-func TestOpenTokenRefuses(t *testing.T) {
-	long := strings.Repeat("a", minTokenLength)
+func TestOpenRefuses(t *testing.T) {
+	long := strings.Repeat("a", minLength)
 	tests := []struct {
 		name string
-		// setup writes the files before OpenToken and returns the path
+		// setup writes the files before Open and returns the path
 		// the error must name.
 		setup func(t *testing.T, dir string) string
 		want  string
 	}{
 		{"a mode that lets group read", func(t *testing.T, dir string) string {
-			path := filepath.Join(dir, AdminTokenFile)
+			path := filepath.Join(dir, AdminFile)
 			require.NoError(t, os.WriteFile(path, []byte(long+"\n"), 0o600))
 			require.NoError(t, os.Chmod(path, 0o640))
 			return path
 		}, "mode 0640"},
 		{"a mode that lets other read", func(t *testing.T, dir string) string {
-			path := filepath.Join(dir, UserTokenFile)
+			path := filepath.Join(dir, UserFile)
 			require.NoError(t, os.WriteFile(path, []byte(long+"\n"), 0o600))
 			require.NoError(t, os.Chmod(path, 0o604))
 			return path
 		}, "mode 0604"},
 		{"a token shorter than 32 characters", func(t *testing.T, dir string) string {
-			path := filepath.Join(dir, AdminTokenFile)
+			path := filepath.Join(dir, AdminFile)
 			require.NoError(t, os.WriteFile(path, []byte(" "+long[1:]+" \n"), 0o600))
 			return path
 		}, "31 characters"},
 		{"an empty file", func(t *testing.T, dir string) string {
-			path := filepath.Join(dir, UserTokenFile)
+			path := filepath.Join(dir, UserFile)
 			require.NoError(t, os.WriteFile(path, nil, 0o600))
 			return path
 		}, "0 characters"},
 		{"a file that cannot be read", func(t *testing.T, dir string) string {
-			path := filepath.Join(dir, AdminTokenFile)
+			path := filepath.Join(dir, AdminFile)
 			require.NoError(t, os.Mkdir(path, 0o700))
 			return path
 		}, "directory"},
 		{"two files with the same token", func(t *testing.T, dir string) string {
-			require.NoError(t, os.WriteFile(filepath.Join(dir, AdminTokenFile), []byte(long+"\n"), 0o600))
-			path := filepath.Join(dir, UserTokenFile)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, AdminFile), []byte(long+"\n"), 0o600))
+			path := filepath.Join(dir, UserFile)
 			require.NoError(t, os.WriteFile(path, []byte(long), 0o600))
 			return path
 		}, "hold the same token"},
@@ -160,7 +162,7 @@ func TestOpenTokenRefuses(t *testing.T) {
 			before, _ := os.Stat(path)
 			beforeRaw, _ := os.ReadFile(path)
 
-			_, err := OpenToken(dir)
+			_, err := Open(dir)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), path)
 			assert.Contains(t, err.Error(), tt.want)
@@ -174,19 +176,19 @@ func TestOpenTokenRefuses(t *testing.T) {
 	}
 }
 
-func TestTokenAuthenticate(t *testing.T) {
+func TestAuthenticate(t *testing.T) {
 	dir := t.TempDir()
-	tok, err := OpenToken(dir)
+	tok, err := Open(dir)
 	require.NoError(t, err)
 	admin, user := readTokenFiles(t, dir)
 	admin, user = strings.TrimSpace(admin), strings.TrimSpace(user)
-	adminPrincipal := &Principal{Name: "admin", Role: RoleAdmin}
-	userPrincipal := &Principal{Name: "user", Role: RoleUser}
+	adminPrincipal := &server.Principal{Name: "admin", Role: server.RoleAdmin}
+	userPrincipal := &server.Principal{Name: "user", Role: server.RoleUser}
 
 	tests := []struct {
 		name          string
 		authorization string
-		want          *Principal
+		want          *server.Principal
 	}{
 		{"the admin token", "Bearer " + admin, adminPrincipal},
 		{"the user token", "Bearer " + user, userPrincipal},
@@ -207,34 +209,40 @@ func TestTokenAuthenticate(t *testing.T) {
 	}
 }
 
-// TestTokenPrincipalReachesHandler shows that each token reaches a handler
-// as its own principal, which no route tells apart until the roles have
-// one.
-func TestTokenPrincipalReachesHandler(t *testing.T) {
+// TestPrincipalReachesHandler shows that each token reaches a handler as
+// its own principal, which no route tells apart until the roles have one.
+func TestPrincipalReachesHandler(t *testing.T) {
 	dir := t.TempDir()
-	tok, err := OpenToken(dir)
+	tok, err := Open(dir)
 	require.NoError(t, err)
 	admin, user := readTokenFiles(t, dir)
 
-	var seen Principal
+	var seen server.Principal
 	extra := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen, _ = PrincipalFrom(r.Context())
+		seen, _ = server.PrincipalFrom(r.Context())
 		w.WriteHeader(http.StatusNoContent)
 	})
-	h := New(Deps{Authenticator: tok}, WithHandler("GET /api/v1/extra", extra))
-	for token, want := range map[string]Principal{
-		strings.TrimSpace(admin): {Name: "admin", Role: RoleAdmin},
-		strings.TrimSpace(user):  {Name: "user", Role: RoleUser},
-	} {
+	h := server.New(server.Deps{Authenticator: tok}, server.WithHandler("GET /api/v1/extra", extra))
+	get := func(token string) *http.Response {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/extra", nil)
-		req.Header.Set("Authorization", "Bearer "+token)
-		resp := serve(t, h, req)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Result()
+	}
+	for token, want := range map[string]server.Principal{
+		strings.TrimSpace(admin): {Name: "admin", Role: server.RoleAdmin},
+		strings.TrimSpace(user):  {Name: "user", Role: server.RoleUser},
+	} {
+		resp := get(token)
 		resp.Body.Close()
 		require.Equal(t, http.StatusNoContent, resp.StatusCode)
 		assert.Equal(t, want, seen)
 	}
 
-	resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/api/v1/extra", nil))
+	resp := get("")
 	resp.Body.Close()
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	assert.Equal(t, "Bearer", resp.Header.Get("WWW-Authenticate"))
