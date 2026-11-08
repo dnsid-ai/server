@@ -83,7 +83,7 @@ The log comes first because activation is an ISSUANCE entry appended to it: unti
 
 Scenarios: `auth-token` (auth), `agent-reject` (auth).
 
-- [ ] **6.1 Tokens.** The `token` authenticator. On first start it writes two tokens under `data`, `admin.token` and `api.token`, in plaintext with mode `0600`, and reads them back at every later start; the process keeps only their SHA-256. A request with `Authorization: Bearer <token>` is the principal of that token's role, admin or user. To replace a token, the operator deletes its file and restarts. The `/api/v1/api-keys` routes, never built, leave the contract. Done when `auth-token` passes and the conformance workflow's sqlite profile runs every suite with the token instead of the anonymous authenticator.
+- [ ] **6.1 Tokens.** The `token` authenticator. On first start it writes two tokens under `data`, `admin.token` and `api.token`, in plaintext with mode `0600`, and reads them back at every later start; the process keeps only their SHA-256. A request with `Authorization: Bearer <token>` authenticates as that token's role, admin or user. To replace a token, the operator deletes its file and restarts. The `/api/v1/api-keys` routes, never built, leave the contract. Done when `auth-token` passes and the conformance workflow's sqlite profile runs its suites with the token instead of the anonymous authenticator.
 - [ ] **6.2 Roles.** A route table naming the role each route needs, and 403 `forbidden` for the user token on a route that needs admin. There are no key-management routes and no key store. Done when the user token gets 403 on an admin route a test mounts, and the admin token reaches it.
 - [ ] **6.3 Reject.** `POST .../reject` for an admin on a PROVISIONING agent. Done when `agent-reject` passes.
 
