@@ -25,6 +25,13 @@ type Target struct {
 	// Empty means the runner has no API to reach: only the spec suite can
 	// run, through Resolver.
 	BaseURL string
+	// Token is the registry's credential, from --token, which Transport
+	// sends as Authorization: Bearer on every request to BaseURL's origin
+	// and to no other host. Empty sends none.
+	Token string
+	// AdminToken is the registry's admin token, from --admin-token, which
+	// only a scenario that needs admin sends in place of Token.
+	AdminToken string
 	// ApexZone is a zone the registry holds whose own name the apex
 	// scenario registers, from --apex-zone. Empty skips it, since the
 	// runner cannot name a zone it was not told.
@@ -81,10 +88,21 @@ var transports = struct {
 
 // Transport is what the default client sends through: http.DefaultTransport,
 // or with a Resolver a transport that resolves every host through it, as
-// a relying party reaches a deployment with TLS at its ingress. A caller
-// that wraps the client's transport, as the TUI's recorder does, wraps
-// this one so the resolver still applies.
+// a relying party reaches a deployment with TLS at its ingress. It adds
+// Token to every request to BaseURL's origin. A caller that wraps the
+// client's transport, as the TUI's recorder does, wraps this one so the
+// resolver and the token still apply.
 func (t *Target) Transport() http.RoundTripper {
+	next := t.dialTransport()
+	base, err := url.Parse(t.BaseURL)
+	if t.BaseURL == "" || err != nil {
+		return next
+	}
+	return &bearer{scheme: base.Scheme, host: base.Host, token: t.Token, next: next}
+}
+
+// dialTransport is Transport without the token.
+func (t *Target) dialTransport() http.RoundTripper {
 	if t.Resolver == "" {
 		return http.DefaultTransport
 	}
@@ -102,6 +120,44 @@ func (t *Target) Transport() http.RoundTripper {
 	}
 	transports.byResolver[t.Resolver] = tr
 	return tr
+}
+
+// authorizationKey is the context key of a request's Authorization
+// header in place of Token; see withAuthorization.
+type authorizationKey struct{}
+
+// withAuthorization returns a context whose requests to BaseURL's origin
+// carry value as their Authorization header in place of Token, or none
+// when value is empty.
+func withAuthorization(ctx context.Context, value string) context.Context {
+	return context.WithValue(ctx, authorizationKey{}, value)
+}
+
+// bearer sets the Authorization header on every request to one origin:
+// "Bearer " and token, or what the request's context names instead.
+type bearer struct {
+	scheme, host, token string
+	next                http.RoundTripper
+}
+
+func (b *bearer) RoundTrip(req *http.Request) (*http.Response, error) {
+	value, override := req.Context().Value(authorizationKey{}).(string)
+	if !override {
+		if b.token == "" {
+			return b.next.RoundTrip(req)
+		}
+		value = "Bearer " + b.token
+	}
+	if req.URL.Scheme != b.scheme || req.URL.Host != b.host {
+		return b.next.RoundTrip(req)
+	}
+	r := req.Clone(req.Context())
+	if value == "" {
+		r.Header.Del("Authorization")
+	} else {
+		r.Header.Set("Authorization", value)
+	}
+	return b.next.RoundTrip(r)
 }
 
 // NetResolver is the net.Resolver every lookup goes through, nil without

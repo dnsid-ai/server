@@ -19,12 +19,21 @@ type authenticatorFunc func(*http.Request) (*Principal, error)
 
 func (f authenticatorFunc) Authenticate(r *http.Request) (*Principal, error) { return f(r) }
 
+// anonymous accepts every request as the principal named "anonymous", as
+// the plugin in components/auth/anonymous does, which these tests cannot
+// import since it imports this package.
+var anonymous = authenticatorFunc(func(*http.Request) (*Principal, error) {
+	return &Principal{Name: "anonymous"}, nil
+})
+
 // TestRequireAuth is the done-when check of step 2.1: without an
 // authenticator every /api/v1 request gets 401 in the contract's error
 // shape, with the anonymous one it reaches the stub, and health and
 // version answer either way.
 func TestRequireAuth(t *testing.T) {
-	contract := httptest.NewRequest(http.MethodGet, "/api/v1/api-keys", nil)
+	contract := func() *http.Request {
+		return httptest.NewRequest(http.MethodPost, "/api/v1/agent/a.example.test/signature", strings.NewReader(`{"signature":"x"}`))
+	}
 	tests := []struct {
 		name       string
 		deps       Deps
@@ -32,20 +41,20 @@ func TestRequireAuth(t *testing.T) {
 		wantStatus int
 		wantError  string
 	}{
-		{"no authenticator refuses a contract route", Deps{}, contract, http.StatusUnauthorized, "unauthorized"},
+		{"no authenticator refuses a contract route", Deps{}, contract(), http.StatusUnauthorized, "unauthorized"},
 		{"no authenticator refuses the prefix itself", Deps{},
 			httptest.NewRequest(http.MethodGet, "/api/v1", nil), http.StatusUnauthorized, "unauthorized"},
 		{"no authenticator refuses an unknown route under the prefix", Deps{},
 			httptest.NewRequest(http.MethodGet, "/api/v1/nope", nil), http.StatusUnauthorized, "unauthorized"},
 		{"no authenticator refuses before the validator answers", Deps{},
-			httptest.NewRequest(http.MethodPost, "/api/v1/api-keys", strings.NewReader(`{"name":123}`)), http.StatusUnauthorized, "unauthorized"},
-		{"anonymous reaches the stub", Deps{Authenticator: Anonymous{}}, contract, http.StatusNotImplemented, "not_implemented"},
-		{"anonymous leaves a malformed request to the validator", Deps{Authenticator: Anonymous{}},
-			httptest.NewRequest(http.MethodPost, "/api/v1/api-keys", strings.NewReader(`{"name":123}`)), http.StatusBadRequest, "bad_request"},
+			httptest.NewRequest(http.MethodPost, "/api/v1/agent/a.example.test/signature", strings.NewReader(`{"signature":123}`)), http.StatusUnauthorized, "unauthorized"},
+		{"anonymous reaches the stub", Deps{Authenticator: anonymous}, contract(), http.StatusNotImplemented, "not_implemented"},
+		{"anonymous leaves a malformed request to the validator", Deps{Authenticator: anonymous},
+			httptest.NewRequest(http.MethodPost, "/api/v1/agent/a.example.test/signature", strings.NewReader(`{"signature":123}`)), http.StatusBadRequest, "bad_request"},
 		{"an authenticator that yields nothing refuses", Deps{Authenticator: authenticatorFunc(func(*http.Request) (*Principal, error) { return nil, nil })},
-			contract, http.StatusUnauthorized, "unauthorized"},
+			contract(), http.StatusUnauthorized, "unauthorized"},
 		{"an authenticator that fails is an internal error", Deps{Authenticator: authenticatorFunc(func(*http.Request) (*Principal, error) { return nil, errors.New("store down") })},
-			contract, http.StatusInternalServerError, "internal"},
+			contract(), http.StatusInternalServerError, "internal"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -63,7 +72,7 @@ func TestRequireAuth(t *testing.T) {
 		})
 	}
 
-	for _, deps := range []Deps{{}, {Authenticator: Anonymous{}}} {
+	for _, deps := range []Deps{{}, {Authenticator: anonymous}} {
 		h := New(deps)
 		for _, path := range []string{"/health", "/version"} {
 			resp := serve(t, h, httptest.NewRequest(http.MethodGet, path, nil))
@@ -89,7 +98,7 @@ func TestPrincipalReachesHandler(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "a mounted route under the prefix is guarded")
 	assert.False(t, ok)
 
-	resp = serve(t, New(Deps{Authenticator: Anonymous{}}, WithHandler("GET /api/v1/extra", extra)), httptest.NewRequest(http.MethodGet, "/api/v1/extra", nil))
+	resp = serve(t, New(Deps{Authenticator: anonymous}, WithHandler("GET /api/v1/extra", extra)), httptest.NewRequest(http.MethodGet, "/api/v1/extra", nil))
 	resp.Body.Close()
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 	assert.True(t, ok)

@@ -44,7 +44,7 @@ func apexRegistry(t *testing.T, externalURL string) *registry.Registry {
 // apex, the entity and that host are refused with their codes.
 func TestCreateAgentAtApex(t *testing.T) {
 	key := string(publicJWK(t))
-	h := New(Deps{Authenticator: Anonymous{}, Registry: apexRegistry(t, "https://192.0.2.10")})
+	h := New(Deps{Authenticator: anonymous, Registry: apexRegistry(t, "https://192.0.2.10")})
 
 	resp := create(t, h, `{"domain":"Other.Example.Test.","public_key":`+key+`}`)
 	defer resp.Body.Close()
@@ -65,7 +65,7 @@ func TestCreateAgentAtApex(t *testing.T) {
 	assert.Equal(t, http.StatusOK, jwks.StatusCode)
 	assert.Equal(t, jwkMembers(t, publicJWK(t))["kid"], served.Kid(), "the key document is on the apex host")
 
-	refused := New(Deps{Authenticator: Anonymous{}, Registry: apexRegistry(t, "https://registry.example.test")})
+	refused := New(Deps{Authenticator: anonymous, Registry: apexRegistry(t, "https://registry.example.test")})
 	for _, tt := range []struct {
 		name, domain, code, message string
 	}{

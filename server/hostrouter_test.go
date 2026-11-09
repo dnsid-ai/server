@@ -41,7 +41,7 @@ func registerAgent(t *testing.T, h http.Handler) string {
 // serve is jwks_test.go's.
 func TestHostRoutingAgentHost(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous, Registry: r})
 	fqdn := registerAgent(t, h)
 
 	for name, host := range map[string]string{
@@ -77,7 +77,7 @@ func TestHostRoutingAgentHost(t *testing.T) {
 // other host.
 func TestHostRoutingAPIHosts(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
-	registerAgent(t, New(Deps{Authenticator: Anonymous{}, Registry: r}))
+	registerAgent(t, New(Deps{Authenticator: anonymous, Registry: r}))
 	h := New(Deps{Registry: r})
 	hosts := map[string]string{
 		"localhost":                   "localhost",
@@ -123,7 +123,7 @@ func TestHostRoutingOutsideTheZone(t *testing.T) {
 	agent := registry.NewAgent("agent.other.example", t0)
 	agent.Zone = "other.example"
 	require.NoError(t, store.CreateAgent(t.Context(), agent))
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous, Registry: r})
 
 	resp := serveOn(t, h, "Agent.Other.Example:8443", "/health")
 	defer resp.Body.Close()
@@ -138,7 +138,7 @@ func TestHostRoutingOutsideTheZone(t *testing.T) {
 // TestHostRoutingWithoutRegistry checks that a server built with no
 // registry has no zone and routes every host to the API.
 func TestHostRoutingWithoutRegistry(t *testing.T) {
-	h := New(Deps{Authenticator: Anonymous{}})
+	h := New(Deps{Authenticator: anonymous})
 	for _, host := range []string{"agent.agents.example.test", "localhost"} {
 		resp := serveOn(t, h, host, "/health")
 		defer resp.Body.Close()
@@ -170,7 +170,7 @@ func (f failingStore) InTransaction(context.Context, func(registry.Store) error)
 func TestHostRoutingStoreFailure(t *testing.T) {
 	r, err := newWithDefaults(t, failingStore{err: errors.New("store down")}, registry.Options{Zone: "agents.example.test"})
 	require.NoError(t, err)
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous, Registry: r})
 
 	for _, host := range []string{"agent.agents.example.test", "localhost", "registry.example.com"} {
 		resp := serveOn(t, h, host, "/health")

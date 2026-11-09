@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dnsid-ai/server/components/auth/anonymous"
+	"github.com/dnsid-ai/server/components/auth/token"
 	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
 	"github.com/dnsid-ai/server/components/dns/zonefile"
 	signerfile "github.com/dnsid-ai/server/components/signer/file"
@@ -76,23 +78,37 @@ func openStore(plugin config.Plugin, dataDir string) (store, error) {
 }
 
 // authenticatorConstructor builds the authenticator an auth block
-// selects. Nothing here needs closing, so unlike a store the table
-// returns the interface alone.
-type authenticatorConstructor func(plugin config.Plugin) (server.Authenticator, error)
+// selects. dataDir is the data directory, for the token plugin's files.
+// Nothing here needs closing, so unlike a store the table returns the
+// interface alone.
+type authenticatorConstructor func(plugin config.Plugin, dataDir string) (server.Authenticator, error)
 
-// authenticatorAnonymous is the name of the one authenticator plugin.
-const authenticatorAnonymous = "anonymous"
+// The authenticator plugins: anonymous accepts every request, token an
+// admin and a user token from files under the data directory.
+const (
+	authenticatorAnonymous = "anonymous"
+	authenticatorToken     = "token"
+)
 
 var authenticators = map[string]authenticatorConstructor{
 	authenticatorAnonymous: newAnonymous,
+	authenticatorToken:     openToken,
 }
 
-func newAnonymous(plugin config.Plugin) (server.Authenticator, error) {
-	var c server.AnonymousConfig
+func newAnonymous(plugin config.Plugin, _ string) (server.Authenticator, error) {
+	var c anonymous.Config
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
 	}
-	return server.Anonymous{}, nil
+	return anonymous.Anonymous{}, nil
+}
+
+func openToken(plugin config.Plugin, dataDir string) (server.Authenticator, error) {
+	var c token.Config
+	if err := plugin.Decode(&c); err != nil {
+		return nil, err
+	}
+	return token.Open(dataDir)
 }
 
 // openAuthenticator builds the authenticator the block selects. A file
@@ -100,7 +116,7 @@ func newAnonymous(plugin config.Plugin) (server.Authenticator, error) {
 // /api/v1 request: a file means a deployment, and a deployment does not
 // accept anonymous callers by omission. A block with settings but no
 // name is refused rather than silently running with no authenticator.
-func openAuthenticator(plugin config.Plugin) (server.Authenticator, error) {
+func openAuthenticator(plugin config.Plugin, dataDir string) (server.Authenticator, error) {
 	if plugin.Name == "" {
 		if len(plugin.Config) != 0 {
 			return nil, errors.New("auth.name is required when auth.config is set")
@@ -111,7 +127,7 @@ func openAuthenticator(plugin config.Plugin) (server.Authenticator, error) {
 	if err != nil {
 		return nil, err
 	}
-	a, err := build(plugin)
+	a, err := build(plugin, dataDir)
 	if err != nil {
 		return nil, fmt.Errorf("auth: %w", err)
 	}

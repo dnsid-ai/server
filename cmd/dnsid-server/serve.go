@@ -190,7 +190,7 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 		return err
 	}
 	run.store = st
-	auth, err := openAuthenticator(file.Auth)
+	auth, err := openAuthenticator(file.Auth, file.DataDir)
 	if err != nil {
 		return err
 	}

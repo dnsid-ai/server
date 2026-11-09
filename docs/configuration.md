@@ -17,7 +17,7 @@ store:
   config:
     path: /data/registry.db
 auth:
-  name: anonymous
+  name: token
 signer:
   name: file
 ```
@@ -152,12 +152,17 @@ A file with no `store` block runs sqlite on `registry.db` under `data`. This dif
 | Plugin | `config` keys | Default |
 |---|---|---|
 | `anonymous` | none | |
+| `token` | none | `admin.token` and `api.token` under `data` |
 
 The authenticator establishes the principal of every request under `/api/v1`; `/health` and `/version` need none. A request without a principal is answered `401` with the error code `unauthorized`.
 
 A file with no `auth` block configures no authenticator, and the server refuses every `/api/v1` request. This is the deployment default, for the same reason the `store` block's default is a file: a file means a deployment, and a deployment does not accept anonymous callers by omission. A block with `config` but no `name` fails the start.
 
-The `anonymous` plugin accepts every request as the principal named `anonymous`, so anyone who can reach the server has the whole of the API. It is what the no-file profile runs, and `serve` logs a warning at start whenever it is selected. Select it in a file only behind something that has already decided who can reach the server, such as the conformance workflow's [sqlite profile](../.github/conformance/sqlite.yaml). The token authenticator, an admin and a user token in files under `data`, lands with step 6.1 of the implementation plan.
+The `anonymous` plugin accepts every request as the principal named `anonymous`, so anyone who can reach the server has the whole of the API. It is what the no-file profile runs, and `serve` logs a warning at start whenever it is selected. Select it in a file only behind something that has already decided who can reach the server.
+
+The `token` plugin holds two tokens, each in a file under `data`: the admin token in `admin.token` and the user token in `api.token`. A request whose `Authorization` header is `Bearer` and one of them reaches the API as the principal named `admin` with role `admin`, or named `user` with role `user`; any other request is answered `401`. No route tells the two roles apart yet. At a start where either file is missing, the plugin generates it with mode `0600`: 160 random bits as 32 lowercase base32 characters in groups of four joined by dashes, such as `abcd-efgh-ijkl-mnop-qrst-uvwx-yz23-4567`. The start logs the path of each file it generated and never a token; read the token from the file. An operator may write their own token into a file instead, of at least 32 characters; whitespace around it is ignored.
+
+At every start the plugin reads both files and keeps only the SHA-256 of each token. The start fails, naming the file, when a file's mode lets group or other access it, when a file cannot be read, is larger than 4096 bytes or holds fewer than 32 characters, and when both files hold the same token. Fix a mode with `chmod 600`; the plugin never changes a mode and never replaces a file it found. To replace a token, delete its file and restart, and the server generates a new one. The files are as secret as `entity.jwk` beside them: back them up with the store, or plan to replace both tokens when the volume is restored without them. The conformance workflow's [sqlite profile](../.github/conformance/sqlite.yaml) selects this plugin.
 
 ### The `signer` block
 

@@ -26,6 +26,18 @@ An interface the server consumes with a working default, so the server runs with
 
 One implementation of a replaceable part, selected by `name` in that part's block of the configuration file and configured by the block's `config` map, which only the plugin reads. A plugin is a package implementing the interface, an exported `Config` struct with YAML tags, and one entry in the table for that part in `main`.
 
+## Token
+
+A credential of the `token` authenticator: a random string the server generates into a file under the data directory, which a client sends as `Authorization: Bearer`. There are two, the admin token in `admin.token` and the user token in `api.token`; the server keeps only their SHA-256. _Avoid_: API key, bootstrap key.
+
+## Admin
+
+The role of the admin token's principal, for the operator: everything the user role may do, and the routes that need admin, such as reject. _Avoid_: root, owner.
+
+## User
+
+The role of the user token's principal, for the operator's clients and the conformance runner: the reference API except the routes that need admin. _Avoid_: member.
+
 ## Memory store
 
 The `sqlite` store opened at `:memory:`: the local profile's store, the same code as the durable store under `/data` with nothing kept past exit. Not a test double.

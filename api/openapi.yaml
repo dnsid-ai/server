@@ -4,8 +4,8 @@ info:
   version: 0.1.0
   description: |
     The HTTP API this server defines beyond the spec surface: agent
-    registration and lifecycle under `/api/v1`, API keys for the one tenant,
-    and the health and version routes. A second implementation of the
+    registration and lifecycle under `/api/v1`, and the health and version
+    routes. A second implementation of the
     registry role may adopt it for compatibility; the DNSid specification
     does not require it.
 
@@ -22,8 +22,6 @@ tags:
     description: Health and version.
   - name: agents
     description: Agent registration and lifecycle.
-  - name: api-keys
-    description: API keys of the one tenant.
   - name: log
     description: Agent-signed entries for the lifecycle log.
   - name: self-managed
@@ -578,80 +576,16 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /api/v1/api-keys:
-    get:
-      operationId: listAPIKeys
-      summary: List API keys
-      tags: [api-keys]
-      responses:
-        "200":
-          description: Every key of the tenant, revoked ones included.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIKeyListResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        default:
-          $ref: "#/components/responses/Error"
-    post:
-      operationId: createAPIKey
-      summary: Create an API key
-      description: The secret is returned once, in this response.
-      tags: [api-keys]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/APIKeyCreateRequest"
-      responses:
-        "201":
-          description: The new key, including its secret.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIKeyCreateResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        default:
-          $ref: "#/components/responses/Error"
-
-  /api/v1/api-keys/{key_id}:
-    delete:
-      operationId: revokeAPIKey
-      summary: Revoke an API key
-      tags: [api-keys]
-      parameters:
-        - name: key_id
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "204":
-          description: The key is revoked.
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        default:
-          $ref: "#/components/responses/Error"
-
 components:
   securitySchemes:
     apiKeyAuth:
       type: http
       scheme: bearer
-      description: An API key of the tenant, passed as a bearer token in the Authorization header.
+      description: |
+        One of the server's two tokens, the admin token or the user token,
+        passed as a bearer token in the Authorization header. The token
+        authenticator writes them to files under the data directory on its
+        first start.
     bearerAuth:
       type: http
       scheme: bearer
@@ -1259,71 +1193,3 @@ components:
           description: Why the entry was rejected, when it was.
       required: [state, entry_hash]
 
-    APIKeyCreateRequest:
-      type: object
-      properties:
-        name:
-          type: string
-        expires_at:
-          type: string
-          format: date-time
-          nullable: true
-      required: [name]
-
-    APIKeyCreateResponse:
-      type: object
-      properties:
-        id:
-          type: string
-        name:
-          type: string
-        prefix:
-          type: string
-        key:
-          type: string
-          description: The secret. It is not returned again.
-        created_at:
-          type: string
-          format: date-time
-        expires_at:
-          type: string
-          format: date-time
-          nullable: true
-      required: [id, name, prefix, key, created_at]
-
-    APIKeyListItem:
-      type: object
-      properties:
-        id:
-          type: string
-        name:
-          type: string
-        prefix:
-          type: string
-        created_by:
-          type: string
-        created_at:
-          type: string
-          format: date-time
-        expires_at:
-          type: string
-          format: date-time
-          nullable: true
-        last_used_at:
-          type: string
-          format: date-time
-          nullable: true
-        revoked_at:
-          type: string
-          format: date-time
-          nullable: true
-      required: [id, name, prefix, created_by, created_at]
-
-    APIKeyListResponse:
-      type: object
-      properties:
-        keys:
-          type: array
-          items:
-            $ref: "#/components/schemas/APIKeyListItem"
-      required: [keys]

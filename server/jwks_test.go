@@ -58,7 +58,7 @@ func fetchJWKS(t *testing.T, h http.Handler, host string) (*http.Response, *dnsi
 // and alg the agent sent and is the key the agent registered.
 func TestOperationalKeyDocument(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous, Registry: r})
 	sent := publicJWK(t)
 	resp := create(t, h, `{"managed":true,"public_key":`+string(sent)+`}`)
 	resp.Body.Close()
@@ -111,7 +111,7 @@ func TestOperationalKeyDocument(t *testing.T) {
 // requires whatever the agent sent.
 func TestOperationalKeyDocumentCompletesKey(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous, Registry: r})
 	bare := testkeys.JWK(t, "ed25519-bare")
 	resp := create(t, h, `{"managed":true,"domain":"bare.agents.example.test","public_key":`+string(bare)+`}`)
 	resp.Body.Close()
@@ -135,7 +135,7 @@ func TestOperationalKeyDocumentCompletesKey(t *testing.T) {
 // cacheable for five minutes as the key was.
 func TestOperationalKeyDocumentByState(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous, Registry: r})
 	resp := create(t, h, `{"managed":true,"domain":"alice.agents.example.test","public_key":`+string(publicJWK(t))+`}`)
 	resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
@@ -171,7 +171,7 @@ func TestOperationalKeyDocumentByState(t *testing.T) {
 // zone among them, and it is read with GET only.
 func TestOperationalKeyDocumentRefusals(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: Anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous, Registry: r})
 	fqdn := registerAgent(t, h)
 
 	t.Run("another path on the agent host", func(t *testing.T) {

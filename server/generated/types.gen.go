@@ -266,41 +266,6 @@ func (e SubmissionState) Valid() bool {
 	}
 }
 
-// APIKeyCreateRequest defines model for APIKeyCreateRequest.
-type APIKeyCreateRequest struct {
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
-	Name      string     `json:"name"`
-}
-
-// APIKeyCreateResponse defines model for APIKeyCreateResponse.
-type APIKeyCreateResponse struct {
-	CreatedAt time.Time  `json:"created_at"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
-	Id        string     `json:"id"`
-
-	// Key The secret. It is not returned again.
-	Key    string `json:"key"`
-	Name   string `json:"name"`
-	Prefix string `json:"prefix"`
-}
-
-// APIKeyListItem defines model for APIKeyListItem.
-type APIKeyListItem struct {
-	CreatedAt  time.Time  `json:"created_at"`
-	CreatedBy  string     `json:"created_by"`
-	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
-	Id         string     `json:"id"`
-	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
-	Name       string     `json:"name"`
-	Prefix     string     `json:"prefix"`
-	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
-}
-
-// APIKeyListResponse defines model for APIKeyListResponse.
-type APIKeyListResponse struct {
-	Keys []APIKeyListItem `json:"keys"`
-}
-
 // Agent One agent as the list route returns it.
 type Agent struct {
 	CreatedAt     time.Time `json:"created_at"`
@@ -767,6 +732,3 @@ type SubmitPreparedEventJSONRequestBody = PreparedEntry
 
 // PrepareKeyRotationJSONRequestBody defines body for PrepareKeyRotation for application/json ContentType.
 type PrepareKeyRotationJSONRequestBody = PrepareKeyRotationRequest
-
-// CreateAPIKeyJSONRequestBody defines body for CreateAPIKey for application/json ContentType.
-type CreateAPIKeyJSONRequestBody = APIKeyCreateRequest

@@ -14,7 +14,7 @@ A depguard rule in `.golangci.yml` refuses an import of any other package of our
 
 A run goes like this:
 
-1. `--base-url` names the target's reference API and `--resolver` the nameserver the runner resolves through. The suites to run are positional, in the order given; none means every suite that has scenarios and that the flags reach, in table order: `spec` needs `--resolver`, the others `--base-url`. `--apex-zone` names a zone the target holds whose own name the apex scenario registers. Without it that scenario is skipped, since the runner cannot name a zone it was not told.
+1. `--base-url` names the target's reference API and `--resolver` the nameserver the runner resolves through. The suites to run are positional, in the order given; none means every suite that has scenarios and that the flags reach, in table order: `spec` needs `--resolver`, the others `--base-url`. `--apex-zone` names a zone the target holds whose own name the apex scenario registers. Without it that scenario is skipped, since the runner cannot name a zone it was not told. `--token` is sent as `Authorization: Bearer` on every request to the `--base-url` origin, dnsid-go's client among them, and on no other host; `--admin-token` only by a scenario that needs admin. Without them the `auth` scenarios that need them are skipped.
 2. When the `spec` suite is to run, the runner resolves the agent's `_dnsid` record once, before anything else: the agent `--agent-fqdn` names, or, with `--base-url` and no name, one it registers and activates now through `RegisterAgent`. The record, or the error that stopped the lookup, goes on the `Target` for the spec Background.
 3. godog runs every scenario in those suites' feature files, features in file-name order and scenarios in file order, unless `--tags` excludes it.
 4. A scenario's steps run in order, the Background's first. The first step that does not pass ends the scenario.
@@ -37,6 +37,7 @@ dnsid-conformance --base-url http://localhost:8080                            # 
 dnsid-conformance --base-url http://localhost:8080 --resolver 127.0.0.1:15353  # the spec suite too, for an agent the runner registers
 dnsid-conformance --agent-fqdn agent.example.test --resolver 192.0.2.53:53    # the spec suite alone, for a published agent
 dnsid-conformance --base-url http://localhost:8080 core                       # one suite
+dnsid-conformance --base-url http://localhost:8080 --token "$(cat /data/api.token)" --admin-token "$(cat /data/admin.token)"  # a server running the token authenticator
 dnsid-conformance --base-url http://localhost:8080 --tags=@register           # one scenario
 dnsid-conformance --base-url http://localhost:8080 --format dnsid-pretty,dnsid-markdown:report.md
 dnsid-conformance --base-url http://localhost:8080 --tui core                 # step through, see each request and the server's state
