@@ -28,8 +28,11 @@ const (
 )
 
 // minLength is the shortest token a file may hold, the length of a
-// generated one without its dashes.
-const minLength = 32
+// generated one without its dashes; maxSize is the largest file.
+const (
+	minLength = 32
+	maxSize   = 4096
+)
 
 // Token is the authenticator selected by auth: {name: token}. It keeps
 // the SHA-256 of the admin token and of the user token and nothing else.
@@ -52,8 +55,9 @@ type Config struct{}
 // Open reads AdminFile and UserFile under dir, first
 // generating either that is missing with mode 0600. It returns an error
 // naming the file, and leaves the file as it is, when the file's mode lets
-// group or other access it, when it cannot be read, or when it holds fewer
-// than 32 characters; and an error when both files hold the same token.
+// group or other access it, when it cannot be read, when it is larger than
+// 4096 bytes, or when it holds fewer than 32 characters; and an error when
+// both files hold the same token.
 func Open(dir string) (*Token, error) {
 	t := &Token{}
 	for _, f := range []struct {
@@ -87,7 +91,7 @@ func Open(dir string) (*Token, error) {
 // there, and reports whether it wrote one.
 func createToken(path string) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return false, fmt.Errorf("token file %s: %w", path, err)
+		return false, fmt.Errorf("token file: %w", err)
 	}
 	// O_EXCL, so a file already there, whatever it holds, is never replaced.
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -95,12 +99,9 @@ func createToken(path string) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("token file %s: %w", path, err)
+		return false, fmt.Errorf("token file: %w", err)
 	}
-	token, err := newToken()
-	if err == nil {
-		_, err = io.WriteString(f, token+"\n")
-	}
+	_, err = io.WriteString(f, newToken()+"\n")
 	if err == nil {
 		err = f.Sync()
 	}
@@ -108,24 +109,22 @@ func createToken(path string) (bool, error) {
 		err = cerr
 	}
 	if err != nil {
-		return false, fmt.Errorf("token file %s: %w", path, err)
+		return false, fmt.Errorf("token file: %w", err)
 	}
 	return true, nil
 }
 
 // newToken is 160 random bits as lowercase base32 without padding, in
 // groups of four joined by dashes.
-func newToken() (string, error) {
+func newToken() string {
 	var b [20]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
+	rand.Read(b[:]) // never returns an error since Go 1.24
 	s := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b[:]))
 	groups := make([]string, 0, len(s)/4)
 	for i := 0; i < len(s); i += 4 {
 		groups = append(groups, s[i:i+4])
 	}
-	return strings.Join(groups, "-"), nil
+	return strings.Join(groups, "-")
 }
 
 // readToken returns the token in the file at path, trimmed of surrounding
@@ -133,19 +132,22 @@ func newToken() (string, error) {
 func readToken(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", fmt.Errorf("token file %s: %w", path, err)
+		return "", fmt.Errorf("token file: %w", err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return "", fmt.Errorf("token file %s: %w", path, err)
+		return "", fmt.Errorf("token file: %w", err)
 	}
 	if perm := info.Mode().Perm(); perm&0o077 != 0 {
 		return "", fmt.Errorf("token file %s has mode %04o, which lets group or other access it; run chmod 600 on it", path, perm)
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, 4096))
+	if info.Size() > maxSize {
+		return "", fmt.Errorf("token file %s holds %d bytes, want at most %d", path, info.Size(), maxSize)
+	}
+	raw, err := io.ReadAll(f)
 	if err != nil {
-		return "", fmt.Errorf("token file %s: %w", path, err)
+		return "", fmt.Errorf("token file: %w", err)
 	}
 	token := strings.TrimSpace(string(raw))
 	if len(token) < minLength {
@@ -173,12 +175,9 @@ func (t *Token) Authenticate(r *http.Request) (*server.Principal, error) {
 	var found *server.Principal
 	for i := range t.tokens {
 		if subtle.ConstantTimeCompare(sum[:], t.tokens[i].sum[:]) == 1 {
-			found = &t.tokens[i].principal
+			p := t.tokens[i].principal
+			found = &p
 		}
 	}
-	if found == nil {
-		return nil, nil
-	}
-	p := *found
-	return &p, nil
+	return found, nil
 }

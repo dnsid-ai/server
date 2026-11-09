@@ -143,6 +143,11 @@ func TestOpenRefuses(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, nil, 0o600))
 			return path
 		}, "0 characters"},
+		{"a file larger than 4096 bytes", func(t *testing.T, dir string) string {
+			path := filepath.Join(dir, AdminFile)
+			require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("a", maxSize+1)), 0o600))
+			return path
+		}, "4097 bytes"},
 		{"a file that cannot be read", func(t *testing.T, dir string) string {
 			path := filepath.Join(dir, AdminFile)
 			require.NoError(t, os.Mkdir(path, 0o700))

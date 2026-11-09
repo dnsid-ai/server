@@ -788,12 +788,6 @@ func checkRotation(ref string, entry []byte, issued time.Time, current map[strin
 	return 0, "", next
 }
 
-// stubLog is the stub's log: the entries it holds, fewer than a tile's
-// worth, served under the prefix the stub's record names as a policy
-// document naming a log key and one witness, both generated at mount, a
-// checkpoint over the entries signed by the log key and cosigned by the
-// witness at the time of the read, and the one level-zero tile and entry
-// bundle the entries make. An empty log has no tiles.
 // The tokens tokenStub accepts.
 const (
 	stubToken      = "stub-user-token"
@@ -822,6 +816,12 @@ func tokenStub(t *testing.T) string {
 	return srv.URL
 }
 
+// stubLog is the stub's log: the entries it holds, fewer than a tile's
+// worth, served under the prefix the stub's record names as a policy
+// document naming a log key and one witness, both generated at mount, a
+// checkpoint over the entries signed by the log key and cosigned by the
+// witness at the time of the read, and the one level-zero tile and entry
+// bundle the entries make. An empty log has no tiles.
 type stubLog struct {
 	mu      sync.Mutex
 	entries [][]byte

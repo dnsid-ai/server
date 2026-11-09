@@ -83,7 +83,7 @@ func fetchEntityJWKS(t *testing.T, h http.Handler, host string) (*http.Response,
 func TestEntityKeyDocument(t *testing.T) {
 	signer := fixtureSigner(t)
 	r := newRegistryWithSigner(t, "agents.example.test", "example.test", "https://registry.example.test", signer)
-	h := New(Deps{Authenticator: anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous, Registry: r})
 	thumbprint := testkeys.Thumbprint(t, "ed25519-a")
 
 	for name, host := range map[string]string{
@@ -141,7 +141,7 @@ func TestEntityKeyDocument(t *testing.T) {
 	})
 
 	t.Run("without a registry", func(t *testing.T) {
-		resp := serveOn(t, New(Deps{Authenticator: anonymous{}}), "example.test", registry.EntityKeyPath)
+		resp := serveOn(t, New(Deps{Authenticator: anonymous}), "example.test", registry.EntityKeyPath)
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 	})
@@ -152,7 +152,7 @@ func TestEntityKeyDocument(t *testing.T) {
 // operational key.
 func TestEntityKeyIsNotTheOperationalKey(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: anonymous{}, Registry: r})
+	h := New(Deps{Authenticator: anonymous, Registry: r})
 	fqdn := registerAgent(t, h)
 	_, entity := fetchEntityJWKS(t, h, "agents.example.test")
 	_, operational, _ := fetchJWKS(t, h, fqdn)

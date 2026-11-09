@@ -73,7 +73,7 @@ func errorBody(t *testing.T, body []byte) generated.ErrorResponse {
 func TestTLogReadSurface(t *testing.T) {
 	l := openTLog(t)
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
-	h := New(Deps{Authenticator: anonymous{}, Registry: r, TransparencyLog: l})
+	h := New(Deps{Authenticator: anonymous, Registry: r, TransparencyLog: l})
 
 	t.Run("policy document", func(t *testing.T) {
 		resp, body := read(t, h, http.MethodGet, "/tlog/dnsid-policy")
@@ -159,7 +159,7 @@ func TestTLogReadSurface(t *testing.T) {
 // TestTLogUnavailable checks a server built with no log: every log route
 // answers 503 tlog_unavailable in the error shape.
 func TestTLogUnavailable(t *testing.T) {
-	h := New(Deps{Authenticator: anonymous{}})
+	h := New(Deps{Authenticator: anonymous})
 	for _, path := range []string{"/tlog/checkpoint", "/tlog/dnsid-policy", "/tlog/tile/0/000", "/tlog/tile/entries/000"} {
 		t.Run(path, func(t *testing.T) {
 			resp, body := read(t, h, http.MethodGet, path)

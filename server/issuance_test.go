@@ -87,7 +87,7 @@ func issuanceServerWith(t *testing.T, l issuanceLog, codes ErrorCodes) (http.Han
 	}
 	r, err := newWithDefaults(t, store, opts)
 	require.NoError(t, err)
-	h := New(Deps{Authenticator: anonymous{}, Registry: r, TransparencyLog: l, ErrorCodes: codes})
+	h := New(Deps{Authenticator: anonymous, Registry: r, TransparencyLog: l, ErrorCodes: codes})
 	require.Equal(t, issuanceFQDN, registerAgent(t, h))
 	return h, r, store
 }
@@ -457,7 +457,7 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 	})
 
 	t.Run("without a registry", func(t *testing.T) {
-		h := New(Deps{Authenticator: anonymous{}})
+		h := New(Deps{Authenticator: anonymous})
 		resp, _ := getPrepared(t, h, issuanceFQDN)
 		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 		resp, _ = postEntry(t, h, issuanceFQDN, "events", "", []byte(`{}`))
