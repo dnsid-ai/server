@@ -90,6 +90,7 @@ func TestTokenGoesToBaseURLAlone(t *testing.T) {
 }
 
 func TestNotTheToken(t *testing.T) {
-	assert.Equal(t, "abcd-efgh-zzzz", notTheToken("abcd-efgh-ijkl"))
-	assert.Equal(t, "abcd-efgh-aaaa", notTheToken("abcd-efgh-zzzz"))
+	assert.Equal(t, "abcd-efgh-aaaa", notTheToken("abcd-efgh-ijkl", ""))
+	assert.Equal(t, "abcd-efgh-bbba", notTheToken("abcd-efgh-aaab", ""))
+	assert.Equal(t, "abcd-efgh-bbbb", notTheToken("abcd-efgh-ijkl", "abcd-efgh-aaaa"), "the admin token is skipped")
 }

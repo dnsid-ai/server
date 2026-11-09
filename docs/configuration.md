@@ -17,7 +17,7 @@ store:
   config:
     path: /data/registry.db
 auth:
-  name: anonymous
+  name: token
 signer:
   name: file
 ```

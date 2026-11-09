@@ -32,24 +32,27 @@ func (w *world) readWithNoCredential(ctx context.Context, path string) error {
 }
 
 func (w *world) readWithWrongToken(ctx context.Context, path string) error {
-	return w.read(withAuthorization(ctx, "Bearer "+notTheToken(TargetFrom(ctx).Token)), path)
+	target := TargetFrom(ctx)
+	return w.read(withAuthorization(ctx, "Bearer "+notTheToken(target.Token, target.AdminToken)), path)
 }
 
 func (w *world) readWithAdminToken(ctx context.Context, path string) error {
 	return w.read(withAuthorization(ctx, "Bearer "+TargetFrom(ctx).AdminToken), path)
 }
 
-// notTheToken is token with its last four characters replaced.
-func notTheToken(token string) string {
-	const n = 4
-	if len(token) < n {
-		return token + "-not"
+// notTheToken is token with each of its last four characters replaced by
+// one that matches neither token nor admin at that position.
+func notTheToken(token, admin string) string {
+	b := []byte(token)
+	for i := max(len(b)-4, 0); i < len(b); i++ {
+		for _, c := range []byte("abc") {
+			if c != token[i] && (i >= len(admin) || c != admin[i]) {
+				b[i] = c
+				break
+			}
+		}
 	}
-	suffix := "zzzz"
-	if strings.HasSuffix(token, suffix) {
-		suffix = "aaaa"
-	}
-	return token[:len(token)-n] + suffix
+	return string(b)
 }
 
 // asksForBearer checks that the last answer's WWW-Authenticate header
