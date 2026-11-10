@@ -270,22 +270,19 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	if err != nil {
 		return err
 	}
-	// Each part gets the logger and gives its metrics, under the name of
-	// its block, through the optional hooks in components.
-	parts := []struct {
-		name string
-		part any
-	}{{"store", st}, {"signer", signer}, {"dns", dns}, {"tlog", tl.openedLog}, {"events", events}, {"auth", auth}, {"journal", pending}, {"registry", reg}}
+	// Each part gets the logger and gives its metrics through the optional
+	// hooks in components.
+	parts := []any{st, signer, dns, tl.openedLog, events, auth, pending, reg}
 	metrics := prometheus.NewRegistry()
 	metrics.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	for _, p := range parts {
-		if c, ok := p.part.(components.LoggerApplier); ok {
+	for _, c := range parts {
+		if c, ok := c.(components.LoggerApplier); ok {
 			c.ApplyLogger(logger)
 		}
-		if c, ok := p.part.(components.MetricsProvider); ok {
+		if c, ok := c.(components.MetricsProvider); ok {
 			for _, collector := range c.ProvideMetrics() {
 				if err := metrics.Register(collector); err != nil {
-					return fmt.Errorf("%s: metrics: %w", p.name, err)
+					return fmt.Errorf("metrics: %w", err)
 				}
 			}
 		}

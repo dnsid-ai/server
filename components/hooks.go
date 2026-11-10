@@ -19,7 +19,7 @@ type LoggerApplier interface {
 // serve registers what it returns on the server's Prometheus registry
 // once every part is built, before the server starts; a collector the
 // registry refuses, such as one repeating a registered name, fails the
-// start naming the part.
+// start.
 type MetricsProvider interface {
 	ProvideMetrics() []prometheus.Collector
 }

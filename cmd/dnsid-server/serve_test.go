@@ -875,7 +875,7 @@ func (duplicateMetrics) ProvideMetrics() []prometheus.Collector {
 }
 
 // TestProvideMetricsRefused: a part whose collector the metrics registry
-// refuses fails the start with the part named.
+// refuses fails the start with the metric named.
 func TestProvideMetricsRefused(t *testing.T) {
 	dnsProviders["duplicate"] = func(_ config.Plugin, zone, _ string) (registry.DNSProvider, error) {
 		return duplicateMetrics{dnsmemory.New(zone)}, nil
@@ -886,7 +886,7 @@ func TestProvideMetricsRefused(t *testing.T) {
 	file.DNS = config.Plugin{Name: "duplicate"}
 	err := serve(context.Background(), file, true)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "dns: metrics: ")
+	assert.Contains(t, err.Error(), "metrics: ")
 	assert.Contains(t, err.Error(), "go_goroutines")
 }
 
