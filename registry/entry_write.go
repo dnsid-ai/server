@@ -206,7 +206,6 @@ func (r *Registry) resume(ctx context.Context, fqdn string) (*Agent, bool, error
 	// Attempts are recorded under ctx, so the timeout itself counts; once
 	// ctx has ended nothing is logged.
 	record := func(e *PendingEntry, cause error) {
-		e.Attempts++
 		err := r.journal.RecordAttempt(ctx, fqdn, e.Sequence, cause)
 		if ctx.Err() != nil {
 			return
@@ -214,7 +213,7 @@ func (r *Registry) resume(ctx context.Context, fqdn string) (*Agent, bool, error
 		if err != nil {
 			r.logger.Error("journal write failed", "fqdn", fqdn, "seq", e.Sequence, "error", err)
 		}
-		r.logger.Warn("log entry attempt failed", "fqdn", fqdn, "seq", e.Sequence, "type", e.Type, "attempts", e.Attempts, "error", cause)
+		r.logger.Warn("a failure occurred while attempting a log entry", "fqdn", fqdn, "seq", e.Sequence, "type", e.Type, "error", cause)
 	}
 	queue, err := r.journal.Pending(ctx, fqdn)
 	if err != nil {
@@ -225,12 +224,8 @@ func (r *Registry) resume(ctx context.Context, fqdn string) (*Agent, bool, error
 	}
 	agent, err := r.store.GetAgent(ctx, fqdn)
 	if len(queue) == 0 || err != nil {
-		cause := err
-		if errors.Is(err, ErrAgentNotFound) {
-			cause = fmt.Errorf("%w: the store holds no agent %s", errContradicted, fqdn)
-		}
 		if err != nil && len(queue) > 0 {
-			record(queue[0], cause)
+			record(queue[0], err)
 		}
 		return agent, len(queue) > 0, err
 	}

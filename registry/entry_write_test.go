@@ -524,7 +524,7 @@ func TestActivateRecovers(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, left, 1, "the row stays on every run")
 			assert.Equal(t, nobody, left[0].FQDN)
-			assert.Contains(t, left[0].LastError, "the store holds no agent "+nobody)
+			assert.Equal(t, registry.ErrAgentNotFound.Error(), left[0].LastError)
 		}
 		assertLogSize(t, l, 0)
 	})
@@ -698,11 +698,11 @@ func TestRunLogsAttemptFailed(t *testing.T) {
 		result, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
 		require.Equal(t, registry.SubmissionSubmitting, result.State)
-		want := `level=WARN msg="log entry attempt failed" fqdn=` + recordFQDN + ` seq=0 type=ISSUANCE attempts=1 error="the log refuses the entry"` + "\n"
+		want := `level=WARN msg="a failure occurred while attempting a log entry" fqdn=` + recordFQDN + ` seq=0 type=ISSUANCE error="the log refuses the entry"` + "\n"
 		assert.Eventually(t, func() bool { return strings.Contains(logs.String(), want) }, 5*time.Second, 10*time.Millisecond)
 		stop()
 		<-done
-		assert.Equal(t, 1, strings.Count(logs.String(), "log entry attempt failed"), logs.String())
+		assert.Equal(t, 1, strings.Count(logs.String(), "a failure occurred while attempting a log entry"), logs.String())
 	})
 	t.Run("store read", func(t *testing.T) {
 		store := newFaultyStore(t)
@@ -714,7 +714,7 @@ func TestRunLogsAttemptFailed(t *testing.T) {
 		store.getFails.Store(1)
 		_, err = r.ResumePending(ctx)
 		require.NoError(t, err)
-		assert.Equal(t, `level=WARN msg="log entry attempt failed" fqdn=`+recordFQDN+` seq=0 type=ISSUANCE attempts=1 error="the store is down"`+"\n", logs.String())
+		assert.Equal(t, `level=WARN msg="a failure occurred while attempting a log entry" fqdn=`+recordFQDN+` seq=0 type=ISSUANCE error="the store is down"`+"\n", logs.String())
 	})
 }
 
@@ -736,7 +736,7 @@ func TestRunLogsJournalFailed(t *testing.T) {
 		_, err := r.ResumePending(ctx)
 		require.NoError(t, err)
 		assert.Contains(t, logs.String(), `level=ERROR msg="journal write failed" fqdn=`+agent.FQDN+` seq=0 error="the journal is down"`+"\n")
-		assert.Contains(t, logs.String(), `level=WARN msg="log entry attempt failed" fqdn=`+agent.FQDN+` seq=0 type=MIGRATION attempts=1 error="registry: no finish for a MIGRATION entry"`+"\n")
+		assert.Contains(t, logs.String(), `level=WARN msg="a failure occurred while attempting a log entry" fqdn=`+agent.FQDN+` seq=0 type=MIGRATION error="registry: no finish for a MIGRATION entry"`+"\n")
 	})
 	t.Run("read", func(t *testing.T) {
 		before := len(logs.String())
