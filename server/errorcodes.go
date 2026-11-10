@@ -217,7 +217,7 @@ func (c ErrorCodes) responseError(w http.ResponseWriter, r *http.Request, err er
 }
 
 // logFailure writes one line for a request answered status because of
-// err, unless the request's context was cancelled.
+// err, unless err is a cancelled context.
 func (c ErrorCodes) logFailure(r *http.Request, status int, err error) {
 	if errors.Is(err, context.Canceled) {
 		return

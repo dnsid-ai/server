@@ -29,7 +29,8 @@ type Deps struct {
 	// refusal. The zero value is the default profile.
 	ErrorCodes ErrorCodes
 	// Logger receives one line for each request answered 500, and for a
-	// submit the log did not take. Nil means slog.Default.
+	// submit answered 503 because the log did not answer. Nil means
+	// slog.Default.
 	Logger *slog.Logger
 }
 

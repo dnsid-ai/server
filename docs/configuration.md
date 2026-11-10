@@ -133,18 +133,18 @@ Every failure the server meets after it starts writes one line, with its cause, 
 | Failure | Level and `msg` | Keys | What to look at |
 |---|---|---|---|
 | A request answered 500, or a submit answered 503 `tlog_unavailable` because the log did not answer before anything was journaled | ERROR `request failed` | `method`, `path`, `status`, `error` | The `error`: the store, the entity key's signer, a log read or the journal. The response body carries no detail. |
-| An attempt at a journaled entry failed: a store move, a DNS write, a lookup, an append or the finish after it, whether in the background append after a submit's 202, a request or a run of the resume pending process; or the store could not read the agent first | WARN `log entry attempt failed` | `fqdn`, `seq`, `type`, `attempts`, `error` | The `error` names the log, the DNS provider or the store. `attempts` counts this attempt. The entry stays in the journal, and the next run retries it. A log that stops publishing checkpoints shows up here once an entry waits on it. |
+| An attempt at a journaled entry failed: a store move, a DNS write, a lookup, an append or the finish after it, whether in the background append after a submit's 202, a request or a run of the resume pending process; or the store failed to read the agent first | WARN `log entry attempt failed` | `fqdn`, `seq`, `type`, `attempts`, `error` | The `error` names the log, the DNS provider or the store. `attempts` counts this attempt. The entry stays in the journal, and the next run retries it. A log that stops publishing checkpoints shows up here once an entry waits on it. |
 | Recording a failed attempt in the journal failed | ERROR `journal write failed` | `fqdn`, `seq`, `error` | The data volume, such as a full disk. The attempt's own line follows, and `attempts` stops rising while the journal cannot be written. |
 | Reading an agent's entries from the journal failed | ERROR `journal read failed` | `fqdn`, `error` | The data volume. |
-| A run of the resume pending process could not read the journal | WARN `resuming pending log entries` | `error` | The data volume. |
-| An entry is still in the journal after a run of the resume pending process | WARN `pending log entry` | `fqdn`, `seq`, `type`, `age`, `attempts`, `last_error` | One line per entry per run, also for an entry no attempt touched in that run, such as one another call held. `age` is the time since the entry was journaled: nanoseconds in JSON, such as `1h0m0s` in text. See [The `tlog` block](#the-tlog-block). |
+| A run of the resume pending process failed to read the journal | WARN `resuming pending log entries` | `error` | The data volume. |
+| An entry is still in the journal after a run of the resume pending process | WARN `pending log entry` | `fqdn`, `seq`, `type`, `age`, `attempts`, `last_error` | One line per entry per run, also for an entry no attempt touched in that run, such as one another call held. `age` is the time since the entry was journaled, in nanoseconds in JSON and as a duration such as `1h0m0s` in text. See [The `tlog` block](#the-tlog-block). |
 | The start failed | ERROR `dnsid-server failed`, then exit status 1 | `error` | The `error` names the field, plugin or file. A failure before the file's `log_format` is read is written in JSON. |
 | Closing the log, the journal or the store at shutdown failed | ERROR `closing the log`, `closing the journal` or `closing the store` | `error` | The data volume. |
 
 A JSON line looks like this:
 
 ```json
-{"time":"2026-11-09T10:00:00.000000000Z","level":"WARN","msg":"log entry attempt failed","fqdn":"alice.agents.example.com","seq":0,"type":"ISSUANCE","attempts":1,"error":"..."}
+{"time":"2026-11-09T10:00:00.123456789Z","level":"WARN","msg":"log entry attempt failed","fqdn":"alice.agents.example.com","seq":0,"type":"ISSUANCE","attempts":1,"error":"..."}
 ```
 
 `GET /health` answers 200 whatever the log says: it is liveness only, and the server keeps accepting submits while the log or the DNS provider fails.
