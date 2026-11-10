@@ -827,12 +827,21 @@ func TestRunCountsJournalFailed(t *testing.T) {
 		require.ErrorIs(t, err, errJournalDown)
 		assert.Equal(t, 1.0, counter(t, reg, "dnsid_journal_failures_total", "op", "read"))
 	})
+	t.Run("re-read", func(t *testing.T) {
+		// resume's own read fails, then the run's re-read of the agent.
+		j.pendingFails.Store(2)
+		_, err := r.ResumePending(ctx)
+		require.ErrorIs(t, err, errJournalDown)
+		assert.Equal(t, 3.0, counter(t, reg, "dnsid_journal_failures_total", "op", "read"))
+		assert.Equal(t, 1.0, gauge(t, reg, "dnsid_pending_log_entries"))
+		assert.Equal(t, 3600.0, gauge(t, reg, "dnsid_pending_log_entry_oldest_age_seconds"))
+	})
 	t.Run("list", func(t *testing.T) {
 		require.NoError(t, j.Journal.(*registry.MemoryJournal).Complete(ctx, agent.FQDN, 0, 0))
 		j.listFails.Store(1)
 		_, err := r.ResumePending(ctx)
 		require.ErrorIs(t, err, errJournalDown)
-		assert.Equal(t, 2.0, counter(t, reg, "dnsid_journal_failures_total", "op", "read"))
+		assert.Equal(t, 4.0, counter(t, reg, "dnsid_journal_failures_total", "op", "read"))
 		assert.Equal(t, 1.0, gauge(t, reg, "dnsid_pending_log_entries"), "as the last run that read the journal left it")
 		assert.Equal(t, 3600.0, gauge(t, reg, "dnsid_pending_log_entry_oldest_age_seconds"))
 		n, err := testutil.GatherAndCount(reg, "dnsid_log_entry_attempt_failures_total", "dnsid_journal_failures_total", "dnsid_pending_log_entries", "dnsid_pending_log_entry_oldest_age_seconds")

@@ -866,28 +866,36 @@ func TestServeRejectsZoneTheProviderDoesNotHold(t *testing.T) {
 	assert.Contains(t, err.Error(), `"empty"`)
 }
 
-// duplicateMetrics is a provider whose metrics repeat a name the server
-// registers first.
-type duplicateMetrics struct{ registry.DNSProvider }
+// duplicateMetrics is a provider whose metrics repeat the name of one
+// the server registers itself.
+type duplicateMetrics struct {
+	registry.DNSProvider
+	name string
+}
 
-func (duplicateMetrics) ProvideMetrics() []prometheus.Collector {
-	return []prometheus.Collector{prometheus.NewGauge(prometheus.GaugeOpts{Name: "go_goroutines", Help: "a copy"})}
+func (d duplicateMetrics) ProvideMetrics() []prometheus.Collector {
+	return []prometheus.Collector{prometheus.NewGauge(prometheus.GaugeOpts{Name: d.name, Help: "a copy"})}
 }
 
 // TestProvideMetricsRefused: a part whose collector the metrics registry
-// refuses fails the start with the metric named.
+// refuses, a standard collector's name or a request metric's, fails the
+// start with the metric named.
 func TestProvideMetricsRefused(t *testing.T) {
-	dnsProviders["duplicate"] = func(_ config.Plugin, zone, _ string) (registry.DNSProvider, error) {
-		return duplicateMetrics{dnsmemory.New(zone)}, nil
+	for _, name := range []string{"go_goroutines", "http_requests_total"} {
+		t.Run(name, func(t *testing.T) {
+			dnsProviders["duplicate"] = func(_ config.Plugin, zone, _ string) (registry.DNSProvider, error) {
+				return duplicateMetrics{dnsmemory.New(zone), name}, nil
+			}
+			t.Cleanup(func() { delete(dnsProviders, "duplicate") })
+			captureLog(t)
+			file := localProfile()
+			file.DNS = config.Plugin{Name: "duplicate"}
+			err := serve(context.Background(), file, true)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "metrics: ")
+			assert.Contains(t, err.Error(), name)
+		})
 	}
-	t.Cleanup(func() { delete(dnsProviders, "duplicate") })
-	captureLog(t)
-	file := localProfile()
-	file.DNS = config.Plugin{Name: "duplicate"}
-	err := serve(context.Background(), file, true)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "metrics: ")
-	assert.Contains(t, err.Error(), "go_goroutines")
 }
 
 // TestServeApex: a file whose provider holds a second zone registers that

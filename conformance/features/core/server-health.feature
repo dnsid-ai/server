@@ -20,6 +20,7 @@ Feature: server-health
 
   @metrics
   Scenario: the server serves its metrics
-    When the runner reads /metrics
+    When the runner reads /health
+    And the runner reads /metrics
     Then the registry answers 200
     And the answer lists the metric http_requests_total
