@@ -155,7 +155,7 @@ A JSON line looks like this:
 
 | Name | Type | Labels | What it counts | What to look at |
 |---|---|---|---|---|
-| `http_requests_total` | counter | `method`, `route`, `status_code` | Every request answered, the `request failed` line's 500 and 503 among them under their `status_code`. `route` is the pattern that served the request, such as `/api/v1/agent/{fqdn}/status` or `/tlog/checkpoint`, or `unmatched` for a request no pattern served: a 404, a 405 from the mux, a 401, or a `CONNECT`; a method the server has no route for is `other`. | A rising 5xx rate; the `request failed` lines say why. |
+| `http_requests_total` | counter | `method`, `route`, `status_code` | Every request answered, the `request failed` line's 500 and 503 among them under their `status_code`. `route` is the pattern that served the request, such as `/api/v1/agent/{fqdn}/status` or `/tlog/checkpoint`, or `unmatched` for a request no pattern served: a 404, a 405 from the mux, a 401, a 500 from the host router or the authenticator, or a `CONNECT`. On an agent's host every path but the key document is `/`. A method outside `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS` is `other`. | A rising 5xx rate; the `request failed` lines say why. |
 | `http_request_duration_seconds` | histogram | the same | The time to answer, in the Prometheus client's default buckets from 5 ms to 10 s. | A route whose latency moves. |
 | `dnsid_log_entry_attempt_failures_total` | counter | `type` | Each `a failure occurred while attempting a log entry` line, by the entry's type. | The log, the DNS provider or the store, as that line's `error` says. |
 | `dnsid_journal_failures_total` | counter | `op`: `read` or `write` | Each `journal write failed` line as `write`, and each `journal read failed` or `resuming pending log entries` line as `read`. | The data volume. |
@@ -163,9 +163,9 @@ A JSON line looks like this:
 | `dnsid_pending_log_entry_oldest_age_seconds` | gauge | | The age of the oldest of them, 0 with none. | The same. |
 | `go_*`, `process_*` | the Prometheus client's standard collectors | | Goroutines, memory, garbage collection, open file descriptors, CPU. | |
 
-The two gauges are set at the end of each run of the resume pending process that read the whole journal, every `resume_interval`. A run that cannot read it counts one `read` failure and leaves them as they were. A log that stops integrating shows as the oldest age rising and attempt failures counting within one `resume_interval` of the first entry that needs it.
+The two gauges are set at the end of each run of the resume pending process that read the whole journal, every `resume_interval`. A run that cannot read it counts each failed read as a `read` failure and leaves them as they were. A log that stops integrating shows as the oldest age rising and attempt failures counting within one `resume_interval` of the first entry that needs it.
 
-A scrape configuration, with the user token read from the file the `token` plugin generated, or from a copy Prometheus can read:
+A scrape configuration. The server writes `api.token` with mode `0600` under its own user, so give Prometheus a copy its own user can read, and never mount the server's data volume into Prometheus, since the volume also holds the admin token and the keys:
 
 ```yaml
 scrape_configs:
@@ -174,10 +174,10 @@ scrape_configs:
       - targets: ["registry.example.com:8080"]
     authorization:
       type: Bearer
-      credentials_file: /data/api.token
+      credentials_file: /etc/prometheus/dnsid-api.token
 ```
 
-Three alerting rules to start from, with the default `resume_interval` of one minute:
+Four alerting rules to start from, with the default `resume_interval` of one minute. The last fires while the journal cannot be read or written, when the two gauges keep the values of the last run that read it:
 
 ```yaml
 groups:
@@ -198,6 +198,11 @@ groups:
         for: 5m
         annotations:
           summary: the server is answering 5xx
+      - alert: DNSidJournalFailing
+        expr: increase(dnsid_journal_failures_total[5m]) > 0
+        for: 5m
+        annotations:
+          summary: the pending-entry journal cannot be read or written
 ```
 
 ## Blocks

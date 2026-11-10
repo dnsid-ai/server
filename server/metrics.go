@@ -64,8 +64,8 @@ func (m *requestMetrics) wrap(next http.Handler) http.Handler {
 	})
 }
 
-// methodLabel keeps the label's values bounded: a method the server has
-// no route for is "other".
+// methodLabel keeps the label's values bounded: a method outside the
+// seven listed is "other".
 func methodLabel(method string) string {
 	switch method {
 	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions:

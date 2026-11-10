@@ -16,9 +16,10 @@ import (
 // Deps are the concrete values the handlers call. Each later slice adds a
 // field here as its surface lands; the composition root fills them in.
 type Deps struct {
-	// Authenticator establishes the principal of every /api/v1 request.
-	// Nil means no authenticator is configured: the server then refuses
-	// every /api/v1 request with 401, which is the deployment default.
+	// Authenticator establishes the principal of every /api/v1 request
+	// and every request to /metrics. Nil means no authenticator is
+	// configured: the server then refuses them all with 401, which is the
+	// deployment default.
 	Authenticator Authenticator
 	// Registry registers agents and drives them through the lifecycle,
 	// and the agents it holds are what the host router routes by. A
@@ -36,8 +37,11 @@ type Deps struct {
 	// slog.Default.
 	Logger *slog.Logger
 	// Metrics is the Prometheus registry the server counts its requests
-	// on and serves at /metrics, behind the authenticator. Nil means no
-	// counting and no route.
+	// on and serves at /metrics, behind the authenticator. New registers
+	// http_requests_total and http_request_duration_seconds on it and
+	// panics when it already holds either, so a registry serves one
+	// handler. Nil means no counting and no route; /metrics still needs a
+	// principal.
 	Metrics *prometheus.Registry
 }
 

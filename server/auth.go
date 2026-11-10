@@ -41,8 +41,8 @@ type Authenticator interface {
 }
 
 // denyAll is the authenticator a server with none configured runs with:
-// no request has a principal, so every /api/v1 request gets 401 while
-// health and version still answer. A configuration file with no auth
+// no request has a principal, so every /api/v1 and /metrics request gets
+// 401 while health and version still answer. A configuration file with no auth
 // block gets it, since a file means a deployment.
 type denyAll struct{}
 
@@ -56,7 +56,8 @@ const apiPrefix = "/api/v1"
 type principalKey struct{}
 
 // PrincipalFrom returns the Principal the auth middleware put in ctx. ok
-// is false outside /api/v1, where no principal is established.
+// is false outside /api/v1 and /metrics, where no principal is
+// established.
 func PrincipalFrom(ctx context.Context) (p Principal, ok bool) {
 	p, ok = ctx.Value(principalKey{}).(Principal)
 	return p, ok
