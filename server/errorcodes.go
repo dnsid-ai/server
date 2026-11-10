@@ -222,9 +222,5 @@ func (c ErrorCodes) logFailure(r *http.Request, status int, err error) {
 	if errors.Is(err, context.Canceled) {
 		return
 	}
-	logger := c.logger
-	if logger == nil {
-		logger = slog.Default()
-	}
-	logger.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "status", status, "error", err)
+	c.logger.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "status", status, "error", err)
 }

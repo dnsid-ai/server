@@ -199,9 +199,9 @@ func (r *Registry) move(ctx context.Context, agent *Agent, e *PendingEntry, m fu
 // once the store holds its move and its head and DNS matches the store,
 // so after a failed move the log may lead the store until a later run
 // makes it, and a failed sync keeps every row. Each failure is recorded
-// on its row and logged, a sync's on the last. resume is the only caller of Append
-// and of the provider's writes. It returns the agent as last stored and
-// whether rows are left, or the first move the store refused.
+// on its row and logged, a sync's on the last. resume is the only caller
+// of Append and of the provider's writes. It returns the agent as last
+// stored and whether rows are left, or the first move the store refused.
 func (r *Registry) resume(ctx context.Context, fqdn string) (*Agent, bool, error) {
 	// Attempts are recorded under ctx, so the timeout itself counts; once
 	// ctx has ended nothing is logged.

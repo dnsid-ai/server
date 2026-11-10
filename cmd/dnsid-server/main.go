@@ -21,9 +21,8 @@ import (
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := newApp().Run(ctx, os.Args)
-	cancel()
-	if err != nil {
+	defer cancel()
+	if err := newApp().Run(ctx, os.Args); err != nil {
 		slog.Error("dnsid-server failed", "error", err)
 		os.Exit(1)
 	}

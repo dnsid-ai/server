@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -107,8 +108,12 @@ func (b *syncBuffer) String() string {
 func captureLog(t *testing.T) *syncBuffer {
 	t.Helper()
 	var buf syncBuffer
+	prev := slog.Default()
 	logOutput = &buf
-	t.Cleanup(func() { logOutput = os.Stderr })
+	t.Cleanup(func() {
+		logOutput = os.Stderr
+		slog.SetDefault(prev)
+	})
 	return &buf
 }
 
@@ -149,16 +154,7 @@ func startLine(t *testing.T, logs *syncBuffer) map[string]any {
 func TestServeLogFormat(t *testing.T) {
 	t.Run("json by default", func(t *testing.T) {
 		logs := captureLog(t)
-		addr := freeAddr(t)
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() {
-			done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--listen", addr})
-		}()
-		waitHealthy(t, addr)
-		log.Print("a line from the standard logger")
-		cancel()
-		require.NoError(t, <-done)
+		serveOnce(t, freeAddr(t), "", func() { log.Print("a line from the standard logger") })
 		start := startLine(t, logs)
 		assert.Equal(t, "INFO", start["level"])
 		assert.Equal(t, "json", start["log_format"])
