@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -103,13 +104,79 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// captureLog routes the standard logger to a buffer for the test.
+// captureLog routes what serve logs to a buffer for the test.
 func captureLog(t *testing.T) *syncBuffer {
 	t.Helper()
 	var buf syncBuffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	prev := slog.Default()
+	logOutput = &buf
+	t.Cleanup(func() {
+		logOutput = os.Stderr
+		slog.SetDefault(prev)
+	})
 	return &buf
+}
+
+// logLines decodes every line of logs, each of which must be JSON.
+func logLines(t *testing.T, logs *syncBuffer) []map[string]any {
+	t.Helper()
+	var lines []map[string]any
+	for _, raw := range strings.Split(strings.TrimSuffix(logs.String(), "\n"), "\n") {
+		var line map[string]any
+		require.NoErrorf(t, json.Unmarshal([]byte(raw), &line), "not a JSON line: %s", raw)
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// logLine is the first line of logs, all JSON, whose msg starts with
+// prefix.
+func logLine(t *testing.T, logs *syncBuffer, prefix string) map[string]any {
+	t.Helper()
+	for _, line := range logLines(t, logs) {
+		if msg, _ := line["msg"].(string); strings.HasPrefix(msg, prefix) {
+			return line
+		}
+	}
+	t.Fatalf("no line's msg starts with %q:\n%s", prefix, logs.String())
+	return nil
+}
+
+// startLine is the JSON start line in logs.
+func startLine(t *testing.T, logs *syncBuffer) map[string]any {
+	t.Helper()
+	return logLine(t, logs, "dnsid-server ")
+}
+
+// TestServeLogFormat: the log is JSON lines by default, the standard
+// logger's included, with the start line naming the format; a file can
+// select text, and any other format fails the start naming the field.
+func TestServeLogFormat(t *testing.T) {
+	t.Run("json by default", func(t *testing.T) {
+		logs := captureLog(t)
+		serveOnce(t, freeAddr(t), "", func() { log.Print("a line from the standard logger") })
+		start := startLine(t, logs)
+		assert.Equal(t, "INFO", start["level"])
+		assert.Equal(t, "json", start["log_format"])
+		assert.Contains(t, start, "time")
+		assert.Equal(t, "INFO", logLine(t, logs, "a line from the standard logger")["level"])
+	})
+	t.Run("text", func(t *testing.T) {
+		addr := freeAddr(t)
+		path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nzone: agents.example.test\nlog_format: text\n")
+		logs := serveFile(t, path, func(*syncBuffer) { waitHealthy(t, addr) })
+		for _, line := range strings.Split(strings.TrimSuffix(logs.String(), "\n"), "\n") {
+			assert.True(t, strings.HasPrefix(line, "time="), line)
+		}
+		assert.Regexp(t, `level=INFO msg="dnsid-server .+ listening on `+addr+`" log_format=text zone=agents.example.test `, logs.String())
+	})
+	t.Run("xml", func(t *testing.T) {
+		file := localProfile()
+		file.LogFormat = "xml"
+		err := serve(context.Background(), file, true)
+		require.Error(t, err)
+		assert.Equal(t, `log_format "xml" is not json or text`, err.Error())
+	})
 }
 
 func writeConfig(t *testing.T, doc string) string {
@@ -256,13 +323,14 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Equal(t, generated.RegistryStatusVERIFICATION, detail.Status)
 	require.NotNil(t, detail.ProtocolStatus)
 	assert.Equal(t, generated.ProtocolStatusPROVISIONING, detail.ProtocolStatus.State)
-	assert.Contains(t, logs.String(), "WARN auth is anonymous")
-	assert.Contains(t, logs.String(), "zone=test entity=registry.test external_url=https://test")
-	assert.Contains(t, logs.String(), "signer=memory")
-	assert.Contains(t, logs.String(), "WARN signer is memory")
-	assert.Contains(t, logs.String(), "dns=memory")
-	assert.Contains(t, logs.String(), "tlog=tessera tlog_origin=test/tlog tlog_scope=public resume_interval=1m0s events=log error_codes=default\n")
-	assert.Contains(t, logs.String(), "event CREATED agent="+created.Domain+" from=PENDING to=PROVISIONING at=", "the log plugin writes the registration's event")
+	assert.Equal(t, "WARN", logLine(t, logs, "auth is anonymous")["level"])
+	assert.Equal(t, "WARN", logLine(t, logs, "signer is memory")["level"])
+	assert.Subset(t, startLine(t, logs), map[string]any{
+		"log_format": "json", "zone": "test", "entity": "registry.test", "external_url": "https://test",
+		"signer": "memory", "dns": "memory", "tlog": "tessera", "tlog_origin": "test/tlog", "tlog_scope": "public",
+		"resume_interval": float64(time.Minute), "events": "log", "error_codes": "default",
+	})
+	assert.Subset(t, logLine(t, logs, "event CREATED"), map[string]any{"agent": created.Domain, "from": "PENDING", "to": "PROVISIONING"}, "the log plugin writes the registration's event")
 	dir := logDirFromLogs(t, logs)
 	assert.NoDirExists(t, dir, "the local profile's log is removed at exit")
 }
@@ -401,7 +469,7 @@ func TestServeWithFileRefusesAPIWithoutAuth(t *testing.T) {
 func TestServeWithAnonymousFile(t *testing.T) {
 	logs := captureLog(t)
 	addr := freeAddr(t)
-	path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nzone: Agents.Example.Test\nentity: example.test\nauth:\n  name: anonymous\n")
+	path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nzone: Agents.Example.Test\nentity: example.test\nauth:\n  name: anonymous\nlog_format: text\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
@@ -417,7 +485,7 @@ func TestServeWithAnonymousFile(t *testing.T) {
 	assert.Equal(t, http.StatusCreated, createStatus)
 	assert.True(t, strings.HasSuffix(created.Domain, ".agents.example.test"), "domain %q is not under the file's zone", created.Domain)
 	assert.Equal(t, "example.test", created.PublicationConfig.GovernanceId)
-	assert.Contains(t, logs.String(), "WARN auth is anonymous")
+	assert.Contains(t, logs.String(), `level=WARN msg="auth is anonymous`)
 	assert.Contains(t, logs.String(), "zone=agents.example.test entity=example.test")
 }
 
@@ -596,8 +664,8 @@ dns:
 	assert.Equal(t, http.StatusBadRequest, outsideStatus)
 	assert.Equal(t, "domain_outside_zone", outside.Error)
 	assert.Contains(t, outside.Message, "agent.example.test")
-	assert.Contains(t, logs.String(), "dns=memory")
-	assert.Contains(t, logs.String(), "WARN dns is memory")
+	assert.Equal(t, "memory", startLine(t, logs)["dns"])
+	assert.Equal(t, "WARN", logLine(t, logs, "dns is memory")["level"])
 }
 
 // postAPI registers an agent under domain with a fresh key and returns the
@@ -642,7 +710,7 @@ dns:
 	})
 	assert.Equal(t, http.StatusCreated, createStatus)
 	assert.Equal(t, "agent.other.example.test", created.Domain)
-	assert.Contains(t, logs.String(), "dns=zonefile")
+	assert.Equal(t, "zonefile", startLine(t, logs)["dns"])
 	assert.NotContains(t, logs.String(), "dns is memory")
 	for _, zone := range []string{"agents.example.test", "other.example.test"} {
 		body, err := os.ReadFile(filepath.Join(data, zonesDir, "db."+zone))
@@ -839,7 +907,7 @@ dns:
 func TestLogKeysSurviveRestart(t *testing.T) {
 	data := t.TempDir()
 	addr := freeAddr(t)
-	path := writeConfig(t, "data: "+data+"\nzone: agents.example.test\nexternal_url: https://registry.example.test\ntlog:\n  config:\n    scope: testnet\n")
+	path := writeConfig(t, "data: "+data+"\nzone: agents.example.test\nexternal_url: https://registry.example.test\nlog_format: text\ntlog:\n  config:\n    scope: testnet\n")
 
 	logs := captureLog(t)
 	serveOnce(t, addr, path, func() {})
@@ -926,7 +994,7 @@ func TestServeEvents(t *testing.T) {
 			status, _ := createAgent(t, addr)
 			require.Equal(t, http.StatusCreated, status)
 		})
-		assert.Contains(t, logs.String(), " events=none error_codes=default\n")
+		assert.Subset(t, startLine(t, logs), map[string]any{"events": "none", "error_codes": "default"})
 		assert.NotContains(t, logs.String(), "event CREATED")
 	})
 	t.Run("unknown name", func(t *testing.T) {
@@ -967,12 +1035,12 @@ func TestServeOpensJournal(t *testing.T) {
 
 	logs := captureLog(t)
 	data := t.TempDir()
-	path := writeConfig(t, "data: "+data+"\nzone: agents.example.test\nresume_interval: 50ms\n")
+	path := writeConfig(t, "data: "+data+"\nzone: agents.example.test\nresume_interval: 50ms\nlog_format: text\n")
 	serveOnce(t, freeAddr(t), path, func() {})
 	assert.FileExists(t, filepath.Join(data, journal.File))
 	assert.Contains(t, logs.String(), " resume_interval=50ms ")
 
-	path = writeConfig(t, "data: "+t.TempDir()+"\nzone: agents.example.test\n")
+	path = writeConfig(t, "data: "+t.TempDir()+"\nzone: agents.example.test\nlog_format: text\n")
 	serveOnce(t, freeAddr(t), path, func() {})
 	assert.Contains(t, logs.String(), " resume_interval=1m0s ", "a minute by default")
 }
@@ -1014,7 +1082,7 @@ func TestServeWithErrorCodesFile(t *testing.T) {
 	data := t.TempDir()
 	codes := filepath.Join(data, "error-codes.yaml")
 	require.NoError(t, os.WriteFile(codes, []byte("bad_request: BAD\n"), 0o600))
-	path := writeConfig(t, "listen: "+addr+"\ndata: "+data+"\nzone: agents.example.test\nauth:\n  name: anonymous\nerror_codes: error-codes.yaml\n")
+	path := writeConfig(t, "listen: "+addr+"\ndata: "+data+"\nzone: agents.example.test\nauth:\n  name: anonymous\nerror_codes: error-codes.yaml\nlog_format: text\n")
 	var status int
 	var body generated.ErrorResponse
 	logs := serveFile(t, path, func(*syncBuffer) {
@@ -1023,7 +1091,7 @@ func TestServeWithErrorCodesFile(t *testing.T) {
 	})
 	assert.Equal(t, http.StatusBadRequest, status)
 	assert.Equal(t, "BAD", body.Error)
-	assert.Contains(t, logs.String(), "WARN error_codes "+codes+" leaves out self_managed_disabled, invalid_domain,")
+	assert.Contains(t, logs.String(), `level=WARN msg="error_codes `+codes+` leaves out self_managed_disabled, invalid_domain,`)
 	assert.Contains(t, logs.String(), "error_codes="+codes+"\n")
 }
 

@@ -465,6 +465,31 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 	})
 }
 
+// TestSubmitLogUnavailableLogs: a refused submit logs nothing, and one
+// the log cannot take answers 503 tlog_unavailable and logs its cause.
+func TestSubmitLogUnavailableLogs(t *testing.T) {
+	l := &flakyLog{Log: openTLog(t)}
+	_, r, _ := issuanceServer(t, l)
+	logger, logs := textLogger()
+	h := New(Deps{Authenticator: anonymous, Registry: r, TransparencyLog: l, Logger: logger})
+	resp, prepared := getPrepared(t, h, issuanceFQDN)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	entry := countersign(t, entryLR(t, prepared), prepared)
+
+	resp, _ = postEntry(t, h, issuanceFQDN, "events", "", []byte(`{}`))
+	require.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+	assert.Empty(t, logs.String(), "a 4xx logs nothing")
+
+	l.sizeErr = assert.AnError
+	resp, body := postEntry(t, h, issuanceFQDN, "events", "", entry)
+	require.Equalf(t, http.StatusServiceUnavailable, resp.StatusCode, "body: %s", body)
+	assert.Equal(t, "tlog_unavailable", errorBody(t, body).Error)
+	line := logs.String()
+	assert.True(t, strings.HasPrefix(line, `level=ERROR msg="request failed" method=POST path=/api/v1/agent/`+issuanceFQDN+`/tlog/events status=503 error=`), line)
+	assert.Contains(t, line, assert.AnError.Error())
+	assert.Equal(t, 1, strings.Count(line, "\n"), "one line")
+}
+
 // issuanceRegistryOnly is a registry with a log and no server, for the
 // authentication check.
 func issuanceRegistryOnly(t *testing.T) *registry.Registry {

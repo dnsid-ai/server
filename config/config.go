@@ -16,6 +16,7 @@
 //	zone_cache_ttl: 1m
 //	resume_interval: 1m
 //	error_codes: default
+//	log_format: json
 //	store:
 //	  name: sqlite
 //	  config:
@@ -91,6 +92,9 @@ type File struct {
 	// built-in profile, default or legacy, or the path of a YAML file
 	// mapping keys to error codes, relative to DataDir unless absolute.
 	ErrorCodes string `yaml:"error_codes"`
+	// LogFormat is how the server writes its log: LogFormatJSON, one JSON
+	// object per line, or LogFormatText. Empty means LogFormatJSON.
+	LogFormat string `yaml:"log_format"`
 	// Store selects and configures the registry's Store.
 	Store Plugin `yaml:"store"`
 	// Auth selects and configures the server's Authenticator. No block
@@ -117,6 +121,12 @@ type Plugin struct {
 	Name   string         `yaml:"name"`
 	Config map[string]any `yaml:"config"`
 }
+
+// The values of log_format.
+const (
+	LogFormatJSON = "json"
+	LogFormatText = "text"
+)
 
 // DefaultResumeInterval is the time between two runs of the resume
 // pending process when the file names none.

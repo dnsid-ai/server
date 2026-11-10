@@ -199,20 +199,33 @@ func (r *Registry) move(ctx context.Context, agent *Agent, e *PendingEntry, m fu
 // once the store holds its move and its head and DNS matches the store,
 // so after a failed move the log may lead the store until a later run
 // makes it, and a failed sync keeps every row. Each failure is recorded
-// on its row, a sync's on the last. resume is the only caller of Append
-// and of the provider's writes. It returns the agent as last stored and
-// whether rows are left, or the first move the store refused.
+// on its row and logged, a sync's on the last. resume is the only caller
+// of Append and of the provider's writes. It returns the agent as last
+// stored and whether rows are left, or the first move the store refused.
 func (r *Registry) resume(ctx context.Context, fqdn string) (*Agent, bool, error) {
-	// Attempts are recorded under ctx, so the timeout itself counts.
-	record := func(e *PendingEntry, cause error) { _ = r.journal.RecordAttempt(ctx, fqdn, e.Sequence, cause) }
+	// Attempts are recorded under ctx, so the timeout itself counts; once
+	// ctx has ended nothing is logged.
+	record := func(e *PendingEntry, cause error) {
+		err := r.journal.RecordAttempt(ctx, fqdn, e.Sequence, cause)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			r.logger.Error("journal write failed", "fqdn", fqdn, "seq", e.Sequence, "error", err)
+		}
+		r.logger.Warn("a failure occurred while attempting a log entry", "fqdn", fqdn, "seq", e.Sequence, "type", e.Type, "error", cause)
+	}
 	queue, err := r.journal.Pending(ctx, fqdn)
 	if err != nil {
+		if ctx.Err() == nil {
+			r.logger.Error("journal read failed", "fqdn", fqdn, "error", err)
+		}
 		return nil, false, err
 	}
 	agent, err := r.store.GetAgent(ctx, fqdn)
 	if len(queue) == 0 || err != nil {
-		if errors.Is(err, ErrAgentNotFound) && len(queue) > 0 {
-			record(queue[0], fmt.Errorf("%w: the store holds no agent %s", errContradicted, fqdn))
+		if err != nil && len(queue) > 0 {
+			record(queue[0], err)
 		}
 		return agent, len(queue) > 0, err
 	}
@@ -472,8 +485,8 @@ func (r *Registry) warnPending(left []*PendingEntry, err error) {
 	}
 }
 
-// ApplyLogger sets the logger Run writes its warnings to, slog.Default
-// until it is called. Call it before Run.
+// ApplyLogger sets the logger Run and every resume write to, slog.Default
+// until it is called. Call it before Run or any request.
 func (r *Registry) ApplyLogger(logger *slog.Logger) { r.logger = logger }
 
 // LogBehindError reports a log older than the journal's record of it: an

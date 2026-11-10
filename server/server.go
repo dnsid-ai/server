@@ -1,7 +1,9 @@
 package server
 
 import (
+	"cmp"
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -27,6 +29,10 @@ type Deps struct {
 	// ErrorCodes is the error code the server answers for each kind of
 	// refusal. The zero value is the default profile.
 	ErrorCodes ErrorCodes
+	// Logger receives one line for each request answered 500, and for a
+	// submit answered 503 because the log did not answer. Nil means
+	// slog.Default.
+	Logger *slog.Logger
 }
 
 // Option adjusts the handler New builds.
@@ -67,6 +73,7 @@ func New(deps Deps, opts ...Option) http.Handler {
 		deps.Authenticator = denyAll{}
 	}
 	codes := deps.ErrorCodes
+	codes.logger = cmp.Or(deps.Logger, slog.Default())
 	s := &server{
 		unimplemented: unimplemented{notImplemented: codes.body(keyNotImplemented, "this route is not implemented yet")},
 		deps:          deps,

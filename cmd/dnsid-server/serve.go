@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -161,11 +162,32 @@ func (r *running) shutdown() error {
 	return err
 }
 
+// logOutput is where serve writes its log.
+var logOutput io.Writer = os.Stderr
+
+// newLogger returns a logger writing format to w, or an error naming the
+// field for a format that is not json or text.
+func newLogger(format string, w io.Writer) (*slog.Logger, error) {
+	switch format {
+	case config.LogFormatJSON:
+		return slog.New(slog.NewJSONHandler(w, nil)), nil
+	case config.LogFormatText:
+		return slog.New(slog.NewTextHandler(w, nil)), nil
+	}
+	return nil, fmt.Errorf("log_format %q is not %s or %s", format, config.LogFormatJSON, config.LogFormatText)
+}
+
 // serve runs the server on file until ctx ends. local says file is the
 // local profile, whose log lives in a temporary directory with its keys
 // in memory, so nothing survives exit.
 func serve(ctx context.Context, file *config.File, local bool) (err error) {
-	logger := slog.Default()
+	file.LogFormat = cmp.Or(file.LogFormat, config.LogFormatJSON)
+	logger, err := newLogger(file.LogFormat, logOutput)
+	if err != nil {
+		return err
+	}
+	// As the default it also carries the standard log package's lines.
+	slog.SetDefault(logger)
 	run := running{logger: logger}
 	defer func() { err = errors.Join(err, run.shutdown()) }()
 
@@ -274,10 +296,10 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 		return err
 	}
 
-	logger.Info("dnsid-server "+buildinfo.Version+" listening on "+file.Listen, "zone", reg.Zone(), "entity", reg.Entity(), "external_url", reg.ExternalURL(), "store", file.Store.Name, "auth", cmp.Or(file.Auth.Name, "none"), "signer", file.Signer.Name, "dns", file.DNS.Name, "tlog", file.TLog.Name, "tlog_origin", tl.Origin(), "tlog_scope", tl.Scope(), "resume_interval", file.ResumeInterval, "events", file.Events.Name, "error_codes", file.ErrorCodes)
+	logger.Info("dnsid-server "+buildinfo.Version+" listening on "+file.Listen, "log_format", file.LogFormat, "zone", reg.Zone(), "entity", reg.Entity(), "external_url", reg.ExternalURL(), "store", file.Store.Name, "auth", cmp.Or(file.Auth.Name, "none"), "signer", file.Signer.Name, "dns", file.DNS.Name, "tlog", file.TLog.Name, "tlog_origin", tl.Origin(), "tlog_scope", tl.Scope(), "resume_interval", file.ResumeInterval, "events", file.Events.Name, "error_codes", file.ErrorCodes)
 	httpSrv := &http.Server{
 		Addr:              file.Listen,
-		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg, TransparencyLog: tl, ErrorCodes: codes}),
+		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg, TransparencyLog: tl, ErrorCodes: codes, Logger: logger}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

@@ -97,11 +97,11 @@ func (l *faultyLog) Find(ctx context.Context, fqdn string, from uint64) ([]regis
 	return l.Log.Find(ctx, fqdn, from)
 }
 
-// faultyJournal is a journal whose Complete fails while completeFails is
-// above zero, counting down.
+// faultyJournal is a journal whose Complete, RecordAttempt and Pending
+// fail while their count is above zero, counting down.
 type faultyJournal struct {
 	registry.Journal
-	completeFails atomic.Int32
+	completeFails, recordFails, pendingFails atomic.Int32
 }
 
 func (j *faultyJournal) Complete(ctx context.Context, fqdn string, seq, index uint64) error {
@@ -109,6 +109,20 @@ func (j *faultyJournal) Complete(ctx context.Context, fqdn string, seq, index ui
 		return errJournalDown
 	}
 	return j.Journal.Complete(ctx, fqdn, seq, index)
+}
+
+func (j *faultyJournal) RecordAttempt(ctx context.Context, fqdn string, seq uint64, cause error) error {
+	if countDown(&j.recordFails) {
+		return errJournalDown
+	}
+	return j.Journal.RecordAttempt(ctx, fqdn, seq, cause)
+}
+
+func (j *faultyJournal) Pending(ctx context.Context, fqdn string) ([]*registry.PendingEntry, error) {
+	if countDown(&j.pendingFails) {
+		return nil, errJournalDown
+	}
+	return j.Journal.Pending(ctx, fqdn)
 }
 
 // racingJournal runs beforePending once, the next time Pending is called
@@ -132,14 +146,23 @@ var (
 
 // faultyStore wraps a store: once passes UpdateAgent calls have gone
 // through, it fails with errStoreDown while fails is above zero, both
-// counting down, in a transaction or out of one.
+// counting down, in a transaction or out of one. GetAgent outside one
+// fails while getFails is above zero.
 type faultyStore struct {
 	registry.Store
 	passes, fails *atomic.Int32
+	getFails      atomic.Int32
 }
 
 func newFaultyStore(t *testing.T) *faultyStore {
 	return &faultyStore{Store: memoryStore(t), passes: new(atomic.Int32), fails: new(atomic.Int32)}
+}
+
+func (s *faultyStore) GetAgent(ctx context.Context, fqdn string) (*registry.Agent, error) {
+	if countDown(&s.getFails) {
+		return nil, errStoreDown
+	}
+	return s.Store.GetAgent(ctx, fqdn)
 }
 
 func (s *faultyStore) UpdateAgent(ctx context.Context, a *registry.Agent) error {
@@ -501,7 +524,7 @@ func TestActivateRecovers(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, left, 1, "the row stays on every run")
 			assert.Equal(t, nobody, left[0].FQDN)
-			assert.Contains(t, left[0].LastError, "the store holds no agent "+nobody)
+			assert.Equal(t, registry.ErrAgentNotFound.Error(), left[0].LastError)
 		}
 		assertLogSize(t, l, 0)
 	})
@@ -655,6 +678,73 @@ func TestRunWarns(t *testing.T) {
 	assert.Eventually(t, func() bool { return strings.Contains(logs.String(), want) }, 5*time.Second, 10*time.Millisecond)
 	stop()
 	<-done
+}
+
+// TestRunLogsAttemptFailed: a background append that fails logs its
+// attempt at once, before any pass after the first; so does a store read
+// that fails before any attempt.
+func TestRunLogsAttemptFailed(t *testing.T) {
+	ctx := context.Background()
+	t.Run("append", func(t *testing.T) {
+		l := &faultyLog{Log: openLog(t), appendErr: errors.New("the log refuses the entry")}
+		r, _, _, entry := recovering(t, l, nil)
+		logs := applyTextLogger(r)
+		runCtx, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			r.Run(runCtx, time.Hour)
+		}()
+		result, err := r.Submit(ctx, recordFQDN, entry)
+		require.NoError(t, err)
+		require.Equal(t, registry.SubmissionSubmitting, result.State)
+		want := `level=WARN msg="a failure occurred while attempting a log entry" fqdn=` + recordFQDN + ` seq=0 type=ISSUANCE error="the log refuses the entry"` + "\n"
+		assert.Eventually(t, func() bool { return strings.Contains(logs.String(), want) }, 5*time.Second, 10*time.Millisecond)
+		stop()
+		<-done
+		assert.Equal(t, 1, strings.Count(logs.String(), "a failure occurred while attempting a log entry"), logs.String())
+	})
+	t.Run("store read", func(t *testing.T) {
+		store := newFaultyStore(t)
+		r, _, _, entry := recoveringOn(t, store, openLog(t), nil)
+		registry.DropAcknowledged(r)
+		_, err := r.Submit(ctx, recordFQDN, entry)
+		require.NoError(t, err)
+		logs := applyTextLogger(r)
+		store.getFails.Store(1)
+		_, err = r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, `level=WARN msg="a failure occurred while attempting a log entry" fqdn=`+recordFQDN+` seq=0 type=ISSUANCE error="the store is down"`+"\n", logs.String())
+	})
+}
+
+// TestRunLogsJournalFailed: a failed attempt the journal cannot record
+// logs both the attempt and the journal's failure, and a queue the
+// journal cannot read logs that.
+func TestRunLogsJournalFailed(t *testing.T) {
+	ctx := context.Background()
+	j := &faultyJournal{Journal: registry.NewMemoryJournal()}
+	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test"), Journal: j})
+	logs := applyTextLogger(r)
+	key, _ := publicJWK(t)
+	agent, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	require.NoError(t, err)
+	require.NoError(t, j.Put(ctx, &registry.PendingEntry{FQDN: agent.FQDN, Type: dnsidlog.LogEventMigration, Entry: []byte("entry"), MarkedAt: t0}))
+
+	t.Run("write", func(t *testing.T) {
+		j.recordFails.Store(1)
+		_, err := r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Contains(t, logs.String(), `level=ERROR msg="journal write failed" fqdn=`+agent.FQDN+` seq=0 error="the journal is down"`+"\n")
+		assert.Contains(t, logs.String(), `level=WARN msg="a failure occurred while attempting a log entry" fqdn=`+agent.FQDN+` seq=0 type=MIGRATION error="registry: no finish for a MIGRATION entry"`+"\n")
+	})
+	t.Run("read", func(t *testing.T) {
+		before := len(logs.String())
+		j.pendingFails.Store(1)
+		_, err := registry.ResumeAcknowledged(ctx, r, agent.FQDN)
+		require.ErrorIs(t, err, errJournalDown)
+		assert.Equal(t, `level=ERROR msg="journal read failed" fqdn=`+agent.FQDN+` error="the journal is down"`+"\n", logs.String()[before:])
+	})
 }
 
 // applyTextLogger applies a text logger without times to r and returns
