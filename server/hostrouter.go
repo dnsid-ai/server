@@ -35,7 +35,9 @@ func (h *hostRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	agent, err := h.registry.Get(r.Context(), name)
 	switch {
 	case err == nil:
-		h.agent.ServeHTTP(w, r.WithContext(withAgent(r.Context(), agent)))
+		on := r.WithContext(withAgent(r.Context(), agent))
+		h.agent.ServeHTTP(w, on)
+		r.Pattern = on.Pattern
 	case errors.Is(err, registry.ErrAgentNotFound):
 		h.api.ServeHTTP(w, r)
 	default:

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
 )
@@ -33,6 +35,10 @@ type Deps struct {
 	// submit answered 503 because the log did not answer. Nil means
 	// slog.Default.
 	Logger *slog.Logger
+	// Metrics is the Prometheus registry the server counts its requests
+	// on and serves at /metrics, behind the authenticator. Nil means no
+	// counting and no route.
+	Metrics *prometheus.Registry
 }
 
 // Option adjusts the handler New builds.
@@ -65,9 +71,10 @@ var _ generated.StrictServerInterface = (*server)(nil)
 // New returns the server's handler: a registered agent's host reaches
 // the agent's handlers, and every other host reaches the API, a ServeMux
 // with every contract route, the entity key and status documents, the
-// log's read surface, and whatever the options mount. Under /api/v1 a
-// request needs a principal first, and a contract route is validated
-// against the document before its handler runs.
+// log's read surface, the metrics route, and whatever the options mount.
+// Under /api/v1 and at /metrics a request needs a principal first, and a
+// contract route is validated against the document before its handler
+// runs. With Metrics set, the whole handler counts every request.
 func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
@@ -97,14 +104,20 @@ func New(deps Deps, opts ...Option) http.Handler {
 	s.mux.HandleFunc(registry.EntityKeyPath, s.entityKeyDocument)
 	s.mux.HandleFunc(registry.StatusDocumentPath+"{fqdn}", s.statusService)
 	s.mountTLog()
+	if deps.Metrics != nil {
+		s.mux.Handle("GET "+metricsPath, metricsHandler(deps.Metrics))
+	}
 	for _, opt := range opts {
 		opt(s)
 	}
-	api := requireAuth(deps.Authenticator, codes, s.mux)
-	if deps.Registry == nil {
-		return api
+	h := requireAuth(deps.Authenticator, codes, s.mux)
+	if deps.Registry != nil {
+		h = &hostRouter{registry: deps.Registry, codes: codes, api: h, agent: s.agents}
 	}
-	return &hostRouter{registry: deps.Registry, codes: codes, api: api, agent: s.agents}
+	if deps.Metrics != nil {
+		h = newRequestMetrics(deps.Metrics).wrap(h)
+	}
+	return h
 }
 
 // requestKey is the context key withRequest stores the request under.

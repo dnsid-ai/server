@@ -149,6 +149,57 @@ A JSON line looks like this:
 
 `GET /health` answers 200 whatever the log says: it is liveness only, and the server keeps accepting submits while the log or the DNS provider fails.
 
+## Metrics
+
+`GET /metrics` serves the server's metrics in Prometheus's text exposition format, on the one port. It needs a principal as `/api/v1` does: either token under the `token` plugin, anyone under `anonymous`, and no one with no `auth` block. Nothing configures it. Every metric counts what passes through the server or the registry; none is read from the log or the store. No label takes an agent's name, a request path, a token or an error message, so the set of series is bounded.
+
+| Name | Type | Labels | What it counts | What to look at |
+|---|---|---|---|---|
+| `http_requests_total` | counter | `method`, `route`, `status_code` | Every request answered, the `request failed` line's 500 and 503 among them under their `status_code`. `route` is the pattern that served the request, such as `/api/v1/agent/{fqdn}/status` or `/tlog/checkpoint`, or `unmatched` for a 404, a 405 or a 401; a method the server has no route for is `other`. | A rising 5xx rate; the `request failed` lines say why. |
+| `http_request_duration_seconds` | histogram | the same | The time to answer, in the Prometheus client's default buckets from 5 ms to 10 s. | A route whose latency moves. |
+| `dnsid_log_entry_attempt_failures_total` | counter | `type` | Each `a failure occurred while attempting a log entry` line, by the entry's type. | The log, the DNS provider or the store, as that line's `error` says. |
+| `dnsid_journal_failures_total` | counter | `op`: `read` or `write` | Each `journal write failed` line as `write`, and each `journal read failed` or `resuming pending log entries` line as `read`. | The data volume. |
+| `dnsid_pending_log_entries` | gauge | | The entries still in the journal after the last run of the resume pending process that read it: that run's `pending log entry` lines. | An entry that stays: its line's `last_error`. |
+| `dnsid_pending_log_entry_oldest_age_seconds` | gauge | | The age of the oldest of them, 0 with none. | The same. |
+| `go_*`, `process_*` | the Prometheus client's standard collectors | | Goroutines, memory, garbage collection, open file descriptors, CPU. | |
+
+The two gauges are set at the end of each run of the resume pending process that read the whole journal, every `resume_interval`; a run that could not read it counts one `read` failure and leaves them as they were. A log that stops integrating shows as the oldest age rising and attempt failures counting within one `resume_interval` of the first entry that needs it.
+
+A scrape configuration, with the user token read from the file the `token` plugin generated, or from a copy Prometheus can read:
+
+```yaml
+scrape_configs:
+  - job_name: dnsid-server
+    static_configs:
+      - targets: ["registry.example.com:8080"]
+    authorization:
+      type: Bearer
+      credentials_file: /data/api.token
+```
+
+Three alerting rules to start from, with the default `resume_interval` of one minute:
+
+```yaml
+groups:
+  - name: dnsid-server
+    rules:
+      - alert: DNSidLogEntryStuck
+        expr: dnsid_pending_log_entry_oldest_age_seconds > 5 * 60
+        for: 1m
+        annotations:
+          summary: a log entry has been pending for over five resume intervals
+      - alert: DNSidLogEntryAttemptsFailing
+        expr: rate(dnsid_log_entry_attempt_failures_total[5m]) > 0
+        for: 10m
+        annotations:
+          summary: attempts at log entries keep failing
+      - alert: DNSidServerErrors
+        expr: sum(rate(http_requests_total{status_code=~"5.."}[5m])) > 0
+        for: 5m
+        annotations:
+          summary: the server is answering 5xx
+```
+
 ## Blocks
 
 Each replaceable part is one block with two fields.
@@ -178,7 +229,7 @@ A file with no `store` block runs sqlite on `registry.db` under `data`. This dif
 | `anonymous` | none | |
 | `token` | none | `admin.token` and `api.token` under `data` |
 
-The authenticator establishes the principal of every request under `/api/v1`; `/health` and `/version` need none. A request without a principal is answered `401` with the error code `unauthorized`.
+The authenticator establishes the principal of every request under `/api/v1` and of every request to `/metrics`, which needs a principal as `/api/v1` does; `/health` and `/version` need none. A request without a principal is answered `401` with the error code `unauthorized`.
 
 A file with no `auth` block configures no authenticator, and the server refuses every `/api/v1` request. This is the deployment default, for the same reason the `store` block's default is a file: a file means a deployment, and a deployment does not accept anonymous callers by omission. A block with `config` but no `name` fails the start.
 

@@ -22,6 +22,11 @@ Feature: auth-token
     When the runner reads /api/v1/agent with a token that is not the registry's
     Then the registry refuses with 401 "unauthorized"
 
+  @token-metrics
+  Scenario: the metrics route needs a credential too
+    When the runner reads /metrics with no credential
+    Then the registry refuses with 401 "unauthorized"
+
   @token-user
   Scenario: the user token reaches the API
     When the runner reads /api/v1/agent

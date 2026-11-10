@@ -1,0 +1,101 @@
+package server
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// scrape reads /metrics on h and returns the status and the exposition.
+func scrape(t *testing.T, h http.Handler) (*http.Response, string) {
+	t.Helper()
+	resp, body := read(t, h, http.MethodGet, "/metrics")
+	return resp, string(body)
+}
+
+// TestMetrics: with a Metrics registry the server counts every request it
+// answers, by method, ServeMux pattern and status code, and serves the
+// exposition at /metrics to a principal; without one the route is absent.
+func TestMetrics(t *testing.T) {
+	r, _ := newRegistry(t, "agents.example.test", "")
+	reg := prometheus.NewRegistry()
+	h := New(Deps{Metrics: reg, Registry: r, Authenticator: anonymous})
+	fqdn := registerAgent(t, h)
+
+	for _, path := range []string{"/health", "/api/v1/agent/" + fqdn + "/status", "/nope"} {
+		resp, _ := read(t, h, http.MethodGet, path)
+		resp.Body.Close()
+	}
+	resp, body := scrape(t, h)
+	require.Equal(t, http.StatusOK, resp.StatusCode, body)
+	assert.Contains(t, resp.Header.Get("Content-Type"), "text/plain")
+	assert.Contains(t, body, `http_requests_total{method="GET",route="/health",status_code="200"} 1`+"\n")
+	assert.Contains(t, body, `http_requests_total{method="GET",route="/api/v1/agent/{fqdn}/status",status_code="200"} 1`+"\n")
+	assert.Contains(t, body, `http_requests_total{method="POST",route="/api/v1/agent",status_code="201"} 1`+"\n")
+	assert.Contains(t, body, `http_requests_total{method="GET",route="unmatched",status_code="404"} 1`+"\n")
+	assert.Contains(t, body, `http_request_duration_seconds_count{method="GET",route="/health",status_code="200"} 1`+"\n")
+	assert.NotContains(t, body, fqdn, "a label never takes an agent's name")
+
+	t.Run("an agent's host", func(t *testing.T) {
+		resp := serveOn(t, h, fqdn, "/metrics")
+		resp.Body.Close()
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+		resp = serveOn(t, h, fqdn, "/.well-known/jwks.json")
+		resp.Body.Close()
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		_, body := scrape(t, h)
+		assert.Contains(t, body, `http_requests_total{method="GET",route="/",status_code="404"} 1`+"\n")
+		assert.Contains(t, body, `http_requests_total{method="GET",route="/.well-known/jwks.json",status_code="200"} 1`+"\n")
+		assert.NotContains(t, body, fqdn)
+	})
+
+	t.Run("no principal", func(t *testing.T) {
+		// A header stands in for a credential, so the same server counts
+		// the refusal and then serves the scrape that shows it.
+		auth := authenticatorFunc(func(r *http.Request) (*Principal, error) {
+			if r.Header.Get("X-Credential") == "" {
+				return nil, nil
+			}
+			return &Principal{Name: "user", Role: RoleUser}, nil
+		})
+		closed := New(Deps{Metrics: prometheus.NewRegistry(), Registry: r, Authenticator: auth})
+		resp, body := scrape(t, closed)
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+		assert.Equal(t, "Bearer", resp.Header.Get("WWW-Authenticate"))
+		assert.Equal(t, "unauthorized", errorBody(t, []byte(body)).Error)
+		req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+		req.Header.Set("X-Credential", "yes")
+		resp = serve(t, closed, req)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		exposition, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		assert.Contains(t, string(exposition), `http_requests_total{method="GET",route="unmatched",status_code="401"} 1`+"\n")
+	})
+
+	t.Run("no registry", func(t *testing.T) {
+		resp, _ := scrape(t, New(Deps{Registry: r, Authenticator: anonymous}))
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	})
+}
+
+// TestStatusWriterUnwraps: the writer that captures the status code
+// still lets http.ResponseController reach the real writer.
+func TestStatusWriterUnwraps(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := &statusWriter{ResponseWriter: rec}
+	require.NoError(t, http.NewResponseController(w).Flush())
+	assert.True(t, rec.Flushed)
+	assert.Equal(t, http.StatusOK, w.statusCode(), "nothing written yet reads as 200")
+	_, err := w.Write([]byte("x"))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, w.statusCode())
+	w.WriteHeader(http.StatusTeapot)
+	assert.Equal(t, http.StatusOK, w.statusCode(), "the first code written stands")
+	assert.Equal(t, "x", rec.Body.String())
+}

@@ -62,17 +62,18 @@ func PrincipalFrom(ctx context.Context) (p Principal, ok bool) {
 	return p, ok
 }
 
-// requireAuth guards the part of next under /api/v1. A request there is
-// passed on with its principal in the context or answered 401 in the
-// contract's error shape; a request anywhere else, such as health and
-// version, passes through untouched. It wraps the whole mux rather than
-// each generated route so that it covers every route under the prefix,
-// including the ones an option mounts, and so that it runs before the
-// request validator: a request that is both unauthenticated and malformed
-// gets 401, not a description of what the document expects.
+// requireAuth guards the part of next under /api/v1 and the metrics
+// route. A request there is passed on with its principal in the context
+// or answered 401 in the contract's error shape; a request anywhere else,
+// such as health and version, passes through untouched. It wraps the
+// whole mux rather than each generated route so that it covers every
+// route under the prefix, including the ones an option mounts, and so
+// that it runs before the request validator: a request that is both
+// unauthenticated and malformed gets 401, not a description of what the
+// document expects.
 func requireAuth(auth Authenticator, codes ErrorCodes, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !underAPI(r.URL.Path) {
+		if !underAPI(r.URL.Path) && r.URL.Path != metricsPath {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -87,7 +88,11 @@ func requireAuth(auth Authenticator, codes ErrorCodes, next http.Handler) http.H
 				"the request carries no credential this server accepts"))
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, *p)))
+		authed := r.WithContext(context.WithValue(r.Context(), principalKey{}, *p))
+		next.ServeHTTP(w, authed)
+		// The mux sets the pattern on the request it is given; the request
+		// metrics read it from the one they were given.
+		r.Pattern = authed.Pattern
 	})
 }
 

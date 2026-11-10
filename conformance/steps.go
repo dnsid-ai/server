@@ -574,6 +574,18 @@ func (w *world) answers(want int) error {
 	return fmt.Errorf("%s returned %w, want %d", w.what, apiErr, want)
 }
 
+// listsMetric checks that the last answer, Prometheus's text exposition,
+// holds a sample of the named metric: a line that starts with its name
+// followed by a space or its labels.
+func (w *world) listsMetric(name string) error {
+	for line := range strings.Lines(string(w.raw)) {
+		if rest, ok := strings.CutPrefix(line, name); ok && (strings.HasPrefix(rest, " ") || strings.HasPrefix(rest, "{")) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s lists no metric %s", w.what, name)
+}
+
 // answersWith checks the status, then each row of the table against the
 // body: a field path such as protocolStatus.state and a literal value, or
 // one of the markers <non-empty>, <absent>, <normalised>, <as registered>

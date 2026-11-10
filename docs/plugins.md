@@ -12,7 +12,7 @@ A plugin is one implementation of a part. It consists of:
 2. An exported `Config` struct in that package, with YAML tags, holding every setting the operator can give it.
 3. One entry in the table for that part in `cmd/dnsid-server`, from the plugin's name to a constructor.
 
-A plugin does not register itself from `init`, satisfies no interface beyond the part's own and the optional hooks under [Log through the server's logger](#log-through-the-servers-logger), and contains no YAML handling. The `main` package is the only one that knows every plugin, so the tables live there, and it decodes each block, so a plugin declares its settings and never parses them.
+A plugin does not register itself from `init`, satisfies no interface beyond the part's own and the optional hooks under [Log through the server's logger](#log-through-the-servers-logger) and [Provide metrics](#provide-metrics), and contains no YAML handling. The `main` package is the only one that knows every plugin, so the tables live there, and it decodes each block, so a plugin declares its settings and never parses them.
 
 ## Implement the part
 
@@ -86,6 +86,16 @@ If the plugin logs, or holds state that might need to, implement `ApplyLogger(*s
 
 ```go
 func (s *LogEventSink) ApplyLogger(logger *slog.Logger) { s.logger = logger }
+```
+
+## Provide metrics
+
+If the plugin has something to count, implement `ProvideMetrics() []prometheus.Collector`, the `MetricsProvider` hook beside `LoggerApplier`. Before the server starts, `serve` builds one Prometheus registry, adds the Go and process collectors, and registers what each part that implements the hook returns, in the order the parts are built; the server then counts its requests on the same registry and serves it at `/metrics`. A collector the registry refuses, such as one repeating a name already registered, fails the start naming the part. Build the collectors once, in the constructor, never with `promauto` or on `prometheus.DefaultRegisterer`, so that two of the plugin in one program register without a panic; keep every label's values bounded, and never put an agent's name, a path, a token or an error message in one. The registry is the first implementer: its four `dnsid_` metrics are built in `registry.New`, incremented where the failures they count are logged, and returned by `Registry.ProvideMetrics`.
+
+```go
+func (r *Registry) ProvideMetrics() []prometheus.Collector {
+	return []prometheus.Collector{r.metrics.attemptFailures, r.metrics.journalFailures, r.metrics.pending, r.metrics.oldestAge}
+}
 ```
 
 ## Test and document the plugin

@@ -1,0 +1,60 @@
+package registry
+
+import (
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+)
+
+// The op label of the journal failure counter.
+const (
+	journalRead  = "read"
+	journalWrite = "write"
+)
+
+// metrics are the registry's Prometheus metrics: a counter per failure
+// the resume paths log, and two gauges the resume pending process sets
+// from the rows it leaves.
+type metrics struct {
+	attemptFailures *prometheus.CounterVec
+	journalFailures *prometheus.CounterVec
+	pending         prometheus.Gauge
+	oldestAge       prometheus.Gauge
+}
+
+func newMetrics() *metrics {
+	return &metrics{
+		attemptFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "dnsid_log_entry_attempt_failures_total",
+			Help: "Failed attempts at a journaled log entry, by the entry's type.",
+		}, []string{"type"}),
+		journalFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "dnsid_journal_failures_total",
+			Help: "Reads and writes of the pending-entry journal that failed, by operation.",
+		}, []string{"op"}),
+		pending: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "dnsid_pending_log_entries",
+			Help: "Entries still in the pending-entry journal after the last run of the resume pending process that read it.",
+		}),
+		oldestAge: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "dnsid_pending_log_entry_oldest_age_seconds",
+			Help: "Age of the oldest entry still in the journal after that run, 0 with none.",
+		}),
+	}
+}
+
+// setPending sets the two gauges from the rows a run left, at now.
+func (m *metrics) setPending(left []*PendingEntry, now time.Time) {
+	var oldest time.Duration
+	for _, e := range left {
+		oldest = max(oldest, now.Sub(e.MarkedAt))
+	}
+	m.pending.Set(float64(len(left)))
+	m.oldestAge.Set(oldest.Seconds())
+}
+
+// ProvideMetrics returns the registry's collectors, one per metric, for
+// the server's Prometheus registry.
+func (r *Registry) ProvideMetrics() []prometheus.Collector {
+	return []prometheus.Collector{r.metrics.attemptFailures, r.metrics.journalFailures, r.metrics.pending, r.metrics.oldestAge}
+}

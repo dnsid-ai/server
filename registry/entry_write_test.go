@@ -15,6 +15,8 @@ import (
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -97,11 +99,18 @@ func (l *faultyLog) Find(ctx context.Context, fqdn string, from uint64) ([]regis
 	return l.Log.Find(ctx, fqdn, from)
 }
 
-// faultyJournal is a journal whose Complete, RecordAttempt and Pending
-// fail while their count is above zero, counting down.
+// faultyJournal is a journal whose Complete, RecordAttempt, Pending and
+// List fail while their count is above zero, counting down.
 type faultyJournal struct {
 	registry.Journal
-	completeFails, recordFails, pendingFails atomic.Int32
+	completeFails, recordFails, pendingFails, listFails atomic.Int32
+}
+
+func (j *faultyJournal) List(ctx context.Context) ([]*registry.PendingEntry, error) {
+	if countDown(&j.listFails) {
+		return nil, errJournalDown
+	}
+	return j.Journal.List(ctx)
 }
 
 func (j *faultyJournal) Complete(ctx context.Context, fqdn string, seq, index uint64) error {
@@ -226,8 +235,20 @@ func recovering(t *testing.T, l registry.TransparencyLog, j registry.Journal) (*
 // recoveringOn is recovering over store.
 func recoveringOn(t *testing.T, store registry.Store, l registry.TransparencyLog, j registry.Journal) (*registry.Registry, *recordingProvider, registry.Store, []byte) {
 	t.Helper()
+	return recoveringWith(t, store, l, j, nil)
+}
+
+// recoveringAt is recovering on the clock now.
+func recoveringAt(t *testing.T, l registry.TransparencyLog, j registry.Journal, now func() time.Time) (*registry.Registry, *recordingProvider, registry.Store, []byte) {
+	t.Helper()
+	return recoveringWith(t, memoryStore(t), l, j, now)
+}
+
+// recoveringWith is recovering over store on the clock now, t0 when nil.
+func recoveringWith(t *testing.T, store registry.Store, l registry.TransparencyLog, j registry.Journal, now func() time.Time) (*registry.Registry, *recordingProvider, registry.Store, []byte) {
+	t.Helper()
 	provider := &recordingProvider{Provider: dnsmemory.New("agents.example.test")}
-	r := newRegistry(t, store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: provider, TransparencyLog: l, Journal: j})
+	r := newRegistry(t, store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: provider, TransparencyLog: l, Journal: j, Now: now})
 	key, _ := publicJWK(t)
 	_, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
@@ -745,6 +766,125 @@ func TestRunLogsJournalFailed(t *testing.T) {
 		require.ErrorIs(t, err, errJournalDown)
 		assert.Equal(t, `level=ERROR msg="journal read failed" fqdn=`+agent.FQDN+` error="the journal is down"`+"\n", logs.String()[before:])
 	})
+}
+
+// TestRunCountsAttemptFailed: a failed attempt at an entry counts one
+// failure for its type, a run of the resume pending process sets the
+// pending gauges from what it leaves, and a run that finishes the entry
+// zeroes them.
+func TestRunCountsAttemptFailed(t *testing.T) {
+	ctx := context.Background()
+	now := t0
+	l := &faultyLog{Log: openLog(t), appendErr: errors.New("the log refuses the entry")}
+	r, _, _, entry := recoveringAt(t, l, nil, func() time.Time { return now })
+	registry.DropAcknowledged(r)
+	reg := registerMetrics(t, r)
+	result, err := r.Submit(ctx, recordFQDN, entry)
+	require.NoError(t, err)
+	require.Equal(t, registry.SubmissionSubmitting, result.State)
+
+	now = now.Add(time.Minute)
+	left, err := r.ResumePending(ctx)
+	require.NoError(t, err)
+	require.Len(t, left, 1)
+	assert.Equal(t, 1.0, counter(t, reg, "dnsid_log_entry_attempt_failures_total", "type", "ISSUANCE"))
+	assert.Equal(t, 1.0, gauge(t, reg, "dnsid_pending_log_entries"))
+	assert.Equal(t, 60.0, gauge(t, reg, "dnsid_pending_log_entry_oldest_age_seconds"))
+
+	left, err = r.ResumePending(ctx)
+	require.NoError(t, err)
+	require.Empty(t, left, "the log recovered")
+	assert.Equal(t, 1.0, counter(t, reg, "dnsid_log_entry_attempt_failures_total", "type", "ISSUANCE"))
+	assert.Equal(t, 0.0, gauge(t, reg, "dnsid_pending_log_entries"))
+	assert.Equal(t, 0.0, gauge(t, reg, "dnsid_pending_log_entry_oldest_age_seconds"))
+}
+
+// TestRunCountsJournalFailed: a journal that cannot be written counts a
+// write failure, one that cannot be read a read failure, and a run whose
+// List failed leaves the gauges as they were.
+func TestRunCountsJournalFailed(t *testing.T) {
+	ctx := context.Background()
+	j := &faultyJournal{Journal: registry.NewMemoryJournal()}
+	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test"), Journal: j})
+	reg := registerMetrics(t, r)
+	key, _ := publicJWK(t)
+	agent, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	require.NoError(t, err)
+	require.NoError(t, j.Put(ctx, &registry.PendingEntry{FQDN: agent.FQDN, Type: dnsidlog.LogEventMigration, Entry: []byte("entry"), MarkedAt: t0.Add(-time.Hour)}))
+
+	t.Run("write", func(t *testing.T) {
+		j.recordFails.Store(1)
+		_, err := r.ResumePending(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, 1.0, counter(t, reg, "dnsid_journal_failures_total", "op", "write"))
+		assert.Equal(t, 1.0, counter(t, reg, "dnsid_log_entry_attempt_failures_total", "type", "MIGRATION"))
+		assert.Equal(t, 1.0, gauge(t, reg, "dnsid_pending_log_entries"))
+		assert.Equal(t, 3600.0, gauge(t, reg, "dnsid_pending_log_entry_oldest_age_seconds"))
+	})
+	t.Run("read", func(t *testing.T) {
+		j.pendingFails.Store(1)
+		_, err := registry.ResumeAcknowledged(ctx, r, agent.FQDN)
+		require.ErrorIs(t, err, errJournalDown)
+		assert.Equal(t, 1.0, counter(t, reg, "dnsid_journal_failures_total", "op", "read"))
+	})
+	t.Run("list", func(t *testing.T) {
+		require.NoError(t, j.Journal.(*registry.MemoryJournal).Complete(ctx, agent.FQDN, 0, 0))
+		j.listFails.Store(1)
+		_, err := r.ResumePending(ctx)
+		require.ErrorIs(t, err, errJournalDown)
+		assert.Equal(t, 2.0, counter(t, reg, "dnsid_journal_failures_total", "op", "read"))
+		assert.Equal(t, 1.0, gauge(t, reg, "dnsid_pending_log_entries"), "as the last run that read the journal left it")
+		assert.Equal(t, 3600.0, gauge(t, reg, "dnsid_pending_log_entry_oldest_age_seconds"))
+		n, err := testutil.GatherAndCount(reg, "dnsid_log_entry_attempt_failures_total", "dnsid_journal_failures_total", "dnsid_pending_log_entries", "dnsid_pending_log_entry_oldest_age_seconds")
+		require.NoError(t, err)
+		assert.Equal(t, 5, n, "two counter series and two gauges, plus a read series")
+	})
+}
+
+// registerMetrics registers r's collectors on a fresh Prometheus registry.
+func registerMetrics(t *testing.T, r *registry.Registry) *prometheus.Registry {
+	t.Helper()
+	reg := prometheus.NewRegistry()
+	for _, c := range r.ProvideMetrics() {
+		require.NoError(t, reg.Register(c))
+	}
+	return reg
+}
+
+// counter is the value of the series of name with the one label, 0 when
+// the series does not exist yet.
+func counter(t *testing.T, reg *prometheus.Registry, name, label, value string) float64 {
+	t.Helper()
+	families, err := reg.Gather()
+	require.NoError(t, err)
+	for _, f := range families {
+		if f.GetName() != name {
+			continue
+		}
+		for _, m := range f.GetMetric() {
+			for _, l := range m.GetLabel() {
+				if l.GetName() == label && l.GetValue() == value {
+					return m.GetCounter().GetValue()
+				}
+			}
+		}
+	}
+	return 0
+}
+
+// gauge is the value of the gauge of name.
+func gauge(t *testing.T, reg *prometheus.Registry, name string) float64 {
+	t.Helper()
+	families, err := reg.Gather()
+	require.NoError(t, err)
+	for _, f := range families {
+		if f.GetName() == name {
+			require.Len(t, f.GetMetric(), 1)
+			return f.GetMetric()[0].GetGauge().GetValue()
+		}
+	}
+	t.Fatalf("no gauge %s", name)
+	return 0
 }
 
 // applyTextLogger applies a text logger without times to r and returns
