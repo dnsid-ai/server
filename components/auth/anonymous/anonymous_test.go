@@ -21,5 +21,5 @@ func TestAnonymous(t *testing.T) {
 	var logs bytes.Buffer
 	Anonymous{}.ApplyLogger(slog.New(slog.NewTextHandler(&logs, nil)))
 	assert.Contains(t, logs.String(), "level=WARN")
-	assert.Contains(t, logs.String(), "every request under /api/v1 is accepted")
+	assert.Contains(t, logs.String(), "every request under /api/v1 or to /metrics is accepted")
 }
