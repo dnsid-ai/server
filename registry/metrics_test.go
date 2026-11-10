@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -34,6 +35,11 @@ func TestProvideMetrics(t *testing.T) {
 		"dnsid_pending_log_entries",
 		"dnsid_pending_log_entry_oldest_age_seconds",
 	}, names)
+	t.Run("the journal series exist before a failure", func(t *testing.T) {
+		n, err := testutil.GatherAndCount(reg, "dnsid_journal_failures_total")
+		require.NoError(t, err)
+		assert.Equal(t, 2, n, "read and write at 0, so a rate shows the first failure")
+	})
 	t.Run("twice is refused", func(t *testing.T) {
 		for _, c := range collectors {
 			assert.Error(t, reg.Register(c))

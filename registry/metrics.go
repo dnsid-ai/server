@@ -23,7 +23,7 @@ type metrics struct {
 }
 
 func newMetrics() *metrics {
-	return &metrics{
+	m := &metrics{
 		attemptFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "dnsid_log_entry_attempt_failures_total",
 			Help: "Failed attempts at a journaled log entry, by the entry's type.",
@@ -41,6 +41,10 @@ func newMetrics() *metrics {
 			Help: "Age of the oldest entry still in the journal after that run, 0 with none.",
 		}),
 	}
+	// Both series exist at 0 from the start, so a rate sees the first failure.
+	m.journalFailures.WithLabelValues(journalRead)
+	m.journalFailures.WithLabelValues(journalWrite)
+	return m
 }
 
 // setPending sets the two gauges from the rows a run left, at now.
