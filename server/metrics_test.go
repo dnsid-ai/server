@@ -54,6 +54,19 @@ func TestMetrics(t *testing.T) {
 		assert.NotContains(t, body, fqdn)
 	})
 
+	t.Run("a CONNECT", func(t *testing.T) {
+		// The mux names a CONNECT's trailing-slash redirect by the request's
+		// own path, which must never reach the route label.
+		for _, path := range []string{"/tlog/tile/a1", "/tlog/tile/a2"} {
+			resp, _ := read(t, h, http.MethodConnect, path)
+			resp.Body.Close()
+			assert.Equal(t, http.StatusTemporaryRedirect, resp.StatusCode)
+		}
+		_, body := scrape(t, h)
+		assert.NotContains(t, body, "/tlog/tile/a1")
+		assert.Contains(t, body, `http_requests_total{method="other",route="unmatched",status_code="307"} 2`+"\n")
+	})
+
 	t.Run("no principal", func(t *testing.T) {
 		// A header stands in for a credential, so the same server counts
 		// the refusal and then serves the scrape that shows it.

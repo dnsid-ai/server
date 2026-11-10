@@ -155,7 +155,7 @@ A JSON line looks like this:
 
 | Name | Type | Labels | What it counts | What to look at |
 |---|---|---|---|---|
-| `http_requests_total` | counter | `method`, `route`, `status_code` | Every request answered, the `request failed` line's 500 and 503 among them under their `status_code`. `route` is the pattern that served the request, such as `/api/v1/agent/{fqdn}/status` or `/tlog/checkpoint`, or `unmatched` for a request no pattern served: a 404, a 405 from the mux, or a 401; a method the server has no route for is `other`. | A rising 5xx rate; the `request failed` lines say why. |
+| `http_requests_total` | counter | `method`, `route`, `status_code` | Every request answered, the `request failed` line's 500 and 503 among them under their `status_code`. `route` is the pattern that served the request, such as `/api/v1/agent/{fqdn}/status` or `/tlog/checkpoint`, or `unmatched` for a request no pattern served: a 404, a 405 from the mux, a 401, or a `CONNECT`; a method the server has no route for is `other`. | A rising 5xx rate; the `request failed` lines say why. |
 | `http_request_duration_seconds` | histogram | the same | The time to answer, in the Prometheus client's default buckets from 5 ms to 10 s. | A route whose latency moves. |
 | `dnsid_log_entry_attempt_failures_total` | counter | `type` | Each `a failure occurred while attempting a log entry` line, by the entry's type. | The log, the DNS provider or the store, as that line's `error` says. |
 | `dnsid_journal_failures_total` | counter | `op`: `read` or `write` | Each `journal write failed` line as `write`, and each `journal read failed` or `resuming pending log entries` line as `read`. | The data volume. |
