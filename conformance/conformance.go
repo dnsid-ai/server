@@ -149,6 +149,7 @@ func Steps(sc *godog.ScenarioContext) {
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)
+	sc.Then(`^the answer lists the metric (\S+)$`, w.listsMetric)
 	sc.Then(`^the registry answers (\d+) with a JWKS holding exactly the key it registered$`, w.answersJWKS)
 	sc.Then(`^the registry answers (\d+) with a JWKS holding one entity key$`, w.answersEntityJWKS)
 	sc.Then(`^the registry answers (\d+) with the canonical record of that agent$`, w.answersCanonicalRecord)

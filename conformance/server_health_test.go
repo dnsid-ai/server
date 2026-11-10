@@ -68,3 +68,55 @@ func TestServerHealthFails(t *testing.T) {
 		})
 	}
 }
+
+// metricsHandler answers /metrics as the Prometheus client does, with
+// body as the exposition.
+func metricsHandler(body string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		_, _ = w.Write([]byte(body))
+	}
+}
+
+// stubMetrics is stubRegistry with /metrics too.
+func stubMetrics(t *testing.T, metrics http.HandlerFunc) conformance.Target {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", jsonHandler(`{"status":"ok","checks":{}}`))
+	mux.HandleFunc("GET /version", jsonHandler(`{"version":"dev","commit":"unknown"}`))
+	if metrics != nil {
+		mux.HandleFunc("GET /metrics", metrics)
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return conformance.Target{BaseURL: srv.URL, HTTPClient: srv.Client()}
+}
+
+func TestServerMetrics(t *testing.T) {
+	exposition := "# HELP http_requests_total Requests answered, by method, route and status code.\n# TYPE http_requests_total counter\nhttp_requests_total{method=\"GET\",route=\"/health\",status_code=\"200\"} 1\n"
+	t.Run("passes", func(t *testing.T) {
+		status, out := runCore(t, stubMetrics(t, metricsHandler(exposition)), "@metrics")
+		require.Equalf(t, 0, status, "report:\n%s", out)
+		assert.Contains(t, out, "1 scenarios (1 passed)")
+	})
+	t.Run("a bare sample passes", func(t *testing.T) {
+		status, out := runCore(t, stubMetrics(t, metricsHandler("http_requests_total 3\n")), "@metrics")
+		require.Equalf(t, 0, status, "report:\n%s", out)
+	})
+	cases := map[string]struct {
+		metrics http.HandlerFunc
+		detail  string
+	}{
+		"missing":        {nil, "GET /metrics returned HTTP 404"},
+		"without it":     {metricsHandler("# TYPE go_goroutines gauge\ngo_goroutines 9\n"), "GET /metrics lists no metric http_requests_total"},
+		"a longer name":  {metricsHandler("http_requests_total_created 1\n"), "GET /metrics lists no metric http_requests_total"},
+		"only mentioned": {metricsHandler("# HELP http_requests_total requests\n"), "GET /metrics lists no metric http_requests_total"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			status, out := runCore(t, stubMetrics(t, tc.metrics), "@metrics")
+			assert.Equalf(t, 1, status, "report:\n%s", out)
+			assert.Contains(t, out, tc.detail)
+		})
+	}
+}

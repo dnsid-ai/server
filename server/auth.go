@@ -41,8 +41,8 @@ type Authenticator interface {
 }
 
 // denyAll is the authenticator a server with none configured runs with:
-// no request has a principal, so every /api/v1 request gets 401 while
-// health and version still answer. A configuration file with no auth
+// no request has a principal, so every /api/v1 and /metrics request gets
+// 401 while health and version still answer. A configuration file with no auth
 // block gets it, since a file means a deployment.
 type denyAll struct{}
 
@@ -56,23 +56,25 @@ const apiPrefix = "/api/v1"
 type principalKey struct{}
 
 // PrincipalFrom returns the Principal the auth middleware put in ctx. ok
-// is false outside /api/v1, where no principal is established.
+// is false outside /api/v1 and /metrics, where no principal is
+// established.
 func PrincipalFrom(ctx context.Context) (p Principal, ok bool) {
 	p, ok = ctx.Value(principalKey{}).(Principal)
 	return p, ok
 }
 
-// requireAuth guards the part of next under /api/v1. A request there is
-// passed on with its principal in the context or answered 401 in the
-// contract's error shape; a request anywhere else, such as health and
-// version, passes through untouched. It wraps the whole mux rather than
-// each generated route so that it covers every route under the prefix,
-// including the ones an option mounts, and so that it runs before the
-// request validator: a request that is both unauthenticated and malformed
-// gets 401, not a description of what the document expects.
+// requireAuth guards the part of next under /api/v1 and the metrics
+// route. A request there is passed on with its principal in the context
+// or answered 401 in the contract's error shape; a request anywhere else,
+// such as health and version, passes through untouched. It wraps the
+// whole mux rather than each generated route so that it covers every
+// route under the prefix, including the ones an option mounts, and so
+// that it runs before the request validator: a request that is both
+// unauthenticated and malformed gets 401, not a description of what the
+// document expects.
 func requireAuth(auth Authenticator, codes ErrorCodes, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !underAPI(r.URL.Path) {
+		if !underAPI(r.URL.Path) && r.URL.Path != metricsPath {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -87,7 +89,11 @@ func requireAuth(auth Authenticator, codes ErrorCodes, next http.Handler) http.H
 				"the request carries no credential this server accepts"))
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, *p)))
+		authed := r.WithContext(context.WithValue(r.Context(), principalKey{}, *p))
+		next.ServeHTTP(w, authed)
+		// The mux sets the pattern on the request it is given; the request
+		// metrics read it from the one they were given.
+		r.Pattern = authed.Pattern
 	})
 }
 

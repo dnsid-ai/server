@@ -24,7 +24,7 @@ type Config struct{}
 
 // ApplyLogger warns on logger that every request is accepted.
 func (Anonymous) ApplyLogger(logger *slog.Logger) {
-	logger.Warn("auth is anonymous: every request under /api/v1 is accepted without a credential")
+	logger.Warn("auth is anonymous: every request under /api/v1 or to /metrics is accepted without a credential")
 }
 
 // Authenticate implements server.Authenticator.

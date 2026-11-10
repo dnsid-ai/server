@@ -79,6 +79,7 @@ type Registry struct {
 	zones       *zoneCache
 	events      EventSink
 	logger      *slog.Logger
+	metrics     *metrics
 	now         func() time.Time
 	rand        io.Reader
 	journal     Journal
@@ -154,6 +155,7 @@ func New(store Store, opts Options) (*Registry, error) {
 		address:     addr,
 		events:      opts.Events,
 		logger:      slog.Default(),
+		metrics:     newMetrics(),
 		now:         opts.Now,
 		rand:        opts.Rand,
 		journal:     opts.Journal,

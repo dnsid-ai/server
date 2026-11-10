@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/urfave/cli/v3"
 
 	"github.com/dnsid-ai/server/buildinfo"
@@ -268,10 +270,24 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	if err != nil {
 		return err
 	}
+	// Each part gets the logger and gives its metrics through the optional
+	// hooks in components.
 	parts := []any{st, signer, dns, tl.openedLog, events, auth, pending, reg}
+	metrics := prometheus.NewRegistry()
+	metrics.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	// The server registers its request metrics first, so a part that
+	// repeats one of their names fails the start below rather than New.
+	handler := server.New(server.Deps{Authenticator: auth, Registry: reg, TransparencyLog: tl, ErrorCodes: codes, Logger: logger, Metrics: metrics})
 	for _, c := range parts {
 		if c, ok := c.(components.LoggerApplier); ok {
 			c.ApplyLogger(logger)
+		}
+		if c, ok := c.(components.MetricsProvider); ok {
+			for _, collector := range c.ProvideMetrics() {
+				if err := metrics.Register(collector); err != nil {
+					return fmt.Errorf("metrics: %w", err)
+				}
+			}
 		}
 	}
 	// Assigned names go under the configured zone, so the provider must
@@ -299,7 +315,7 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	logger.Info("dnsid-server "+buildinfo.Version+" listening on "+file.Listen, "log_format", file.LogFormat, "zone", reg.Zone(), "entity", reg.Entity(), "external_url", reg.ExternalURL(), "store", file.Store.Name, "auth", cmp.Or(file.Auth.Name, "none"), "signer", file.Signer.Name, "dns", file.DNS.Name, "tlog", file.TLog.Name, "tlog_origin", tl.Origin(), "tlog_scope", tl.Scope(), "resume_interval", file.ResumeInterval, "events", file.Events.Name, "error_codes", file.ErrorCodes)
 	httpSrv := &http.Server{
 		Addr:              file.Listen,
-		Handler:           server.New(server.Deps{Authenticator: auth, Registry: reg, TransparencyLog: tl, ErrorCodes: codes, Logger: logger}),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

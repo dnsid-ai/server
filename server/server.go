@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
 )
@@ -14,9 +16,10 @@ import (
 // Deps are the concrete values the handlers call. Each later slice adds a
 // field here as its surface lands; the composition root fills them in.
 type Deps struct {
-	// Authenticator establishes the principal of every /api/v1 request.
-	// Nil means no authenticator is configured: the server then refuses
-	// every /api/v1 request with 401, which is the deployment default.
+	// Authenticator establishes the principal of every /api/v1 request
+	// and every request to /metrics. Nil means no authenticator is
+	// configured: the server then refuses them all with 401, which is the
+	// deployment default.
 	Authenticator Authenticator
 	// Registry registers agents and drives them through the lifecycle,
 	// and the agents it holds are what the host router routes by. A
@@ -33,6 +36,13 @@ type Deps struct {
 	// submit answered 503 because the log did not answer. Nil means
 	// slog.Default.
 	Logger *slog.Logger
+	// Metrics is the Prometheus registry the server counts its requests
+	// on and serves at /metrics, behind the authenticator. New registers
+	// http_requests_total and http_request_duration_seconds on it and
+	// panics when it already holds either, so a registry serves one
+	// handler. Nil means no counting and no route; /metrics still needs a
+	// principal.
+	Metrics *prometheus.Registry
 }
 
 // Option adjusts the handler New builds.
@@ -65,9 +75,10 @@ var _ generated.StrictServerInterface = (*server)(nil)
 // New returns the server's handler: a registered agent's host reaches
 // the agent's handlers, and every other host reaches the API, a ServeMux
 // with every contract route, the entity key and status documents, the
-// log's read surface, and whatever the options mount. Under /api/v1 a
-// request needs a principal first, and a contract route is validated
-// against the document before its handler runs.
+// log's read surface, the metrics route, and whatever the options mount.
+// Under /api/v1 and at /metrics a request needs a principal first, and a
+// contract route is validated against the document before its handler
+// runs. With Metrics set, the whole handler counts every request.
 func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
@@ -97,14 +108,20 @@ func New(deps Deps, opts ...Option) http.Handler {
 	s.mux.HandleFunc(registry.EntityKeyPath, s.entityKeyDocument)
 	s.mux.HandleFunc(registry.StatusDocumentPath+"{fqdn}", s.statusService)
 	s.mountTLog()
+	if deps.Metrics != nil {
+		s.mux.Handle("GET "+metricsPath, metricsHandler(deps.Metrics))
+	}
 	for _, opt := range opts {
 		opt(s)
 	}
-	api := requireAuth(deps.Authenticator, codes, s.mux)
-	if deps.Registry == nil {
-		return api
+	h := requireAuth(deps.Authenticator, codes, s.mux)
+	if deps.Registry != nil {
+		h = &hostRouter{registry: deps.Registry, codes: codes, api: h, agent: s.agents}
 	}
-	return &hostRouter{registry: deps.Registry, codes: codes, api: api, agent: s.agents}
+	if deps.Metrics != nil {
+		h = newRequestMetrics(deps.Metrics).wrap(h)
+	}
+	return h
 }
 
 // requestKey is the context key withRequest stores the request under.

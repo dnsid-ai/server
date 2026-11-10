@@ -204,20 +204,23 @@ func (r *Registry) move(ctx context.Context, agent *Agent, e *PendingEntry, m fu
 // stored and whether rows are left, or the first move the store refused.
 func (r *Registry) resume(ctx context.Context, fqdn string) (*Agent, bool, error) {
 	// Attempts are recorded under ctx, so the timeout itself counts; once
-	// ctx has ended nothing is logged.
+	// ctx has ended nothing is logged or counted.
 	record := func(e *PendingEntry, cause error) {
 		err := r.journal.RecordAttempt(ctx, fqdn, e.Sequence, cause)
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil {
+			r.metrics.journalFailures.WithLabelValues(journalWrite).Inc()
 			r.logger.Error("journal write failed", "fqdn", fqdn, "seq", e.Sequence, "error", err)
 		}
+		r.metrics.attemptFailures.WithLabelValues(string(e.Type)).Inc()
 		r.logger.Warn("a failure occurred while attempting a log entry", "fqdn", fqdn, "seq", e.Sequence, "type", e.Type, "error", cause)
 	}
 	queue, err := r.journal.Pending(ctx, fqdn)
 	if err != nil {
 		if ctx.Err() == nil {
+			r.metrics.journalFailures.WithLabelValues(journalRead).Inc()
 			r.logger.Error("journal read failed", "fqdn", fqdn, "error", err)
 		}
 		return nil, false, err
@@ -417,13 +420,21 @@ func (r *Registry) lookUp(ctx context.Context, e *PendingEntry) (uint64, bool, e
 // are current: the entries it could not finish. A failure for one agent
 // never stops the run; the error is the journal's, or ErrResumeRunning
 // when the previous run has not finished, in which case nothing starts.
+// A run that read every row sets the pending gauges from what it left;
+// one the journal failed counts the failure and leaves them as they were.
 func (r *Registry) ResumePending(ctx context.Context) ([]*PendingEntry, error) {
 	if !r.resumePendingRunning.CompareAndSwap(false, true) {
 		return nil, ErrResumeRunning
 	}
 	defer r.resumePendingRunning.Store(false)
+	journalFailed := func() {
+		if ctx.Err() == nil {
+			r.metrics.journalFailures.WithLabelValues(journalRead).Inc()
+		}
+	}
 	pending, err := r.journal.List(ctx)
 	if err != nil {
+		journalFailed()
 		return nil, fmt.Errorf("registry: listing pending log entries: %w", err)
 	}
 	var left []*PendingEntry
@@ -437,10 +448,12 @@ func (r *Registry) ResumePending(ctx context.Context) ([]*PendingEntry, error) {
 		}
 		queue, err := r.journal.Pending(ctx, e.FQDN)
 		if err != nil {
+			journalFailed()
 			return left, fmt.Errorf("registry: reading the pending log entries of %s: %w", e.FQDN, err)
 		}
 		left = append(left, queue...)
 	}
+	r.metrics.setPending(left, r.now())
 	return left, nil
 }
 

@@ -52,6 +52,7 @@ server/
 │   │                        plugins share and its contract test in
 │   │                        components/<part>; hooks.go holds the optional
 │   │                        hooks any plugin may implement, LoggerApplier
+│   │                        and MetricsProvider
 │   ├── auth/                the authenticator plugins, the one part whose
 │   │   │                    plugins import server, for the types
 │   │   │                    Authenticator names
@@ -114,16 +115,16 @@ Arrows mean "imports".
 cmd/dnsid-server ──► config, server, registry, registry/journal, components, components/*/*, buildinfo
 config ──► yaml                                    (nothing of ours)
 
-server ──► registry, dnsid-go, tessera/api/layout, server/generated, nethttp-middleware, kin-openapi, yaml
+server ──► registry, dnsid-go, tessera/api/layout, server/generated, nethttp-middleware, kin-openapi, yaml, client_golang
 server/generated ──► oapi-codegen/runtime, kin-openapi (nothing of ours)
-registry ──► crypto, dnsid-go, go-freelru
+registry ──► crypto, dnsid-go, go-freelru, client_golang
 crypto ──► dnsid-go, edwards25519                  (nothing of ours)
 components/tlog ──► dnsid-go, formats, sumdb/note     (nothing of ours)
 components/tlog/tessera ──► components/tlog, tessera   (implements registry.TransparencyLog and server.TransparencyLogReader; Find's entry type is the same unnamed struct as registry.LoggedEntry, so it imports nothing of registry)
 
 components/store/storetest ──► registry, testkeys  (the contract every Store passes)
 testkeys ──► crypto, testify   (only test files and storetest import it)
-components ──► (nothing of ours)
+components ──► client_golang                     (nothing of ours)
 components/store ──► (nothing of ours)
 components/store/sqlite ──► components/store, registry  (implements registry.Store)
 registry/journal ──► registry, sqlite driver  (implements registry.Journal)

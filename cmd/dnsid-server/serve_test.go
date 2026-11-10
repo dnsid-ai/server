@@ -20,6 +20,7 @@ import (
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -84,6 +85,17 @@ func getAPIWithToken(t *testing.T, addr, path, token string) (int, generated.Err
 	var body generated.ErrorResponse
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 	return resp.StatusCode, body
+}
+
+// getText reads path on addr and returns the status and the body as text.
+func getText(t *testing.T, addr, path string) (int, string) {
+	t.Helper()
+	resp, err := http.Get("http://" + addr + path)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return resp.StatusCode, string(body)
 }
 
 // syncBuffer is a buffer the serve goroutine writes while the test reads.
@@ -310,10 +322,17 @@ func TestServeWithoutFile(t *testing.T) {
 	status, body := getAPI(t, addr, "/api/v1/agent")
 	createStatus, created := createAgent(t, addr)
 	detailStatus, detail := getStatus(t, addr, created.Domain)
+	metricsStatus, metrics := getText(t, addr, "/metrics")
 	cancel()
 	require.NoError(t, <-done)
 	assert.Equal(t, http.StatusOK, status)
 	assert.Empty(t, body.Error)
+	assert.Equal(t, http.StatusOK, metricsStatus)
+	assert.Contains(t, metrics, "\ngo_goroutines ")
+	assert.Contains(t, metrics, "\nprocess_resident_memory_bytes ")
+	assert.Contains(t, metrics, `http_requests_total{method="GET",route="/api/v1/agent",status_code="200"} 1`)
+	assert.Contains(t, metrics, "\ndnsid_pending_log_entries 0\n")
+	assert.NotContains(t, metrics, created.Domain)
 	assert.Equal(t, http.StatusCreated, createStatus)
 	assert.True(t, strings.HasSuffix(created.Domain, "."+localZone), "domain %q is not under the local zone", created.Domain)
 	assert.Equal(t, generated.RegistryStatusVERIFICATION, created.Status)
@@ -845,6 +864,38 @@ func TestServeRejectsZoneTheProviderDoesNotHold(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "agents.example.test")
 	assert.Contains(t, err.Error(), `"empty"`)
+}
+
+// duplicateMetrics is a provider whose metrics repeat the name of one
+// the server registers itself.
+type duplicateMetrics struct {
+	registry.DNSProvider
+	name string
+}
+
+func (d duplicateMetrics) ProvideMetrics() []prometheus.Collector {
+	return []prometheus.Collector{prometheus.NewGauge(prometheus.GaugeOpts{Name: d.name, Help: "a copy"})}
+}
+
+// TestProvideMetricsRefused: a part whose collector the metrics registry
+// refuses, a standard collector's name or a request metric's, fails the
+// start with the metric named.
+func TestProvideMetricsRefused(t *testing.T) {
+	for _, name := range []string{"go_goroutines", "http_requests_total"} {
+		t.Run(name, func(t *testing.T) {
+			dnsProviders["duplicate"] = func(_ config.Plugin, zone, _ string) (registry.DNSProvider, error) {
+				return duplicateMetrics{dnsmemory.New(zone), name}, nil
+			}
+			t.Cleanup(func() { delete(dnsProviders, "duplicate") })
+			captureLog(t)
+			file := localProfile()
+			file.DNS = config.Plugin{Name: "duplicate"}
+			err := serve(context.Background(), file, true)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "metrics: ")
+			assert.Contains(t, err.Error(), name)
+		})
+	}
 }
 
 // TestServeApex: a file whose provider holds a second zone registers that
