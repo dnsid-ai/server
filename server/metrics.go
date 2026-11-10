@@ -89,7 +89,7 @@ func routeLabel(r *http.Request) string {
 }
 
 // statusWriter records the status code the handler writes, and keeps
-// Unwrap so http.ResponseController still reaches the writer below.
+// Unwrap so http.ResponseController still reaches the writer it wraps.
 type statusWriter struct {
 	http.ResponseWriter
 	status int
