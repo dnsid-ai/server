@@ -3,10 +3,12 @@ package server
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"embed"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"slices"
@@ -79,7 +81,8 @@ var defaultCodes = mustBuiltin(ErrorCodesDefault)
 // ErrorCodes is an error code profile: the error code the server answers
 // for each key. The zero value is the default profile.
 type ErrorCodes struct {
-	codes map[errorKey]string
+	codes  map[errorKey]string
+	logger *slog.Logger
 }
 
 // LoadErrorCodes returns the profile setting names: a built-in profile, or
@@ -207,9 +210,21 @@ func (c ErrorCodes) requestError(w http.ResponseWriter, _ *http.Request, err err
 }
 
 // responseError answers a request whose handler returned an error or
-// whose response could not be written. The error is dropped: the server
-// has no logger yet, and this is where it must be logged once the logging
-// seam lands.
-func (c ErrorCodes) responseError(w http.ResponseWriter, _ *http.Request, _ error) {
+// whose response could not be written, and logs the error.
+func (c ErrorCodes) responseError(w http.ResponseWriter, r *http.Request, err error) {
+	c.logFailure(r, http.StatusInternalServerError, err)
 	writeJSON(w, http.StatusInternalServerError, c.body(keyInternal, "internal error"))
+}
+
+// logFailure writes one line for a request answered status because of
+// err, unless the request's context was cancelled.
+func (c ErrorCodes) logFailure(r *http.Request, status int, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	logger := c.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "status", status, "error", err)
 }

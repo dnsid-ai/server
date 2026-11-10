@@ -39,7 +39,10 @@ paths:
     get:
       operationId: getHealth
       summary: Health check
-      description: Liveness and readiness share this route until a readiness seam is wired.
+      description: >-
+        Liveness only: 200 while the process serves. It is readiness too,
+        because the listener opens only after the start checks pass, and
+        the journal accepts work while the log or DNS is failing.
       tags: [system]
       security: []
       responses:

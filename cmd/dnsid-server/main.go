@@ -8,7 +8,7 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -19,11 +19,13 @@ import (
 )
 
 func main() {
-	log.SetFlags(0)
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	if err := newApp().Run(ctx, os.Args); err != nil {
-		log.Fatal(err)
+	err := newApp().Run(ctx, os.Args)
+	cancel()
+	if err != nil {
+		slog.Error("dnsid-server failed", "error", err)
+		os.Exit(1)
 	}
 }
 

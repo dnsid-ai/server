@@ -73,7 +73,7 @@ func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPr
 	}
 	result, err := s.deps.Registry.Submit(ctx, req.Fqdn, entry)
 	if err != nil {
-		return s.refuseSubmit(err, req.Fqdn)
+		return s.refuseSubmit(ctx, err, req.Fqdn)
 	}
 	if result.State != registry.SubmissionAccepted {
 		return generated.SubmitPreparedEvent202JSONResponse{State: generated.SubmissionStateSubmitting, EntryHash: result.EntryHash}, nil
@@ -92,7 +92,7 @@ func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPr
 
 // refuseSubmit maps a refused submission to the route's answers, or
 // returns the error for an unknown fault.
-func (s *server) refuseSubmit(err error, fqdn string) (generated.SubmitPreparedEventResponseObject, error) {
+func (s *server) refuseSubmit(ctx context.Context, err error, fqdn string) (generated.SubmitPreparedEventResponseObject, error) {
 	var transition *registry.TransitionError
 	unprocessable := func(key errorKey) (generated.SubmitPreparedEventResponseObject, error) {
 		return generated.SubmitPreparedEvent422JSONResponse(s.codes.body(key, err.Error())), nil
@@ -120,6 +120,9 @@ func (s *server) refuseSubmit(err error, fqdn string) (generated.SubmitPreparedE
 		return generated.SubmitPreparedEvent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyEntryBusy,
 			"a submission for this agent is in progress; retry with the same bytes"))}, nil
 	case errors.Is(err, registry.ErrLogUnavailable):
+		if r, ok := ctx.Value(requestKey{}).(*http.Request); ok {
+			s.codes.logFailure(r, http.StatusServiceUnavailable, err)
+		}
 		return generated.SubmitPreparedEvent503JSONResponse(s.codes.body(keyTLogUnavailable,
 			"the transparency log did not answer; retry with the same bytes")), nil
 	default:

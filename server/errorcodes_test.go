@@ -1,6 +1,10 @@
 package server
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
 	"maps"
 	"net/http"
 	"os"
@@ -10,6 +14,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dnsid-ai/server/components/tlog/tessera"
+	"github.com/dnsid-ai/server/server/generated"
 )
 
 // legacyCodes is the legacy profile.
@@ -180,4 +187,33 @@ func TestValidationKey(t *testing.T) {
 	} {
 		assert.Equal(t, code, ErrorCodes{}.code(validationKey(status)), status)
 	}
+}
+
+// textLogger is a text logger without times and the buffer it writes.
+func textLogger() (*slog.Logger, *bytes.Buffer) {
+	var buf bytes.Buffer
+	return slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+		if len(groups) == 0 && a.Key == slog.TimeKey {
+			return slog.Attr{}
+		}
+		return a
+	}})), &buf
+}
+
+// brokenCheckpoint is a log whose checkpoint cannot be read.
+type brokenCheckpoint struct{ *tessera.Log }
+
+var errCheckpoint = errors.New("the checkpoint cannot be read")
+
+func (brokenCheckpoint) Checkpoint(context.Context) ([]byte, error) { return nil, errCheckpoint }
+
+// TestResponseErrorLogs: a 500 answers the body it always has and logs
+// one line with the request and the cause.
+func TestResponseErrorLogs(t *testing.T) {
+	logger, logs := textLogger()
+	h := New(Deps{Authenticator: anonymous, TransparencyLog: brokenCheckpoint{openTLog(t)}, Logger: logger})
+	resp, body := read(t, h, http.MethodGet, "/tlog/checkpoint")
+	require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	assert.Equal(t, generated.ErrorResponse{Error: "internal", Message: "internal error"}, errorBody(t, body))
+	assert.Equal(t, `level=ERROR msg="request failed" method=GET path=/tlog/checkpoint status=500 error="the checkpoint cannot be read"`+"\n", logs.String())
 }
