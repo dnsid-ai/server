@@ -22,4 +22,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/](docs/).
 
 ## License
 
-Apache 2.0; see [LICENSE.txt](LICENSE.txt) and [NOTICE](NOTICE). The licenses of the third-party software the server includes are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+The server is licensed under the Apache License, Version 2.0; see [LICENSE.txt](LICENSE.txt) and [NOTICE](NOTICE). [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) holds the licenses and notices of the third-party software it includes.
