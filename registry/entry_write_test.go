@@ -1806,9 +1806,9 @@ func (j *hangingJournal) List(ctx context.Context) ([]*registry.PendingEntry, er
 	return j.Journal.List(ctx)
 }
 
-// TestRunLastRunGauge: the last-run gauge reads the registry's start
+// TestResumePendingLastRunGauge: the last-run gauge reads the registry's start
 // until a run ends, then the end of each run, failed or not.
-func TestRunLastRunGauge(t *testing.T) {
+func TestResumePendingLastRunGauge(t *testing.T) {
 	ctx := context.Background()
 	now := t0
 	j := &faultyJournal{Journal: registry.NewMemoryJournal()}
