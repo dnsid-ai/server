@@ -87,12 +87,9 @@ server/
 │       │                    prefix and scope check, the log and witness
 │       │                    key files, the witness's cosignature, the
 │       │                    policy document
-│       └── tessera/         registry.TransparencyLog on tessera's posix
-│                            storage: Open and Close, Append, Size and
-│                            Find, the agent's entries read from the
-│                            bundles by their fqdn, the cosigned
-│                            checkpoint, the reader for tiles and
-│                            entry bundles; the only tessera import
+│       └── tessera/         local POSIX log: append, bounded recovery scans,
+│                            direct indexed reads, a cosigned checkpoint
+│                            and tiled read surface
 ├── testkeys/                the key material tests share: pre-generated JWKs
 │                            under keys/, loaded by file name
 ├── conformance/             the feature files under features/<suite>/, the
@@ -120,7 +117,7 @@ server/generated ──► oapi-codegen/runtime, kin-openapi (nothing of ours)
 registry ──► crypto, dnsid-go, go-freelru, client_golang
 crypto ──► dnsid-go, edwards25519                  (nothing of ours)
 components/tlog ──► dnsid-go, formats, sumdb/note     (nothing of ours)
-components/tlog/tessera ──► components/tlog, tessera   (implements registry.TransparencyLog and server.TransparencyLogReader; Find's entry type is the same unnamed struct as registry.LoggedEntry, so it imports nothing of registry)
+components/tlog/tessera ──► components/tlog, dnsid-go, tessera   (implements registry.TransparencyLog and server.TransparencyLogReader without importing their consumers)
 
 components/store/storetest ──► registry, testkeys  (the contract every Store passes)
 testkeys ──► crypto, testify   (only test files and storetest import it)

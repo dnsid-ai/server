@@ -115,7 +115,7 @@ func checkSchema(ctx context.Context, db *sql.DB) (err error) {
 		return nil
 	}
 	if version != 0 {
-		return fmt.Errorf("schema version %d, this server's is 1; a journal from before the first release cannot be opened, remove it", version)
+		return fmt.Errorf("schema version %d, this server's is 1; preserve this journal and use a compatible binary", version)
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -139,12 +139,12 @@ const columns = `fqdn, seq, type, entry, from_size, marked_at, attempts, last_er
 
 // Put implements registry.Journal.
 func (j *Journal) Put(ctx context.Context, e *registry.PendingEntry) error {
-	if e.FromSize > math.MaxInt64 || e.Sequence > math.MaxInt64 {
+	if e.FromSize < -1 || e.Sequence > math.MaxInt64 {
 		return fmt.Errorf("journal: log size %d or sequence %d does not fit", e.FromSize, e.Sequence)
 	}
 	res, err := j.db.ExecContext(ctx,
 		`INSERT OR IGNORE INTO pending_entries (`+columns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		e.FQDN, int64(e.Sequence), string(e.Type), e.Entry, int64(e.FromSize), e.MarkedAt.UnixNano(), e.Attempts, e.LastError)
+		e.FQDN, int64(e.Sequence), string(e.Type), e.Entry, e.FromSize, e.MarkedAt.UnixNano(), e.Attempts, e.LastError)
 	if err != nil {
 		return fmt.Errorf("journal: put %s: %w", e.FQDN, err)
 	}
@@ -184,6 +184,18 @@ func (j *Journal) query(ctx context.Context, query string, args ...any) ([]*regi
 		list = append(list, e)
 	}
 	return list, rows.Err()
+}
+
+// SetFromSize implements registry.Journal.
+func (j *Journal) SetFromSize(ctx context.Context, fqdn string, seq, from uint64) error {
+	if from > math.MaxInt64 || seq > math.MaxInt64 {
+		return fmt.Errorf("journal: log size %d or sequence %d does not fit", from, seq)
+	}
+	res, err := j.db.ExecContext(ctx, "UPDATE pending_entries SET from_size = ? WHERE fqdn = ? AND seq = ?", int64(from), fqdn, int64(seq))
+	if err != nil {
+		return fmt.Errorf("journal: recording the scan bound of %s: %w", fqdn, err)
+	}
+	return oneRow(res, registry.ErrNoPendingEntry)
 }
 
 // RecordAttempt implements registry.Journal.
@@ -266,6 +278,6 @@ func scan(s scanner) (*registry.PendingEntry, error) {
 	if err := s.Scan(&e.FQDN, &seq, &typ, &e.Entry, &fromSize, &markedAt, &e.Attempts, &e.LastError); err != nil {
 		return nil, err
 	}
-	e.Sequence, e.Type, e.FromSize, e.MarkedAt = uint64(seq), dnsidlog.LogEventType(typ), uint64(fromSize), time.Unix(0, markedAt).UTC()
+	e.Sequence, e.Type, e.FromSize, e.MarkedAt = uint64(seq), dnsidlog.LogEventType(typ), fromSize, time.Unix(0, markedAt).UTC()
 	return &e, nil
 }

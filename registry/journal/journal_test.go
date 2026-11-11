@@ -31,7 +31,10 @@ func TestJournalSurvivesReopen(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), journal.File)
 	first := open(t, path)
-	require.NoError(t, first.Put(ctx, pendingEntry("a.example.test", 0)))
+	entry := pendingEntry("a.example.test", 0)
+	entry.FromSize = -1
+	require.NoError(t, first.Put(ctx, entry))
+	require.NoError(t, first.SetFromSize(ctx, entry.FQDN, entry.Sequence, 7))
 	require.NoError(t, first.RecordAttempt(ctx, "a.example.test", 0, assert.AnError))
 	require.NoError(t, first.Put(ctx, pendingEntry("b.example.test", 0)))
 	require.NoError(t, first.Complete(ctx, "b.example.test", 0, 6))
@@ -47,7 +50,7 @@ func TestJournalSurvivesReopen(t *testing.T) {
 	require.Len(t, queue, 1)
 	got := queue[0]
 	assert.Equal(t, pendingEntry("a.example.test", 0).Entry, got.Entry)
-	assert.Equal(t, uint64(7), got.FromSize)
+	assert.Equal(t, int64(7), got.FromSize)
 	assert.Equal(t, 1, got.Attempts)
 	assert.Equal(t, assert.AnError.Error(), got.LastError)
 }

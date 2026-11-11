@@ -571,7 +571,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
-          description: "`tlog_unavailable`: the log did not answer. Before the journal write nothing was submitted; after acceptance the entry could not be read back. Retry with the exact bytes."
+          description: "`tlog_unavailable`: the accepted ISSUANCE could not be read back. Retry with the exact bytes. Initial acceptance waits for journaling, not contact with the log."
           content:
             application/json:
               schema:
@@ -988,6 +988,12 @@ components:
           description: True inside the record's renewal window. Absent for a self-managed agent.
         error:
           nullable: true
+          description: |
+            A generic log-submission error after failed recovery of an entry
+            beyond the stored chain head. Uses the configured tlog_unavailable
+            code; backend diagnostics remain in operator logs. The entry stays
+            queued with its original bytes, and the error clears when its
+            chain head is stored. Absent before a failure or once covered.
           allOf:
             - $ref: "#/components/schemas/AgentError"
         publication_config:

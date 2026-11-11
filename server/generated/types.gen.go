@@ -309,7 +309,13 @@ type AgentDetail struct {
 	DomainDisplay  string     `json:"domain_display"`
 
 	// Environment Always empty; there is one environment.
-	Environment             string      `json:"environment"`
+	Environment string `json:"environment"`
+
+	// Error A generic log-submission error after failed recovery of an entry
+	// beyond the stored chain head. Uses the configured tlog_unavailable
+	// code; backend diagnostics remain in operator logs. The entry stays
+	// queued with its original bytes, and the error clears when its
+	// chain head is stored. Absent before a failure or once covered.
 	Error                   *AgentError `json:"error,omitempty"`
 	Id                      string      `json:"id"`
 	IdentityRecordExpiresAt *time.Time  `json:"identity_record_expires_at,omitempty"`

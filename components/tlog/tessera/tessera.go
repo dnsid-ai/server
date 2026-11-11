@@ -12,10 +12,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/transparency-dev/tessera"
 	"github.com/transparency-dev/tessera/api"
 	"github.com/transparency-dev/tessera/api/layout"
@@ -218,9 +220,8 @@ func (l *Log) Checkpoint(ctx context.Context) ([]byte, error) {
 	return l.keys.Cosign(raw)
 }
 
-// Append adds entry to the log and returns its index once a published
-// checkpoint commits to it, so a caller can answer knowing the entry is
-// in the log. It returns ctx's error when ctx ends first.
+// Append adds entry and waits for a published checkpoint that covers its index.
+// A cancelled or failed call may still have appended the bytes.
 func (l *Log) Append(ctx context.Context, entry []byte) (uint64, error) {
 	if len(entry) == 0 {
 		return 0, errors.New("tlog: an entry must not be empty")
@@ -230,6 +231,44 @@ func (l *Log) Append(ctx context.Context, entry []byte) (uint64, error) {
 		return 0, fmt.Errorf("tlog: appending: %w", err)
 	}
 	return index.Index, nil
+}
+
+// ReadEntry reads index directly from the bundle covered by the checkpoint.
+func (l *Log) ReadEntry(ctx context.Context, index uint64) ([]byte, error) {
+	raw, err := l.Checkpoint(ctx)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := c2sptlog.ParsePolicy(l.PolicyDocument())
+	if err != nil {
+		return nil, err
+	}
+	verified, err := policy.VerifyCheckpoint(c2sptlog.Reference{Scope: l.scope, LogPrefix: l.prefix}, raw)
+	if err != nil {
+		return nil, err
+	}
+	cp := verified.Checkpoint
+	if index >= cp.Size {
+		return nil, os.ErrNotExist
+	}
+	return l.readEntry(ctx, index, cp.Size)
+}
+
+func (l *Log) readEntry(ctx context.Context, index, size uint64) ([]byte, error) {
+	bundle := index / layout.EntryBundleWidth
+	raw, err := l.reader.ReadEntryBundle(ctx, bundle, layout.PartialTileSize(0, bundle, size))
+	if err != nil {
+		return nil, err
+	}
+	var entries api.EntryBundle
+	if err := entries.UnmarshalText(raw); err != nil {
+		return nil, err
+	}
+	offset := index % layout.EntryBundleWidth
+	if offset >= uint64(len(entries.Entries)) {
+		return nil, errors.New("tlog: entry bundle is shorter than its checkpoint")
+	}
+	return bytes.Clone(entries.Entries[offset]), nil
 }
 
 // Size returns the number of entries tessera has written to the log,

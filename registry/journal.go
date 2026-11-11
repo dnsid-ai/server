@@ -5,7 +5,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -17,8 +19,7 @@ import (
 // already holds.
 var ErrPendingEntryExists = errors.New("registry: the agent already has a pending log entry at that sequence")
 
-// ErrNoPendingEntry reports a RecordAttempt for an entry the journal does
-// not hold.
+// ErrNoPendingEntry reports an update of an entry the journal does not hold.
 var ErrNoPendingEntry = errors.New("registry: the agent has no pending log entry at that sequence")
 
 // PendingEntry is a log entry the registry has taken and not finished:
@@ -34,9 +35,9 @@ type PendingEntry struct {
 	Type dnsidlog.LogEventType
 	// Entry is the exact bytes to append.
 	Entry []byte
-	// FromSize is a log size read before the entry was handed to the log:
-	// the lookup starts there.
-	FromSize uint64
+	// FromSize is the recovery scan bound, or -1 until the background worker
+	// records the readable log size before its first append attempt.
+	FromSize int64
 	// MarkedAt is when the entry was journaled.
 	MarkedAt time.Time
 	// Attempts counts the lookups, appends or moves that failed.
@@ -67,6 +68,8 @@ type Journal interface {
 	Pending(ctx context.Context, fqdn string) ([]*PendingEntry, error)
 	// List returns every pending entry, ordered by FQDN, then sequence.
 	List(ctx context.Context) ([]*PendingEntry, error)
+	// SetFromSize records a scan bound before an entry is handed to the log.
+	SetFromSize(ctx context.Context, fqdn string, seq, from uint64) error
 	// RecordAttempt counts a failure against one entry and keeps cause's
 	// message, or returns ErrNoPendingEntry.
 	RecordAttempt(ctx context.Context, fqdn string, seq uint64, cause error) error
@@ -132,6 +135,21 @@ func (j *MemoryJournal) List(context.Context) ([]*PendingEntry, error) {
 		}
 	}
 	return list, nil
+}
+
+// SetFromSize implements Journal.
+func (j *MemoryJournal) SetFromSize(_ context.Context, fqdn string, seq, from uint64) error {
+	if from > math.MaxInt64 {
+		return fmt.Errorf("journal: log size %d does not fit", from)
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	i := j.find(fqdn, seq)
+	if i < 0 {
+		return ErrNoPendingEntry
+	}
+	j.entries[fqdn][i].FromSize = int64(from)
+	return nil
 }
 
 // RecordAttempt implements Journal.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"testing"
 	"time"
 
@@ -20,6 +21,12 @@ func (l *memoryLog) Scope() string  { return "public" }
 func (l *memoryLog) Append(_ context.Context, entry []byte) (uint64, error) {
 	l.entries = append(l.entries, bytes.Clone(entry))
 	return uint64(len(l.entries) - 1), nil
+}
+func (l *memoryLog) ReadEntry(_ context.Context, index uint64) ([]byte, error) {
+	if index >= uint64(len(l.entries)) {
+		return nil, os.ErrNotExist
+	}
+	return bytes.Clone(l.entries[index]), nil
 }
 func (l *memoryLog) Size(context.Context) (uint64, error) { return uint64(len(l.entries)), nil }
 func (l *memoryLog) Find(_ context.Context, fqdn string, from uint64) ([]LoggedEntry, error) {
