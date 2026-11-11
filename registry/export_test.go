@@ -21,6 +21,9 @@ func DropAcknowledged(r *Registry) { r.acknowledged = make(chan string) }
 // Acknowledged is r's channel of acknowledged names, which Run reads.
 func Acknowledged(r *Registry) <-chan string { return r.acknowledged }
 
+// WarnRunning is what Run does with a tick that finds a run still going.
+func WarnRunning(r *Registry) { r.warnRunning() }
+
 // ResumeAcknowledged is what Run does with one acknowledged name.
 func ResumeAcknowledged(ctx context.Context, r *Registry, fqdn string) (pending bool, err error) {
 	return r.resumeAcknowledged(ctx, fqdn)

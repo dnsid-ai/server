@@ -87,9 +87,10 @@ type Registry struct {
 	// resuming, so two never run for one agent; release closes its channel.
 	runningMu sync.Mutex
 	running   map[string]chan struct{}
-	// resumePendingRunning is set while ResumePending runs, so runs never overlap.
-	resumePendingRunning atomic.Bool
-	resumeTimeout        time.Duration
+	// resumePendingSince is when the running ResumePending started, in Unix
+	// ns, and 0 when none runs, so runs never overlap.
+	resumePendingSince atomic.Int64
+	resumeTimeout      time.Duration
 	// logSize is the highest log size a Size, Find or Append has shown,
 	// where a new entry's lookup may start without asking the log.
 	logSize atomic.Uint64
@@ -170,6 +171,7 @@ func New(store Store, opts Options) (*Registry, error) {
 	if r.now == nil {
 		r.now = time.Now
 	}
+	r.metrics.setLastRun(r.now())
 	if r.rand == nil {
 		r.rand = rand.Reader
 	}

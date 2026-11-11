@@ -422,11 +422,15 @@ func (r *Registry) lookUp(ctx context.Context, e *PendingEntry) (uint64, bool, e
 // when the previous run has not finished, in which case nothing starts.
 // A run that read every row sets the pending gauges from what it left;
 // one the journal failed counts the failure and leaves them as they were.
+// Every run sets the last-run gauge as it ends.
 func (r *Registry) ResumePending(ctx context.Context) ([]*PendingEntry, error) {
-	if !r.resumePendingRunning.CompareAndSwap(false, true) {
+	if !r.resumePendingSince.CompareAndSwap(0, max(r.now().UnixNano(), 1)) {
 		return nil, ErrResumeRunning
 	}
-	defer r.resumePendingRunning.Store(false)
+	defer func() {
+		r.metrics.setLastRun(r.now())
+		r.resumePendingSince.Store(0)
+	}()
 	journalFailed := func() {
 		if ctx.Err() == nil {
 			r.metrics.journalFailures.WithLabelValues(journalRead).Inc()
@@ -457,33 +461,48 @@ func (r *Registry) ResumePending(ctx context.Context) ([]*PendingEntry, error) {
 	return left, nil
 }
 
-// Run appends each entry Submit acknowledges in its own goroutine, and
-// drives the resume pending process at once and every interval, until ctx
-// ends; it then waits for those appends and returns. Each run while ctx is
-// live writes one warning per entry it could not finish. Without Run, an
-// acknowledged entry is appended only by a call to ResumePending.
+// Run appends each entry Submit acknowledges, and runs the resume pending
+// process at once and every interval, each in its own goroutine, until ctx
+// ends; it then waits for them and returns. While ctx is live, each run
+// writes one warning per entry it could not finish, and each tick that
+// finds a run still going writes one warning. Without Run, an acknowledged
+// entry is appended only by a call to ResumePending.
 func (r *Registry) Run(ctx context.Context, interval time.Duration) {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
-	var appends sync.WaitGroup
-	defer appends.Wait()
+	var background sync.WaitGroup
+	defer background.Wait()
 	resumePending := func() {
 		left, err := r.ResumePending(ctx)
-		if !errors.Is(err, ErrResumeRunning) && ctx.Err() == nil {
+		switch {
+		case ctx.Err() != nil:
+		case errors.Is(err, ErrResumeRunning):
+			r.warnRunning()
+		default:
 			r.warnPending(left, err)
 		}
 	}
-	resumePending()
+	background.Go(resumePending)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case name := <-r.acknowledged:
-			appends.Go(func() { _, _ = r.resumeAcknowledged(ctx, name) })
+			background.Go(func() { _, _ = r.resumeAcknowledged(ctx, name) })
 		case <-tick.C:
-			resumePending()
+			background.Go(resumePending)
 		}
 	}
+}
+
+// warnRunning writes a warning with how long the running run of the resume
+// pending process has taken, and nothing when that run has just ended.
+func (r *Registry) warnRunning() {
+	since := r.resumePendingSince.Load()
+	if since == 0 {
+		return
+	}
+	r.logger.Warn("the resume pending process is still running", "running_for", r.now().Sub(time.Unix(0, since)).Truncate(time.Second))
 }
 
 // warnPending writes a warning per entry a run of the resume pending
