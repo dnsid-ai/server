@@ -467,8 +467,8 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 	})
 }
 
-// TestSubmitLogUnavailableLogs: a refused submit logs nothing, and one
-// the log cannot take answers 503 tlog_unavailable and logs its cause.
+// TestSubmitLogUnavailableLogs: a refused submit logs nothing, and a replay
+// whose readback fails answers 503 tlog_unavailable and logs its cause.
 func TestSubmitLogUnavailableLogs(t *testing.T) {
 	l := &flakyLog{Log: openTLog(t)}
 	_, r, _ := issuanceServer(t, l)
@@ -482,7 +482,13 @@ func TestSubmitLogUnavailableLogs(t *testing.T) {
 	require.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
 	assert.Empty(t, logs.String(), "a 4xx logs nothing")
 
-	l.sizeErr = assert.AnError
+	resp, _ = postEntry(t, h, issuanceFQDN, "events", "", entry)
+	require.Equal(t, http.StatusAccepted, resp.StatusCode)
+	left, err := r.ResumePending(context.Background())
+	require.NoError(t, err)
+	require.Empty(t, left)
+
+	l.findErr = assert.AnError
 	resp, body := postEntry(t, h, issuanceFQDN, "events", "", entry)
 	require.Equalf(t, http.StatusServiceUnavailable, resp.StatusCode, "body: %s", body)
 	assert.Equal(t, "tlog_unavailable", errorBody(t, body).Error)
