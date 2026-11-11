@@ -72,6 +72,12 @@ func (s Suite) Path() string {
 func Steps(sc *godog.ScenarioContext) {
 	w := &world{}
 
+	sc.Given(`^the runner has a DNS resolver$`, func(ctx context.Context) error {
+		if TargetFrom(ctx).Resolver == "" {
+			return fmt.Errorf("%w: managed key rotation needs --resolver to verify publication", godog.ErrSkip)
+		}
+		return nil
+	})
 	sc.Given(`^the runner holds a fresh operational key$`, w.freshKey)
 	sc.Given(`^the runner holds the agent's _dnsid record$`, w.holdsRecord)
 	sc.Given(`^the runner has learned the operational key the record names$`, w.learnedOperationalKey)

@@ -14,9 +14,9 @@
 # server wrote under /data; otherwise the server runs the local profile.
 # With DNSID_CONFORMANCE_COMPOSE set, the image runs under compose.yaml
 # instead, beside CoreDNS, with the zonefile plugin, and CoreDNS is the
-# runner's resolver, so the spec suite runs too; the other profiles
-# publish into the memory provider, which no resolver serves, so they run
-# the reference suites alone. CI runs each way, so every profile is
+# runner's resolver, so spec and SDK-managed key rotation run too. The other
+# profiles publish into memory, which no resolver serves, so they run the
+# reference suites with SDK-managed rotation skipped. CI runs each way, so every profile is
 # exercised. DNSID_CONFORMANCE_REMOTE_TLOG adds
 # compose.remote-tlog.yaml, generates fresh keys (refusing existing state),
 # and builds tlog and witness from DNSID_TLOG_SOURCE.
