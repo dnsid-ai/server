@@ -71,15 +71,6 @@ func refuseRegistration(raw []byte) int {
 	if u, err := url.Parse(req.CapabilitiesURL); req.CapabilitiesURL != "" && (err != nil || u.Scheme != "https" || u.Fragment != "") {
 		return http.StatusBadRequest
 	}
-	var members map[string]any
-	if json.Unmarshal(req.PublicKey, &members) != nil {
-		return http.StatusBadRequest
-	}
-	for _, v := range members {
-		if _, number := v.(float64); number {
-			return http.StatusBadRequest // the ISSUANCE entry cannot carry it
-		}
-	}
 	key, err := jwk.ParseKey(req.PublicKey)
 	if err != nil {
 		return http.StatusBadRequest
@@ -150,9 +141,10 @@ func stubRecord() *dnsid.TXTRecord {
 	}
 }
 
-func stubTXT(t *testing.T) string {
+func stubTXT(t *testing.T, ref string) string {
 	t.Helper()
 	rec := stubRecord()
+	rec.LogRef = ref
 	sig := ed25519.Sign(entityPrivate(t), rec.CanonicalContent())
 	value, err := rec.WithSignature(base64.RawURLEncoding.EncodeToString(sig)).MarshalTXT()
 	require.NoError(t, err)
@@ -673,7 +665,7 @@ func stub(t *testing.T, healthy bool) string {
 		}
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(map[string]any{"fqdn": fqdn, "status": "publishing", "records": []map[string]any{
-			{"name": "_dnsid." + fqdn + ".", "type": "TXT", "ttl": 300, "value": stubTXT(t)},
+			{"name": "_dnsid." + fqdn + ".", "type": "TXT", "ttl": 300, "value": stubTXT(t, ref)},
 			{"name": fqdn + ".", "type": "A", "ttl": 300, "value": "192.0.2.10"},
 		}})
 	})
@@ -943,14 +935,8 @@ func (l *stubLog) mount(t *testing.T, mux *http.ServeMux) {
 // the signed record at _dnsid.<fqdn> and an A record at the agent's name
 // pointing at the loopback address, NXDOMAIN for anything else. It
 // returns its address as host:port.
-func stubNameserver(t *testing.T) string {
+func stubNameserver(t *testing.T, base string) string {
 	t.Helper()
-	txt := stubTXT(t)
-	var strs []string
-	for len(txt) > 255 {
-		strs, txt = append(strs, txt[:255]), txt[255:]
-	}
-	strs = append(strs, txt)
 	handler := dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
 		m := new(dns.Msg)
 		m.SetReply(r)
@@ -960,6 +946,28 @@ func stubNameserver(t *testing.T) string {
 			switch strings.ToLower(q.Name) {
 			case "_dnsid." + fqdn + ".":
 				if q.Qtype == dns.TypeTXT {
+					resp, err := http.Get(base + "/api/v1/agent/" + fqdn + "/status")
+					if !assert.NoError(t, err) {
+						m.Rcode = dns.RcodeServerFailure
+						continue
+					}
+					var status struct {
+						PublicationConfig struct {
+							LogRef string `json:"log_ref"`
+						} `json:"publication_config"`
+					}
+					err = json.NewDecoder(resp.Body).Decode(&status)
+					_ = resp.Body.Close()
+					if !assert.NoError(t, err) || !assert.Equal(t, http.StatusOK, resp.StatusCode) {
+						m.Rcode = dns.RcodeServerFailure
+						continue
+					}
+					txt := stubTXT(t, status.PublicationConfig.LogRef)
+					var strs []string
+					for len(txt) > 255 {
+						strs, txt = append(strs, txt[:255]), txt[255:]
+					}
+					strs = append(strs, txt)
 					m.Answer = append(m.Answer, &dns.TXT{Hdr: header, Txt: strs})
 				}
 			case fqdn + ".":
@@ -1043,13 +1051,13 @@ func TestReport(t *testing.T) {
 		assert.Contains(t, stdout, "    register-malformed: a private key                       PASS\n")
 		assert.Contains(t, stdout, "  server-health\n    health                                                  PASS\n    version                                                 PASS\n    metrics                                                 PASS\n  status-service\n    status-service                                          PASS\n    status-service-unknown                                  PASS\n    status-service-active                                   PASS\n")
 		assert.Contains(t, stdout, "\ntlog-write\n  tlog-issuance\n    tlog-issuance                                           PASS\n    tlog-issuance-acknowledged                              PASS\n    tlog-issuance-prepare                                   PASS\n    tlog-issuance-prepare-logged                            PASS\n    tlog-issuance-replay                                    PASS\n    tlog-issuance-tampered                                  PASS\n    tlog-issuance-not-an-entry                              PASS\n    tlog-issuance-not-prepared                              PASS\n")
-		assert.Contains(t, stdout, "\n105 passed, 0 failed, 5 skipped\n")
+		assert.Contains(t, stdout, "\n104 passed, 0 failed, 6 skipped\n")
 	})
 
 	t.Run("the apex scenario is skipped without --apex-zone", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", url)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "104 passed, 0 failed, 6 skipped")
+		assert.Contains(t, stdout, "103 passed, 0 failed, 7 skipped")
 	})
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
@@ -1116,10 +1124,10 @@ func TestReport(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
 		code, stdout, _ := runArgs(t, "--base-url", url, "--apex-zone", fqdn, "--format", "dnsid-pretty,dnsid-markdown:"+path)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "105 passed, 0 failed, 5 skipped")
+		assert.Contains(t, stdout, "104 passed, 0 failed, 6 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Contains(t, string(md), "110 scenarios: 105 passed, 0 failed, 5 skipped")
+		assert.Contains(t, string(md), "110 scenarios: 104 passed, 0 failed, 6 skipped")
 		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 		assert.Contains(t, string(md), "| agent-register | a malformed registration is refused: a private key | PASS | - | - |")
 	})
@@ -1162,7 +1170,7 @@ func TestTokenSuite(t *testing.T) {
 	code, stdout, stderr := runArgs(t, "--base-url", base, "--apex-zone", fqdn, "--token", stubToken, "--admin-token", stubAdminToken)
 	require.Equalf(t, 0, code, "stderr: %s\nstdout:\n%s", stderr, stdout)
 	assert.Contains(t, stdout, "auth\n  auth-token\n    token-required                                          PASS\n    token-wrong                                             PASS\n    token-metrics                                           PASS\n    token-user                                              PASS\n    token-admin                                             PASS\n")
-	assert.Contains(t, stdout, "\n110 passed, 0 failed, 0 skipped\n")
+	assert.Contains(t, stdout, "\n109 passed, 0 failed, 1 skipped\n")
 
 	code, stdout, _ = runArgs(t, "--base-url", base, "--token", stubToken, "auth")
 	require.Equal(t, 0, code)
@@ -1177,11 +1185,12 @@ func TestTokenSuite(t *testing.T) {
 // registers through the base URL when none is named, and against the
 // named one, registering nothing, when one is.
 func TestSpecSuite(t *testing.T) {
-	resolver := stubNameserver(t)
 	specReport := "    reregister-retired                                      PASS\n  key-rotation\n    key-rotation                                            PASS\n\nspec\n  ek-entity-key\n    ek-entity-key                                           PASS\n  ku-operational-key\n    ku-operational-key                                      PASS\n  log-checkpoint\n    log-checkpoint                                          PASS\n  log-issuance-entry\n    log-issuance-entry                                      PASS\n  log-tiles\n    log-tiles                                               PASS\n  record-published\n    record-published                                        PASS\n  su-status\n    su-status                                               PASS\n\ntlog-write\n"
 
 	t.Run("with a resolver the spec suite joins the run", func(t *testing.T) {
-		code, stdout, stderr := runArgs(t, "--base-url", stub(t, true), "--resolver", resolver)
+		base := stub(t, true)
+		resolver := stubNameserver(t, base)
+		code, stdout, stderr := runArgs(t, "--base-url", base, "--resolver", resolver)
 		require.Equalf(t, 0, code, "stderr: %s\nstdout:\n%s", stderr, stdout)
 		assert.Contains(t, stdout, specReport)
 		assert.Contains(t, stdout, "\nscenarios that did not pass\n  token-required                                          SKIPPED\n  token-wrong                                             SKIPPED\n  token-metrics                                           SKIPPED\n  token-user                                              SKIPPED\n  token-admin                                             SKIPPED\n  apex                                                    SKIPPED\n\n111 passed, 0 failed, 6 skipped\n")
@@ -1191,12 +1200,13 @@ func TestSpecSuite(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", stub(t, true))
 		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "spec\n")
-		assert.Contains(t, stdout, "\n104 passed, 0 failed, 6 skipped\n")
+		assert.Contains(t, stdout, "\n103 passed, 0 failed, 7 skipped\n")
 	})
 
 	t.Run("the hand-over registers one agent and activates it", func(t *testing.T) {
 		var registrations, submissions int
 		url := stubCounting(t, &registrations, &submissions)
+		resolver := stubNameserver(t, url)
 		code, stdout, _ := runArgs(t, "--base-url", url, "--resolver", resolver, "spec")
 		require.Equalf(t, 0, code, "stdout:\n%s", stdout)
 		assert.Contains(t, stdout, "\n7 passed, 0 failed, 0 skipped\n")
@@ -1207,6 +1217,7 @@ func TestSpecSuite(t *testing.T) {
 	t.Run("a named agent registers nothing", func(t *testing.T) {
 		var registrations, submissions int
 		url := stubCounting(t, &registrations, &submissions)
+		resolver := stubNameserver(t, url)
 		code, stdout, _ := runArgs(t, "--base-url", url, "--resolver", resolver, "--agent-fqdn", strings.ToUpper(fqdn)+".", "spec")
 		require.Equalf(t, 0, code, "stdout:\n%s", stdout)
 		assert.Contains(t, stdout, "\n7 passed, 0 failed, 0 skipped\n")
@@ -1220,6 +1231,7 @@ func TestSpecSuite(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":"unavailable","message":"later"}`))
 		}))
 		t.Cleanup(refusing.Close)
+		resolver := stubNameserver(t, refusing.URL)
 		code, stdout, _ := runArgs(t, "--base-url", refusing.URL, "--resolver", resolver, "spec")
 		require.Equal(t, 1, code)
 		assert.Contains(t, stdout, "registering an agent for the spec suite: POST /api/v1/agent returned HTTP 503 unavailable: later, want 201")
@@ -1227,6 +1239,7 @@ func TestSpecSuite(t *testing.T) {
 	})
 
 	t.Run("without a base URL the documents are fetched where the record points", func(t *testing.T) {
+		resolver := stubNameserver(t, stub(t, true))
 		code, stdout, _ := runArgs(t, "--agent-fqdn", fqdn, "--resolver", resolver)
 		require.Equal(t, 1, code, "nothing serves https on the loopback address")
 		assert.Contains(t, stdout, "target_unreachable: Get \"https://"+fqdn+"/.well-known/jwks.json\": dial tcp 127.0.0.1:443")

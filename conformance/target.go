@@ -3,6 +3,8 @@ package conformance
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -40,8 +42,8 @@ type Target struct {
 	// timeout sending through Transport.
 	HTTPClient *http.Client
 	// Resolver is the nameserver the runner resolves names through, as
-	// host:port. Empty means none: the spec suite cannot run, and Fetch
-	// sends every request to BaseURL.
+	// host:port. Empty omits the spec suite, skips SDK-managed rotation,
+	// and sends published-document requests to BaseURL.
 	Resolver string
 	// Record is the agent's _dnsid record as the runner resolved it
 	// before the run, which the spec suite's Background picks up; see
@@ -289,6 +291,53 @@ func (t *Target) sendTo(ctx context.Context, method, rawURL string) (int, http.H
 		return t.send(ctx, method, u.String(), "", nil)
 	}
 	return t.request(ctx, method, u.Host, u.RequestURI(), nil)
+}
+
+// FetchJSON adapts published-document reads to dnsid-go's fetcher contract.
+// BaseURL routing is the same explicit development transport used by Fetch.
+func (t *Target) FetchJSON(ctx context.Context, rawURL string, opts dnsid.FetchOptions) (json.RawMessage, *tls.Certificate, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return nil, nil, fmt.Errorf("%q is not an HTTPS document URL", rawURL)
+	}
+	host, allowed := strings.ToLower(u.Hostname()), strings.ToLower(opts.AllowedHost)
+	if allowed != "" && host != allowed && (!opts.DomainBoundary || !strings.HasSuffix(host, "."+allowed)) {
+		return nil, nil, fmt.Errorf("document host %q is outside %q", host, allowed)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if opts.Revalidate {
+		req.Header.Set("Cache-Control", "no-cache")
+	}
+	client := *t.client()
+	client.Transport = t.RoundTripper()
+	// Reject redirects instead of letting BaseURL routing change their meaning.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	fetchTarget := *t
+	fetchTarget.HTTPClient = &client
+	resp, err := fetchTarget.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil, fmt.Errorf("GET %s returned HTTP %d, want 200", rawURL, resp.StatusCode)
+	}
+	maximum := opts.MaxResponseBytes
+	if maximum <= 0 {
+		maximum = 1 << 20
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maximum+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if int64(len(raw)) > maximum {
+		return nil, nil, fmt.Errorf("GET %s exceeds %d bytes", rawURL, maximum)
+	}
+	return raw, nil, nil
 }
 
 // Post sends body to path under BaseURL as application/json, exactly as

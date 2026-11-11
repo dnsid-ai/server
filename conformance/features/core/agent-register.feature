@@ -129,6 +129,12 @@ Feature: agent-register
     When it fetches the operational key document its status names
     Then the registry answers 200 with a JWKS holding exactly the key it registered
 
+  @register-jwk-extension
+  Scenario: a fractional JWK extension member can be carried by the ISSUANCE entry
+    When it registers with the payload "register-fractional-member.json"
+    Then the registry answers 201 with:
+      | id | <non-empty> |
+
   @register-malformed
   Scenario Outline: a malformed registration is refused: <case>
     When it registers with the payload "<payload>"
@@ -150,6 +156,5 @@ Feature: agent-register
       | a domain that is not a name        | register-invalid-domain.json        | 400    |
       | a capabilities URL with a fragment | register-capabilities-fragment.json | 400    |
       | a capabilities URL over http       | register-capabilities-http.json     | 400    |
-      | a key the ISSUANCE cannot carry    | register-fractional-member.json     | 400    |
       | an empty body                      | register-empty.txt                  | 400    |
       | a body that is not JSON            | register-not-json.txt               | 400    |
