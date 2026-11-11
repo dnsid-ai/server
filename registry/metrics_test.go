@@ -14,7 +14,7 @@ import (
 )
 
 // TestProvideMetrics: the registry's collectors register on a fresh
-// registry, one per metric, under the four dnsid_ names.
+// registry, one per metric, under the five dnsid_ names.
 func TestProvideMetrics(t *testing.T) {
 	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test")})
 	collectors := r.ProvideMetrics()
@@ -34,6 +34,7 @@ func TestProvideMetrics(t *testing.T) {
 		"dnsid_journal_failures_total",
 		"dnsid_pending_log_entries",
 		"dnsid_pending_log_entry_oldest_age_seconds",
+		"dnsid_resume_pending_last_run_timestamp_seconds",
 	}, names)
 	t.Run("the journal series exist before a failure", func(t *testing.T) {
 		n, err := testutil.GatherAndCount(reg, "dnsid_journal_failures_total")

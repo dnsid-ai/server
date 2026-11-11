@@ -1788,3 +1788,74 @@ func TestResumeKeyRotationOnStart(t *testing.T) {
 	assert.Equal(t, uint64(1), agent.Head.Index)
 	assert.Equal(t, testkeys.Public(t, "ed25519-c"), agent.OperationalKey.Public())
 }
+
+// hangingJournal is a journal whose first List signals started and waits
+// for release.
+type hangingJournal struct {
+	registry.Journal
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (j *hangingJournal) List(ctx context.Context) ([]*registry.PendingEntry, error) {
+	j.once.Do(func() {
+		close(j.started)
+		<-j.release
+	})
+	return j.Journal.List(ctx)
+}
+
+// TestRunLastRunGauge: the last-run gauge reads the registry's start
+// until a run ends, then the end of each run, failed or not.
+func TestRunLastRunGauge(t *testing.T) {
+	ctx := context.Background()
+	now := t0
+	j := &faultyJournal{Journal: registry.NewMemoryJournal()}
+	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test"), Journal: j, Now: func() time.Time { return now }})
+	reg := registerMetrics(t, r)
+	const name = "dnsid_resume_pending_last_run_timestamp_seconds"
+	assert.Equal(t, float64(t0.Unix()), gauge(t, reg, name), "the start, before any run")
+
+	now = now.Add(time.Minute)
+	_, err := r.ResumePending(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, float64(now.Unix()), gauge(t, reg, name))
+
+	now = now.Add(time.Minute)
+	j.listFails.Store(1)
+	_, err = r.ResumePending(ctx)
+	require.ErrorIs(t, err, errJournalDown)
+	assert.Equal(t, float64(now.Unix()), gauge(t, reg, name), "a failed run ends too")
+}
+
+// TestRunWarnsHungRun: while a run hangs, each tick it keeps out writes
+// one warning with how long the run has taken, and the last-run gauge
+// stays where it was until the run ends.
+func TestRunWarnsHungRun(t *testing.T) {
+	ctx := context.Background()
+	var clock atomic.Int64
+	clock.Store(t0.UnixNano())
+	j := &hangingJournal{Journal: registry.NewMemoryJournal(), started: make(chan struct{}), release: make(chan struct{})}
+	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test"), Journal: j, Now: func() time.Time { return time.Unix(0, clock.Load()).UTC() }})
+	reg := registerMetrics(t, r)
+	logs := applyTextLogger(r)
+	const name = "dnsid_resume_pending_last_run_timestamp_seconds"
+
+	runCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.Run(runCtx, 10*time.Millisecond)
+	}()
+	<-j.started
+	clock.Store(t0.Add(5 * time.Minute).UnixNano())
+	want := `level=WARN msg="the resume pending process is still running" running_for=5m0s` + "\n"
+	assert.Eventually(t, func() bool { return strings.Contains(logs.String(), want) }, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, float64(t0.Unix()), gauge(t, reg, name), "no run has ended")
+
+	close(j.release)
+	assert.Eventually(t, func() bool { return gauge(t, reg, name) == float64(t0.Add(5*time.Minute).Unix()) }, 5*time.Second, 10*time.Millisecond)
+	stop()
+	<-done
+}

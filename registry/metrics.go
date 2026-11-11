@@ -13,13 +13,14 @@ const (
 )
 
 // metrics are the registry's Prometheus metrics: a counter per failure
-// the resume paths log, and two gauges the resume pending process sets
-// from the rows it leaves.
+// the resume paths log, two gauges the resume pending process sets from
+// the rows it leaves, and the time its last run ended.
 type metrics struct {
 	attemptFailures *prometheus.CounterVec
 	journalFailures *prometheus.CounterVec
 	pending         prometheus.Gauge
 	oldestAge       prometheus.Gauge
+	lastRun         prometheus.Gauge
 }
 
 func newMetrics() *metrics {
@@ -40,6 +41,10 @@ func newMetrics() *metrics {
 			Name: "dnsid_pending_log_entry_oldest_age_seconds",
 			Help: "Age of the oldest entry still in the journal after that run, 0 with none.",
 		}),
+		lastRun: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "dnsid_resume_pending_last_run_timestamp_seconds",
+			Help: "When the last run of the resume pending process ended, failed or not, in Unix seconds; the registry's start before the first.",
+		}),
 	}
 	// Both series exist at 0 from the start, so a rate sees the first failure.
 	m.journalFailures.WithLabelValues(journalRead)
@@ -57,8 +62,13 @@ func (m *metrics) setPending(left []*PendingEntry, now time.Time) {
 	m.oldestAge.Set(oldest.Seconds())
 }
 
+// setLastRun sets the last-run gauge to at.
+func (m *metrics) setLastRun(at time.Time) {
+	m.lastRun.Set(float64(at.UnixNano()) / 1e9)
+}
+
 // ProvideMetrics returns the registry's collectors, one per metric, for
 // the server's Prometheus registry.
 func (r *Registry) ProvideMetrics() []prometheus.Collector {
-	return []prometheus.Collector{r.metrics.attemptFailures, r.metrics.journalFailures, r.metrics.pending, r.metrics.oldestAge}
+	return []prometheus.Collector{r.metrics.attemptFailures, r.metrics.journalFailures, r.metrics.pending, r.metrics.oldestAge, r.metrics.lastRun}
 }
