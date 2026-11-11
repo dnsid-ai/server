@@ -301,7 +301,7 @@ func (t *Target) FetchJSON(ctx context.Context, rawURL string, opts dnsid.FetchO
 		return nil, nil, fmt.Errorf("%q is not an HTTPS document URL", rawURL)
 	}
 	host, allowed := strings.ToLower(u.Hostname()), strings.ToLower(opts.AllowedHost)
-	if allowed != "" && host != allowed && !(opts.DomainBoundary && strings.HasSuffix(host, "."+allowed)) {
+	if allowed != "" && host != allowed && (!opts.DomainBoundary || !strings.HasSuffix(host, "."+allowed)) {
 		return nil, nil, fmt.Errorf("document host %q is outside %q", host, allowed)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
