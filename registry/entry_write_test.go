@@ -1869,3 +1869,14 @@ func TestRunWarnsHungRun(t *testing.T) {
 	stop()
 	<-done
 }
+
+// TestRunWarnsNothingAfterTheRun: a tick that finds the run already ended
+// writes no line.
+func TestRunWarnsNothingAfterTheRun(t *testing.T) {
+	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test")})
+	logs := applyTextLogger(r)
+	_, err := r.ResumePending(context.Background())
+	require.NoError(t, err)
+	registry.WarnRunning(r)
+	assert.Empty(t, logs.String())
+}

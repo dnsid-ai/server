@@ -424,13 +424,12 @@ func (r *Registry) lookUp(ctx context.Context, e *PendingEntry) (uint64, bool, e
 // one the journal failed counts the failure and leaves them as they were.
 // Every run sets the last-run gauge as it ends.
 func (r *Registry) ResumePending(ctx context.Context) ([]*PendingEntry, error) {
-	if !r.resumePendingRunning.CompareAndSwap(false, true) {
+	if !r.resumePendingSince.CompareAndSwap(0, max(r.now().UnixNano(), 1)) {
 		return nil, ErrResumeRunning
 	}
-	r.resumePendingSince.Store(r.now().UnixNano())
 	defer func() {
 		r.metrics.setLastRun(r.now())
-		r.resumePendingRunning.Store(false)
+		r.resumePendingSince.Store(0)
 	}()
 	journalFailed := func() {
 		if ctx.Err() == nil {
@@ -478,8 +477,7 @@ func (r *Registry) Run(ctx context.Context, interval time.Duration) {
 		switch {
 		case ctx.Err() != nil:
 		case errors.Is(err, ErrResumeRunning):
-			since := time.Unix(0, r.resumePendingSince.Load())
-			r.logger.Warn("the resume pending process is still running", "running_for", r.now().Sub(since).Truncate(time.Second))
+			r.warnRunning()
 		default:
 			r.warnPending(left, err)
 		}
@@ -495,6 +493,16 @@ func (r *Registry) Run(ctx context.Context, interval time.Duration) {
 			background.Go(resumePending)
 		}
 	}
+}
+
+// warnRunning writes a warning with how long the running run of the resume
+// pending process has taken, and nothing when that run has just ended.
+func (r *Registry) warnRunning() {
+	since := r.resumePendingSince.Load()
+	if since == 0 {
+		return
+	}
+	r.logger.Warn("the resume pending process is still running", "running_for", r.now().Sub(time.Unix(0, since)).Truncate(time.Second))
 }
 
 // warnPending writes a warning per entry a run of the resume pending
