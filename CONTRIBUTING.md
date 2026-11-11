@@ -19,4 +19,4 @@ Go's version comes from `go.mod`. golangci-lint's version is pinned in the `Make
 
 ## Third-party notices
 
-CI regenerates `NOTICE.txt` and fails when it differs from the committed file. After changing dependencies, run `make notices` and commit the result.
+CI regenerates `THIRD_PARTY_NOTICES` and fails when it differs from the committed file. After changing dependencies, run `make notices` and commit the result.

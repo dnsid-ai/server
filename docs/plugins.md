@@ -104,7 +104,7 @@ func (r *Registry) ProvideMetrics() []prometheus.Collector {
 - A `cmd/dnsid-server` test selects the plugin from a file and reaches health, as `TestServeWithSQLiteFile` does for sqlite, `TestServeWithAnonymousFile` for the anonymous authenticator and `TestServeWithTokenFile` for the token authenticator.
 - For a store, CI runs every conformance suite once per store profile. Add a file under `.github/conformance/` that selects the plugin, and a step in `.github/workflows/conformance.yml` that passes it as `DNSID_CONFORMANCE_CONFIG`. A DNS provider that publishes to a service gets a fake and the contract test instead; the `zonefile` plugin runs in CI under `compose.yaml`, with CoreDNS serving what it writes.
 - Add the plugin to the part's row in [Surface](surface.md), its block to [Configuration](configuration.md), and its package to the map in [Package map](architecture.md).
-- Run `make notices` after adding the dependency. CI fails when `NOTICE.txt` is stale.
+- Run `make notices` after adding the dependency. CI fails when `THIRD_PARTY_NOTICES` is stale.
 
 ## Build a plugin outside this repository
 

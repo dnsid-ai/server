@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # check_repo_clean.sh — run the given make targets, then fail if they left the
-# working tree dirty. Generated files (go generate, go mod tidy, NOTICE.txt)
+# working tree dirty. Generated files (go generate, go mod tidy, THIRD_PARTY_NOTICES)
 # are committed, so a fresh run must reproduce them byte-for-byte.
 #
 # Usage: scripts/check_repo_clean.sh <make-target> [<make-target> ...]

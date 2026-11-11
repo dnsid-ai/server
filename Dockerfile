@@ -23,6 +23,8 @@ CMD ["dnsid-server", "serve"]
 # with the binary's directory as the context, as make image-prebuilt does.
 FROM runtime AS prebuilt
 COPY dnsid-server /usr/local/bin/dnsid-server
+COPY LICENSE.txt NOTICE THIRD_PARTY_NOTICES /usr/share/doc/dnsid-server/
 
 FROM runtime
 COPY --from=builder /out/dnsid-server /usr/local/bin/dnsid-server
+COPY LICENSE.txt NOTICE THIRD_PARTY_NOTICES /usr/share/doc/dnsid-server/

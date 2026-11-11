@@ -1,8 +1,9 @@
 name: Repo hygiene
 
 # Everything generated is committed: go.mod and go.sum, the oapi-codegen
-# output and NOTICE.txt. Each target runs from a clean tree and must leave
-# it clean, so a stale file fails the job with the diff in the log.
+# output and THIRD_PARTY_NOTICES. Each target runs from a clean tree and
+# must leave it clean, so a stale file fails the job with the diff in the
+# log.
 
 on:
   push:

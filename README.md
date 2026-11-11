@@ -19,3 +19,7 @@ make lint test
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/](docs/).
+
+## License
+
+Apache 2.0; see [LICENSE.txt](LICENSE.txt) and [NOTICE](NOTICE). The licenses of the third-party software the server includes are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).

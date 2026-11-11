@@ -34,6 +34,7 @@ image:
 # runtime over a binary built here with the Go build cache.
 image-prebuilt:
 	CGO_ENABLED=0 GOOS=linux go build -ldflags='-s -w $(GOLDFLAGS)' -o bin/image/dnsid-server ./cmd/dnsid-server
+	cp LICENSE.txt NOTICE THIRD_PARTY_NOTICES bin/image/
 	docker build --target prebuilt -t dnsid-server:dev -f Dockerfile bin/image
 
 # The server beside CoreDNS from compose.yaml: the API on 127.0.0.1:8080
