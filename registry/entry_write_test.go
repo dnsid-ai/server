@@ -1830,14 +1830,15 @@ func TestRunLastRunGauge(t *testing.T) {
 }
 
 // TestRunWarnsHungRun: while a run hangs, each tick it keeps out writes
-// one warning with how long the run has taken, and the last-run gauge
-// stays where it was until the run ends.
+// one warning with how long the run has taken, a submit's entry is still
+// appended, and the last-run gauge stays where it was until the run ends.
 func TestRunWarnsHungRun(t *testing.T) {
 	ctx := context.Background()
 	var clock atomic.Int64
 	clock.Store(t0.UnixNano())
 	j := &hangingJournal{Journal: registry.NewMemoryJournal(), started: make(chan struct{}), release: make(chan struct{})}
-	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test"), Journal: j, Now: func() time.Time { return time.Unix(0, clock.Load()).UTC() }})
+	l := openLog(t)
+	r, _, store, entry := recoveringWith(t, memoryStore(t), l, j, func() time.Time { return time.Unix(0, clock.Load()).UTC() })
 	reg := registerMetrics(t, r)
 	logs := applyTextLogger(r)
 	const name = "dnsid_resume_pending_last_run_timestamp_seconds"
@@ -1853,6 +1854,15 @@ func TestRunWarnsHungRun(t *testing.T) {
 	want := `level=WARN msg="the resume pending process is still running" running_for=5m0s` + "\n"
 	assert.Eventually(t, func() bool { return strings.Contains(logs.String(), want) }, 5*time.Second, 10*time.Millisecond)
 	assert.Equal(t, float64(t0.Unix()), gauge(t, reg, name), "no run has ended")
+
+	result, err := r.Submit(ctx, recordFQDN, entry)
+	require.NoError(t, err)
+	require.Equal(t, registry.SubmissionSubmitting, result.State)
+	assert.Eventually(t, func() bool {
+		state, _ := agentState(t, store)
+		return state == dnsidlog.AgentStateActive
+	}, 5*time.Second, 10*time.Millisecond, "the append does not wait for the hung run")
+	assertLogSize(t, l, 1)
 
 	close(j.release)
 	assert.Eventually(t, func() bool { return gauge(t, reg, name) == float64(t0.Add(5*time.Minute).Unix()) }, 5*time.Second, 10*time.Millisecond)
