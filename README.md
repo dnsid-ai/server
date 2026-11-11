@@ -122,6 +122,8 @@ Verification follows the HTTPS URLs in the agent's `_dnsid` record, and the cont
 make lint test
 ```
 
+For a separate HTTP tlog and witness from a sibling `../tlog` checkout, run `make up-remote CONFORMANCE=1`; see [the Compose instructions](docs/configuration.md#test-with-a-separate-tlog).
+
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [the documentation index](docs/) for architecture, configuration, plugin, and conformance guidance.
 
 ## License

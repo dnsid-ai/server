@@ -30,7 +30,7 @@ The top level is closed. A field that is not in the following table fails the st
 | `data` | `/data` | The directory on the persistent volume for the store, the log, the pending-entry journal `journal.db` and key material. The container has one volume, at `/data`. |
 | `zone` | required | The managed zone: one the DNS provider must hold, and the default for `entity` and `external_url`. See [Managed zones](#managed-zones). |
 | `entity` | the zone | The accountable entity, the `gi` of every record this registry publishes and the host of the entity key. |
-| `external_url` | `https://<zone>` | The origin address written into the `_dnsid` records for the HTTP endpoints directed at this server: every agent's status document (`su`) and the log (`lr`), such as `https://registry.example.com`. Every agent's name is also pointed at its host by the address record the registry publishes. An absolute `https` URL with a host and nothing else; `http` is refused, since the draft requires `su` over HTTPS and a relying party rejects a record without it. The loader takes any string, the server checks the form at start. See [The record's hosts](#the-records-hosts). |
+| `external_url` | `https://<zone>` | The origin address written into the `_dnsid` records for the HTTP endpoints directed at this server: every agent's status document (`su`) and the local log (`lr`), such as `https://registry.example.com`. Every agent's name is also pointed at its host by the address record the registry publishes. An absolute `https` URL with a host and nothing else; `http` is refused, since the draft requires `su` over HTTPS and a relying party rejects a record without it. The loader takes any string, the server checks the form at start. See [The record's hosts](#the-records-hosts). |
 | `zone_cache_ttl` | `1m` | How long the registry keeps the DNS provider's answer about whether a zone exists, positive or negative, as a duration such as `30s`. See [Managed zones](#managed-zones). |
 | `resume_interval` | `1m` | The time between two runs of the resume pending process, which retries the log entries the pending-entry journal holds and writes the warning lines, as a duration such as `30s`; a negative one fails the start. Each acknowledged submit is appended at once, not on this interval. See [The `tlog` block](#the-tlog-block). |
 | `log_format` | `json` | How the server writes its log to standard error: `json`, one JSON object per line, or `text`, one line of `key=value` pairs. Any other value fails the start naming the field. The no-file profile writes JSON. The start line names the format as `log_format`. See [Failures in the log](#failures-in-the-log). |
@@ -60,11 +60,11 @@ The entity is who answers for the agents: the `gi` tag of their records, and the
 
 ## The record's hosts
 
-Every agent's `_dnsid` record names four documents by URL, and the server derives their hosts from three settings: the operational key (`ku`) is on the agent's own name, the entity key (`ek`) is on the `entity`, and the status document (`su`) and the log (`lr`) are on the `external_url`. An operator who sets only `zone` gets them all on the zone, which then has to be the host the API is reached at. An operator whose API is on another name, such as `registry.example.com`, sets `external_url` to that origin, so `su` and `lr` point where the documents are served. The entity key is served on every host that reaches the API, so the entity's name has to reach the server too. One ingress in front of every name is the simplest way.
+Every agent's `_dnsid` record names four documents by URL, and the server derives their hosts from its configured names, API origin and log prefix: the operational key (`ku`) is on the agent's own name, the entity key (`ek`) is on the `entity`, the status document (`su`) is on `external_url`, and the log (`lr`) is on the selected log plugin's public prefix (the local plugin uses `external_url` plus `/tlog`). An operator who sets only `zone` gets them all on the zone, which then has to be the host the API is reached at. An operator whose API is on another name, such as `registry.example.com`, sets `external_url` to that origin, so `su` and the local log's `lr` point where the documents are served. The entity key is served on every host that reaches the API, so the entity's name has to reach the server too. One ingress in front of every name is the simplest way.
 
 ## The log
 
-Every record's `lr` names this server's transparency log by its scope and its URL, `external_url` plus `/tlog`. The log's origin is the host and path of that URL, so `https://registry.example.com` gives `registry.example.com/tlog`. The origin is the first line of every checkpoint and the name of the log key. The scope is the `tlog` block's `scope`. The default, `public`, means that a relying party verifies the log with its default trust rules, which require `https`. `testnet` and `private-<name>` are for logs that a relying party trusts by explicit configuration, and dnsid-go accepts `http` under them. The server generates the log key and the witness key into the data directory on first start and names them for the origin. If `external_url` changes later, the next start fails and names both origins, because a verifier rejects a log signed under another name. For more information, see [The `tlog` block](#the-tlog-block).
+Every record's `lr` names the selected log by its scope and public prefix. The local log uses `external_url` plus `/tlog`; the remote plugin uses its configured `prefix`. The log's origin is the host and path of that URL, so `https://registry.example.com` gives `registry.example.com/tlog`. The origin is the first line of every checkpoint and the name of the log key. The scope is the `tlog` block's `scope`. The default, `public`, means that a relying party verifies the log with its default trust rules, which require `https`. `testnet` and `private-<name>` are for logs that a relying party trusts by explicit configuration, and dnsid-go accepts `http` under them. For the local plugin, the server generates the log key and the witness key into the data directory on first start and names them for the origin. If `external_url` changes later, the next start fails and names both origins, because a verifier rejects a log signed under another name. For more information, see [The `tlog` block](#the-tlog-block).
 
 ## The address record
 
@@ -242,17 +242,18 @@ The providers that publish into hosted DNS land with slice 11 of the implementat
 
 | Plugin | `config` keys | Default |
 |---|---|---|
+| `remote` | Required `prefix`: public log URL in `lr`; `url`: HTTP(S) transport base URL; `policy`: trusted local tlog-policy file, relative to `data` unless absolute. `scope`: reference scope | `public` scope; other fields required |
 | `tessera` | `dir`: the log's directory; `key`: the log key file; `witness_key`: the witness key file; `scope`: the scope every record's `lr` names the log under, `public`, `testnet` or `private-<name>` as dnsid-go reads it, checked at start | `log`, `log.key` and `log-witness.key` under `data`; `public` |
 
-The log is a C2SP tiled transparency log on tessera's posix driver. The checkpoint, the tiles and the entry bundles are files under `dir`, and only this server writes them. A file with no `tlog` block, and the no-file profile, run the `tessera` plugin, which is the only one. The block is called `tlog` so that `log` stays free for the server's own logging.
+The default log is a C2SP tiled transparency log on tessera's posix driver. The checkpoint, the tiles and the entry bundles are files under `dir`, and only this server writes them. A file with no `tlog` block, and the no-file profile, run the `tessera` plugin. The `remote` plugin connects to a separate HTTP tlog service. The block is called `tlog` so that `log` stays free for the server's own logging.
 
 The plugin is named for the library that writes the log, as `sqlite` is. Tessera's other storage drivers and settings, such as witnesses, become keys under this block when the server surfaces them. A log written by another library, such as the `sumdb/tlog` package of the Go module checksum database, is a separate plugin. The scope belongs to the plugin because a log run elsewhere reports its own.
 
 Each key file holds one note signing key on one line, `PRIVATE+KEY+<name>+<hash>+<key>`, which is the format tessera and dnsid-go read. The log key is named for the origin and signs every checkpoint. The witness key is named `witness.<origin>` and cosigns the checkpoint each time it is served, adding the time of the read that a relying party's freshness rule checks. The server generates each file with mode `0600` when it is missing and reads it back on later starts. A file that is not a note signing key fails the start and is left in place. A key named for another origin does the same, and the error names both origins.
 
-The top-level `resume_interval` controls the background recovery pass. The SQLite `journal.db` holds an ordered queue per agent, preserving each entry's exact signed bytes until the store holds its move and chain head and DNS matches the store. Submission acceptance writes the journal without contacting the log, then answers 202. It records `from_size` from the highest log size the registry has observed, or zero before any observation; a successor also respects its predecessor's bound. Each pass looks for the exact bytes from that durable bound and appends only when not found. Retries never advance the bound. A stale cache, especially for a new registry using an existing shared log, can require a scan long enough to exceed the log timeout. Completion waits for checkpoint inclusion, not merely append acceptance. A failure keeps the row, its bound and bytes. An unresolved attempt can produce another identical leaf; the method applies its logical event once. Log work is bounded to five seconds per agent. Runs do not overlap. Storage writes and DNS provider calls that never return cannot be cancelled by the log timeout. While a run waits, the gauge `dnsid_resume_pending_last_run_timestamp_seconds` stops advancing and each `resume_interval` writes `the resume pending process is still running`. The journal's exclusive lock prevents two servers using one volume. Each failed attempt writes `a failure occurred while attempting a log entry`; [Failures in the log](#failures-in-the-log) lists the failure messages. A pending entry is logged as `WARN pending log entry fqdn=<name> seq=<sequence> type=<type> age=<age> attempts=<count> last_error=<message>`. The no-file profile uses an in-memory journal.
+The top-level `resume_interval` controls the background recovery pass. The SQLite `journal.db` holds an ordered queue per agent, preserving each entry's exact signed bytes until the store holds its move and chain head and DNS matches the store. Submission acceptance writes the journal without contacting the log, then answers 202. It records `from_size` from the highest log size the registry has observed, or zero before any observation; a successor also respects its predecessor's bound. Each pass looks for the exact bytes from that durable bound and appends only when not found. Retries never advance the bound. A stale cache, especially for a new registry using an existing shared log, can require a scan long enough to exceed the log timeout. Completion waits for checkpoint inclusion, not merely remote acceptance. A failure keeps the row, its bound and bytes. An unresolved attempt can produce another identical leaf; the method applies its logical event once. Log work is bounded to five seconds per agent. Runs do not overlap. Storage writes and DNS provider calls that never return cannot be cancelled by the log timeout. While a run waits, the gauge `dnsid_resume_pending_last_run_timestamp_seconds` stops advancing and each `resume_interval` writes `the resume pending process is still running`. The journal's exclusive lock prevents two servers using one volume. Each failed attempt writes `a failure occurred while attempting a log entry`; [Failures in the log](#failures-in-the-log) lists the failure messages. A pending entry is logged as `WARN pending log entry fqdn=<name> seq=<sequence> type=<type> age=<age> attempts=<count> last_error=<message>`. The no-file profile uses an in-memory journal.
 
-The journal keeps the highest completed log index. At startup, before listening, the server requires the plugin's readable log size to cover that index. A smaller size fails startup with `highest_index=<n> log_size=<m>`; check log availability and backup consistency. The local plugin reports integrated size, including entries not yet covered by a checkpoint. A journal with no completed entry skips this check.
+The journal keeps the highest completed log index. At startup, before listening, the server requires the plugin's readable log size to cover that index. A smaller size fails startup with `highest_index=<n> log_size=<m>`; check log availability and backup consistency. The local plugin reports integrated size, including entries not yet covered by a checkpoint. The remote plugin verifies a published checkpoint under its trusted policy and reports its size, so unavailable or stale publication can also prevent startup. A journal with no completed entry skips this check.
 
 Back up the key files and `journal.db` with the store, and restore them together. Take the copies at one moment, with the server stopped or from a filesystem snapshot: copies taken one after another from a running server can disagree. A journal restored out of step with the log can, in rare cases, finish an entry the restored log no longer holds. The start-up check catches a log older than the entries the journal finished, but not every such case. A server that loses its log key starts a new log that no existing `lr` matches, and anyone who holds a leaked log key can sign checkpoints in the log's name. The log's policy document, which a relying party builds its trust from, lists the log key, the witness key and a quorum of that one witness. Independent witnesses are a later step of the implementation plan.
 
@@ -263,6 +264,28 @@ tlog:
     dir: /data/log
     scope: public
 ```
+
+### Remote tlog
+
+```yaml
+tlog:
+  name: remote
+  config:
+    prefix: https://log.example.com
+    url: http://tlog:8080
+    policy: /etc/dnsid/log-policy.txt
+    scope: public
+```
+
+`prefix` identifies the log on the wire. `url` is the trusted operator-configured transport URL and may point to an internal HTTP service; redirects are refused. TLS is required at the public ingress for a public prefix. The policy file supplies the trusted log key, witnesses and quorum; the adapter checks that its log key names the prefix's origin. It does not fetch keys from the service.
+
+The adapter posts canonical signed event bytes to `POST /submissions`, derives the leaf-hash submission ID locally, and polls `GET /submissions/<id>`. It returns an index only after verifying witnessed inclusion of the exact bytes and matching the returned index. Timeout and restart recovery reuse those bytes and ID. The server proxies the checkpoint, policy, tiles and entry bundles under its own `/tlog`; if the public prefix is elsewhere, that location must also serve the same log resources. Direct indexed readback uses one entry bundle and builds its inclusion proof from hash tiles at the verified checkpoint snapshot. It does not wait for a fresh stream bundle or the service's checkpoint archive, which can lag publication.
+
+Use one registry writer per stream. The remote service must enforce stream admission and permanent exact-byte deduplication. A permanent refusal, including a stale predecessor, leaves the local journal row for operator action; this adapter does not rebuild or re-sign accepted work. New-stream admission also requires the service's whitelist to bind this registry's governance ID and entity-key thumbprint. A local journal acknowledgement can precede remote refusal. The detailed agent status keeps its pending `chain_record_status` and reports a generic `error` after failed recovery, using the configured `tlog_unavailable` code. Backend diagnostics remain in pending-entry warnings. The [HTTP adapter contract](remote-tlog-api.md) defines the wire API and failure handling.
+
+The local Tessera plugin delegates append and publication waiting to Tessera without a dedup index or retained failed jobs. Its `Size` includes integrated entries before publication; the remote plugin reports a verified published size. Startup requires that size to cover the journal's highest completed index. Recovery does not require unique physical leaves.
+
+The dependency is pinned to `dnsid-go v0.46.1` for its exported checkpoint verifier; the minimum Go version is `1.26.10`. This also accepts JCS fractional JWK extension members that the older SDK rejected.
 
 ### The `events` block
 
@@ -301,6 +324,29 @@ go run ./cmd/dnsid-conformance --base-url http://127.0.0.1:8080 --resolver 127.0
 ```
 
 The API is on `127.0.0.1:8080` and the resolver on `127.0.0.1:15353`, not 5353, which a machine's multicast DNS responder usually holds; `DNSID_PORT` and `DNSID_DNS_PORT` move them. The developer environment of step 12.1 adds a private CA and TLS in front of this stack.
+
+### Test with a separate tlog
+
+The `compose.remote-tlog.yaml` overlay adds a separate tlog service and witness. It builds them from the sibling `../tlog` checkout; set `DNSID_TLOG_SOURCE` to use another checkout. The registry calls the service at `http://tlog:8080`, while records name `https://127.0.0.1:8080/tlog` and the registry proxies standard log reads there. This development stack uses HTTP at the host ports, as the default stack does; it is not a public TLS deployment.
+
+```sh
+make up-remote CONFORMANCE=1
+make down-remote
+```
+
+The first run creates fresh entity, log, index and witness keys, policy documents, a matching whitelist and the registry configuration under ignored `dev/remote-tlog/state/`. Explicit initialization is `make remote-tlog-init`; it refuses to replace an existing directory. Set `DNSID_PORT` before initialization to put its value in the public prefix and origin; changing it later requires a new set of development keys and volumes. `DNSID_DNS_PORT` moves the resolver, and `DNSID_TLOG_PORT` moves the direct service port, which defaults to `8081`.
+
+The Compose project is `dnsid-remote`, with volumes separate from the default stack. Both stacks use the same default host ports, so stop one before starting the other. The tlog development container runs as root only to read the host-owned mode-0600 keys; use a properly provisioned nonroot deployment outside this profile. Keep the generated keys with all three data volumes. Do not point an existing registry volume at a different log.
+
+As with the default stack, the apex scenario runs once per volume. For another run without deleting state:
+
+```sh
+go run ./cmd/dnsid-conformance --base-url http://localhost:8080 \
+  --resolver 127.0.0.1:15353 --tags '~@apex'
+docker compose -p dnsid-remote -f compose.yaml -f compose.remote-tlog.yaml logs dnsid-server tlog witness
+```
+
+For an intentional clean reset, stop the stack and remove its volumes with `docker compose -p dnsid-remote -f compose.yaml -f compose.remote-tlog.yaml down -v`. This deletes registry, log and witness data. Keep the keys for that empty stack, or remove `dev/remote-tlog/state/` as well to generate new ones. Never delete witness state while retaining logs it witnessed.
 
 ## Secrets
 
