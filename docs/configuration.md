@@ -35,6 +35,7 @@ The top level is closed. A field that is not in the following table fails the st
 | `resume_interval` | `1m` | The time between two runs of the resume pending process, which retries the log entries the pending-entry journal holds and writes the warning lines, as a duration such as `30s`; a negative one fails the start. Each acknowledged submit is appended at once, not on this interval. See [The `tlog` block](#the-tlog-block). |
 | `error_codes` | `default` | The error code profile: `default`, `legacy`, or the path of a YAML file mapping keys to error codes, relative to `data` unless absolute. See [Error codes](#error-codes). |
 | `log_format` | `json` | How the server writes its log to standard error: `json`, one JSON object per line, or `text`, one line of `key=value` pairs. Any other value fails the start naming the field. The no-file profile writes JSON. The start line names the format as `log_format`. See [Failures in the log](#failures-in-the-log). |
+| `max_request_bytes` | `1048576` (1 MiB) | The largest request body, in bytes, on every route. `0` means the default; a negative value fails the start. See [Request size](#request-size). |
 | `store` | the sqlite plugin | The registry's store. See [Blocks](#blocks). |
 | `auth` | none: every `/api/v1` request is refused | The server's authenticator, which establishes who a `/api/v1` request comes from. See [Blocks](#blocks). |
 | `signer` | the file plugin | The entity key, which signs every record. See [Blocks](#blocks). |
@@ -123,8 +124,15 @@ A name other than `default` or `legacy` is a path, read at start. A relative pat
 | `internal` | `internal` | the same | 500 | A fault in a handler. |
 | `internal_server_error` | `internal_server_error` | the same | 500 | A request the validator could not check. |
 | `not_implemented` | `not_implemented` | the same | 501 | A route no step has landed yet. |
+| `request_too_large` | `request_too_large` | the same | 413 | A request whose body is over `max_request_bytes`. |
 
 `internal_server_error` and `internal` are both 500: the first is the request validator's, for a request it could not check against the embedded document, and the second a handler's fault.
+
+## Request size
+
+The server reads no more than `max_request_bytes` of any request body, with Go's `http.MaxBytesHandler`. An authenticated `/api/v1` request whose body is larger is answered 413 `request_too_large`, with or without a `Content-Length`; a request that fails authentication is answered 401 before its body is read. The API document does not declare 413, so a client generated from it sees it as an undeclared status.
+
+The server has no rate limit: the proxy or load balancer in front of it, which already terminates TLS, is where to limit how often a client may call.
 
 ## Failures in the log
 
@@ -249,7 +257,7 @@ The `anonymous` plugin accepts every request as the principal named `anonymous`,
 
 The `token` plugin holds two tokens, each in a file under `data`: the admin token in `admin.token` and the user token in `api.token`. A request whose `Authorization` header is `Bearer` and one of them reaches the API as the principal named `admin` with role `admin`, or named `user` with role `user`; any other request is answered `401`. No route tells the two roles apart yet. At a start where either file is missing, the plugin generates it with mode `0600`: 160 random bits as 32 lowercase base32 characters in groups of four joined by dashes, such as `abcd-efgh-ijkl-mnop-qrst-uvwx-yz23-4567`. The start logs the path of each file it generated and never a token; read the token from the file. An operator may write their own token into a file instead, of at least 32 characters; whitespace around it is ignored.
 
-At every start the plugin reads both files and keeps only the SHA-256 of each token. The start fails, naming the file, when a file's mode lets group or other access it, when a file cannot be read, is larger than 4096 bytes or holds fewer than 32 characters, and when both files hold the same token. Fix a mode with `chmod 600`; the plugin never changes a mode and never replaces a file it found. To replace a token, delete its file and restart, and the server generates a new one. The files are as secret as `entity.jwk` beside them: back them up with the store, or plan to replace both tokens when the volume is restored without them. The conformance workflow's [sqlite profile](../.github/conformance/sqlite.yaml) selects this plugin.
+At every start the plugin reads both files and keeps only the SHA-256 of each token. The start fails, naming the file, when a file's mode lets group or other access it, when a file cannot be read, is larger than 4096 bytes or holds fewer than 32 characters, and when both files hold the same token. Fix a mode with `chmod 600`; the plugin never changes a mode and never replaces a file it found. To replace a token, delete its file and restart, and the server generates a new one. The tokens are stored unencrypted, and `serve` logs a warning saying so at every start. The files are as secret as `entity.jwk` beside them: back them up with the store, or plan to replace both tokens when the volume is restored without them. The conformance workflow's [sqlite profile](../.github/conformance/sqlite.yaml) selects this plugin.
 
 ### The `signer` block
 
@@ -257,7 +265,7 @@ At every start the plugin reads both files and keeps only the SHA-256 of each to
 |---|---|---|
 | `file` | `path`: the key file | `entity.jwk` under `data` |
 
-The signer holds the entity key: the Ed25519 key that signs every record this registry publishes and whose public half is the entity key document. A file with no `signer` block runs the `file` plugin. It reads the private key from its file at start and, when there is no file, generates one and writes it there with mode `0600`. The file is a private JWK (`kty` OKP, `crv` Ed25519, `x`, `d`, and the `kid` and `alg` the document serves), so the same key signs across restarts. A file that is not such a key fails the start rather than being replaced. Back the file up with the store: a registry that loses its entity key starts with a new one, and every record signed with the old key stops verifying until it is signed again. A key that leaks lets anyone sign records in the entity's name. At start the registry has the signer sign a probe, and refuses to start when it cannot or when the signature does not verify against the key it serves.
+The signer holds the entity key: the Ed25519 key that signs every record this registry publishes and whose public half is the entity key document. A file with no `signer` block runs the `file` plugin. It reads the private key from its file at start and, when there is no file, generates one and writes it there with mode `0600`. The file is a private JWK (`kty` OKP, `crv` Ed25519, `x`, `d`, and the `kid` and `alg` the document serves), so the same key signs across restarts. A file that is not such a key fails the start rather than being replaced. Back the file up with the store: a registry that loses its entity key starts with a new one, and every record signed with the old key stops verifying until it is signed again. A key that leaks lets anyone sign records in the entity's name. The key is stored unencrypted, and `serve` logs a warning saying so at every start; protect the data volume, or [write a signer plugin](plugins.md) that keeps the key elsewhere. At start the registry has the signer sign a probe, and refuses to start when it cannot or when the signature does not verify against the key it serves.
 
 The no-file profile instead generates a key at start and keeps it in the process alone, since that profile writes nothing to disk, and `serve` logs a warning that the key is lost at exit. A configuration file cannot select this signer: every restart would change the key, and no record signed before the restart would verify again.
 
@@ -363,5 +371,7 @@ docker run --rm -p 8080:8080 \
   -v dnsid-data:/data \
   dnsid-server:dev
 ```
+
+The server runs as user `10001`, which owns `/data` in the image, so a new named volume starts writable by it. A host directory mounted at `/data`, or a volume an older image wrote as root, must be owned by that user: run `chown -R 10001:10001` on it before the start. Otherwise the start fails with sqlite's error `attempt to write a readonly database`.
 
 CI mounts [.github/conformance/sqlite.yaml](../.github/conformance/sqlite.yaml) this way to run the conformance suites against the sqlite plugin on the `/data` volume. The script `scripts/conformance-image.sh` does the mounting when `DNSID_CONFORMANCE_CONFIG` names a file.

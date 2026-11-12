@@ -43,7 +43,17 @@ type Deps struct {
 	// handler. Nil means no counting and no route; /metrics still needs a
 	// principal.
 	Metrics *prometheus.Registry
+	// MaxRequestBytes is the largest request body the server reads, on
+	// every route. Zero means DefaultMaxRequestBytes. Past it, an
+	// authenticated request on a contract route is answered 413, and a
+	// handler WithHandler mounts gets *http.MaxBytesError from its read and
+	// chooses its own answer.
+	MaxRequestBytes int64
 }
+
+// DefaultMaxRequestBytes is the largest request body read when Deps sets
+// none, far above any request the contract defines.
+const DefaultMaxRequestBytes = 1 << 20
 
 // Option adjusts the handler New builds.
 type Option func(*server)
@@ -78,7 +88,8 @@ var _ generated.StrictServerInterface = (*server)(nil)
 // log's read surface, the metrics route, and whatever the options mount.
 // Under /api/v1 and at /metrics a request needs a principal first, and a
 // contract route is validated against the document before its handler
-// runs. With Metrics set, the whole handler counts every request.
+// runs. Every request body is capped at MaxRequestBytes, and with
+// Metrics set, the whole handler counts every request.
 func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
@@ -121,7 +132,9 @@ func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Metrics != nil {
 		h = newRequestMetrics(deps.Metrics).wrap(h)
 	}
-	return h
+	// Outermost: it hands a copy of the request inward, and the metrics
+	// read the route the mux sets on that copy.
+	return http.MaxBytesHandler(h, cmp.Or(deps.MaxRequestBytes, DefaultMaxRequestBytes))
 }
 
 // requestKey is the context key withRequest stores the request under.

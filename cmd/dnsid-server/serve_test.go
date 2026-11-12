@@ -462,7 +462,8 @@ func TestServeRejectsInvalidZone(t *testing.T) {
 
 // TestServeWithFileRefusesAPIWithoutAuth is the done-when check of step
 // 2.1: a file with no auth block serves health but answers 401 on every
-// /api/v1 request, in the contract's error shape, and logs no warning.
+// /api/v1 request, in the contract's error shape. It logs the file
+// signer's warning and not the anonymous one.
 func TestServeWithFileRefusesAPIWithoutAuth(t *testing.T) {
 	logs := captureLog(t)
 	addr := freeAddr(t)
@@ -480,15 +481,17 @@ func TestServeWithFileRefusesAPIWithoutAuth(t *testing.T) {
 	assert.Equal(t, "unauthorized", body.Error)
 	assert.NotEmpty(t, body.Message)
 	assert.NotContains(t, logs.String(), "auth is anonymous")
+	assert.Contains(t, logs.String(), "signer is file: the entity key is stored unencrypted in ")
 }
 
 // TestServeWithAnonymousFile is the other half: a file selecting the
 // anonymous authenticator lets the request reach the agent list and warns, and
-// an agent registers under the file's zone with the file's entity.
+// an agent registers under the file's zone with the file's entity. A chunked
+// body over the file's max_request_bytes is 413.
 func TestServeWithAnonymousFile(t *testing.T) {
 	logs := captureLog(t)
 	addr := freeAddr(t)
-	path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nzone: Agents.Example.Test\nentity: example.test\nauth:\n  name: anonymous\nlog_format: text\n")
+	path := writeConfig(t, "listen: "+addr+"\ndata: "+t.TempDir()+"\nzone: Agents.Example.Test\nentity: example.test\nauth:\n  name: anonymous\nlog_format: text\nmax_request_bytes: 1024\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
@@ -497,8 +500,13 @@ func TestServeWithAnonymousFile(t *testing.T) {
 	waitHealthy(t, addr)
 	status, body := getAPI(t, addr, "/api/v1/agent")
 	createStatus, created := createAgent(t, addr)
+	// The wrapper hides the reader's length, so the body is sent chunked.
+	resp, err := http.Post("http://"+addr+"/api/v1/agent", "application/json", struct{ io.Reader }{strings.NewReader(strings.Repeat("a", 1025))})
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
 	cancel()
 	require.NoError(t, <-done)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
 	assert.Equal(t, http.StatusOK, status)
 	assert.Empty(t, body.Error)
 	assert.Equal(t, http.StatusCreated, createStatus)

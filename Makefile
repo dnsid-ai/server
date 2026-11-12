@@ -15,6 +15,10 @@ test:
 lint:
 	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.1 run
 
+# Known vulnerabilities in the Go version and the modules the code calls.
+vuln:
+	go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+
 fmt:
 	go fmt ./...
 
@@ -60,4 +64,4 @@ down:
 notices:
 	./scripts/generate-third-party-notices.sh
 
-.PHONY: all build install test lint fmt tidy generate image image-prebuilt up down notices
+.PHONY: all build install test lint vuln fmt tidy generate image image-prebuilt up down notices

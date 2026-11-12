@@ -73,6 +73,7 @@ func TestDefaultProfile(t *testing.T) {
 		"internal":                 "internal",
 		"internal_server_error":    "internal_server_error",
 		"not_implemented":          "not_implemented",
+		"request_too_large":        "request_too_large",
 	}
 	assert.Equal(t, want, defaultCodes)
 	codes, missing, err := LoadErrorCodes(ErrorCodesDefault)

@@ -17,6 +17,7 @@
 //	resume_interval: 1m
 //	error_codes: default
 //	log_format: json
+//	max_request_bytes: 1048576
 //	store:
 //	  name: sqlite
 //	  config:
@@ -95,6 +96,9 @@ type File struct {
 	// LogFormat is how the server writes its log: LogFormatJSON, one JSON
 	// object per line, or LogFormatText. Empty means LogFormatJSON.
 	LogFormat string `yaml:"log_format"`
+	// MaxRequestBytes is the largest request body the server reads. Zero
+	// means a megabyte.
+	MaxRequestBytes int64 `yaml:"max_request_bytes"`
 	// Store selects and configures the registry's Store.
 	Store Plugin `yaml:"store"`
 	// Auth selects and configures the server's Authenticator. No block
@@ -181,6 +185,9 @@ func Parse(r io.Reader) (*File, error) {
 	file.ErrorCodes = cmp.Or(file.ErrorCodes, DefaultErrorCodes)
 	if file.ResumeInterval < 0 {
 		return nil, fmt.Errorf("resume_interval %s is negative", file.ResumeInterval)
+	}
+	if file.MaxRequestBytes < 0 {
+		return nil, fmt.Errorf("max_request_bytes %d is negative", file.MaxRequestBytes)
 	}
 	return &file, nil
 }
