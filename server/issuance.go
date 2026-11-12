@@ -57,8 +57,8 @@ func (e issuanceEntry) VisitPrepareIssuanceResponse(w http.ResponseWriter) error
 // is 404 not_found, 409 wrong_state, or submission_busy while another
 // call holds the agent before the entry is journaled, 422 invalid_entry,
 // preparation_mismatch or signature_invalid, and 503 tlog_unavailable
-// when the log did not answer, with nothing submitted or, for an
-// accepted entry, while it is read back.
+// when an accepted ISSUANCE cannot be read back; initial acceptance
+// waits for journaling, not contact with the log.
 func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPreparedEventRequestObject) (generated.SubmitPreparedEventResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry

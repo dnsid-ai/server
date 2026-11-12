@@ -436,7 +436,7 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 	})
 
 	t.Run("events while the log does not answer", func(t *testing.T) {
-		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
+		l := &flakyLog{Log: openTLog(t), sizeErr: assert.AnError, appendErr: assert.AnError, findErr: assert.AnError}
 		h, _, store := issuanceServer(t, l)
 		resp, prepared := getPrepared(t, h, issuanceFQDN)
 		require.Equal(t, http.StatusOK, resp.StatusCode)

@@ -79,14 +79,20 @@ func TestFindLimitedReadWaitsForCheckpoint(t *testing.T) {
 	checkpoint, err := note.Sign(&note.Note{Text: string((&formatlog.Checkpoint{Origin: origin, Size: 1, Hash: root[:]}).Marshal())}, keys.LogSigner())
 	require.NoError(t, err)
 
-	for _, name := range []string{"published", "cancelled", "invalid signature"} {
+	for _, name := range []string{"published", "cancelled", "invalid signature", "invalid root length"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, stop := context.WithCancel(t.Context())
 			defer stop()
 			published := make(chan struct{})
 			cp := checkpoint
-			if name == "invalid signature" {
+			switch name {
+			case "invalid signature":
 				cp = bytes.Replace(cp, []byte("\n1\n"), []byte("\n2\n"), 1)
+			case "invalid root length":
+				cp, err = note.Sign(&note.Note{Text: string((&formatlog.Checkpoint{Origin: origin, Size: 1, Hash: root[:len(root)-1]}).Marshal())}, keys.LogSigner())
+				require.NoError(t, err)
+				_, err = keys.Cosign(cp)
+				require.NoError(t, err, "Cosign accepts the signed checkpoint before policy validation")
 			}
 			reader := &limitedFindReader{bundle: raw, reads: make(chan uint64, 4)}
 			reader.checkpoint = func(context.Context) ([]byte, error) {
@@ -136,6 +142,9 @@ func TestFindLimitedReadWaitsForCheckpoint(t *testing.T) {
 					assert.Empty(t, got.entries)
 				case "invalid signature":
 					assert.ErrorContains(t, got.err, "not signed by the log key")
+					assert.Empty(t, got.entries)
+				case "invalid root length":
+					assert.ErrorContains(t, got.err, "checkpoint root length 31, want 32")
 					assert.Empty(t, got.entries)
 				}
 			case <-time.After(time.Second):
