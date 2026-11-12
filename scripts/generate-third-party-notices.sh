@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerate NOTICE.txt from go.mod/go.sum.
+# Regenerate THIRD_PARTY_NOTICES from go.mod/go.sum.
 #
 # Uses google/go-licenses to enumerate every third-party module reachable
 # from this module's packages and concatenates each one's LICENSE file (and
@@ -13,7 +13,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
-OUT="NOTICE.txt"
+OUT="THIRD_PARTY_NOTICES"
 MODULE="github.com/dnsid-ai/server"
 
 if ! command -v go-licenses >/dev/null 2>&1; then
@@ -41,7 +41,6 @@ go-licenses save ./... --ignore "$MODULE" --save_path="$WORK/licenses" --force >
   cat <<HEADER
 THIRD-PARTY SOFTWARE NOTICES
 Open DNSid Server ($MODULE)
-Copyright $(date +%Y) Identity Digital Inc.
 
 This server includes, in the form it is distributed to users, the
 third-party open-source software components listed below. Each
