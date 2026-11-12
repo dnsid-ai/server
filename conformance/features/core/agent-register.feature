@@ -150,6 +150,5 @@ Feature: agent-register
       | a domain that is not a name        | register-invalid-domain.json        | 400    |
       | a capabilities URL with a fragment | register-capabilities-fragment.json | 400    |
       | a capabilities URL over http       | register-capabilities-http.json     | 400    |
-      | a key the ISSUANCE cannot carry    | register-fractional-member.json     | 400    |
       | an empty body                      | register-empty.txt                  | 400    |
       | a body that is not JSON            | register-not-json.txt               | 400    |

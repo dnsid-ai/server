@@ -188,21 +188,39 @@ func TestCreateAgentSignerDown(t *testing.T) {
 	assert.Equal(t, http.StatusCreated, resp.StatusCode)
 }
 
-// TestCreateAgentKeyTheEntryCannotCarry: a key the JWK parse accepts and
-// the ISSUANCE entry cannot carry is invalid_public_key, with nothing
-// stored.
-func TestCreateAgentKeyTheEntryCannotCarry(t *testing.T) {
+// TestCreateAgentOversizedIssuance checks the invalid_public_key response without storing the agent.
+func TestCreateAgentOversizedIssuance(t *testing.T) {
+	r, _ := newRegistry(t, "agents.example.test", "example.test")
+	h := New(Deps{Authenticator: anonymous, Registry: r})
+	const fqdn = "alice.agents.example.test"
+	raw := strings.TrimSpace(string(publicJWK(t)))
+	key := strings.TrimSuffix(raw, "}") + `,"padding":"` + strings.Repeat("x", 1<<16) + `"}`
+	resp := create(t, h, `{"domain":"`+fqdn+`","public_key":`+key+`}`)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	body := decodeError(t, resp)
+	assert.Equal(t, "invalid_public_key", body.Error)
+	assert.Contains(t, body.Message, "entry must be between 1 and 65535 bytes")
+	_, err := r.Get(t.Context(), fqdn)
+	require.ErrorIs(t, err, registry.ErrAgentNotFound, "nothing is stored")
+
+	resp = create(t, h, `{"domain":"`+fqdn+`","public_key":`+raw+`}`)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusCreated, resp.StatusCode, "the name is free after the refused registration")
+}
+
+// TestCreateAgentJWKMember checks a fractional extension member supported by JCS.
+func TestCreateAgentJWKMember(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
 	const fqdn = "alice.agents.example.test"
 	key := strings.TrimSuffix(strings.TrimSpace(string(publicJWK(t))), "}") + `,"foo":1.5}`
 	resp := create(t, h, `{"domain":"`+fqdn+`","public_key":`+key+`}`)
 	defer resp.Body.Close()
-	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
-	assert.Equal(t, "invalid_public_key", decodeError(t, resp).Error)
+	assert.Equal(t, http.StatusCreated, resp.StatusCode)
 	status := getStatus(t, h, fqdn)
 	status.Body.Close()
-	assert.Equal(t, http.StatusNotFound, status.StatusCode, "nothing is stored")
+	assert.Equal(t, http.StatusOK, status.StatusCode)
 }
 
 // TestCreateAgentPublicationWithExternalURL checks that publication_config

@@ -53,7 +53,6 @@ func TestCorpusRequestsCarryTheirKeys(t *testing.T) {
 		{"register-invalid-domain.json", "ed25519-a", nil},
 		{"register-capabilities-fragment.json", "ed25519-a", nil},
 		{"register-capabilities-http.json", "ed25519-a", nil},
-		{"register-fractional-member.json", "ed25519-a", map[string]any{"foo": 1.5}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.file, func(t *testing.T) {
@@ -117,7 +116,7 @@ func TestAgentRegisterCorpusFails(t *testing.T) {
 			status, out := runCore(t, tc.stub.target(t), "@register-malformed")
 			assert.Equalf(t, 1, status, "report:\n%s", out)
 			assert.Contains(t, out, tc.detail)
-			assert.Contains(t, out, "17 scenarios (17 failed)")
+			assert.Contains(t, out, "16 scenarios (16 failed)")
 		})
 	}
 }

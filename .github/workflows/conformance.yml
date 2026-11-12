@@ -55,8 +55,9 @@ jobs:
       # zonefile plugin writing under the volume and CoreDNS serving the
       # files, as a developer runs it with make up. The first two publish
       # into the memory provider, which no resolver serves, so they run the
-      # reference suites; the compose stack runs the spec suite as well,
-      # with CoreDNS as the runner's resolver.
+      # reference suites with SDK-managed rotation skipped; the compose stack
+      # also runs the spec suite and SDK-managed key rotation, with CoreDNS
+      # as the runner's resolver.
       - name: Run every suite against the image, local profile
         run: scripts/conformance-image.sh dnsid-server:dev bin/conformance-report-local.md
 

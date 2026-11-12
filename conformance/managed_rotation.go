@@ -1,17 +1,14 @@
 package conformance
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
-	"strings"
 
+	"github.com/cucumber/godog"
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
@@ -25,44 +22,41 @@ import (
 // rotationPayload is what the agent signs with its new key.
 var rotationPayload = []byte("dnsid conformance: signed with the rotated key")
 
-// sdkRegistry is dnsid-go's registry client on the target's base URL,
-// sending through the target's transport with logRefHeader around it.
+func (w *world) hasResolver(ctx context.Context) error {
+	if TargetFrom(ctx).Resolver == "" {
+		return fmt.Errorf("%w: managed key rotation needs --resolver to verify publication", godog.ErrSkip)
+	}
+	return nil
+}
+
+// sdkRegistry is dnsid-go's registry client on the target's base URL.
 func sdkRegistry(ctx context.Context) (*dnsid.HTTPRegistryClient, error) {
 	target := TargetFrom(ctx)
 	if target.BaseURL == "" {
 		return nil, errors.New("the scenario needs --base-url")
 	}
-	next := target.client().Transport
-	if next == nil {
-		next = http.DefaultTransport
-	}
-	client := &http.Client{Timeout: defaultTimeout, Transport: logRefHeader{next: next}}
-	return dnsid.NewRegistryClientWithOptions(target.BaseURL, dnsid.WithRegistryHTTPClient(client))
+	return dnsid.NewRegistryClientWithOptions(target.BaseURL, dnsid.WithRegistryHTTPClient(target.client()))
 }
 
-// logRefHeader sets DNSID-Log-Reference on a rotation prepare's 200 from
-// the entry's lr, which dnsid-go v0.40.0 requires and the reference
-// contract does not send; later dnsid-go releases read the lr instead.
-type logRefHeader struct{ next http.RoundTripper }
-
-func (l logRefHeader) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := l.next.RoundTrip(req)
-	if err != nil || resp.StatusCode != http.StatusOK || !strings.HasSuffix(req.URL.Path, "/tlog/key-rotation/prepare") {
-		return resp, err
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	_ = resp.Body.Close()
+// VerifyLocalPublication verifies fresh DNS, documents and log evidence before
+// dnsid-go activates the rotated key.
+func (w *world) VerifyLocalPublication(ctx context.Context) (*dnsid.VerifiedDomain, error) {
+	source, _, err := w.scannerOver(ctx)
 	if err != nil {
 		return nil, err
 	}
-	resp.Body = io.NopCloser(bytes.NewReader(raw))
-	var entry struct {
-		LR string `json:"lr"`
+	logs := dnsidlog.NewLogRegistry()
+	if err := c2sptlog.Register(logs, c2sptlog.WithSource(source), c2sptlog.WithPolicy(w.verifyingPolicy())); err != nil {
+		return nil, err
 	}
-	if json.Unmarshal(raw, &entry) == nil && entry.LR != "" && resp.Header.Get("DNSID-Log-Reference") == "" {
-		resp.Header.Set("DNSID-Log-Reference", entry.LR)
+	target := TargetFrom(ctx)
+	manager, err := dnsid.NewIdentityManager(dnsid.Config{
+		Transport: dnsid.TransportConfig{DNSServer: target.Resolver},
+	}, nil, dnsid.WithHTTPSFetcher(target), dnsid.WithLogRegistry(logs))
+	if err != nil {
+		return nil, err
 	}
-	return resp, nil
+	return manager.RefreshDomain(ctx, w.agent.domain, dnsid.VerifyDomainOpts{})
 }
 
 // keepRotation is the in-memory store dnsid-go persists the rotation to.
@@ -105,6 +99,7 @@ func (w *world) rotateWithSDK(ctx context.Context) error {
 		KeyProvider:        w.agent.keys,
 		RegistryClient:     registry,
 		IdempotencyKey:     "conformance-key-rotation-" + w.agent.domain,
+		Publication:        w,
 		Store:              c2sptlog.ManagedKeyRotationStoreFunc(w.keepRotation),
 		ApplicationSigning: c2sptlog.ApplicationSigningControllerFunc(signingPaused),
 	})
@@ -114,8 +109,8 @@ func (w *world) rotateWithSDK(ctx context.Context) error {
 	return nil
 }
 
-// resumeWithSDK resumes the rotation dnsid-go persisted, which sends the
-// same bytes again.
+// resumeWithSDK waits for the agent's record, then resumes the saved rotation.
+// Verification and activation failures are returned without retrying.
 func (w *world) resumeWithSDK(ctx context.Context) error {
 	if w.managed == nil {
 		return errors.New("the runner holds no rotation: the scenario rotates the key with dnsid-go first")
@@ -124,10 +119,16 @@ func (w *world) resumeWithSDK(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	wait, cancel := context.WithTimeout(ctx, headWithin)
+	defer cancel()
+	if rec := TargetFrom(ctx).ResolveRecord(wait, w.agent.domain); rec.Err != nil {
+		return rec.Err
+	}
 	_, err = c2sptlog.ResumeManagedOperationalKeyRotation(ctx, c2sptlog.ResumeManagedKeyRotationOptions{
 		KeyProvider:        w.agent.keys,
 		RegistryClient:     registry,
 		Rotation:           w.managed,
+		Publication:        w,
 		Store:              c2sptlog.ManagedKeyRotationStoreFunc(w.keepRotation),
 		ApplicationSigning: c2sptlog.ApplicationSigningControllerFunc(signingPaused),
 	})

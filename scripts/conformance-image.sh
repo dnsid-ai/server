@@ -14,10 +14,10 @@
 # server wrote under /data; otherwise the server runs the local profile.
 # With DNSID_CONFORMANCE_COMPOSE set, the image runs under compose.yaml
 # instead, beside CoreDNS, with the zonefile plugin, and CoreDNS is the
-# runner's resolver, so the spec suite runs too; the other profiles
-# publish into the memory provider, which no resolver serves, so they run
-# the reference suites alone. CI runs each way, so every profile is
-# exercised.
+# runner's resolver, so the spec suite and SDK-managed key rotation run
+# too; the other profiles publish into the memory provider, which no resolver
+# serves, so they run the reference suites with SDK-managed rotation skipped.
+# CI runs each way, so every profile is exercised.
 
 set -euo pipefail
 

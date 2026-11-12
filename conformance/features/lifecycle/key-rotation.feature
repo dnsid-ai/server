@@ -3,7 +3,8 @@ Feature: key-rotation
   again, with the client dnsid-go ships: it prepares the KEY_ROTATION,
   signs it with the key it holds and the new one, submits it, and makes
   the new key its own only once the registry has accepted the entry into
-  the log. The client learns the key it signs as the previous one from
+  the log and fresh DNS, document and log evidence verifies its publication.
+  The client learns the key it signs as the previous one from
   the agent's verified history in the log, and it resumes after the
   status shows the rotation as the chain head by sending the same bytes,
   which the registry answers with the entry's place in the log.
@@ -15,7 +16,8 @@ Feature: key-rotation
   draft requires before it accepts the key.
 
   Background:
-    Given the runner holds a fresh operational key
+    Given the runner has a DNS resolver
+    And the runner holds a fresh operational key
     And it has registered a managed agent with that key
     And it has activated that agent through its ISSUANCE entry
 

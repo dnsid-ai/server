@@ -75,12 +75,8 @@ func (r *Registry) PreparedIssuance(ctx context.Context, fqdn string) ([]byte, e
 	return r.prepareIssuance(ctx, agent, agent.CreatedAt)
 }
 
-// prepareIssuance builds and entity-signs the agent's ISSUANCE entry: the
-// event dnsid-go defines for the agent's stream, with the entity as gi,
-// the agent's operational key and the entity key, timestamped at, to
-// the second, and the entity's signature over its canonical bytes. The
-// key is the only member a caller sets that dnsid-go can refuse, so a
-// refused event is ErrInvalidOperationalKey.
+// prepareIssuance builds and entity-signs the agent's ISSUANCE at whole-second precision.
+// SDK preparation failures wrap ErrInvalidOperationalKey; a valid JWK's metadata can make the entry too large.
 func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent, at time.Time) ([]byte, error) {
 	client, err := c2sptlog.New(r.streamReference(agent).String())
 	if err != nil {

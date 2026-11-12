@@ -22,7 +22,6 @@ To add a request, put the file here, describe it in the table, and give it a row
 | `register-invalid-domain.json` | `keys/ed25519-a.json` with a domain that is not a DNS name. |
 | `register-capabilities-fragment.json` | `keys/ed25519-a.json` with a capabilities URL that carries a fragment. |
 | `register-capabilities-http.json` | `keys/ed25519-a.json` with a capabilities URL over http rather than https. |
-| `register-fractional-member.json` | `keys/ed25519-a.json` with an extra member `"foo":1.5`: a key the JWK parse accepts and the ISSUANCE entry's canonical JSON cannot carry. |
 | `register-empty.txt` | An empty body. |
 | `register-not-json.txt` | A body that is not JSON. |
 

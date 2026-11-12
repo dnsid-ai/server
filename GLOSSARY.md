@@ -78,6 +78,10 @@ The key of the accountable entity named by `gi`, which signs the `_dnsid` record
 
 The agent's own signing key, published as its JWKS and proven by countersigning the ISSUANCE entry. _Avoid_: agent key, public key (ambiguous).
 
+## Publication
+
+What a verifier reads for an agent: its signed `_dnsid` record, the `ku`, `ek` and `su` documents it names, and its entries in the log. dnsid-go checks fresh publication evidence before it activates a rotated key.
+
 ## Feature
 
 One feature file of the conformance catalogue, named for the behaviour its scenarios check, such as `agent-register`, in the directory of its suite. A Background brings the agent to the state the scenarios start from.

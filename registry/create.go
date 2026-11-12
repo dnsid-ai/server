@@ -92,8 +92,8 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error
 // it with its ISSUANCE entry, the bytes PreparedIssuance answers. The
 // entry is built before the agent is stored, so a registration that
 // fails stores nothing. It returns Create's errors,
-// ErrInvalidOperationalKey for a key the entry cannot carry, or the
-// signer's error.
+// ErrInvalidOperationalKey if the key cannot be included in a valid entry
+// (for example, its metadata makes the entry too large), or the signer's error.
 func (r *Registry) CreateAndPrepare(ctx context.Context, req CreateRequest) (*Agent, []byte, error) {
 	agent, err := r.newAgent(ctx, req)
 	if err != nil {
