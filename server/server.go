@@ -43,9 +43,8 @@ type Deps struct {
 	// handler. Nil means no counting and no route; /metrics still needs a
 	// principal.
 	Metrics *prometheus.Registry
-	// Limits caps request bodies and how often one client may call, for
-	// every request. The zero value is DefaultMaxRequestBytes and no rate
-	// limit.
+	// Limits caps the request body of every request. The zero value is
+	// DefaultMaxRequestBytes.
 	Limits Limits
 }
 

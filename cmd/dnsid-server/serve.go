@@ -277,7 +277,7 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	metrics.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	// The server registers its request metrics first, so a part that
 	// repeats one of their names fails the start below rather than New.
-	limits := server.Limits{MaxRequestBytes: file.Limits.MaxRequestBytes, Rate: file.Limits.Rate, Burst: file.Limits.Burst, ClientIPHeader: file.Limits.ClientIPHeader}
+	limits := server.Limits{MaxRequestBytes: file.Limits.MaxRequestBytes}
 	handler := server.New(server.Deps{Authenticator: auth, Registry: reg, TransparencyLog: tl, ErrorCodes: codes, Logger: logger, Metrics: metrics, Limits: limits})
 	for _, c := range parts {
 		if c, ok := c.(components.LoggerApplier); ok {

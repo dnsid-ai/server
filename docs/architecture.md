@@ -112,7 +112,7 @@ Arrows mean "imports".
 cmd/dnsid-server ──► config, server, registry, registry/journal, components, components/*/*, buildinfo
 config ──► yaml                                    (nothing of ours)
 
-server ──► registry, dnsid-go, tessera/api/layout, server/generated, nethttp-middleware, kin-openapi, yaml, client_golang, go-freelru, x/time/rate
+server ──► registry, dnsid-go, tessera/api/layout, server/generated, nethttp-middleware, kin-openapi, yaml, client_golang
 server/generated ──► oapi-codegen/runtime, kin-openapi (nothing of ours)
 registry ──► crypto, dnsid-go, go-freelru, client_golang
 crypto ──► dnsid-go, edwards25519                  (nothing of ours)
