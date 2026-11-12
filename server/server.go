@@ -44,7 +44,9 @@ type Deps struct {
 	// principal.
 	Metrics *prometheus.Registry
 	// MaxRequestBytes is the largest request body the server reads, on
-	// every route. Zero means DefaultMaxRequestBytes.
+	// every route. Zero means DefaultMaxRequestBytes. A contract route
+	// answers 413 past it; a handler WithHandler mounts gets
+	// *http.MaxBytesError from its read and chooses its own answer.
 	MaxRequestBytes int64
 }
 

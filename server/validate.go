@@ -55,8 +55,9 @@ func assumeJSON(next http.Handler) http.Handler {
 // validationError answers a request the validator rejected. The status is
 // the validator's suggestion: 400 for a request that does not match the
 // document, 404 for a route it does not know, which the mux never routes
-// here; a body over the limit is 413 whatever it suggests. The message is the first line of the validator's error; the
-// remaining lines repeat the schema and the value.
+// here; a body over the limit is 413 whatever it suggests. The message
+// is the first line of the validator's error; the remaining lines repeat
+// the schema and the value.
 func (c ErrorCodes) validationError(_ context.Context, err error, w http.ResponseWriter, _ *http.Request, opts nethttpmiddleware.ErrorHandlerOpts) {
 	if c.tooLarge(w, err) {
 		return

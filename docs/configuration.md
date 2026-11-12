@@ -35,7 +35,7 @@ The top level is closed. A field that is not in the following table fails the st
 | `resume_interval` | `1m` | The time between two runs of the resume pending process, which retries the log entries the pending-entry journal holds and writes the warning lines, as a duration such as `30s`; a negative one fails the start. Each acknowledged submit is appended at once, not on this interval. See [The `tlog` block](#the-tlog-block). |
 | `error_codes` | `default` | The error code profile: `default`, `legacy`, or the path of a YAML file mapping keys to error codes, relative to `data` unless absolute. See [Error codes](#error-codes). |
 | `log_format` | `json` | How the server writes its log to standard error: `json`, one JSON object per line, or `text`, one line of `key=value` pairs. Any other value fails the start naming the field. The no-file profile writes JSON. The start line names the format as `log_format`. See [Failures in the log](#failures-in-the-log). |
-| `max_request_bytes` | `1048576` (1 MiB) | The largest request body, in bytes, on every route. A negative value fails the start. See [Request size](#request-size). |
+| `max_request_bytes` | `1048576` (1 MiB) | The largest request body, in bytes, on every route. `0` means the default; a negative value fails the start. See [Request size](#request-size). |
 | `store` | the sqlite plugin | The registry's store. See [Blocks](#blocks). |
 | `auth` | none: every `/api/v1` request is refused | The server's authenticator, which establishes who a `/api/v1` request comes from. See [Blocks](#blocks). |
 | `signer` | the file plugin | The entity key, which signs every record. See [Blocks](#blocks). |
@@ -372,6 +372,6 @@ docker run --rm -p 8080:8080 \
   dnsid-server:dev
 ```
 
-The server runs as user `10001`, which owns `/data` in the image, so a new named volume starts writable by it. A host directory mounted at `/data`, or a volume an older image wrote as root, must be owned by that user: `chown -R 10001:10001` it before the start.
+The server runs as user `10001`, which owns `/data` in the image, so a new named volume starts writable by it. A host directory mounted at `/data`, or a volume an older image wrote as root, must be owned by that user: `chown -R 10001:10001` it before the start. Otherwise the start fails with sqlite's `attempt to write a readonly database`.
 
 CI mounts [.github/conformance/sqlite.yaml](../.github/conformance/sqlite.yaml) this way to run the conformance suites against the sqlite plugin on the `/data` volume. The script `scripts/conformance-image.sh` does the mounting when `DNSID_CONFORMANCE_CONFIG` names a file.
