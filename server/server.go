@@ -43,6 +43,10 @@ type Deps struct {
 	// handler. Nil means no counting and no route; /metrics still needs a
 	// principal.
 	Metrics *prometheus.Registry
+	// Limits caps request bodies and how often one client may call, for
+	// every request. The zero value is DefaultMaxRequestBytes and no rate
+	// limit.
+	Limits Limits
 }
 
 // Option adjusts the handler New builds.
@@ -78,7 +82,8 @@ var _ generated.StrictServerInterface = (*server)(nil)
 // log's read surface, the metrics route, and whatever the options mount.
 // Under /api/v1 and at /metrics a request needs a principal first, and a
 // contract route is validated against the document before its handler
-// runs. With Metrics set, the whole handler counts every request.
+// runs. Every request passes Limits first, and with Metrics set, the
+// whole handler counts every request.
 func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
@@ -118,6 +123,7 @@ func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Registry != nil {
 		h = &hostRouter{registry: deps.Registry, codes: codes, api: h, agent: s.agents}
 	}
+	h = limit(deps.Limits, codes, h)
 	if deps.Metrics != nil {
 		h = newRequestMetrics(deps.Metrics).wrap(h)
 	}

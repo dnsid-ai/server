@@ -51,6 +51,8 @@ const (
 	keyInternal            errorKey = "internal"
 	keyInternalServerError errorKey = "internal_server_error"
 	keyNotImplemented      errorKey = "not_implemented"
+	keyRequestTooLarge     errorKey = "request_too_large"
+	keyRateLimited         errorKey = "rate_limited"
 )
 
 // errorKeys is every key, in the order the documentation lists them.
@@ -62,6 +64,7 @@ var errorKeys = []errorKey{
 	keyInvalidEntry, keyPreparationMismatch, keySignatureInvalid,
 	keyEntryBusy, keyTLogUnavailable, keyUnauthorized,
 	keyInternal, keyInternalServerError, keyNotImplemented,
+	keyRequestTooLarge, keyRateLimited,
 }
 
 // The built-in error code profiles an error_codes setting can name.

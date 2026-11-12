@@ -159,6 +159,16 @@ tlog:
 			wantErr: "resume_interval -1s is negative",
 		},
 		{
+			name: "the limits block sets the request size and the rate",
+			doc:  "zone: agents.example.test\nlimits:\n  max_request_bytes: 65536\n  rate: 10\n  burst: 20\n  client_ip_header: X-Forwarded-For\n",
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ErrorCodes: config.DefaultErrorCodes, Limits: config.Limits{MaxRequestBytes: 65536, Rate: 10, Burst: 20, ClientIPHeader: "X-Forwarded-For"}},
+		},
+		{
+			name:    "a negative limit is refused",
+			doc:     "zone: agents.example.test\nlimits:\n  rate: -1\n",
+			wantErr: "limits: max_request_bytes, rate and burst cannot be negative",
+		},
+		{
 			name:    "the resume interval is not a key of the tlog block",
 			doc:     "zone: agents.example.test\ntlog:\n  name: tessera\n  resume_interval: 30s\n",
 			wantErr: "field resume_interval not found",

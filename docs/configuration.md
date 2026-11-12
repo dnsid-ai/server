@@ -41,6 +41,7 @@ The top level is closed. A field that is not in the following table fails the st
 | `dns` | the memory plugin holding `zone` | The registry's DNS provider, which says which zones exist and publishes the records. See [Blocks](#blocks). |
 | `tlog` | the tessera plugin | The transparency log. See [Blocks](#blocks). |
 | `events` | the log plugin | Where the event of every transition goes. See [The `events` block](#the-events-block). |
+| `limits` | 1 MiB bodies, no rate limit | The largest request body and how often one client may call. See [Limits](#limits). |
 
 ## Without a file
 
@@ -123,8 +124,31 @@ A name other than `default` or `legacy` is a path, read at start. A relative pat
 | `internal` | `internal` | the same | 500 | A fault in a handler. |
 | `internal_server_error` | `internal_server_error` | the same | 500 | A request the validator could not check. |
 | `not_implemented` | `not_implemented` | the same | 501 | A route no step has landed yet. |
+| `request_too_large` | `request_too_large` | the same | 413 | A request whose `Content-Length` is over `limits.max_request_bytes`. |
+| `rate_limited` | `rate_limited` | the same | 429 | A request from a client over `limits.rate`. |
 
 `internal_server_error` and `internal` are both 500: the first is the request validator's, for a request it could not check against the embedded document, and the second a handler's fault.
+
+## Limits
+
+The `limits` block caps every request, on every route, before authentication:
+
+```yaml
+limits:
+  max_request_bytes: 1048576
+  rate: 10
+  burst: 20
+  client_ip_header: X-Forwarded-For
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `max_request_bytes` | `1048576` (1 MiB) | The largest request body. A request whose `Content-Length` is larger is answered 413 `request_too_large`; a body sent without a length stops being read at the limit, and the request is refused as malformed. |
+| `rate` | `0`: no rate limit | Requests a second one client may make on average. A client over it is answered 429 `rate_limited` with `Retry-After`. |
+| `burst` | `rate` rounded up | Requests one client may make at once before `rate` applies. |
+| `client_ip_header` | none: the connection's address | A header whose last value is the client's address, such as `X-Forwarded-For` from the operator's proxy. |
+
+The server keeps one bucket per client address, for the 10,000 clients heard from most recently. Behind a proxy every request comes from the proxy's address, so set `client_ip_header` to the header the proxy writes, or every client shares one bucket. Only the last value counts, since the client can write the earlier ones. A negative value fails the start. The API document does not declare 413 or 429, so a client generated from it sees them as undeclared statuses.
 
 ## Failures in the log
 

@@ -38,9 +38,9 @@ server/
 │                            Journal and the log event sink
 │   └── journal/             the pending-entry journal on SQLite:
 │                            journal.db beside the store
-├── server/                  HTTP: ServeMux, host routing, auth middleware,
-│   │                        API handlers, agent and zone host handlers,
-│   │                        log read and write handlers, OIDC,
+├── server/                  HTTP: ServeMux, host routing, auth and limits
+│   │                        middleware, API handlers, agent and zone host
+│   │                        handlers, log read and write handlers, OIDC,
 │   │                        Authenticator interface and the roles,
 │   │                        the error code table and its embedded profiles
 │   └── generated/           the Go form of the contract, generated from
@@ -112,7 +112,7 @@ Arrows mean "imports".
 cmd/dnsid-server ──► config, server, registry, registry/journal, components, components/*/*, buildinfo
 config ──► yaml                                    (nothing of ours)
 
-server ──► registry, dnsid-go, tessera/api/layout, server/generated, nethttp-middleware, kin-openapi, yaml, client_golang
+server ──► registry, dnsid-go, tessera/api/layout, server/generated, nethttp-middleware, kin-openapi, yaml, client_golang, go-freelru, x/time/rate
 server/generated ──► oapi-codegen/runtime, kin-openapi (nothing of ours)
 registry ──► crypto, dnsid-go, go-freelru, client_golang
 crypto ──► dnsid-go, edwards25519                  (nothing of ours)

@@ -31,6 +31,9 @@
 //	    zones: [other.example.com]
 //	tlog:
 //	  name: tessera
+//	limits:
+//	  rate: 10
+//	  client_ip_header: X-Forwarded-For
 //
 // The loader reads the file as written: nothing in it is expanded from
 // the environment, and the file carries no secret.
@@ -111,6 +114,18 @@ type File struct {
 	// Events selects where the event of every transition goes. No block
 	// means the log plugin: one line per event in the server's log.
 	Events Plugin `yaml:"events"`
+	// Limits caps request bodies and how often one client may call.
+	Limits Limits `yaml:"limits"`
+}
+
+// Limits is the limits block. Zero in a field means its default: a
+// megabyte for max_request_bytes, no rate limit, a burst of the rate
+// rounded up, and the connection's address.
+type Limits struct {
+	MaxRequestBytes int64   `yaml:"max_request_bytes"`
+	Rate            float64 `yaml:"rate"`
+	Burst           int     `yaml:"burst"`
+	ClientIPHeader  string  `yaml:"client_ip_header"`
 }
 
 // Plugin is one block of the file: the implementation of a replaceable
@@ -181,6 +196,9 @@ func Parse(r io.Reader) (*File, error) {
 	file.ErrorCodes = cmp.Or(file.ErrorCodes, DefaultErrorCodes)
 	if file.ResumeInterval < 0 {
 		return nil, fmt.Errorf("resume_interval %s is negative", file.ResumeInterval)
+	}
+	if l := file.Limits; l.MaxRequestBytes < 0 || l.Rate < 0 || l.Burst < 0 {
+		return nil, errors.New("limits: max_request_bytes, rate and burst cannot be negative")
 	}
 	return &file, nil
 }
