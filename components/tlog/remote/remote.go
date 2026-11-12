@@ -204,8 +204,9 @@ type Entry = struct {
 	Entry []byte
 }
 
-// Find scans from the registry's saved bound and proves each matching entry.
-func (l *Log) Find(ctx context.Context, fqdn string, from uint64) ([]Entry, error) {
+// Find proves up to limit entries from the inclusive index from; zero means no limit.
+// An empty fqdn disables name and JSON filtering, and only checkpoint-covered entries are returned.
+func (l *Log) Find(ctx context.Context, fqdn string, from, limit uint64) ([]Entry, error) {
 	checkpoint, size, err := l.checkpoint(ctx)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -224,40 +225,24 @@ func (l *Log) Find(ctx context.Context, fqdn string, from uint64) ([]Entry, erro
 			if index < from || index >= size {
 				continue
 			}
-			var named struct {
-				FQDN string `json:"fqdn"`
-			}
-			if json.Unmarshal(entry, &named) != nil || !strings.EqualFold(named.FQDN, fqdn) {
-				continue
+			if fqdn != "" {
+				var named struct {
+					FQDN string `json:"fqdn"`
+				}
+				if json.Unmarshal(entry, &named) != nil || !strings.EqualFold(named.FQDN, fqdn) {
+					continue
+				}
 			}
 			if err := l.proveEntry(ctx, checkpoint, index, size, entry); err != nil {
 				return nil, err
 			}
 			found = append(found, Entry{Index: index, Entry: bytes.Clone(entry)})
+			if limit != 0 && uint64(len(found)) == limit {
+				return found, nil
+			}
 		}
 	}
 	return found, nil
-}
-
-// ReadEntry reads a single bundle, then authenticates its entry with a proof.
-func (l *Log) ReadEntry(ctx context.Context, index uint64) ([]byte, error) {
-	checkpoint, size, err := l.checkpoint(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if index >= size {
-		return nil, os.ErrNotExist
-	}
-	bundleIndex := index / layout.EntryBundleWidth
-	entries, err := l.readEntries(ctx, bundleIndex, layout.PartialTileSize(0, bundleIndex, size))
-	if err != nil {
-		return nil, err
-	}
-	entry := entries[index%layout.EntryBundleWidth]
-	if err := l.proveEntry(ctx, checkpoint, index, size, entry); err != nil {
-		return nil, err
-	}
-	return bytes.Clone(entry), nil
 }
 
 func (l *Log) readEntries(ctx context.Context, index uint64, width uint8) ([][]byte, error) {

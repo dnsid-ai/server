@@ -61,7 +61,7 @@ func fixtureKeys(t *testing.T, name, logFixture, witnessFixture string) *shared.
 	return keys
 }
 
-func evidence(t *testing.T, keys *shared.Keys) (checkpoint []byte, proofs []string, bundle []byte) {
+func evidence(t *testing.T, keys *shared.Keys, entries [][]byte) (checkpoint []byte, proofs []string, bundle []byte) {
 	t.Helper()
 	hashes := []tlog.Hash{tlog.RecordHash(entries[0]), tlog.RecordHash(entries[1])}
 	root := tlog.NodeHash(hashes[0], hashes[1])
@@ -96,7 +96,7 @@ func accepted(proof string) map[string]string {
 
 func TestAppendPollsAndVerifies(t *testing.T) {
 	keys := fixtureKeys(t, origin, "ed25519-a-private", "ed25519-c-private")
-	_, proofs, _ := evidence(t, keys)
+	_, proofs, _ := evidence(t, keys, entries)
 	var calls atomic.Int32
 	l := open(t, keys.PolicyDocument(), func(w http.ResponseWriter, r *http.Request) {
 		response := accepted(proofs[0])
@@ -126,7 +126,7 @@ func TestAppendPollsAndVerifies(t *testing.T) {
 
 func TestAppendRetriesOriginalBytes(t *testing.T) {
 	keys := fixtureKeys(t, origin, "ed25519-a-private", "ed25519-c-private")
-	_, proofs, _ := evidence(t, keys)
+	_, proofs, _ := evidence(t, keys, entries)
 	for _, lost := range []string{"response lost", "caller cancelled"} {
 		t.Run(lost, func(t *testing.T) {
 			var calls atomic.Int32
@@ -164,11 +164,11 @@ func TestAppendRetriesOriginalBytes(t *testing.T) {
 
 func TestAppendRejectsUntrustedResponses(t *testing.T) {
 	keys := fixtureKeys(t, origin, "ed25519-a-private", "ed25519-c-private")
-	_, proofs, _ := evidence(t, keys)
+	_, proofs, _ := evidence(t, keys, entries)
 	wrongLog := fixtureKeys(t, origin, "rfc8037-private", "ed25519-c-private")
-	_, wrongLogProofs, _ := evidence(t, wrongLog)
+	_, wrongLogProofs, _ := evidence(t, wrongLog, entries)
 	wrongWitness := fixtureKeys(t, origin, "ed25519-a-private", "rfc8037-private")
-	_, wrongWitnessProofs, _ := evidence(t, wrongWitness)
+	_, wrongWitnessProofs, _ := evidence(t, wrongWitness, entries)
 	cases := []struct{ name, field, value string }{
 		{"wrong ID", "id", "other"},
 		{"unconfirmed acceptance", "outcome", "indeterminate"},
@@ -232,7 +232,7 @@ func TestHTTPFailures(t *testing.T) {
 
 func TestReadbackAndBoundedLookup(t *testing.T) {
 	keys := fixtureKeys(t, origin, "ed25519-a-private", "ed25519-c-private")
-	checkpoint, proofs, bundle := evidence(t, keys)
+	checkpoint, proofs, bundle := evidence(t, keys, entries)
 	for _, mode := range []string{"valid", "unarchived checkpoint", "tampered entry", "tampered tile", "malformed tile", "short bundle", "invalid checkpoint", "unpublished"} {
 		t.Run(mode, func(t *testing.T) {
 			var reads, tiles, proven atomic.Int32
@@ -284,11 +284,12 @@ func TestReadbackAndBoundedLookup(t *testing.T) {
 				}
 			})
 			ctx := context.Background()
-			entry, err := l.ReadEntry(ctx, 1)
-			if mode == "valid" || mode == "unarchived checkpoint" {
+			entry, err := l.Find(ctx, "", 1, 1)
+			switch mode {
+			case "valid", "unarchived checkpoint":
 				require.NoError(t, err)
-				assert.Equal(t, entries[1], entry)
-				found, err := l.Find(ctx, "ALICE.example.test", 1)
+				assert.Equal(t, []remote.Entry{{Index: 1, Entry: entries[1]}}, entry)
+				found, err := l.Find(ctx, "ALICE.example.test", 1, 0)
 				require.NoError(t, err)
 				require.Len(t, found, 1)
 				assert.Equal(t, uint64(1), found[0].Index)
@@ -296,23 +297,77 @@ func TestReadbackAndBoundedLookup(t *testing.T) {
 				assert.Equal(t, int32(2), reads.Load())
 				assert.Equal(t, int32(2), tiles.Load())
 				assert.Zero(t, proven.Load(), "reads do not depend on the checkpoint archive")
-				_, err = l.ReadEntry(ctx, 2)
-				assert.ErrorIs(t, err, os.ErrNotExist)
-			} else {
+				entry, err = l.Find(ctx, "", 2, 1)
+				require.NoError(t, err)
+				assert.Empty(t, entry, "the checkpoint does not cover index 2")
+			case "unpublished":
+				require.NoError(t, err)
+				assert.Empty(t, entry)
+				size, err := l.Size(ctx)
+				require.NoError(t, err)
+				assert.Zero(t, size)
+			default:
 				require.Error(t, err)
-				if mode != "unpublished" {
-					_, err := l.Find(ctx, "alice.example.test", 1)
-					require.Error(t, err)
-				}
-				if mode == "unpublished" {
-					assert.ErrorIs(t, err, os.ErrNotExist)
-					size, err := l.Size(ctx)
-					require.NoError(t, err)
-					assert.Zero(t, size)
-				}
+				_, err := l.Find(ctx, "alice.example.test", 1, 0)
+				require.Error(t, err)
 			}
 		})
 	}
+}
+
+func TestFindLimitsAndUnfilteredReads(t *testing.T) {
+	keys := fixtureKeys(t, origin, "ed25519-a-private", "ed25519-c-private")
+	records := [][]byte{[]byte("not JSON"), entries[1]}
+	checkpoint, _, bundle := evidence(t, keys, records)
+	for _, tc := range []struct {
+		name, fqdn  string
+		from, limit uint64
+		want        []remote.Entry
+	}{
+		{"raw entry at index", "", 0, 1, []remote.Entry{{Index: 0, Entry: records[0]}}},
+		{"inclusive start", "", 1, 1, []remote.Entry{{Index: 1, Entry: records[1]}}},
+		{"unlimited", "", 0, 0, []remote.Entry{{Index: 0, Entry: records[0]}, {Index: 1, Entry: records[1]}}},
+		{"limit exceeds matches", "", 0, 3, []remote.Entry{{Index: 0, Entry: records[0]}, {Index: 1, Entry: records[1]}}},
+		{"limit counts matches", "ALICE.example.test", 0, 1, []remote.Entry{{Index: 1, Entry: records[1]}}},
+		{"missing index", "", 2, 1, nil},
+		{"past the end", "", 3, 1, nil},
+		{"no matches", "bob.example.test", 0, 1, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var tiles atomic.Int32
+			l := open(t, keys.PolicyDocument(), func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/checkpoint":
+					_, _ = w.Write(checkpoint)
+				case "/tile/entries/000.p/2":
+					_, _ = w.Write(bundle)
+				case "/tile/0/000.p/2":
+					tiles.Add(1)
+					left, right := tlog.RecordHash(records[0]), tlog.RecordHash(records[1])
+					_, _ = w.Write(append(bytes.Clone(left[:]), right[:]...))
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+					http.NotFound(w, r)
+				}
+			})
+			found, err := l.Find(t.Context(), tc.fqdn, tc.from, tc.limit)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, found)
+			assert.Equal(t, int32(len(tc.want)), tiles.Load(), "only returned entries need inclusion proofs")
+		})
+	}
+}
+
+func TestFindCancellation(t *testing.T) {
+	keys := fixtureKeys(t, origin, "ed25519-a-private", "ed25519-c-private")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	l := open(t, keys.PolicyDocument(), func(_ http.ResponseWriter, r *http.Request) {
+		cancel()
+		<-r.Context().Done()
+	})
+	_, err := l.Find(ctx, "", 0, 1)
+	assert.ErrorIs(t, err, context.Canceled)
 }
 
 func TestOpenRejectsUnsafeConfiguration(t *testing.T) {
