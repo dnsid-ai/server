@@ -43,7 +43,7 @@ Each behaviour is a test function, four helpers bring an agent to a state (fresh
 | `required` and `--release` | A tag, and a custom pass over the results. | A map in the helper. |
 | JSON, Markdown, pretty; the CI comment | cucumber JSON, events, junit, pretty, progress. Markdown and the required-first section are a custom formatter; the JSON shape becomes cucumber's. | `-test.v` text and test2json. The CI comment needs a converter. |
 | `--list` | None; the feature file is the nearest thing. A scenario's tag is its stable name: `--godog.tags=@replay` ran one scenario, `~@replay` ran ten. | `-test.list` names the eleven tests and `-run` selects one. |
-| Black box; standard library only | The rule holds. Ten modules join the graph (godog, gherkin, messages, go-memdb, go-immutable-radix, golang-lru, go-uuid, cobra, pflag, mousetrap), three of them MPL-2.0, the first in `NOTICE.txt`. | Unchanged; no module added. |
+| Black box; standard library only | The rule holds. Ten modules join the graph (godog, gherkin, messages, go-memdb, go-immutable-radix, golang-lru, go-uuid, cobra, pflag, mousetrap), three of them MPL-2.0, the first in `THIRD_PARTY_NOTICES`. | Unchanged; no module added. |
 | One static binary with `--base-url` | One binary with the features embedded through `Options.FS`; `--godog.*` flags beside ours. Scenarios run in file-name order unless each path is given on its own. | A test binary from a release or `go test -c`, since `go install` cannot build one. `-base-url` sits beside some thirty `-test.*` flags, and environment variables need flag code. |
 
 ## Measured
