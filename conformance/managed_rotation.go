@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"time"
 
+	"github.com/cucumber/godog"
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
@@ -21,6 +21,13 @@ import (
 
 // rotationPayload is what the agent signs with its new key.
 var rotationPayload = []byte("dnsid conformance: signed with the rotated key")
+
+func (w *world) hasResolver(ctx context.Context) error {
+	if TargetFrom(ctx).Resolver == "" {
+		return fmt.Errorf("%w: managed key rotation needs --resolver to verify publication", godog.ErrSkip)
+	}
+	return nil
+}
 
 // sdkRegistry is dnsid-go's registry client on the target's base URL.
 func sdkRegistry(ctx context.Context) (*dnsid.HTTPRegistryClient, error) {
@@ -102,8 +109,8 @@ func (w *world) rotateWithSDK(ctx context.Context) error {
 	return nil
 }
 
-// resumeWithSDK resends the persisted rotation and retries activation while
-// the nameserver loads the published record.
+// resumeWithSDK waits for the agent's record, then resumes the saved rotation.
+// Verification and activation failures are returned without retrying.
 func (w *world) resumeWithSDK(ctx context.Context) error {
 	if w.managed == nil {
 		return errors.New("the runner holds no rotation: the scenario rotates the key with dnsid-go first")
@@ -112,30 +119,23 @@ func (w *world) resumeWithSDK(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, headWithin)
+	wait, cancel := context.WithTimeout(ctx, headWithin)
 	defer cancel()
-	for {
-		_, err = c2sptlog.ResumeManagedOperationalKeyRotation(ctx, c2sptlog.ResumeManagedKeyRotationOptions{
-			KeyProvider:        w.agent.keys,
-			RegistryClient:     registry,
-			Rotation:           w.managed,
-			Publication:        w,
-			Store:              c2sptlog.ManagedKeyRotationStoreFunc(w.keepRotation),
-			ApplicationSigning: c2sptlog.ApplicationSigningControllerFunc(signingPaused),
-		})
-		if err == nil {
-			return nil
-		}
-		var activation *c2sptlog.ManagedKeyRotationActivationError
-		if errors.As(err, &activation) {
-			select {
-			case <-ctx.Done():
-			case <-time.After(headPoll):
-				continue
-			}
-		}
+	if rec := TargetFrom(ctx).ResolveRecord(wait, w.agent.domain); rec.Err != nil {
+		return rec.Err
+	}
+	_, err = c2sptlog.ResumeManagedOperationalKeyRotation(ctx, c2sptlog.ResumeManagedKeyRotationOptions{
+		KeyProvider:        w.agent.keys,
+		RegistryClient:     registry,
+		Rotation:           w.managed,
+		Publication:        w,
+		Store:              c2sptlog.ManagedKeyRotationStoreFunc(w.keepRotation),
+		ApplicationSigning: c2sptlog.ApplicationSigningControllerFunc(signingPaused),
+	})
+	if err != nil {
 		return fmt.Errorf("dnsid-go could not resume the rotation of %s: %w", w.agent.domain, err)
 	}
+	return nil
 }
 
 // activeKid is the kid of the agent's active key in its provider.

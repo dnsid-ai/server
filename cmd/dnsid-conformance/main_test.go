@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -163,8 +164,8 @@ func stubTXT(t *testing.T, ref string) string {
 // ACTIVE and goes into its log, and the revoke, cancel and retire of
 // that agent, with a REVOCATION or RETIREMENT entry after an ISSUANCE.
 // Every other host reaches the API. With healthy false the health route
-// answers 503.
-func stub(t *testing.T, healthy bool) string {
+// answers 503. It returns the URL and a getter for the signed TXT value.
+func stub(t *testing.T, healthy bool) (string, func() string) {
 	t.Helper()
 	// The registered key, as sent; the ed25519-a fixture until an agent
 	// registers, for a run that names the agent instead, whose private
@@ -202,6 +203,8 @@ func stub(t *testing.T, healthy bool) string {
 	// name is registered again by name, which takes a fresh stream.
 	createdAt := time.Now().UTC().Truncate(time.Second)
 	ref := logRef
+	var txt atomic.Value
+	txt.Store(stubTXT(t, ref))
 	// held is whether a registration naming the stub's one name finds it
 	// taken while the agent is live. A refused registration clears it, so
 	// the apex scenario, which names it after the entity scenario's
@@ -368,6 +371,7 @@ func stub(t *testing.T, healthy bool) string {
 				return
 			}
 			ref = strings.TrimSuffix(logRef, stream) + next
+			txt.Store(stubTXT(t, ref))
 		}
 		key, held = req.PublicKey, true
 		activated, accepted, revoked, retired, lifecycle, rotated = false, nil, "", false, nil, nil
@@ -713,7 +717,7 @@ func stub(t *testing.T, healthy bool) string {
 	})
 	srv := httptest.NewServer(byHost)
 	t.Cleanup(srv.Close)
-	return srv.URL
+	return srv.URL, func() string { return txt.Load().(string) }
 }
 
 // eventID is a logged entry's logical event ID, empty when it does not
@@ -795,7 +799,8 @@ const (
 // gets 401 unauthorized with WWW-Authenticate: Bearer otherwise.
 func tokenStub(t *testing.T) string {
 	t.Helper()
-	next, err := url.Parse(stub(t, true))
+	base, _ := stub(t, true)
+	next, err := url.Parse(base)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(next)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -931,11 +936,9 @@ func (l *stubLog) mount(t *testing.T, mux *http.ServeMux) {
 	})
 }
 
-// stubNameserver answers the spec suite's lookups for the stub registry:
-// the signed record at _dnsid.<fqdn> and an A record at the agent's name
-// pointing at the loopback address, NXDOMAIN for anything else. It
-// returns its address as host:port.
-func stubNameserver(t *testing.T, base string) string {
+// stubNameserver serves the stub's current signed TXT and loopback A records,
+// returning NXDOMAIN for other names. It returns its address as host:port.
+func stubNameserver(t *testing.T, record func() string) string {
 	t.Helper()
 	handler := dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
 		m := new(dns.Msg)
@@ -946,23 +949,7 @@ func stubNameserver(t *testing.T, base string) string {
 			switch strings.ToLower(q.Name) {
 			case "_dnsid." + fqdn + ".":
 				if q.Qtype == dns.TypeTXT {
-					resp, err := http.Get(base + "/api/v1/agent/" + fqdn + "/status")
-					if !assert.NoError(t, err) {
-						m.Rcode = dns.RcodeServerFailure
-						continue
-					}
-					var status struct {
-						PublicationConfig struct {
-							LogRef string `json:"log_ref"`
-						} `json:"publication_config"`
-					}
-					err = json.NewDecoder(resp.Body).Decode(&status)
-					_ = resp.Body.Close()
-					if !assert.NoError(t, err) || !assert.Equal(t, http.StatusOK, resp.StatusCode) {
-						m.Rcode = dns.RcodeServerFailure
-						continue
-					}
-					txt := stubTXT(t, status.PublicationConfig.LogRef)
+					txt := record()
 					var strs []string
 					for len(txt) > 255 {
 						strs, txt = append(strs, txt[:255]), txt[255:]
@@ -998,8 +985,8 @@ func runArgs(t *testing.T, args ...string) (code int, stdout, stderr string) {
 }
 
 func TestExitCodes(t *testing.T) {
-	healthy := stub(t, true)
-	broken := stub(t, false)
+	healthy, _ := stub(t, true)
+	broken, _ := stub(t, false)
 	down := httptest.NewServer(http.NotFoundHandler())
 	downURL := down.URL
 	down.Close()
@@ -1040,7 +1027,7 @@ func TestExitCodes(t *testing.T) {
 }
 
 func TestReport(t *testing.T) {
-	url := stub(t, true)
+	url, _ := stub(t, true)
 
 	t.Run("dnsid-pretty by default", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", url, "--apex-zone", fqdn)
@@ -1051,13 +1038,13 @@ func TestReport(t *testing.T) {
 		assert.Contains(t, stdout, "    register-malformed: a private key                       PASS\n")
 		assert.Contains(t, stdout, "  server-health\n    health                                                  PASS\n    version                                                 PASS\n    metrics                                                 PASS\n  status-service\n    status-service                                          PASS\n    status-service-unknown                                  PASS\n    status-service-active                                   PASS\n")
 		assert.Contains(t, stdout, "\ntlog-write\n  tlog-issuance\n    tlog-issuance                                           PASS\n    tlog-issuance-acknowledged                              PASS\n    tlog-issuance-prepare                                   PASS\n    tlog-issuance-prepare-logged                            PASS\n    tlog-issuance-replay                                    PASS\n    tlog-issuance-tampered                                  PASS\n    tlog-issuance-not-an-entry                              PASS\n    tlog-issuance-not-prepared                              PASS\n")
-		assert.Contains(t, stdout, "\n104 passed, 0 failed, 6 skipped\n")
+		assert.Contains(t, stdout, "\n103 passed, 0 failed, 6 skipped\n")
 	})
 
 	t.Run("the apex scenario is skipped without --apex-zone", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", url)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "103 passed, 0 failed, 7 skipped")
+		assert.Contains(t, stdout, "102 passed, 0 failed, 7 skipped")
 	})
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
@@ -1068,7 +1055,8 @@ func TestReport(t *testing.T) {
 	})
 
 	t.Run("a failure names the step and the fault", func(t *testing.T) {
-		code, stdout, _ := runArgs(t, "--base-url", stub(t, false), "--tags", "@health")
+		base, _ := stub(t, false)
+		code, stdout, _ := runArgs(t, "--base-url", base, "--tags", "@health")
 		require.Equal(t, 1, code)
 		assert.Contains(t, stdout, "health  FAIL  the registry answers 200 with: GET /health returned HTTP 503")
 		assert.Contains(t, stdout, "\n0 passed, 1 failed, 0 skipped\n")
@@ -1097,7 +1085,7 @@ func TestReport(t *testing.T) {
 		assert.Equal(t, "agent-list", features[1].Name)
 		assert.Len(t, features[1].Elements, 4, "the walk, the page and the two refusals")
 		assert.Equal(t, "agent-register", features[2].Name)
-		assert.Len(t, features[2].Elements, 25, "eight scenarios and the seventeen rows of the malformed outline")
+		assert.Len(t, features[2].Elements, 24, "eight scenarios and the sixteen rows of the malformed outline")
 		assert.Equal(t, "agent-retirement", features[3].Name)
 		assert.Len(t, features[3].Elements, 10, "five retire scenarios, four refusals and the name registered again")
 		assert.Equal(t, "agent-revoke", features[4].Name)
@@ -1124,10 +1112,10 @@ func TestReport(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
 		code, stdout, _ := runArgs(t, "--base-url", url, "--apex-zone", fqdn, "--format", "dnsid-pretty,dnsid-markdown:"+path)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "104 passed, 0 failed, 6 skipped")
+		assert.Contains(t, stdout, "103 passed, 0 failed, 6 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Contains(t, string(md), "110 scenarios: 104 passed, 0 failed, 6 skipped")
+		assert.Contains(t, string(md), "109 scenarios: 103 passed, 0 failed, 6 skipped")
 		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 		assert.Contains(t, string(md), "| agent-register | a malformed registration is refused: a private key | PASS | - | - |")
 	})
@@ -1170,7 +1158,7 @@ func TestTokenSuite(t *testing.T) {
 	code, stdout, stderr := runArgs(t, "--base-url", base, "--apex-zone", fqdn, "--token", stubToken, "--admin-token", stubAdminToken)
 	require.Equalf(t, 0, code, "stderr: %s\nstdout:\n%s", stderr, stdout)
 	assert.Contains(t, stdout, "auth\n  auth-token\n    token-required                                          PASS\n    token-wrong                                             PASS\n    token-metrics                                           PASS\n    token-user                                              PASS\n    token-admin                                             PASS\n")
-	assert.Contains(t, stdout, "\n109 passed, 0 failed, 1 skipped\n")
+	assert.Contains(t, stdout, "\n108 passed, 0 failed, 1 skipped\n")
 
 	code, stdout, _ = runArgs(t, "--base-url", base, "--token", stubToken, "auth")
 	require.Equal(t, 0, code)
@@ -1188,25 +1176,26 @@ func TestSpecSuite(t *testing.T) {
 	specReport := "    reregister-retired                                      PASS\n  key-rotation\n    key-rotation                                            PASS\n\nspec\n  ek-entity-key\n    ek-entity-key                                           PASS\n  ku-operational-key\n    ku-operational-key                                      PASS\n  log-checkpoint\n    log-checkpoint                                          PASS\n  log-issuance-entry\n    log-issuance-entry                                      PASS\n  log-tiles\n    log-tiles                                               PASS\n  record-published\n    record-published                                        PASS\n  su-status\n    su-status                                               PASS\n\ntlog-write\n"
 
 	t.Run("with a resolver the spec suite joins the run", func(t *testing.T) {
-		base := stub(t, true)
-		resolver := stubNameserver(t, base)
+		base, record := stub(t, true)
+		resolver := stubNameserver(t, record)
 		code, stdout, stderr := runArgs(t, "--base-url", base, "--resolver", resolver)
 		require.Equalf(t, 0, code, "stderr: %s\nstdout:\n%s", stderr, stdout)
 		assert.Contains(t, stdout, specReport)
-		assert.Contains(t, stdout, "\nscenarios that did not pass\n  token-required                                          SKIPPED\n  token-wrong                                             SKIPPED\n  token-metrics                                           SKIPPED\n  token-user                                              SKIPPED\n  token-admin                                             SKIPPED\n  apex                                                    SKIPPED\n\n111 passed, 0 failed, 6 skipped\n")
+		assert.Contains(t, stdout, "\nscenarios that did not pass\n  token-required                                          SKIPPED\n  token-wrong                                             SKIPPED\n  token-metrics                                           SKIPPED\n  token-user                                              SKIPPED\n  token-admin                                             SKIPPED\n  apex                                                    SKIPPED\n\n110 passed, 0 failed, 6 skipped\n")
 	})
 
 	t.Run("without a resolver the spec suite is left out", func(t *testing.T) {
-		code, stdout, _ := runArgs(t, "--base-url", stub(t, true))
+		base, _ := stub(t, true)
+		code, stdout, _ := runArgs(t, "--base-url", base)
 		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "spec\n")
-		assert.Contains(t, stdout, "\n103 passed, 0 failed, 7 skipped\n")
+		assert.Contains(t, stdout, "\n102 passed, 0 failed, 7 skipped\n")
 	})
 
 	t.Run("the hand-over registers one agent and activates it", func(t *testing.T) {
 		var registrations, submissions int
-		url := stubCounting(t, &registrations, &submissions)
-		resolver := stubNameserver(t, url)
+		url, record := stubCounting(t, &registrations, &submissions)
+		resolver := stubNameserver(t, record)
 		code, stdout, _ := runArgs(t, "--base-url", url, "--resolver", resolver, "spec")
 		require.Equalf(t, 0, code, "stdout:\n%s", stdout)
 		assert.Contains(t, stdout, "\n7 passed, 0 failed, 0 skipped\n")
@@ -1216,8 +1205,8 @@ func TestSpecSuite(t *testing.T) {
 
 	t.Run("a named agent registers nothing", func(t *testing.T) {
 		var registrations, submissions int
-		url := stubCounting(t, &registrations, &submissions)
-		resolver := stubNameserver(t, url)
+		url, record := stubCounting(t, &registrations, &submissions)
+		resolver := stubNameserver(t, record)
 		code, stdout, _ := runArgs(t, "--base-url", url, "--resolver", resolver, "--agent-fqdn", strings.ToUpper(fqdn)+".", "spec")
 		require.Equalf(t, 0, code, "stdout:\n%s", stdout)
 		assert.Contains(t, stdout, "\n7 passed, 0 failed, 0 skipped\n")
@@ -1231,7 +1220,7 @@ func TestSpecSuite(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":"unavailable","message":"later"}`))
 		}))
 		t.Cleanup(refusing.Close)
-		resolver := stubNameserver(t, refusing.URL)
+		resolver := stubNameserver(t, func() string { return "" })
 		code, stdout, _ := runArgs(t, "--base-url", refusing.URL, "--resolver", resolver, "spec")
 		require.Equal(t, 1, code)
 		assert.Contains(t, stdout, "registering an agent for the spec suite: POST /api/v1/agent returned HTTP 503 unavailable: later, want 201")
@@ -1239,7 +1228,8 @@ func TestSpecSuite(t *testing.T) {
 	})
 
 	t.Run("without a base URL the documents are fetched where the record points", func(t *testing.T) {
-		resolver := stubNameserver(t, stub(t, true))
+		_, record := stub(t, true)
+		resolver := stubNameserver(t, record)
 		code, stdout, _ := runArgs(t, "--agent-fqdn", fqdn, "--resolver", resolver)
 		require.Equal(t, 1, code, "nothing serves https on the loopback address")
 		assert.Contains(t, stdout, "target_unreachable: Get \"https://"+fqdn+"/.well-known/jwks.json\": dial tcp 127.0.0.1:443")
@@ -1250,9 +1240,9 @@ func TestSpecSuite(t *testing.T) {
 
 // stubCounting is stub with every registration and every submission to
 // the events route counted.
-func stubCounting(t *testing.T, registrations, submissions *int) string {
+func stubCounting(t *testing.T, registrations, submissions *int) (string, func() string) {
 	t.Helper()
-	url := stub(t, true)
+	url, record := stub(t, true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/agent" {
 			*registrations++
@@ -1279,5 +1269,5 @@ func stubCounting(t *testing.T, registrations, submissions *int) string {
 		_, _ = io.Copy(w, resp.Body)
 	}))
 	t.Cleanup(srv.Close)
-	return srv.URL
+	return srv.URL, record
 }

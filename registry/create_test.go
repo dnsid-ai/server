@@ -699,36 +699,43 @@ func TestCreateRefusesTakenName(t *testing.T) {
 	})
 }
 
-// TestCreateAndPrepare checks JWK extension members and failed signing.
-func TestCreateAndPrepare(t *testing.T) {
+// TestCreateCarriesExtensionMember checks that the ISSUANCE keeps a JWK extension.
+func TestCreateCarriesExtensionMember(t *testing.T) {
 	ctx := context.Background()
-	t.Run("a fractional JWK extension member", func(t *testing.T) {
-		r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", TransparencyLog: openLog(t)})
-		raw, _ := rawJWK(t)
-		key, err := registry.ParseOperationalKey(json.RawMessage(withMember(raw, `"foo":1.5`)))
-		require.NoError(t, err, "the parse accepts the member")
-		_, _, err = r.CreateAndPrepare(ctx, registry.CreateRequest{Domain: recordFQDN, OperationalKey: key})
-		require.NoError(t, err, "dnsid-go supports JCS fractional members")
-		stored, err := r.Get(ctx, recordFQDN)
-		require.NoError(t, err)
-		assert.True(t, stored.OperationalKey.Equal(key))
-	})
-	t.Run("a signer that fails", func(t *testing.T) {
-		good := 1 // New checks the signer
-		signer := failingSigner{EntitySigner: fileSigner(t, "ed25519-c-private"), good: &good, err: errors.New("key service unreachable")}
-		r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", Signer: signer, TransparencyLog: openLog(t)})
-		good = 0
-		key, _ := publicJWK(t)
-		_, _, err := r.CreateAndPrepare(ctx, registry.CreateRequest{Domain: recordFQDN, OperationalKey: key})
-		require.ErrorContains(t, err, "key service unreachable")
-		assert.NotErrorIs(t, err, registry.ErrInvalidOperationalKey)
-		_, err = r.Get(ctx, recordFQDN)
-		require.ErrorIs(t, err, registry.ErrAgentNotFound, "nothing is stored")
+	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", TransparencyLog: openLog(t)})
+	raw, _ := rawJWK(t)
+	key, err := registry.ParseOperationalKey(json.RawMessage(withMember(raw, `"foo":1.5`)))
+	require.NoError(t, err)
+	_, prepared, err := r.CreateAndPrepare(ctx, registry.CreateRequest{Domain: recordFQDN, OperationalKey: key})
+	require.NoError(t, err)
+	var entry struct {
+		Key map[string]json.RawMessage `json:"ku"`
+	}
+	require.NoError(t, json.Unmarshal(prepared, &entry))
+	assert.Equal(t, json.RawMessage("1.5"), entry.Key["foo"])
+	stored, err := r.Get(ctx, recordFQDN)
+	require.NoError(t, err)
+	assert.True(t, stored.OperationalKey.Equal(key))
+}
 
-		good = 1
-		_, _, err = r.CreateAndPrepare(ctx, registry.CreateRequest{Domain: recordFQDN, OperationalKey: key})
-		require.NoError(t, err)
-	})
+// TestCreateStoresNothingOnFailure: a registration whose ISSUANCE entry
+// cannot be built stores nothing, so the name registers once the cause is gone.
+func TestCreateStoresNothingOnFailure(t *testing.T) {
+	ctx := context.Background()
+	good := 1 // New checks the signer
+	signer := failingSigner{EntitySigner: fileSigner(t, "ed25519-c-private"), good: &good, err: errors.New("key service unreachable")}
+	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", Signer: signer, TransparencyLog: openLog(t)})
+	good = 0
+	key, _ := publicJWK(t)
+	_, _, err := r.CreateAndPrepare(ctx, registry.CreateRequest{Domain: recordFQDN, OperationalKey: key})
+	require.ErrorContains(t, err, "key service unreachable")
+	assert.NotErrorIs(t, err, registry.ErrInvalidOperationalKey)
+	_, err = r.Get(ctx, recordFQDN)
+	require.ErrorIs(t, err, registry.ErrAgentNotFound, "nothing is stored")
+
+	good = 1
+	_, _, err = r.CreateAndPrepare(ctx, registry.CreateRequest{Domain: recordFQDN, OperationalKey: key})
+	require.NoError(t, err)
 }
 
 // TestCreateRacesARevoke: a revoke of the live agent that starts between a

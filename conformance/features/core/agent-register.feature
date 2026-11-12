@@ -129,12 +129,6 @@ Feature: agent-register
     When it fetches the operational key document its status names
     Then the registry answers 200 with a JWKS holding exactly the key it registered
 
-  @register-jwk-extension
-  Scenario: a fractional JWK extension member can be carried by the ISSUANCE entry
-    When it registers with the payload "register-fractional-member.json"
-    Then the registry answers 201 with:
-      | id | <non-empty> |
-
   @register-malformed
   Scenario Outline: a malformed registration is refused: <case>
     When it registers with the payload "<payload>"

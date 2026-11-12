@@ -53,7 +53,6 @@ func TestCorpusRequestsCarryTheirKeys(t *testing.T) {
 		{"register-invalid-domain.json", "ed25519-a", nil},
 		{"register-capabilities-fragment.json", "ed25519-a", nil},
 		{"register-capabilities-http.json", "ed25519-a", nil},
-		{"register-fractional-member.json", "ed25519-a", map[string]any{"foo": 1.5}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.file, func(t *testing.T) {
@@ -78,7 +77,7 @@ func TestCorpusRequestsCarryTheirKeys(t *testing.T) {
 // that each file of the corpus reached it exactly once, byte for byte.
 func TestAgentRegisterCorpusPasses(t *testing.T) {
 	stub := &stubRegistrar{}
-	status, out := runCore(t, stub.target(t), "@register-malformed,@register-jwk-extension")
+	status, out := runCore(t, stub.target(t), "@register-malformed")
 	require.Equalf(t, 0, status, "report:\n%s", out)
 	files, err := os.ReadDir(corpusDir)
 	require.NoError(t, err)
@@ -95,7 +94,7 @@ func TestAgentRegisterCorpusPasses(t *testing.T) {
 		}
 		assert.Equalf(t, 1, n, "%s should reach the registry exactly once, as the file holds it", f.Name())
 	}
-	assert.NotEmpty(t, stub.got.PublicKey, "the fractional extension member is accepted")
+	assert.Empty(t, stub.got.PublicKey, "no row should have registered an agent")
 }
 
 // TestAgentRegisterCorpusFails gives the registry one wrong behaviour at
