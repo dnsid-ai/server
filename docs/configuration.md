@@ -130,7 +130,7 @@ A name other than `default` or `legacy` is a path, read at start. A relative pat
 
 ## Request size
 
-The server answers 413 `request_too_large` to a request whose body is larger than `max_request_bytes`, on every route and before authentication. A body sent without a `Content-Length` is read into memory up to the limit first, so it gets the same answer. The API document does not declare 413, so a client generated from it sees it as an undeclared status.
+The server reads no more than `max_request_bytes` of any request body, with Go's `http.MaxBytesHandler`. An authenticated `/api/v1` request whose body is larger is answered 413 `request_too_large`, with or without a `Content-Length`; a request that fails authentication is answered 401 before its body is read. The API document does not declare 413, so a client generated from it sees it as an undeclared status.
 
 The server has no rate limit: the proxy or load balancer in front of it, which already terminates TLS, is where to limit how often a client may call.
 

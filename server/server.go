@@ -48,6 +48,10 @@ type Deps struct {
 	MaxRequestBytes int64
 }
 
+// DefaultMaxRequestBytes is the largest request body read when Deps sets
+// none, far above any request the contract defines.
+const DefaultMaxRequestBytes = 1 << 20
+
 // Option adjusts the handler New builds.
 type Option func(*server)
 
@@ -81,7 +85,7 @@ var _ generated.StrictServerInterface = (*server)(nil)
 // log's read surface, the metrics route, and whatever the options mount.
 // Under /api/v1 and at /metrics a request needs a principal first, and a
 // contract route is validated against the document before its handler
-// runs. Every request passes the body limit before the host router, and with
+// runs. Every request body is capped at MaxRequestBytes, and with
 // Metrics set, the whole handler counts every request.
 func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
@@ -122,11 +126,12 @@ func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Registry != nil {
 		h = &hostRouter{registry: deps.Registry, codes: codes, api: h, agent: s.agents}
 	}
-	h = limitBody(deps.MaxRequestBytes, codes, h)
 	if deps.Metrics != nil {
 		h = newRequestMetrics(deps.Metrics).wrap(h)
 	}
-	return h
+	// Outermost: it hands a copy of the request inward, and the metrics
+	// read the route the mux sets on that copy.
+	return http.MaxBytesHandler(h, cmp.Or(deps.MaxRequestBytes, DefaultMaxRequestBytes))
 }
 
 // requestKey is the context key withRequest stores the request under.

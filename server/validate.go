@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -54,9 +55,12 @@ func assumeJSON(next http.Handler) http.Handler {
 // validationError answers a request the validator rejected. The status is
 // the validator's suggestion: 400 for a request that does not match the
 // document, 404 for a route it does not know, which the mux never routes
-// here. The message is the first line of the validator's error; the
+// here; a body over the limit is 413 whatever it suggests. The message is the first line of the validator's error; the
 // remaining lines repeat the schema and the value.
 func (c ErrorCodes) validationError(_ context.Context, err error, w http.ResponseWriter, _ *http.Request, opts nethttpmiddleware.ErrorHandlerOpts) {
+	if c.tooLarge(w, err) {
+		return
+	}
 	message, _, _ := strings.Cut(err.Error(), "\n")
 	writeJSON(w, opts.StatusCode, c.body(validationKey(opts.StatusCode), message))
 }
@@ -76,4 +80,15 @@ func validationKey(status int) errorKey {
 	default:
 		return keyInternalServerError
 	}
+}
+
+// tooLarge answers 413 and reports true when err is a read past the
+// request body limit.
+func (c ErrorCodes) tooLarge(w http.ResponseWriter, err error) bool {
+	var maxErr *http.MaxBytesError
+	if !errors.As(err, &maxErr) {
+		return false
+	}
+	writeJSON(w, http.StatusRequestEntityTooLarge, c.body(keyRequestTooLarge, fmt.Sprintf("the request body is larger than %d bytes", maxErr.Limit)))
+	return true
 }

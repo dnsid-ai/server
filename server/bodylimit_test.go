@@ -11,60 +11,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// serveRaw runs req through h without checking the response against the
-// document, which does not declare 413.
-func serveRaw(h http.Handler, req *http.Request) *http.Response {
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	return rec.Result()
-}
-
-// readBody answers 200 after reading the whole body, or 400 when the read
-// fails.
-var readBody = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-	if _, err := io.Copy(io.Discard, r.Body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+// TestBodyLimit sends bodies to a contract route, with and without a
+// Content-Length. The response is read without the contract check, since
+// the document does not declare 413.
+func TestBodyLimit(t *testing.T) {
+	h := New(Deps{Authenticator: anonymous, MaxRequestBytes: 64})
+	post := func(body string, declared bool) *http.Response {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/a.example.test/signature", strings.NewReader(body))
+		if !declared {
+			req.ContentLength = -1
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Result()
 	}
-})
+	over := `{"signature":"` + strings.Repeat("a", 64) + `"}`
+	under := `{"signature":"x"}`
 
-func TestBodyLimitRefusesADeclaredBodyOverTheLimit(t *testing.T) {
-	h := New(Deps{}, WithHandler("POST /upload", readBody))
+	for _, declared := range []bool{true, false} {
+		resp := post(over, declared)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode, "declared length: %v", declared)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		assert.Equal(t, "request_too_large", errorBody(t, body).Error)
+		assert.Equal(t, "the request body is larger than 64 bytes", errorBody(t, body).Message)
 
-	req := httptest.NewRequest(http.MethodPost, "/upload", strings.NewReader(strings.Repeat("a", DefaultMaxRequestBytes+1)))
-	resp := serveRaw(h, req)
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	assert.Equal(t, "request_too_large", errorBody(t, body).Error)
-
-	ok := serveRaw(h, httptest.NewRequest(http.MethodPost, "/upload", strings.NewReader("small")))
-	defer ok.Body.Close()
-	assert.Equal(t, http.StatusOK, ok.StatusCode)
-}
-
-func TestBodyLimitReadsAnUndeclaredBodyUpToTheLimit(t *testing.T) {
-	var got string
-	echo := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		got = string(b)
-	})
-	h := New(Deps{MaxRequestBytes: 10}, WithHandler("POST /upload", echo))
-	post := func(body string) *http.Response {
-		req := httptest.NewRequest(http.MethodPost, "/upload", strings.NewReader(body))
-		req.ContentLength = -1
-		return serveRaw(h, req)
+		ok := post(under, declared)
+		defer ok.Body.Close()
+		assert.Equal(t, http.StatusNotImplemented, ok.StatusCode, "a body under the limit reaches the stub; declared length: %v", declared)
 	}
-
-	resp := post(strings.Repeat("a", 11))
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	assert.Equal(t, "request_too_large", errorBody(t, body).Error)
-
-	ok := post("0123456789")
-	defer ok.Body.Close()
-	assert.Equal(t, http.StatusOK, ok.StatusCode)
-	assert.Equal(t, "0123456789", got, "a body at the limit reaches the handler whole")
 }
