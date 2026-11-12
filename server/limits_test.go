@@ -43,14 +43,30 @@ func TestLimitsRefuseADeclaredBodyOverTheLimit(t *testing.T) {
 	assert.Equal(t, http.StatusOK, ok.StatusCode)
 }
 
-func TestLimitsStopReadingAnUndeclaredBodyAtTheLimit(t *testing.T) {
-	h := New(Deps{Limits: Limits{MaxRequestBytes: 10}}, WithHandler("POST /upload", readBody))
+func TestLimitsReadAnUndeclaredBodyUpToTheLimit(t *testing.T) {
+	var got string
+	echo := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = string(b)
+	})
+	h := New(Deps{Limits: Limits{MaxRequestBytes: 10}}, WithHandler("POST /upload", echo))
+	post := func(body string) *http.Response {
+		req := httptest.NewRequest(http.MethodPost, "/upload", strings.NewReader(body))
+		req.ContentLength = -1
+		return serveRaw(h, req)
+	}
 
-	req := httptest.NewRequest(http.MethodPost, "/upload", strings.NewReader(strings.Repeat("a", 11)))
-	req.ContentLength = -1
-	resp := serveRaw(h, req)
+	resp := post(strings.Repeat("a", 11))
 	defer resp.Body.Close()
-	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "the handler's read stops at the limit")
+	require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "request_too_large", errorBody(t, body).Error)
+
+	ok := post("0123456789")
+	defer ok.Body.Close()
+	assert.Equal(t, http.StatusOK, ok.StatusCode)
+	assert.Equal(t, "0123456789", got, "a body at the limit reaches the handler whole")
 }
 
 func TestLimitsRateLimitEachClient(t *testing.T) {

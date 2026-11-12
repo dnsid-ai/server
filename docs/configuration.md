@@ -124,7 +124,7 @@ A name other than `default` or `legacy` is a path, read at start. A relative pat
 | `internal` | `internal` | the same | 500 | A fault in a handler. |
 | `internal_server_error` | `internal_server_error` | the same | 500 | A request the validator could not check. |
 | `not_implemented` | `not_implemented` | the same | 501 | A route no step has landed yet. |
-| `request_too_large` | `request_too_large` | the same | 413 | A request whose `Content-Length` is over `limits.max_request_bytes`. |
+| `request_too_large` | `request_too_large` | the same | 413 | A request whose body is over `limits.max_request_bytes`. |
 | `rate_limited` | `rate_limited` | the same | 429 | A request from a client over `limits.rate`. |
 
 `internal_server_error` and `internal` are both 500: the first is the request validator's, for a request it could not check against the embedded document, and the second a handler's fault.
@@ -143,7 +143,7 @@ limits:
 
 | Field | Default | Meaning |
 |---|---|---|
-| `max_request_bytes` | `1048576` (1 MiB) | The largest request body. A request whose `Content-Length` is larger is answered 413 `request_too_large`; a body sent without a length stops being read at the limit, and the request is refused as malformed. |
+| `max_request_bytes` | `1048576` (1 MiB) | The largest request body. A request whose body is larger is answered 413 `request_too_large`. A body sent without a `Content-Length` is read into memory up to the limit first, so it gets the same answer. |
 | `rate` | `0`: no rate limit | Requests a second one client may make on average. A client over it is answered 429 `rate_limited` with `Retry-After`. |
 | `burst` | `rate` rounded up | Requests one client may make at once before `rate` applies. |
 | `client_ip_header` | none: the connection's address | A header whose last value is the client's address, such as `X-Forwarded-For` from the operator's proxy. |

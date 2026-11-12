@@ -82,8 +82,8 @@ var _ generated.StrictServerInterface = (*server)(nil)
 // log's read surface, the metrics route, and whatever the options mount.
 // Under /api/v1 and at /metrics a request needs a principal first, and a
 // contract route is validated against the document before its handler
-// runs. Every request passes Limits first, and with Metrics set, the
-// whole handler counts every request.
+// runs. Every request passes Limits before the host router, and with
+// Metrics set, the whole handler counts every request.
 func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
