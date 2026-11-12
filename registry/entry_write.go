@@ -301,8 +301,8 @@ func (r *Registry) logAndAdvance(ctx context.Context, agent *Agent, e *PendingEn
 	}
 	switch {
 	case covered:
-		// The store already holds this pending entry's head, or a later
-		// one, so the log step is done: exit early.
+		// The store already holds e's head, or the head after a queued row that
+		// chains back to e, so the log step is done: exit early.
 		return agent, nil
 	case head == nil && e.Type == dnsidlog.LogEventIssuance && want.Sequence == 0,
 		head != nil && head.EventID == prev && head.Sequence+1 == want.Sequence:
