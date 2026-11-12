@@ -82,7 +82,8 @@ func TestOpenReusesFiles(t *testing.T) {
 
 	var logs bytes.Buffer
 	tok.ApplyLogger(slog.New(slog.NewTextHandler(&logs, nil)))
-	assert.Empty(t, logs.String(), "a start that generated nothing logs nothing")
+	assert.Contains(t, logs.String(), "level=WARN msg=\"auth is token: the admin and user tokens are stored unencrypted in "+dir)
+	assert.NotContains(t, logs.String(), "generated", "a start that generated nothing logs only the warning")
 }
 
 func TestOpenGeneratesOnlyTheMissingFile(t *testing.T) {

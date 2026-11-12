@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -96,6 +97,11 @@ func Open(path string) (*Signer, error) {
 
 // Path is the file the key is kept in.
 func (s *Signer) Path() string { return s.path }
+
+// ApplyLogger warns on logger that the key is stored unencrypted.
+func (s *Signer) ApplyLogger(logger *slog.Logger) {
+	logger.Warn("signer is file: the entity key is stored unencrypted in " + s.path + ", so anyone who can read it can sign records in the entity's name")
+}
 
 // privateJWK encodes priv as a private OKP JWK with d, the seed, and x,
 // plus the kid and alg the public half is served with.

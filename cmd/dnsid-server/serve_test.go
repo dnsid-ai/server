@@ -462,7 +462,8 @@ func TestServeRejectsInvalidZone(t *testing.T) {
 
 // TestServeWithFileRefusesAPIWithoutAuth is the done-when check of step
 // 2.1: a file with no auth block serves health but answers 401 on every
-// /api/v1 request, in the contract's error shape, and logs no warning.
+// /api/v1 request, in the contract's error shape. Its one warning is the
+// file signer's.
 func TestServeWithFileRefusesAPIWithoutAuth(t *testing.T) {
 	logs := captureLog(t)
 	addr := freeAddr(t)
@@ -480,6 +481,7 @@ func TestServeWithFileRefusesAPIWithoutAuth(t *testing.T) {
 	assert.Equal(t, "unauthorized", body.Error)
 	assert.NotEmpty(t, body.Message)
 	assert.NotContains(t, logs.String(), "auth is anonymous")
+	assert.Contains(t, logs.String(), "signer is file: the entity key is stored unencrypted in ")
 }
 
 // TestServeWithAnonymousFile is the other half: a file selecting the

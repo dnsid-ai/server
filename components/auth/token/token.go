@@ -37,6 +37,7 @@ const (
 // Token is the authenticator selected by auth: {name: token}. It keeps
 // the SHA-256 of the admin token and of the user token and nothing else.
 type Token struct {
+	dir       string
 	tokens    []tokenHash
 	generated []string
 }
@@ -59,7 +60,7 @@ type Config struct{}
 // 4096 bytes, or when it holds fewer than 32 characters; and an error when
 // both files hold the same token.
 func Open(dir string) (*Token, error) {
-	t := &Token{}
+	t := &Token{dir: dir}
 	for _, f := range []struct {
 		name string
 		role server.Role
@@ -156,8 +157,10 @@ func readToken(path string) (string, error) {
 	return token, nil
 }
 
-// ApplyLogger logs each token file Open generated, never a token.
+// ApplyLogger warns that the tokens are stored unencrypted, then logs
+// each token file Open generated, never a token.
 func (t *Token) ApplyLogger(logger *slog.Logger) {
+	logger.Warn("auth is token: the admin and user tokens are stored unencrypted in " + t.dir + ", so anyone who can read it can call the API")
 	for _, path := range t.generated {
 		logger.Info("auth: generated the token file " + path)
 	}
