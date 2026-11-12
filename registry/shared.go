@@ -95,7 +95,7 @@ func (r *Registry) appendEntry(ctx context.Context, agent *Agent, queue []*Pendi
 func (r *Registry) queueTail(agent *Agent, queue []*PendingEntry) (tail ChainHead, bound uint64, err error) {
 	if len(queue) > 0 {
 		last := queue[len(queue)-1]
-		tail, _, err := r.headAfter(agent, last)
+		tail, _, err = r.headAfter(agent, last)
 		if err != nil {
 			return ChainHead{}, 0, err
 		}

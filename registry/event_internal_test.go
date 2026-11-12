@@ -115,10 +115,10 @@ func TestLogEventSink(t *testing.T) {
 	assert.NotNil(t, NewLogEventSink(nil).logger, "nil means the default logger")
 }
 
-// TestFinishWithoutMoveEmitsNothing: a REVOCATION finish advances the
+// TestAdvanceHeadWithoutMoveEmitsNothing: a REVOCATION finish advances the
 // head of an agent already REVOKED and emits no event, nor does a move
 // that changes nothing; TestRevoke sees the ISSUANCE finish emit READY.
-func TestFinishWithoutMoveEmitsNothing(t *testing.T) {
+func TestAdvanceHeadWithoutMoveEmitsNothing(t *testing.T) {
 	const fqdn = "alice.agents.example.test"
 	r, _, store := transitionRegistry(t)
 	r.tlog = &memoryLog{}

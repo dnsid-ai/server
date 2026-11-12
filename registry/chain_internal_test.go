@@ -36,10 +36,10 @@ func TestChainVectors(t *testing.T) {
 	assert.Equal(t, "BcEvdCSvAUW3r4YER1-rXMGWMACv6--RGhn-CzPAnjE", prev)
 }
 
-// TestLink: an ISSUANCE's link hashes ACTIVE whatever state the agent is
+// TestHeadAfter: an ISSUANCE's head hashes ACTIVE whatever state the agent is
 // in, a REVOCATION chained to it hashes REVOKED and names it as its
 // predecessor, and a KEY_ROTATION hashes ACTIVE with its new key.
-func TestLink(t *testing.T) {
+func TestHeadAfter(t *testing.T) {
 	const fqdn = "alice.agents.example.test"
 	r, _, store := transitionRegistry(t)
 	r.tlog = &memoryLog{}
