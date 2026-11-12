@@ -29,7 +29,7 @@ import (
 )
 
 // faultyLog injects append, readback and post-append failures into a real log.
-// A wedged append waits for cancellation; broken fails every operation.
+// Wedged log calls wait for cancellation; broken fails every operation.
 type faultyLog struct {
 	*tessera.Log
 	appendErr, afterErr, lookupErr error
@@ -99,7 +99,6 @@ func (l *faultyLog) Find(ctx context.Context, fqdn string, from, limit uint64) (
 type faultyJournal struct {
 	registry.Journal
 	completeFails, recordFails, pendingFails, listFails atomic.Int32
-	boundErr                                            error
 	putStarted, putRelease                              chan struct{}
 }
 
@@ -117,13 +116,6 @@ func (j *faultyJournal) Put(ctx context.Context, e *registry.PendingEntry) error
 		<-j.putRelease
 	}
 	return j.Journal.Put(ctx, e)
-}
-
-func (j *faultyJournal) SetFromSize(ctx context.Context, fqdn string, seq, from uint64) error {
-	if j.boundErr != nil {
-		return j.boundErr
-	}
-	return j.Journal.SetFromSize(ctx, fqdn, seq, from)
 }
 
 func (j *faultyJournal) Complete(ctx context.Context, fqdn string, seq, index uint64) error {
@@ -366,22 +358,6 @@ func TestActivateRecovers(t *testing.T) {
 		finishedByPass(t, r, entry)
 		assert.Empty(t, queueOf(t, j))
 		assertLogSize(t, l, 1)
-	})
-	t.Run("the scan bound must be durable before append", func(t *testing.T) {
-		l := &faultyLog{Log: openLog(t)}
-		j := &faultyJournal{Journal: registry.NewMemoryJournal(), boundErr: assert.AnError}
-		r, _, _, entry := recovering(t, l, j)
-		_, err := activate(ctx, r, recordFQDN, entry)
-		require.ErrorIs(t, err, errStillPending)
-		assert.Zero(t, l.appends.Load())
-		queue := queueOf(t, j)
-		require.Len(t, queue, 1)
-		assert.Equal(t, int64(-1), queue[0].FromSize)
-		assert.Equal(t, entry, queue[0].Entry)
-
-		j.boundErr = nil
-		finishedByPass(t, r, entry)
-		assert.Equal(t, int32(1), l.appends.Load())
 	})
 	t.Run("the submit publishes before the append", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), appendErr: assert.AnError}
@@ -983,7 +959,7 @@ func TestResumeIsBounded(t *testing.T) {
 		_, err = r.ResumePending(ctx)
 		assert.NoError(t, err, "a pass after the first one runs")
 	})
-	t.Run("a wedged append ends at the timeout", func(t *testing.T) {
+	t.Run("a wedged lookup ends at the timeout", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), appendErr: assert.AnError}
 		j := registry.NewMemoryJournal()
 		r, _, _, entry := recovering(t, l, j)
@@ -1028,7 +1004,7 @@ func TestResumeIsBounded(t *testing.T) {
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
 		assert.Equal(t, 1, s.provider.removes)
 	})
-	t.Run("a revoke journals without contacting a wedged log", func(t *testing.T) {
+	t.Run("a revoke never asks a wedged log its size", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t)}
 		j := registry.NewMemoryJournal()
 		s := newRevoking(t, l, j)
@@ -1043,7 +1019,7 @@ func TestResumeIsBounded(t *testing.T) {
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
 		queue := queueOf(t, j)
 		require.Len(t, queue, 1)
-		assert.Equal(t, uint64(1), queue[0].Sequence, "the REVOCATION is journaled without a size lookup")
+		assert.Equal(t, uint64(1), queue[0].FromSize, "the lookup starts past the ISSUANCE the registry appended")
 	})
 }
 

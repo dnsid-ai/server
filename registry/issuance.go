@@ -126,8 +126,7 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent, at time.Ti
 // For either type it returns ErrInvalidDomain, ErrAgentNotFound, and the
 // journal's or the store's error. For an ISSUANCE it also returns
 // ErrEntryBusy while another call holds the agent before its entry is
-// journaled, ErrLogUnavailable when the log did not answer before
-// anything was journaled or, once the entry is accepted, while it is read
+// journaled, ErrLogUnavailable when an accepted ISSUANCE cannot be read
 // back, a *TransitionError for an agent that left PROVISIONING other than
 // through this entry, or whose head has moved past it, and
 // ErrInvalidEntry, ErrPreparationMismatch and ErrSignatureInvalid for the
@@ -199,7 +198,7 @@ func (r *Registry) activateEntry(ctx context.Context, name string, entry []byte,
 	if err := r.checkCountersigned(ctx, agent, entry); err != nil {
 		return nil, err
 	}
-	if err := r.journalEntry(ctx, name, 0, dnsidlog.LogEventIssuance, entry); err != nil {
+	if err := r.journalEntry(ctx, name, 0, dnsidlog.LogEventIssuance, entry, r.logSize.Load()); err != nil {
 		return nil, err
 	}
 	return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, nil

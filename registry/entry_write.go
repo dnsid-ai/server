@@ -81,9 +81,10 @@ func (r *Registry) release(fqdn string) {
 	delete(r.running, fqdn)
 }
 
-// journalEntry puts entry in the agent's queue at seq; the caller holds fqdn.
-func (r *Registry) journalEntry(ctx context.Context, fqdn string, seq uint64, typ dnsidlog.LogEventType, entry []byte) error {
-	err := r.journal.Put(ctx, &PendingEntry{FQDN: fqdn, Sequence: seq, Type: typ, Entry: bytes.Clone(entry), FromSize: -1, MarkedAt: r.now()})
+// journalEntry puts entry in the agent's queue at seq. from is where the
+// entry's lookup starts in the log. The caller holds fqdn in the running set.
+func (r *Registry) journalEntry(ctx context.Context, fqdn string, seq uint64, typ dnsidlog.LogEventType, entry []byte, from uint64) error {
+	err := r.journal.Put(ctx, &PendingEntry{FQDN: fqdn, Sequence: seq, Type: typ, Entry: bytes.Clone(entry), FromSize: from, MarkedAt: r.now()})
 	if err != nil {
 		return fmt.Errorf("registry: journaling the %s entry of %s: %w", typ, fqdn, err)
 	}
@@ -305,32 +306,15 @@ func (r *Registry) walk(ctx context.Context, agent *Agent, e *PendingEntry, behi
 	default:
 		return agent, fmt.Errorf("%w: the %s entry of %s at seq %d does not follow the head", errContradicted, e.Type, e.FQDN, e.Sequence)
 	}
-	if e.FromSize < 0 {
-		size, err := r.tlog.Size(ctx)
-		if err != nil {
-			return agent, err
-		}
-		if err := r.journal.SetFromSize(ctx, e.FQDN, e.Sequence, size); err != nil {
-			return agent, err
-		}
-		e.FromSize = int64(size)
-	}
-	logged, err := r.tlog.Find(ctx, e.FQDN, uint64(e.FromSize), 0)
+	index, found, err := r.lookUp(ctx, e)
 	if err != nil {
 		return agent, err
-	}
-	var index uint64
-	found := false
-	for _, candidate := range logged {
-		if bytes.Equal(candidate.Entry, e.Entry) {
-			index, found = candidate.Index, true
-			break
-		}
 	}
 	if !found {
 		if index, err = r.tlog.Append(ctx, e.Entry); err != nil {
 			return agent, err
 		}
+		r.sawLogSize(index + 1)
 	}
 	link.Index = index
 	finished, err := r.finish(ctx, e, link, !closes(behind))
@@ -408,6 +392,24 @@ func (r *Registry) finish(ctx context.Context, e *PendingEntry, link ChainHead, 
 		a.Head = &link
 		return nil
 	})
+}
+
+// lookUp reports where the log holds e's exact bytes, among the agent's
+// entries from FromSize on.
+func (r *Registry) lookUp(ctx context.Context, e *PendingEntry) (uint64, bool, error) {
+	logged, err := r.tlog.Find(ctx, e.FQDN, e.FromSize, 0)
+	if err != nil {
+		return 0, false, err
+	}
+	if len(logged) > 0 {
+		r.sawLogSize(logged[len(logged)-1].Index + 1)
+	}
+	for _, l := range logged {
+		if bytes.Equal(l.Entry, e.Entry) {
+			return l.Index, true, nil
+		}
+	}
+	return 0, false, nil
 }
 
 // ResumePending settles each agent's queue once, its log walk under the
@@ -542,8 +544,20 @@ func (r *Registry) CheckLog(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("registry: reading the log's size: %w", err)
 	}
+	r.sawLogSize(size)
 	if highest >= size {
 		return &LogBehindError{Highest: highest, Size: size}
 	}
 	return nil
+}
+
+// sawLogSize raises the remembered log size to n. The log only grows, so
+// a lower n is stale and changes nothing.
+func (r *Registry) sawLogSize(n uint64) {
+	for {
+		seen := r.logSize.Load()
+		if n <= seen || r.logSize.CompareAndSwap(seen, n) {
+			return
+		}
+	}
 }

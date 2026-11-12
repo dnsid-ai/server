@@ -31,8 +31,6 @@ type AgentStatus struct {
 	// Pending is the type of the last entry queued after the head, empty
 	// when there is none.
 	Pending dnsidlog.LogEventType
-	// PendingFailed reports a failed recovery of an entry after the head.
-	PendingFailed bool
 }
 
 // LogPosition is a finished entry's place in the log.

@@ -66,7 +66,7 @@ func (r *Registry) PrepareKeyRotation(ctx context.Context, fqdn, previousKeyID s
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
 	}
-	tail, err := r.queueTail(agent, queue)
+	tail, _, err := r.queueTail(agent, queue)
 	if err != nil {
 		return nil, err
 	}
@@ -154,15 +154,19 @@ func (r *Registry) rotateClaimed(ctx context.Context, name string, entry []byte)
 	}
 	state := submittedState(agent, queue)
 	var tail ChainHead
+	var bound uint64
 	if state == dnsidlog.AgentStateActive {
-		if tail, err = r.queueTail(agent, queue); err != nil {
+		if tail, bound, err = r.queueTail(agent, queue); err != nil {
 			return nil, err
 		}
 	}
 	if err := r.validateRotation(agent, state, tail, entry); err != nil {
 		return nil, err
 	}
-	if err := r.journalEntry(ctx, name, tail.Sequence+1, dnsidlog.LogEventKeyRotation, entry); err != nil {
+	// As in appendEntry, the lookup starts at the higher of the bound and
+	// the size the log has shown, without a call.
+	from := max(bound, r.logSize.Load())
+	if err := r.journalEntry(ctx, name, tail.Sequence+1, dnsidlog.LogEventKeyRotation, entry, from); err != nil {
 		return nil, err
 	}
 	return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, nil

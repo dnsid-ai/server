@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"testing"
 	"time"
 
@@ -38,7 +37,6 @@ func runJournal(t *testing.T, newJournal func() registry.Journal) {
 		{"unknown agent", testJournalUnknown},
 		{"pending returns a copy", testJournalCopies},
 		{"complete raises the highest index", testJournalComplete},
-		{"record a bound before append", testJournalScanBound},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t, newJournal()) })
@@ -65,27 +63,6 @@ func wantPending(t *testing.T, got, want *registry.PendingEntry) {
 	assert.True(t, want.MarkedAt.Equal(got.MarkedAt), "marked at %s, want %s", got.MarkedAt, want.MarkedAt)
 	assert.Equal(t, want.Attempts, got.Attempts)
 	assert.Equal(t, want.LastError, got.LastError)
-}
-
-func testJournalScanBound(t *testing.T, j registry.Journal) {
-	ctx := context.Background()
-	e := pendingEntry("a.example.test", 0)
-	e.FromSize = -1
-	require.NoError(t, j.Put(ctx, e))
-	got, err := j.Pending(ctx, e.FQDN)
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	wantPending(t, got[0], e)
-	require.NoError(t, j.SetFromSize(ctx, e.FQDN, e.Sequence, 12))
-	got, err = j.Pending(ctx, e.FQDN)
-	require.NoError(t, err)
-	e.FromSize = 12
-	wantPending(t, got[0], e)
-	assert.ErrorIs(t, j.SetFromSize(ctx, "absent.example.test", 0, 12), registry.ErrNoPendingEntry)
-	assert.Error(t, j.SetFromSize(ctx, e.FQDN, e.Sequence, math.MaxUint64))
-	got, err = j.Pending(ctx, e.FQDN)
-	require.NoError(t, err)
-	wantPending(t, got[0], e)
 }
 
 func testJournalRoundTrip(t *testing.T, j registry.Journal) {

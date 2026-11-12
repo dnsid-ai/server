@@ -91,6 +91,9 @@ type Registry struct {
 	// ns, and 0 when none runs, so runs never overlap.
 	resumePendingSince atomic.Int64
 	resumeTimeout      time.Duration
+	// logSize is the highest log size a Size, Find or Append has shown,
+	// where a new entry's lookup may start without asking the log.
+	logSize atomic.Uint64
 	// acknowledged carries the agents whose entry a submit acknowledged,
 	// for Run to append.
 	acknowledged chan string

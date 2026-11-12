@@ -21,8 +21,10 @@ type TransparencyLog interface {
 	// An error or cancellation does not establish absence; retrying identical
 	// bytes may append another leaf for the same logical event.
 	Append(ctx context.Context, entry []byte) (uint64, error)
-	// Size returns a readable log size, which may include unpublished entries.
-	// A remote plugin may return its verified checkpoint's size.
+	// Size returns a readable log size no greater than the index of any new
+	// leaf appended after it returns; a smaller or stale value is safe.
+	// It may include unpublished entries, or be a remote plugin's verified
+	// checkpoint size.
 	Size(ctx context.Context) (uint64, error)
 	// Find returns up to limit entries at or after from in index order; zero
 	// means no limit, and an empty fqdn disables filtering, including JSON parsing.

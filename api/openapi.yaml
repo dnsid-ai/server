@@ -988,12 +988,6 @@ components:
           description: True inside the record's renewal window. Absent for a self-managed agent.
         error:
           nullable: true
-          description: |
-            A generic log-submission error after failed recovery of an entry
-            beyond the stored chain head. Uses the configured tlog_unavailable
-            code; backend diagnostics remain in operator logs. The entry stays
-            queued with its original bytes, and the error clears when its
-            chain head is stored. Absent before a failure or once covered.
           allOf:
             - $ref: "#/components/schemas/AgentError"
         publication_config:
