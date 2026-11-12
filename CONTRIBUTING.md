@@ -4,6 +4,7 @@
 
 ```bash
 make lint test
+make vuln     # govulncheck: known vulnerabilities the code calls
 make build   # bin/dnsid-server
 make image   # the container image, then: docker run -p 8080:8080 dnsid-server:dev
 ```
