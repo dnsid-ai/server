@@ -29,8 +29,8 @@ var ErrStaleKey = errors.New("registry: the previous key is not the agent's curr
 // thumbprint or its kid. It returns ErrInvalidDomain, ErrAgentNotFound, a
 // *TransitionError for an agent that is not ACTIVE once its queue is
 // counted, ErrStaleKey, ErrInvalidOperationalKey for the current key, the
-// entity key or a key the entry cannot carry, and the journal's or the
-// store's error.
+// entity key or a key that cannot be included in a valid entry (for example,
+// its metadata makes the entry too large), and the journal's or the store's error.
 func (r *Registry) PrepareKeyRotation(ctx context.Context, fqdn, previousKeyID string, key OperationalKey) ([]byte, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -224,6 +225,12 @@ func TestPrepareKeyRotationRefused(t *testing.T) {
 		{name: "another previous key", previous: testkeys.Thumbprint(t, "ed25519-b"), want: registry.ErrStaleKey},
 		{name: "the current key again", key: func(t *testing.T, _ *revoking) registry.OperationalKey {
 			key, _ := publicJWK(t)
+			return key
+		}, want: registry.ErrInvalidOperationalKey},
+		{name: "key metadata makes the entry too large", key: func(t *testing.T, _ *revoking) registry.OperationalKey {
+			raw := testkeys.JWK(t, "ed25519-c")
+			key, err := registry.ParseOperationalKey(json.RawMessage(withMember(raw, `"padding":"`+strings.Repeat("x", 1<<16)+`"`)))
+			require.NoError(t, err)
 			return key
 		}, want: registry.ErrInvalidOperationalKey},
 		{name: "the entity key", key: func(t *testing.T, s *revoking) registry.OperationalKey {

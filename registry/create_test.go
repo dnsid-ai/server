@@ -718,6 +718,24 @@ func TestCreateCarriesExtensionMember(t *testing.T) {
 	assert.True(t, stored.OperationalKey.Equal(key))
 }
 
+// TestCreateRejectsOversizedIssuance checks that valid JWK metadata can exceed the entry limit.
+func TestCreateRejectsOversizedIssuance(t *testing.T) {
+	ctx := context.Background()
+	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", TransparencyLog: openLog(t)})
+	raw, _ := rawJWK(t)
+	key, err := registry.ParseOperationalKey(json.RawMessage(withMember(raw, `"padding":"`+strings.Repeat("x", 1<<16)+`"`)))
+	require.NoError(t, err, "the JWK is valid before the entry is built")
+	_, _, err = r.CreateAndPrepare(ctx, registry.CreateRequest{Domain: recordFQDN, OperationalKey: key})
+	require.ErrorIs(t, err, registry.ErrInvalidOperationalKey)
+	assert.ErrorContains(t, err, "entry must be between 1 and 65535 bytes")
+	_, err = r.Get(ctx, recordFQDN)
+	require.ErrorIs(t, err, registry.ErrAgentNotFound, "nothing is stored")
+
+	key, _ = publicJWK(t)
+	_, _, err = r.CreateAndPrepare(ctx, registry.CreateRequest{Domain: recordFQDN, OperationalKey: key})
+	require.NoError(t, err, "the name is free after the refused registration")
+}
+
 // TestCreateStoresNothingOnFailure: a registration whose ISSUANCE entry
 // cannot be built stores nothing, so the name registers once the cause is gone.
 func TestCreateStoresNothingOnFailure(t *testing.T) {
