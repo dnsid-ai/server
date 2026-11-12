@@ -88,18 +88,18 @@ func (r *Registry) appendEntry(ctx context.Context, agent *Agent, queue []*Pendi
 	return r.resume(ctx, name)
 }
 
-// queueTail is what the agent's next entry chains from: the link of the
+// queueTail is what the agent's next entry chains from: the head after the
 // last row of its queue, or its head when the queue is empty. bound is
 // where that entry's lookup can start, since it cannot be in the log
 // before its predecessor.
 func (r *Registry) queueTail(agent *Agent, queue []*PendingEntry) (tail ChainHead, bound uint64, err error) {
 	if len(queue) > 0 {
 		last := queue[len(queue)-1]
-		link, _, err := r.link(agent, last)
+		tail, _, err := r.headAfter(agent, last)
 		if err != nil {
 			return ChainHead{}, 0, err
 		}
-		return link, last.FromSize, nil
+		return tail, last.FromSize, nil
 	}
 	if agent.Head == nil {
 		return ChainHead{}, 0, fmt.Errorf("registry: %s has no ISSUANCE to chain from", agent.FQDN)

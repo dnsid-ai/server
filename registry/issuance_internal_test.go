@@ -129,7 +129,7 @@ func TestLoggedIssuanceChecksType(t *testing.T) {
 	agent := store.agents[fqdn]
 	issuance, err := r.prepareIssuance(ctx, agent, t0)
 	require.NoError(t, err)
-	head, _, err := r.link(agent, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
+	head, _, err := r.headAfter(agent, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
 	require.NoError(t, err)
 	event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: fqdn, Timestamp: t0, Reason: "keyCompromise"}
 	revocation, err := r.signSuccessor(agent, head, event)

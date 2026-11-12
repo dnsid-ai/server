@@ -53,7 +53,7 @@ func TestLink(t *testing.T) {
 	var issued ChainHead
 	for _, state := range []dnsidlog.AgentState{dnsidlog.AgentStateProvisioning, dnsidlog.AgentStateRevoked} {
 		a.State = state
-		link, prev, err := r.link(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
+		link, prev, err := r.headAfter(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
 		require.NoError(t, err)
 		assert.Equal(t, uint64(0), link.Sequence)
 		assert.Empty(t, prev)
@@ -64,7 +64,7 @@ func TestLink(t *testing.T) {
 	event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: fqdn, Timestamp: t0.Truncate(time.Second), Reason: "keyCompromise"}
 	revocation, err := r.signSuccessor(a, issued, event)
 	require.NoError(t, err)
-	link, prev, err := r.link(a, &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventRevocation, Entry: revocation})
+	link, prev, err := r.headAfter(a, &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventRevocation, Entry: revocation})
 	require.NoError(t, err)
 	assert.Equal(t, uint64(1), link.Sequence)
 	assert.Equal(t, issued.EventID, prev)
@@ -85,12 +85,12 @@ func TestLink(t *testing.T) {
 	require.NoError(t, err)
 	raw, err := rotation.Bytes()
 	require.NoError(t, err)
-	link, prev, err = r.link(a, &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventKeyRotation, Entry: raw})
+	link, prev, err = r.headAfter(a, &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventKeyRotation, Entry: raw})
 	require.NoError(t, err)
 	assert.Equal(t, issued.EventID, prev)
 	assert.Equal(t, dnsidcrypto.StateHash(fqdn, string(dnsidlog.AgentStateActive), r.signer.PublicJWK().thumbprint(), newKey.thumbprint()), link.StateHash, "ACTIVE with new_thumb")
 	assert.True(t, link.Timestamp.Equal(t0.Add(time.Minute).Truncate(time.Second)), "the entry's ts")
 
-	_, _, err = r.link(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventMigration, Entry: revocation})
+	_, _, err = r.headAfter(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventMigration, Entry: revocation})
 	assert.ErrorContains(t, err, "no finish for a MIGRATION entry")
 }

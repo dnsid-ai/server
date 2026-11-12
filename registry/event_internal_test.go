@@ -125,20 +125,20 @@ func TestFinishWithoutMoveEmitsNothing(t *testing.T) {
 	a := store.agents[fqdn]
 	issuance, err := r.prepareIssuance(context.Background(), a, r.now())
 	require.NoError(t, err)
-	head, _, err := r.link(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
+	head, _, err := r.headAfter(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
 	require.NoError(t, err)
 	event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: fqdn, Timestamp: t0.Truncate(time.Second), Reason: "keyCompromise"}
 	entry, err := r.signSuccessor(a, head, event)
 	require.NoError(t, err)
 	a.State, a.RevocationReason, a.Head = dnsidlog.AgentStateRevoked, "keyCompromise", &head
 	e := &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventRevocation, Entry: entry}
-	link, _, err := r.link(a, e)
+	link, _, err := r.headAfter(a, e)
 	require.NoError(t, err)
 	link.Index = 5
 
 	sink := &recordingSink{}
 	r.events = sink
-	finished, err := r.finish(context.Background(), e, link, true)
+	finished, err := r.advanceHead(context.Background(), e, link, true)
 	require.NoError(t, err)
 	assert.Equal(t, link, *finished.Head)
 	assert.Empty(t, sink.events)

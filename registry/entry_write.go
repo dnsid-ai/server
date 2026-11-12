@@ -259,7 +259,7 @@ func (r *Registry) resume(ctx context.Context, fqdn string) (*Agent, bool, error
 	defer cancel()
 	pending := stop < len(queue) || synced != nil
 	for i, e := range queue[:stop] {
-		if agent, err = r.walk(bounded, agent, e, queue[i+1:]); err != nil {
+		if agent, err = r.logAndAdvance(bounded, agent, e, queue[i+1:]); err != nil {
 			record(e, err)
 			pending = true
 			break
@@ -286,23 +286,26 @@ func terminal(typ dnsidlog.LogEventType) bool {
 	return typ == dnsidlog.LogEventRevocation || typ == dnsidlog.LogEventRetirement
 }
 
-// walk checks e's chain, looks for its exact bytes from its recorded bound,
-// and appends when absent; an uncertain attempt can still produce a copy.
-func (r *Registry) walk(ctx context.Context, agent *Agent, e *PendingEntry, behind []*PendingEntry) (*Agent, error) {
-	link, prev, err := r.link(agent, e)
+// logAndAdvance brings the store's head up to e, appending e's bytes only
+// when a lookup from its bound misses them. It is safe to repeat, though an
+// uncertain append can still leave a copy in the log.
+func (r *Registry) logAndAdvance(ctx context.Context, agent *Agent, e *PendingEntry, behind []*PendingEntry) (*Agent, error) {
+	want, prev, err := r.headAfter(agent, e)
 	if err != nil {
 		return agent, err
 	}
 	head := agent.Head
-	covered, err := r.covers(agent, link, behind)
+	covered, err := r.covers(agent, want, behind)
 	if err != nil {
 		return agent, err
 	}
 	switch {
 	case covered:
+		// The store already holds this pending entry's head, or a later
+		// one, so the log step is done: exit early.
 		return agent, nil
-	case head == nil && e.Type == dnsidlog.LogEventIssuance && link.Sequence == 0,
-		head != nil && head.EventID == prev && head.Sequence+1 == link.Sequence:
+	case head == nil && e.Type == dnsidlog.LogEventIssuance && want.Sequence == 0,
+		head != nil && head.EventID == prev && head.Sequence+1 == want.Sequence:
 	default:
 		return agent, fmt.Errorf("%w: the %s entry of %s at seq %d does not follow the head", errContradicted, e.Type, e.FQDN, e.Sequence)
 	}
@@ -316,33 +319,33 @@ func (r *Registry) walk(ctx context.Context, agent *Agent, e *PendingEntry, behi
 		}
 		r.sawLogSize(index + 1)
 	}
-	link.Index = index
-	finished, err := r.finish(ctx, e, link, !closes(behind))
+	want.Index = index
+	advanced, err := r.advanceHead(ctx, e, want, !closes(behind))
 	if err != nil {
 		return agent, err
 	}
-	return finished, nil
+	return advanced, nil
 }
 
-// covers reports whether the agent's head is link, or the link of a row
+// covers reports whether the agent's head is want, or the head after a row
 // in behind that chains back to it through the rows between. A failed DNS
-// sync keeps finished rows, so the head can be past the row being walked.
-func (r *Registry) covers(agent *Agent, link ChainHead, behind []*PendingEntry) (bool, error) {
+// sync keeps finished rows, so the head can be past the row in hand.
+func (r *Registry) covers(agent *Agent, want ChainHead, behind []*PendingEntry) (bool, error) {
 	head := agent.Head
 	for _, f := range behind {
-		if head == nil || head.Sequence <= link.Sequence {
+		if head == nil || head.Sequence <= want.Sequence {
 			break
 		}
-		next, prev, err := r.link(agent, f)
+		next, prev, err := r.headAfter(agent, f)
 		if err != nil {
 			return false, err
 		}
-		if prev != link.EventID || next.Sequence != link.Sequence+1 {
+		if prev != want.EventID || next.Sequence != want.Sequence+1 {
 			return false, nil
 		}
-		link = next
+		want = next
 	}
-	return head != nil && head.Sequence == link.Sequence && head.EventID == link.EventID, nil
+	return head != nil && head.Sequence == want.Sequence && head.EventID == want.EventID, nil
 }
 
 // closes reports whether queue holds a REVOCATION or RETIREMENT, which
@@ -353,11 +356,11 @@ func closes(queue []*PendingEntry) bool {
 	})
 }
 
-// finish advances the agent's head to link, e's at its index, and for a
-// KEY_ROTATION makes its new key the agent's in the same write. An ISSUANCE
-// with activate also moves a PROVISIONING agent to ACTIVE; without it, or
-// for an agent revoked meanwhile, the state stays.
-func (r *Registry) finish(ctx context.Context, e *PendingEntry, link ChainHead, activate bool) (*Agent, error) {
+// advanceHead finishes e: it moves the agent's head to want, e's at its
+// index, and for a KEY_ROTATION makes its new key the agent's in the same
+// write. An ISSUANCE with activate also moves a PROVISIONING agent to
+// ACTIVE; without it, or for an agent revoked meanwhile, the state stays.
+func (r *Registry) advanceHead(ctx context.Context, e *PendingEntry, want ChainHead, activate bool) (*Agent, error) {
 	return r.transition(ctx, e.FQDN, func(a *Agent) error {
 		_, _, prev, err := entryChain(e.Entry)
 		if err != nil {
@@ -365,7 +368,7 @@ func (r *Registry) finish(ctx context.Context, e *PendingEntry, link ChainHead, 
 		}
 		// The store must still hold the head the entry was chained to, or
 		// another writer moved the stream while the entry was appended.
-		follows := a.Head != nil && a.Head.EventID == prev && a.Head.Sequence+1 == link.Sequence
+		follows := a.Head != nil && a.Head.EventID == prev && a.Head.Sequence+1 == want.Sequence
 		moved := fmt.Errorf("registry: the stream of %s moved while its %s entry was appended", a.FQDN, e.Type)
 		switch e.Type {
 		case dnsidlog.LogEventIssuance:
@@ -389,7 +392,7 @@ func (r *Registry) finish(ctx context.Context, e *PendingEntry, link ChainHead, 
 				return moved
 			}
 		}
-		a.Head = &link
+		a.Head = &want
 		return nil
 	})
 }

@@ -63,7 +63,7 @@ func TestResumeStopsAtContradiction(t *testing.T) {
 	a := store.agents[fqdn]
 	issuance, err := r.prepareIssuance(ctx, a, r.now())
 	require.NoError(t, err)
-	head, _, err := r.link(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
+	head, _, err := r.headAfter(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
 	require.NoError(t, err)
 	event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: fqdn, Timestamp: t0.Truncate(time.Second), Reason: "keyCompromise"}
 	revocation, err := r.signSuccessor(a, head, event)
@@ -94,7 +94,7 @@ func TestResumeRefusesAnotherEntryAtTheHead(t *testing.T) {
 	a := store.agents[fqdn]
 	issuance, err := r.prepareIssuance(ctx, a, r.now())
 	require.NoError(t, err)
-	issued, _, err := r.link(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
+	issued, _, err := r.headAfter(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
 	require.NoError(t, err)
 	revoke := func(at time.Time) []byte {
 		event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: fqdn, Timestamp: at.Truncate(time.Second), Reason: "keyCompromise"}
@@ -104,7 +104,7 @@ func TestResumeRefusesAnotherEntryAtTheHead(t *testing.T) {
 	}
 	logged := &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventRevocation, Entry: revoke(t0)}
 	a.State, a.RevocationReason, a.Head = dnsidlog.AgentStateRevoked, "keyCompromise", &issued
-	head, _, err := r.link(a, logged)
+	head, _, err := r.headAfter(a, logged)
 	require.NoError(t, err)
 	a.Head = &head
 	require.NoError(t, r.journal.Put(ctx, &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventRevocation, Entry: revoke(t0.Add(time.Hour)), MarkedAt: t0}))
