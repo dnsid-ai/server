@@ -20,7 +20,8 @@ EXPOSE 8080
 CMD ["dnsid-server", "serve"]
 
 # The runtime stage with a static binary built outside the image. Build it
-# with the binary's directory as the context, as make image-prebuilt does.
+# with a context holding the binary, LICENSE.txt, NOTICE and
+# THIRD_PARTY_NOTICES, as make image-prebuilt arranges.
 FROM runtime AS prebuilt
 COPY dnsid-server /usr/local/bin/dnsid-server
 COPY LICENSE.txt NOTICE THIRD_PARTY_NOTICES /usr/share/doc/dnsid-server/
