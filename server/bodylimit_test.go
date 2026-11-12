@@ -27,7 +27,7 @@ var readBody = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 	}
 })
 
-func TestLimitsRefuseADeclaredBodyOverTheLimit(t *testing.T) {
+func TestBodyLimitRefusesADeclaredBodyOverTheLimit(t *testing.T) {
 	h := New(Deps{}, WithHandler("POST /upload", readBody))
 
 	req := httptest.NewRequest(http.MethodPost, "/upload", strings.NewReader(strings.Repeat("a", DefaultMaxRequestBytes+1)))
@@ -43,13 +43,13 @@ func TestLimitsRefuseADeclaredBodyOverTheLimit(t *testing.T) {
 	assert.Equal(t, http.StatusOK, ok.StatusCode)
 }
 
-func TestLimitsReadAnUndeclaredBodyUpToTheLimit(t *testing.T) {
+func TestBodyLimitReadsAnUndeclaredBodyUpToTheLimit(t *testing.T) {
 	var got string
 	echo := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		got = string(b)
 	})
-	h := New(Deps{Limits: Limits{MaxRequestBytes: 10}}, WithHandler("POST /upload", echo))
+	h := New(Deps{MaxRequestBytes: 10}, WithHandler("POST /upload", echo))
 	post := func(body string) *http.Response {
 		req := httptest.NewRequest(http.MethodPost, "/upload", strings.NewReader(body))
 		req.ContentLength = -1

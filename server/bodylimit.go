@@ -8,23 +8,15 @@ import (
 	"net/http"
 )
 
-// Limits caps how large a request body may be. The zero value accepts
-// bodies up to DefaultMaxRequestBytes.
-type Limits struct {
-	// MaxRequestBytes is the largest request body the server reads. Zero
-	// means DefaultMaxRequestBytes.
-	MaxRequestBytes int64
-}
-
 // DefaultMaxRequestBytes is the largest request body accepted when
-// Limits sets none, far above any request the contract defines.
+// Deps sets none, far above any request the contract defines.
 const DefaultMaxRequestBytes = 1 << 20
 
-// limit answers 413 to a request whose body is over the limit, before next
-// runs. A body sent without a length is read into memory first, up to the
-// limit.
-func limit(l Limits, codes ErrorCodes, next http.Handler) http.Handler {
-	maxBytes := cmp.Or(l.MaxRequestBytes, DefaultMaxRequestBytes)
+// limitBody answers 413 to a request whose body is over maxBytes, before
+// next runs. A body sent without a length is read into memory first, up to
+// the limit.
+func limitBody(maxBytes int64, codes ErrorCodes, next http.Handler) http.Handler {
+	maxBytes = cmp.Or(maxBytes, DefaultMaxRequestBytes)
 	tooLarge := codes.body(keyRequestTooLarge, fmt.Sprintf("the request body is larger than %d bytes", maxBytes))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.ContentLength > maxBytes {

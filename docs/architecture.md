@@ -38,9 +38,10 @@ server/
 │                            Journal and the log event sink
 │   └── journal/             the pending-entry journal on SQLite:
 │                            journal.db beside the store
-├── server/                  HTTP: ServeMux, host routing, auth and limits
-│   │                        middleware, API handlers, agent and zone host
-│   │                        handlers, log read and write handlers, OIDC,
+├── server/                  HTTP: ServeMux, host routing, auth and body
+│   │                        limit middleware, API handlers, agent and
+│   │                        zone host handlers, log read and write
+│   │                        handlers, OIDC,
 │   │                        Authenticator interface and the roles,
 │   │                        the error code table and its embedded profiles
 │   └── generated/           the Go form of the contract, generated from

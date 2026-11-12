@@ -17,6 +17,7 @@
 //	resume_interval: 1m
 //	error_codes: default
 //	log_format: json
+//	max_request_bytes: 1048576
 //	store:
 //	  name: sqlite
 //	  config:
@@ -31,8 +32,6 @@
 //	    zones: [other.example.com]
 //	tlog:
 //	  name: tessera
-//	limits:
-//	  max_request_bytes: 65536
 //
 // The loader reads the file as written: nothing in it is expanded from
 // the environment, and the file carries no secret.
@@ -97,6 +96,9 @@ type File struct {
 	// LogFormat is how the server writes its log: LogFormatJSON, one JSON
 	// object per line, or LogFormatText. Empty means LogFormatJSON.
 	LogFormat string `yaml:"log_format"`
+	// MaxRequestBytes is the largest request body the server reads. Zero
+	// means a megabyte.
+	MaxRequestBytes int64 `yaml:"max_request_bytes"`
 	// Store selects and configures the registry's Store.
 	Store Plugin `yaml:"store"`
 	// Auth selects and configures the server's Authenticator. No block
@@ -113,14 +115,6 @@ type File struct {
 	// Events selects where the event of every transition goes. No block
 	// means the log plugin: one line per event in the server's log.
 	Events Plugin `yaml:"events"`
-	// Limits caps request bodies.
-	Limits Limits `yaml:"limits"`
-}
-
-// Limits is the limits block. Zero for max_request_bytes means a
-// megabyte.
-type Limits struct {
-	MaxRequestBytes int64 `yaml:"max_request_bytes"`
 }
 
 // Plugin is one block of the file: the implementation of a replaceable
@@ -192,8 +186,8 @@ func Parse(r io.Reader) (*File, error) {
 	if file.ResumeInterval < 0 {
 		return nil, fmt.Errorf("resume_interval %s is negative", file.ResumeInterval)
 	}
-	if file.Limits.MaxRequestBytes < 0 {
-		return nil, fmt.Errorf("limits: max_request_bytes %d is negative", file.Limits.MaxRequestBytes)
+	if file.MaxRequestBytes < 0 {
+		return nil, fmt.Errorf("max_request_bytes %d is negative", file.MaxRequestBytes)
 	}
 	return &file, nil
 }

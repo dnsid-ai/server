@@ -35,13 +35,13 @@ The top level is closed. A field that is not in the following table fails the st
 | `resume_interval` | `1m` | The time between two runs of the resume pending process, which retries the log entries the pending-entry journal holds and writes the warning lines, as a duration such as `30s`; a negative one fails the start. Each acknowledged submit is appended at once, not on this interval. See [The `tlog` block](#the-tlog-block). |
 | `error_codes` | `default` | The error code profile: `default`, `legacy`, or the path of a YAML file mapping keys to error codes, relative to `data` unless absolute. See [Error codes](#error-codes). |
 | `log_format` | `json` | How the server writes its log to standard error: `json`, one JSON object per line, or `text`, one line of `key=value` pairs. Any other value fails the start naming the field. The no-file profile writes JSON. The start line names the format as `log_format`. See [Failures in the log](#failures-in-the-log). |
+| `max_request_bytes` | `1048576` (1 MiB) | The largest request body, in bytes, on every route. A negative value fails the start. See [Request size](#request-size). |
 | `store` | the sqlite plugin | The registry's store. See [Blocks](#blocks). |
 | `auth` | none: every `/api/v1` request is refused | The server's authenticator, which establishes who a `/api/v1` request comes from. See [Blocks](#blocks). |
 | `signer` | the file plugin | The entity key, which signs every record. See [Blocks](#blocks). |
 | `dns` | the memory plugin holding `zone` | The registry's DNS provider, which says which zones exist and publishes the records. See [Blocks](#blocks). |
 | `tlog` | the tessera plugin | The transparency log. See [Blocks](#blocks). |
 | `events` | the log plugin | Where the event of every transition goes. See [The `events` block](#the-events-block). |
-| `limits` | 1 MiB bodies | The largest request body. See [Limits](#limits). |
 
 ## Without a file
 
@@ -124,24 +124,15 @@ A name other than `default` or `legacy` is a path, read at start. A relative pat
 | `internal` | `internal` | the same | 500 | A fault in a handler. |
 | `internal_server_error` | `internal_server_error` | the same | 500 | A request the validator could not check. |
 | `not_implemented` | `not_implemented` | the same | 501 | A route no step has landed yet. |
-| `request_too_large` | `request_too_large` | the same | 413 | A request whose body is over `limits.max_request_bytes`. |
+| `request_too_large` | `request_too_large` | the same | 413 | A request whose body is over `max_request_bytes`. |
 
 `internal_server_error` and `internal` are both 500: the first is the request validator's, for a request it could not check against the embedded document, and the second a handler's fault.
 
-## Limits
+## Request size
 
-The `limits` block caps every request, on every route, before authentication:
+The server answers 413 `request_too_large` to a request whose body is larger than `max_request_bytes`, on every route and before authentication. A body sent without a `Content-Length` is read into memory up to the limit first, so it gets the same answer. The API document does not declare 413, so a client generated from it sees it as an undeclared status.
 
-```yaml
-limits:
-  max_request_bytes: 1048576
-```
-
-| Field | Default | Meaning |
-|---|---|---|
-| `max_request_bytes` | `1048576` (1 MiB) | The largest request body. A request whose body is larger is answered 413 `request_too_large`. A body sent without a `Content-Length` is read into memory up to the limit first, so it gets the same answer. |
-
-A negative value fails the start. The API document does not declare 413, so a client generated from it sees it as an undeclared status. The server has no rate limit: the proxy or load balancer in front of it, which already terminates TLS, is where to limit how often a client may call.
+The server has no rate limit: the proxy or load balancer in front of it, which already terminates TLS, is where to limit how often a client may call.
 
 ## Failures in the log
 

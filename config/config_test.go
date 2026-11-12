@@ -159,14 +159,14 @@ tlog:
 			wantErr: "resume_interval -1s is negative",
 		},
 		{
-			name: "the limits block sets the request size",
-			doc:  "zone: agents.example.test\nlimits:\n  max_request_bytes: 65536\n",
-			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ErrorCodes: config.DefaultErrorCodes, Limits: config.Limits{MaxRequestBytes: 65536}},
+			name: "max_request_bytes sets the request size",
+			doc:  "zone: agents.example.test\nmax_request_bytes: 65536\n",
+			want: config.File{Listen: config.DefaultListen, DataDir: config.DefaultDataDir, Zone: "agents.example.test", Entity: "agents.example.test", ErrorCodes: config.DefaultErrorCodes, MaxRequestBytes: 65536},
 		},
 		{
-			name:    "a negative limit is refused",
-			doc:     "zone: agents.example.test\nlimits:\n  max_request_bytes: -1\n",
-			wantErr: "limits: max_request_bytes -1 is negative",
+			name:    "a negative request size is refused",
+			doc:     "zone: agents.example.test\nmax_request_bytes: -1\n",
+			wantErr: "max_request_bytes -1 is negative",
 		},
 		{
 			name:    "the resume interval is not a key of the tlog block",
