@@ -372,6 +372,6 @@ docker run --rm -p 8080:8080 \
   dnsid-server:dev
 ```
 
-The server runs as user `10001`, which owns `/data` in the image, so a new named volume starts writable by it. A host directory mounted at `/data`, or a volume an older image wrote as root, must be owned by that user: `chown -R 10001:10001` it before the start. Otherwise the start fails with sqlite's `attempt to write a readonly database`.
+The server runs as user `10001`, which owns `/data` in the image, so a new named volume starts writable by it. A host directory mounted at `/data`, or a volume an older image wrote as root, must be owned by that user: run `chown -R 10001:10001` on it before the start. Otherwise the start fails with sqlite's error `attempt to write a readonly database`.
 
 CI mounts [.github/conformance/sqlite.yaml](../.github/conformance/sqlite.yaml) this way to run the conformance suites against the sqlite plugin on the `/data` volume. The script `scripts/conformance-image.sh` does the mounting when `DNSID_CONFORMANCE_CONFIG` names a file.
