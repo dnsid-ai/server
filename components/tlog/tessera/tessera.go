@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/transparency-dev/tessera"
 	"github.com/transparency-dev/tessera/api"
 	"github.com/transparency-dev/tessera/api/layout"
@@ -218,9 +219,8 @@ func (l *Log) Checkpoint(ctx context.Context) ([]byte, error) {
 	return l.keys.Cosign(raw)
 }
 
-// Append adds entry to the log and returns its index once a published
-// checkpoint commits to it, so a caller can answer knowing the entry is
-// in the log. It returns ctx's error when ctx ends first.
+// Append adds entry and waits for a published checkpoint that covers its index.
+// A cancelled or failed call may still have appended the bytes.
 func (l *Log) Append(ctx context.Context, entry []byte) (uint64, error) {
 	if len(entry) == 0 {
 		return 0, errors.New("tlog: an entry must not be empty")
@@ -250,18 +250,17 @@ type Entry = struct {
 	Entry []byte
 }
 
-// Find returns the entries at or after index from, below Size, whose
-// JSON fqdn member names fqdn, compared without case as dnsid-go's
-// scanner does, in log order. An entry that is not a JSON object with an
-// fqdn is skipped. Tessera writes a bundle before it counts its entries,
-// so every entry below Size is readable; Find then waits, as Append
-// does, for a checkpoint that commits to the last one it returns.
-func (l *Log) Find(ctx context.Context, fqdn string, from uint64) ([]Entry, error) {
+// Find returns up to limit entries from the inclusive index from, in log order,
+// with zero meaning no limit and an empty fqdn disabling all name and JSON filtering.
+// A nonempty fqdn matches without case, and returned entries wait for checkpoint
+// publication or ctx cancellation.
+func (l *Log) Find(ctx context.Context, fqdn string, from, limit uint64) ([]Entry, error) {
 	size, err := l.Size(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var found []Entry
+scan:
 	for bundle := range layout.Range(from, size, size) {
 		raw, err := l.reader.ReadEntryBundle(ctx, bundle.Index, bundle.Partial)
 		if err != nil {
@@ -276,19 +275,40 @@ func (l *Log) Find(ctx context.Context, fqdn string, from uint64) ([]Entry, erro
 			if index < from || index >= size {
 				continue
 			}
-			var named struct {
-				FQDN string `json:"fqdn"`
-			}
-			if json.Unmarshal(raw, &named) != nil || !strings.EqualFold(named.FQDN, fqdn) {
-				continue
+			if fqdn != "" {
+				var named struct {
+					FQDN string `json:"fqdn"`
+				}
+				if json.Unmarshal(raw, &named) != nil || !strings.EqualFold(named.FQDN, fqdn) {
+					continue
+				}
 			}
 			found = append(found, Entry{Index: index, Entry: bytes.Clone(raw)})
+			if limit != 0 && uint64(len(found)) == limit {
+				break scan
+			}
 		}
 	}
 	if len(found) > 0 {
 		last := found[len(found)-1].Index
-		if _, _, err := l.awaiter.Await(ctx, func() (tessera.Index, error) { return tessera.Index{Index: last}, nil }); err != nil {
+		// A missing checkpoint must not hide request cancellation from the awaiter.
+		wait, cancel := context.WithCancel(ctx)
+		defer cancel()
+		awaiter := tessera.NewPublicationAwaiter(wait, l.reader.ReadCheckpoint, checkpointPoll)
+		_, raw, err := awaiter.Await(ctx, func() (tessera.Index, error) { return tessera.Index{Index: last}, nil })
+		if err != nil {
 			return nil, fmt.Errorf("tlog: waiting for a checkpoint covering index %d: %w", last, err)
+		}
+		raw, err = l.keys.Cosign(raw)
+		if err != nil {
+			return nil, err
+		}
+		policy, err := c2sptlog.ParsePolicy(l.PolicyDocument())
+		if err != nil {
+			return nil, err
+		}
+		if _, err := policy.VerifyCheckpoint(c2sptlog.Reference{Scope: l.scope, LogPrefix: l.prefix}, raw); err != nil {
+			return nil, err
 		}
 	}
 	return found, nil

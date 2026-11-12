@@ -126,8 +126,7 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent, at time.Ti
 // For either type it returns ErrInvalidDomain, ErrAgentNotFound, and the
 // journal's or the store's error. For an ISSUANCE it also returns
 // ErrEntryBusy while another call holds the agent before its entry is
-// journaled, ErrLogUnavailable when the log did not answer before
-// anything was journaled or, once the entry is accepted, while it is read
+// journaled, ErrLogUnavailable when an accepted ISSUANCE cannot be read
 // back, a *TransitionError for an agent that left PROVISIONING other than
 // through this entry, or whose head has moved past it, and
 // ErrInvalidEntry, ErrPreparationMismatch and ErrSignatureInvalid for the
@@ -199,12 +198,7 @@ func (r *Registry) activateEntry(ctx context.Context, name string, entry []byte,
 	if err := r.checkCountersigned(ctx, agent, entry); err != nil {
 		return nil, err
 	}
-	from, err := r.tlog.Size(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("%w: reading the log's size: %w", ErrLogUnavailable, err)
-	}
-	r.sawLogSize(from)
-	if err := r.journalEntry(ctx, name, 0, dnsidlog.LogEventIssuance, entry, from); err != nil {
+	if err := r.journalEntry(ctx, name, 0, dnsidlog.LogEventIssuance, entry, r.logSize.Load()); err != nil {
 		return nil, err
 	}
 	return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, nil
@@ -245,11 +239,14 @@ func (r *Registry) loggedIssuance(ctx context.Context, agent *Agent, entry []byt
 	if agent.Head.Sequence != 0 {
 		return 0, &TransitionError{From: agent.State, To: dnsidlog.AgentStateActive}
 	}
-	logged, err := r.tlog.Find(ctx, agent.FQDN, agent.Head.Index)
+	logged, err := r.tlog.Find(ctx, "", agent.Head.Index, 1)
 	if err != nil {
 		return 0, fmt.Errorf("%w: reading the ISSUANCE of %s: %w", ErrLogUnavailable, agent.FQDN, err)
 	}
-	if len(logged) == 0 || logged[0].Index != agent.Head.Index || !bytes.Equal(logged[0].Entry, entry) {
+	if len(logged) != 1 || logged[0].Index != agent.Head.Index {
+		return 0, fmt.Errorf("%w: the ISSUANCE of %s is not readable at index %d", ErrLogUnavailable, agent.FQDN, agent.Head.Index)
+	}
+	if !bytes.Equal(logged[0].Entry, entry) {
 		return 0, fmt.Errorf("%w: the entry submitted for %s is not its accepted ISSUANCE", ErrPreparationMismatch, agent.FQDN)
 	}
 	var typed struct {

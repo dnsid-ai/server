@@ -17,22 +17,23 @@ type TransparencyLog interface {
 	Prefix() string
 	// Scope is the reference's scope: public, testnet or private-<name>.
 	Scope() string
-	// Append adds entry and returns its index once a published
-	// checkpoint commits to it, so the caller answers knowing the entry
-	// is in the log. It returns ctx's error when ctx ends first.
+	// Append returns an index once a published checkpoint commits to entry.
+	// An error or cancellation does not establish absence; retrying identical
+	// bytes may append another leaf for the same logical event.
 	Append(ctx context.Context, entry []byte) (uint64, error)
-	// Size returns the number of entries the log holds, including any no
-	// checkpoint covers yet, so an entry Append accepted before the call
-	// is below it whether or not Append returned. It never waits on the log.
+	// Size returns a readable log size no greater than the index of any new
+	// leaf appended after it returns; a smaller or stale value is safe.
+	// It may include unpublished entries, or be a remote plugin's verified
+	// checkpoint size.
 	Size(ctx context.Context) (uint64, error)
-	// Find returns the entries at or after index from, below Size, whose
-	// fqdn member names the agent fqdn, in log order, each with its index,
-	// once a published checkpoint commits to them. It is the registry's
-	// lookup of its own writes, not a search API; a caller with no
-	// position passes zero.
-	Find(ctx context.Context, fqdn string, from uint64) ([]LoggedEntry, error)
+	// Find returns up to limit entries at or after from in index order; zero
+	// means no limit, and an empty fqdn disables filtering, including JSON parsing.
+	// Results are checkpoint-covered, which may require waiting until publication
+	// or ctx ends; an empty result is not definitive evidence of absence.
+	Find(ctx context.Context, fqdn string, from, limit uint64) ([]LoggedEntry, error)
 	// Checkpoint returns the current signed checkpoint with the witness
-	// cosignatures the policy document's quorum needs.
+	// cosignatures the policy document's quorum needs, or os.ErrNotExist
+	// before the first checkpoint is published.
 	Checkpoint(ctx context.Context) ([]byte, error)
 	// PolicyDocument is the tlog-policy document a verifier builds its
 	// trust in this log from: the log key, the witnesses and the quorum.
@@ -41,9 +42,7 @@ type TransparencyLog interface {
 	Close(ctx context.Context) error
 }
 
-// LoggedEntry is one entry of the log at its index. It is an alias of an
-// unnamed struct, so a plugin declares the same type without importing
-// this package.
+// LoggedEntry is an entry found during bounded registry recovery.
 type LoggedEntry = struct {
 	Index uint64
 	Entry []byte

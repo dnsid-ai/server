@@ -571,7 +571,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
-          description: "`tlog_unavailable`: the log did not answer. Before the journal write nothing was submitted; after acceptance the entry could not be read back. Retry with the exact bytes."
+          description: "`tlog_unavailable`: the accepted ISSUANCE could not be read back. Retry with the exact bytes. Initial acceptance waits for journaling, not contact with the log."
           content:
             application/json:
               schema:

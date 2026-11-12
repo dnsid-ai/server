@@ -17,7 +17,7 @@ func (l fakeLog) Prefix() string                                 { return l.pref
 func (l fakeLog) Scope() string                                  { return "public" }
 func (l fakeLog) Append(context.Context, []byte) (uint64, error) { return 0, nil }
 func (l fakeLog) Size(context.Context) (uint64, error)           { return 0, nil }
-func (l fakeLog) Find(context.Context, string, uint64) ([]registry.LoggedEntry, error) {
+func (l fakeLog) Find(context.Context, string, uint64, uint64) ([]registry.LoggedEntry, error) {
 	return nil, nil
 }
 func (l fakeLog) Checkpoint(context.Context) ([]byte, error) { return nil, nil }

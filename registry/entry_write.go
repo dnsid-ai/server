@@ -15,9 +15,8 @@ import (
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 )
 
-// ErrLogUnavailable reports a log that did not answer: before a first
-// submission was journaled, so nothing is resumed, or while an accepted
-// ISSUANCE was read back. Either way the caller sends the same bytes again.
+// ErrLogUnavailable reports a log that did not answer during readback of
+// an accepted ISSUANCE; the caller retries the same bytes.
 var ErrLogUnavailable = errors.New("registry: the transparency log did not answer")
 
 // ErrEntryBusy reports a write for an agent whose log entry another call
@@ -287,9 +286,8 @@ func terminal(typ dnsidlog.LogEventType) bool {
 	return typ == dnsidlog.LogEventRevocation || typ == dnsidlog.LogEventRetirement
 }
 
-// walk puts e in the log when the head does not cover it yet: the chain
-// check, then the lookup from FromSize by its exact bytes, the append
-// when absent, and the finish. behind is the queue after e.
+// walk checks e's chain, looks for its exact bytes from its recorded bound,
+// and appends when absent; an uncertain attempt can still produce a copy.
 func (r *Registry) walk(ctx context.Context, agent *Agent, e *PendingEntry, behind []*PendingEntry) (*Agent, error) {
 	link, prev, err := r.link(agent, e)
 	if err != nil {
@@ -399,7 +397,7 @@ func (r *Registry) finish(ctx context.Context, e *PendingEntry, link ChainHead, 
 // lookUp reports where the log holds e's exact bytes, among the agent's
 // entries from FromSize on.
 func (r *Registry) lookUp(ctx context.Context, e *PendingEntry) (uint64, bool, error) {
-	logged, err := r.tlog.Find(ctx, e.FQDN, e.FromSize)
+	logged, err := r.tlog.Find(ctx, e.FQDN, e.FromSize, 0)
 	if err != nil {
 		return 0, false, err
 	}
@@ -521,19 +519,18 @@ func (r *Registry) warnPending(left []*PendingEntry, err error) {
 // until it is called. Call it before Run or any request.
 func (r *Registry) ApplyLogger(logger *slog.Logger) { r.logger = logger }
 
-// LogBehindError reports a log older than the journal's record of it: an
-// entry was finished at Highest, which the log's Size no longer covers,
-// so the log was restored from before the store and the journal.
+// LogBehindError reports a readable log size that does not cover a completed
+// journal entry, due to stale publication or inconsistent backups.
 type LogBehindError struct {
 	Highest, Size uint64
 }
 
 func (e *LogBehindError) Error() string {
-	return fmt.Sprintf("tlog: the log is older than the store and the journal; restore all three from one backup: highest_index=%d log_size=%d", e.Highest, e.Size)
+	return fmt.Sprintf("tlog: log does not cover completed entries; check publication and backup consistency: highest_index=%d log_size=%d", e.Highest, e.Size)
 }
 
 // CheckLog compares the highest index a finished entry recorded with the
-// log's Size and returns a *LogBehindError when the log does not reach
+// readable log size and returns a *LogBehindError when it does not reach
 // it. A journal that finished nothing passes.
 func (r *Registry) CheckLog(ctx context.Context) error {
 	highest, ok, err := r.journal.HighestIndex(ctx)

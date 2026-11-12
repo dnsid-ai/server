@@ -1169,7 +1169,7 @@ type blockedLog struct {
 func (*blockedLog) Prefix() string                       { return "https://registry.example.test/tlog" }
 func (*blockedLog) Scope() string                        { return "public" }
 func (*blockedLog) Size(context.Context) (uint64, error) { return 0, nil }
-func (*blockedLog) Find(context.Context, string, uint64) ([]registry.LoggedEntry, error) {
+func (*blockedLog) Find(context.Context, string, uint64, uint64) ([]registry.LoggedEntry, error) {
 	return nil, nil
 }
 
