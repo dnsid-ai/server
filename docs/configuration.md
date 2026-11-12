@@ -148,7 +148,7 @@ limits:
 | `burst` | `rate` rounded up | Requests one client may make at once before `rate` applies. |
 | `client_ip_header` | none: the connection's address | A header whose last value is the client's address, such as `X-Forwarded-For` from the operator's proxy. |
 
-The server keeps one bucket per client address, for the 10,000 clients heard from most recently. Behind a proxy every request comes from the proxy's address, so set `client_ip_header` to the header the proxy writes, or every client shares one bucket. Only the last value counts, since the client can write the earlier ones. A negative value fails the start. The API document does not declare 413 or 429, so a client generated from it sees them as undeclared statuses.
+The server keeps a token bucket per client address: `burst` tokens to start, refilled at `rate` a second, one spent per request. It remembers the 10,000 clients heard from most recently. Behind a proxy every request comes from the proxy's address, so set `client_ip_header` to the header the proxy writes, or every client shares one bucket. Only the last value counts, since the client can write the earlier ones. A negative value fails the start. The API document does not declare 413 or 429, so a client generated from it sees them as undeclared statuses.
 
 ## Failures in the log
 
