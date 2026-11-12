@@ -13,8 +13,13 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
     -ldflags="-s -w -X github.com/dnsid-ai/server/buildinfo.Version=$BUILD_VERSION -X github.com/dnsid-ai/server/buildinfo.Commit=$BUILD_COMMIT" \
     -o /out/dnsid-server ./cmd/dnsid-server
 
+# The server runs as an unprivileged user that owns /data, so a new
+# volume starts owned by it.
 FROM alpine:3.24 AS runtime
-RUN apk add --no-cache ca-certificates
+RUN apk add --no-cache ca-certificates \
+    && adduser -D -H -u 10001 -s /sbin/nologin dnsid \
+    && mkdir /data && chown dnsid:dnsid /data
+USER 10001:10001
 VOLUME /data
 EXPOSE 8080
 CMD ["dnsid-server", "serve"]
