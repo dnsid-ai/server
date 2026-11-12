@@ -315,7 +315,7 @@ func (r *Registry) walk(ctx context.Context, agent *Agent, e *PendingEntry, behi
 		}
 		e.FromSize = int64(size)
 	}
-	logged, err := r.tlog.Find(ctx, e.FQDN, uint64(e.FromSize))
+	logged, err := r.tlog.Find(ctx, e.FQDN, uint64(e.FromSize), 0)
 	if err != nil {
 		return agent, err
 	}

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,22 +22,19 @@ func (l *memoryLog) Append(_ context.Context, entry []byte) (uint64, error) {
 	l.entries = append(l.entries, bytes.Clone(entry))
 	return uint64(len(l.entries) - 1), nil
 }
-func (l *memoryLog) ReadEntry(_ context.Context, index uint64) ([]byte, error) {
-	if index >= uint64(len(l.entries)) {
-		return nil, os.ErrNotExist
-	}
-	return bytes.Clone(l.entries[index]), nil
-}
 func (l *memoryLog) Size(context.Context) (uint64, error) { return uint64(len(l.entries)), nil }
-func (l *memoryLog) Find(_ context.Context, fqdn string, from uint64) ([]LoggedEntry, error) {
+func (l *memoryLog) Find(_ context.Context, fqdn string, from, limit uint64) ([]LoggedEntry, error) {
 	var found []LoggedEntry
-	for i := from; i < uint64(len(l.entries)); i++ {
-		var named struct {
-			FQDN string `json:"fqdn"`
+	for i := from; i < uint64(len(l.entries)) && (limit == 0 || uint64(len(found)) < limit); i++ {
+		if fqdn != "" {
+			var named struct {
+				FQDN string `json:"fqdn"`
+			}
+			if json.Unmarshal(l.entries[i], &named) != nil || !strings.EqualFold(named.FQDN, fqdn) {
+				continue
+			}
 		}
-		if json.Unmarshal(l.entries[i], &named) == nil && named.FQDN == fqdn {
-			found = append(found, LoggedEntry{Index: i, Entry: l.entries[i]})
-		}
+		found = append(found, LoggedEntry{Index: i, Entry: l.entries[i]})
 	}
 	return found, nil
 }
@@ -45,6 +42,14 @@ func (l *memoryLog) Find(_ context.Context, fqdn string, from uint64) ([]LoggedE
 func (l *memoryLog) Checkpoint(context.Context) ([]byte, error) { return nil, nil }
 func (l *memoryLog) PolicyDocument() []byte                     { return nil }
 func (l *memoryLog) Close(context.Context) error                { return nil }
+
+func TestLoggedIssuanceMissingIndex(t *testing.T) {
+	r := &Registry{tlog: &memoryLog{}}
+	agent := &Agent{FQDN: "alice.agents.example.test", Head: &ChainHead{Index: 0, Sequence: 0}}
+	_, err := r.loggedIssuance(t.Context(), agent, []byte(`{}`))
+	assert.ErrorIs(t, err, ErrLogUnavailable)
+	assert.NotErrorIs(t, err, ErrPreparationMismatch)
+}
 
 // TestResumeStopsAtContradiction: a REVOCATION queued for a RETIRED agent
 // is a move the table refuses, so the walk never appends it, and the row

@@ -285,7 +285,7 @@ func TestSubmitIssuance(t *testing.T) {
 	t.Run("after a revoke", func(t *testing.T) {
 		_, _, err := r.Revoke(ctx, recordFQDN, "keyCompromise")
 		require.NoError(t, err)
-		logged, err := l.Find(ctx, recordFQDN, 0)
+		logged, err := l.Find(ctx, recordFQDN, 0, 0)
 		require.NoError(t, err)
 		require.Len(t, logged, 2)
 		for name, sent := range map[string][]byte{"the ISSUANCE": entry, "the logged REVOCATION": logged[1].Entry} {

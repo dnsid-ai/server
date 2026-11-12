@@ -20,7 +20,7 @@ import (
 	"github.com/dnsid-ai/server/server/generated"
 )
 
-// flakyLog is a tessera log whose Size, Append, Find and ReadEntry fail
+// flakyLog is a tessera log whose Size, Append and Find fail
 // with the error set for each.
 type flakyLog struct {
 	*tessera.Log
@@ -41,18 +41,11 @@ func (l *flakyLog) Append(ctx context.Context, entry []byte) (uint64, error) {
 	return l.Log.Append(ctx, entry)
 }
 
-func (l *flakyLog) Find(ctx context.Context, fqdn string, from uint64) ([]registry.LoggedEntry, error) {
+func (l *flakyLog) Find(ctx context.Context, fqdn string, from, limit uint64) ([]registry.LoggedEntry, error) {
 	if l.findErr != nil {
 		return nil, l.findErr
 	}
-	return l.Log.Find(ctx, fqdn, from)
-}
-
-func (l *flakyLog) ReadEntry(ctx context.Context, index uint64) ([]byte, error) {
-	if l.findErr != nil {
-		return nil, l.findErr
-	}
-	return l.Log.ReadEntry(ctx, index)
+	return l.Log.Find(ctx, fqdn, from, limit)
 }
 
 // lifecycle posts body to the agent's revoke or cancel route and returns

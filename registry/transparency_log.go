@@ -21,15 +21,14 @@ type TransparencyLog interface {
 	// An error or cancellation does not establish absence; retrying identical
 	// bytes may append another leaf for the same logical event.
 	Append(ctx context.Context, entry []byte) (uint64, error)
-	// ReadEntry returns the exact bytes at index under a published checkpoint,
-	// or os.ErrNotExist if that checkpoint does not cover index.
-	ReadEntry(ctx context.Context, index uint64) ([]byte, error)
 	// Size returns a readable log size, which may include unpublished entries.
 	// A remote plugin may return its verified checkpoint's size.
 	Size(ctx context.Context) (uint64, error)
-	// Find returns entries for fqdn at or after from, in index order, only
-	// after a published checkpoint covers them; absence is not definitive.
-	Find(ctx context.Context, fqdn string, from uint64) ([]LoggedEntry, error)
+	// Find returns up to limit entries at or after from in index order; zero
+	// means no limit, and an empty fqdn disables filtering, including JSON parsing.
+	// Results are checkpoint-covered, which may require waiting until publication
+	// or ctx ends; an empty result is not definitive evidence of absence.
+	Find(ctx context.Context, fqdn string, from, limit uint64) ([]LoggedEntry, error)
 	// Checkpoint returns the current signed checkpoint with the witness
 	// cosignatures the policy document's quorum needs, or os.ErrNotExist
 	// before the first checkpoint is published.

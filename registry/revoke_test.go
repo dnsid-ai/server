@@ -96,7 +96,7 @@ func (s *revoking) agent(t *testing.T) *registry.Agent {
 // those of type typ.
 func entriesOf(t *testing.T, l registry.TransparencyLog, typ dnsidlog.LogEventType) []*c2sptlog.PreparedEvent {
 	t.Helper()
-	logged, err := l.Find(context.Background(), recordFQDN, 0)
+	logged, err := l.Find(context.Background(), recordFQDN, 0, 0)
 	require.NoError(t, err)
 	var found []*c2sptlog.PreparedEvent
 	for _, e := range logged {

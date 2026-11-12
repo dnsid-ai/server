@@ -4,7 +4,7 @@ status: proposed
 
 # Journal-owned log recovery
 
-The registry owns retries and keeps each entry's original signed bytes. A 202 acknowledges its durable journal write, not log admission or checkpoint publication. Acceptance does not contact the log. Before the first background append, recovery records a readable log size in the journal, then looks for the exact bytes from that bound. Later attempts reuse the bound and bytes. `ReadEntry` reads a known index for ISSUANCE replay checks.
+The registry owns retries and keeps each entry's original signed bytes. A 202 acknowledges its durable journal write, not log admission or checkpoint publication. Acceptance does not contact the log. Before the first background append, recovery records a readable log size in the journal, then looks for the exact bytes from that bound. Later attempts reuse the bound and bytes. `Find` takes an inclusive start index and a result limit (zero for no limit); an empty name disables filtering, so `Find(ctx, "", index, 1)` reads one known index for ISSUANCE replay checks. It may wait for checkpoint publication until its context ends, and an empty result is reported as log unavailable for a stored ISSUANCE.
 
 `TransparencyLog.Append` returns only after checkpoint publication, but does not promise unique leaf insertion. A timeout or failed lookup can leave an append unresolved, so a retry can add another leaf with identical bytes. Sections 8.1 and 13.2 of the c2sp-tlog method define these copies as one logical event: verification applies the first fully verified occurrence once. Copies still consume storage and scan limits. The local Tessera plugin does not keep a deduplication index or retain failed append jobs until restart.
 

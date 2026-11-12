@@ -317,7 +317,7 @@ func TestSizeAndFind(t *testing.T) {
 	size, err := l.Size(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(0), size, "an empty log")
-	found, err := l.Find(ctx, "alice.example.test", 0)
+	found, err := l.Find(ctx, "alice.example.test", 0, 0)
 	require.NoError(t, err)
 	assert.Empty(t, found, "nothing is in an empty log")
 
@@ -334,27 +334,48 @@ func TestSizeAndFind(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, uint64(4), size)
 
-		found, err := l.Find(ctx, "alice.example.test", 0)
+		found, err := l.Find(ctx, "alice.example.test", 0, 0)
 		require.NoError(t, err)
 		assert.Equal(t, []tessera.Entry{{Index: 0, Entry: alice0}, {Index: 3, Entry: alice2}}, found, "the agent's entries in log order, another agent's excluded")
-		found, err = l.Find(ctx, "Alice.Example.Test", 0)
+		found, err = l.Find(ctx, "Alice.Example.Test", 0, 0)
 		require.NoError(t, err)
 		assert.Len(t, found, 2, "the name is compared without case")
 
-		found, err = l.Find(ctx, "alice.example.test", 1)
+		found, err = l.Find(ctx, "alice.example.test", 1, 0)
 		require.NoError(t, err)
 		assert.Equal(t, []tessera.Entry{{Index: 3, Entry: alice2}}, found, "from past the first entry")
-		found, err = l.Find(ctx, "alice.example.test", 3)
+		found, err = l.Find(ctx, "alice.example.test", 3, 0)
 		require.NoError(t, err)
 		assert.Len(t, found, 1, "from the entry's own index")
-		found, err = l.Find(ctx, "alice.example.test", 4)
+		found, err = l.Find(ctx, "alice.example.test", 4, 0)
 		require.NoError(t, err)
 		assert.Empty(t, found, "from past the log's size")
-		found, err = l.Find(ctx, "carol.example.test", 0)
+		found, err = l.Find(ctx, "carol.example.test", 0, 0)
 		require.NoError(t, err)
 		assert.Empty(t, found, "an agent with no entries")
 
-		found, err = l.Find(ctx, "alice.example.test", 0)
+		for _, tc := range []struct {
+			name, fqdn  string
+			from, limit uint64
+			want        []tessera.Entry
+		}{
+			{"unfiltered", "", 0, 0, []tessera.Entry{{Index: 0, Entry: alice0}, {Index: 1, Entry: bob}, {Index: 2, Entry: []byte("not JSON")}, {Index: 3, Entry: alice2}}},
+			{"raw entry at index", "", 2, 1, []tessera.Entry{{Index: 2, Entry: []byte("not JSON")}}},
+			{"two unfiltered entries", "", 1, 2, []tessera.Entry{{Index: 1, Entry: bob}, {Index: 2, Entry: []byte("not JSON")}}},
+			{"first matching entry", "alice.example.test", 0, 1, []tessera.Entry{{Index: 0, Entry: alice0}}},
+			{"limit counts matches", "alice.example.test", 1, 1, []tessera.Entry{{Index: 3, Entry: alice2}}},
+			{"limit exceeds matches", "alice.example.test", 0, 3, []tessera.Entry{{Index: 0, Entry: alice0}, {Index: 3, Entry: alice2}}},
+			{"missing index", "", 4, 1, nil},
+			{"past the end", "", 5, 1, nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				found, err := l.Find(ctx, tc.fqdn, tc.from, tc.limit)
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, found)
+			})
+		}
+
+		found, err = l.Find(ctx, "alice.example.test", 0, 0)
 		require.NoError(t, err)
 		inexact := []byte(`{"fqdn":"alice.example.test","n":0} `)
 		for _, f := range found {

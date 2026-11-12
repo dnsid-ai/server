@@ -240,17 +240,20 @@ func (r *Registry) loggedIssuance(ctx context.Context, agent *Agent, entry []byt
 	if agent.Head.Sequence != 0 {
 		return 0, &TransitionError{From: agent.State, To: dnsidlog.AgentStateActive}
 	}
-	logged, err := r.tlog.ReadEntry(ctx, agent.Head.Index)
+	logged, err := r.tlog.Find(ctx, "", agent.Head.Index, 1)
 	if err != nil {
 		return 0, fmt.Errorf("%w: reading the ISSUANCE of %s: %w", ErrLogUnavailable, agent.FQDN, err)
 	}
-	if !bytes.Equal(logged, entry) {
+	if len(logged) != 1 || logged[0].Index != agent.Head.Index {
+		return 0, fmt.Errorf("%w: the ISSUANCE of %s is not readable at index %d", ErrLogUnavailable, agent.FQDN, agent.Head.Index)
+	}
+	if !bytes.Equal(logged[0].Entry, entry) {
 		return 0, fmt.Errorf("%w: the entry submitted for %s is not its accepted ISSUANCE", ErrPreparationMismatch, agent.FQDN)
 	}
 	var typed struct {
 		Type dnsidlog.LogEventType `json:"type"`
 	}
-	if err := json.Unmarshal(logged, &typed); err != nil || typed.Type != dnsidlog.LogEventIssuance {
+	if err := json.Unmarshal(logged[0].Entry, &typed); err != nil || typed.Type != dnsidlog.LogEventIssuance {
 		return 0, fmt.Errorf("%w: the entry at the head of %s is not an ISSUANCE", ErrPreparationMismatch, agent.FQDN)
 	}
 	return agent.Head.Index, nil

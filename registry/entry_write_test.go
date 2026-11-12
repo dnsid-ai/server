@@ -75,18 +75,7 @@ func (l *faultyLog) Append(ctx context.Context, entry []byte) (uint64, error) {
 	return index, err
 }
 
-func (l *faultyLog) ReadEntry(ctx context.Context, index uint64) ([]byte, error) {
-	l.finds.Add(1)
-	if l.lookupErr != nil {
-		return nil, l.lookupErr
-	}
-	if l.broken != nil {
-		return nil, l.broken
-	}
-	return l.Log.ReadEntry(ctx, index)
-}
-
-func (l *faultyLog) Find(ctx context.Context, fqdn string, from uint64) ([]registry.LoggedEntry, error) {
+func (l *faultyLog) Find(ctx context.Context, fqdn string, from, limit uint64) ([]registry.LoggedEntry, error) {
 	l.finds.Add(1)
 	if l.lookupErr != nil {
 		return nil, l.lookupErr
@@ -102,7 +91,7 @@ func (l *faultyLog) Find(ctx context.Context, fqdn string, from uint64) ([]regis
 		l.findStarted <- struct{}{}
 		<-l.findRelease
 	}
-	return l.Log.Find(ctx, fqdn, from)
+	return l.Log.Find(ctx, fqdn, from, limit)
 }
 
 // faultyJournal is a journal whose Complete, RecordAttempt, Pending and
@@ -659,7 +648,7 @@ func TestResumeOnStart(t *testing.T) {
 			assert.Equal(t, dnsidlog.AgentStateActive, state)
 			assert.True(t, issued)
 			assertLogSize(t, l, 1)
-			found, err := l.Find(ctx, recordFQDN, 0)
+			found, err := l.Find(ctx, recordFQDN, 0, 0)
 			require.NoError(t, err)
 			assert.Equal(t, []registry.LoggedEntry{{Index: 0, Entry: entry}}, found, "the log holds the journal's bytes once")
 		})
@@ -1209,7 +1198,7 @@ func TestRevokeRecovers(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, pending)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
-		logged, err := l.Find(ctx, recordFQDN, 0)
+		logged, err := l.Find(ctx, recordFQDN, 0, 0)
 		require.NoError(t, err)
 		require.Len(t, logged, 2, "both entries reach the log")
 		assert.Equal(t, s.entry, logged[0].Entry, "the ISSUANCE first")
@@ -1256,7 +1245,7 @@ func TestRevokeRecovers(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, left)
 		assert.Empty(t, queueOf(t, j))
-		logged, err := l.Find(ctx, recordFQDN, 0)
+		logged, err := l.Find(ctx, recordFQDN, 0, 0)
 		require.NoError(t, err)
 		require.Len(t, logged, 2)
 		assert.Equal(t, s.entry, logged[0].Entry, "the ISSUANCE first")
@@ -1644,7 +1633,7 @@ func TestResumeRetirementOnStart(t *testing.T) {
 // loggedTypes is the types of the agent's entries in the log, in order.
 func loggedTypes(t *testing.T, l registry.TransparencyLog) []dnsidlog.LogEventType {
 	t.Helper()
-	logged, err := l.Find(context.Background(), recordFQDN, 0)
+	logged, err := l.Find(context.Background(), recordFQDN, 0, 0)
 	require.NoError(t, err)
 	var types []dnsidlog.LogEventType
 	for _, e := range logged {

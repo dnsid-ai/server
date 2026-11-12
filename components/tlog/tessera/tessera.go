@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -233,44 +232,6 @@ func (l *Log) Append(ctx context.Context, entry []byte) (uint64, error) {
 	return index.Index, nil
 }
 
-// ReadEntry reads index directly from the bundle covered by the checkpoint.
-func (l *Log) ReadEntry(ctx context.Context, index uint64) ([]byte, error) {
-	raw, err := l.Checkpoint(ctx)
-	if err != nil {
-		return nil, err
-	}
-	policy, err := c2sptlog.ParsePolicy(l.PolicyDocument())
-	if err != nil {
-		return nil, err
-	}
-	verified, err := policy.VerifyCheckpoint(c2sptlog.Reference{Scope: l.scope, LogPrefix: l.prefix}, raw)
-	if err != nil {
-		return nil, err
-	}
-	cp := verified.Checkpoint
-	if index >= cp.Size {
-		return nil, os.ErrNotExist
-	}
-	return l.readEntry(ctx, index, cp.Size)
-}
-
-func (l *Log) readEntry(ctx context.Context, index, size uint64) ([]byte, error) {
-	bundle := index / layout.EntryBundleWidth
-	raw, err := l.reader.ReadEntryBundle(ctx, bundle, layout.PartialTileSize(0, bundle, size))
-	if err != nil {
-		return nil, err
-	}
-	var entries api.EntryBundle
-	if err := entries.UnmarshalText(raw); err != nil {
-		return nil, err
-	}
-	offset := index % layout.EntryBundleWidth
-	if offset >= uint64(len(entries.Entries)) {
-		return nil, errors.New("tlog: entry bundle is shorter than its checkpoint")
-	}
-	return bytes.Clone(entries.Entries[offset]), nil
-}
-
 // Size returns the number of entries tessera has written to the log,
 // including any no checkpoint covers yet: one read of its tree state.
 func (l *Log) Size(ctx context.Context) (uint64, error) {
@@ -289,18 +250,17 @@ type Entry = struct {
 	Entry []byte
 }
 
-// Find returns the entries at or after index from, below Size, whose
-// JSON fqdn member names fqdn, compared without case as dnsid-go's
-// scanner does, in log order. An entry that is not a JSON object with an
-// fqdn is skipped. Tessera writes a bundle before it counts its entries,
-// so every entry below Size is readable; Find then waits, as Append
-// does, for a checkpoint that commits to the last one it returns.
-func (l *Log) Find(ctx context.Context, fqdn string, from uint64) ([]Entry, error) {
+// Find returns up to limit entries from the inclusive index from, in log order,
+// with zero meaning no limit and an empty fqdn disabling all name and JSON filtering.
+// A nonempty fqdn matches without case, and returned entries wait for checkpoint
+// publication or ctx cancellation.
+func (l *Log) Find(ctx context.Context, fqdn string, from, limit uint64) ([]Entry, error) {
 	size, err := l.Size(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var found []Entry
+scan:
 	for bundle := range layout.Range(from, size, size) {
 		raw, err := l.reader.ReadEntryBundle(ctx, bundle.Index, bundle.Partial)
 		if err != nil {
@@ -315,19 +275,40 @@ func (l *Log) Find(ctx context.Context, fqdn string, from uint64) ([]Entry, erro
 			if index < from || index >= size {
 				continue
 			}
-			var named struct {
-				FQDN string `json:"fqdn"`
-			}
-			if json.Unmarshal(raw, &named) != nil || !strings.EqualFold(named.FQDN, fqdn) {
-				continue
+			if fqdn != "" {
+				var named struct {
+					FQDN string `json:"fqdn"`
+				}
+				if json.Unmarshal(raw, &named) != nil || !strings.EqualFold(named.FQDN, fqdn) {
+					continue
+				}
 			}
 			found = append(found, Entry{Index: index, Entry: bytes.Clone(raw)})
+			if limit != 0 && uint64(len(found)) == limit {
+				break scan
+			}
 		}
 	}
 	if len(found) > 0 {
 		last := found[len(found)-1].Index
-		if _, _, err := l.awaiter.Await(ctx, func() (tessera.Index, error) { return tessera.Index{Index: last}, nil }); err != nil {
+		// A missing checkpoint must not hide request cancellation from the awaiter.
+		wait, cancel := context.WithCancel(ctx)
+		defer cancel()
+		awaiter := tessera.NewPublicationAwaiter(wait, l.reader.ReadCheckpoint, checkpointPoll)
+		_, raw, err := awaiter.Await(ctx, func() (tessera.Index, error) { return tessera.Index{Index: last}, nil })
+		if err != nil {
 			return nil, fmt.Errorf("tlog: waiting for a checkpoint covering index %d: %w", last, err)
+		}
+		raw, err = l.keys.Cosign(raw)
+		if err != nil {
+			return nil, err
+		}
+		policy, err := c2sptlog.ParsePolicy(l.PolicyDocument())
+		if err != nil {
+			return nil, err
+		}
+		if _, err := policy.VerifyCheckpoint(c2sptlog.Reference{Scope: l.scope, LogPrefix: l.prefix}, raw); err != nil {
+			return nil, err
 		}
 	}
 	return found, nil
