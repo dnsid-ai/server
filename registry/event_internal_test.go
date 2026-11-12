@@ -115,30 +115,30 @@ func TestLogEventSink(t *testing.T) {
 	assert.NotNil(t, NewLogEventSink(nil).logger, "nil means the default logger")
 }
 
-// TestFinishWithoutMoveEmitsNothing: a REVOCATION finish advances the
+// TestAdvanceHeadWithoutMoveEmitsNothing: a REVOCATION finish advances the
 // head of an agent already REVOKED and emits no event, nor does a move
 // that changes nothing; TestRevoke sees the ISSUANCE finish emit READY.
-func TestFinishWithoutMoveEmitsNothing(t *testing.T) {
+func TestAdvanceHeadWithoutMoveEmitsNothing(t *testing.T) {
 	const fqdn = "alice.agents.example.test"
 	r, _, store := transitionRegistry(t)
 	r.tlog = &memoryLog{}
 	a := store.agents[fqdn]
 	issuance, err := r.prepareIssuance(context.Background(), a, r.now())
 	require.NoError(t, err)
-	head, _, err := r.link(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
+	head, _, err := r.headAfter(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventIssuance, Entry: issuance})
 	require.NoError(t, err)
 	event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: fqdn, Timestamp: t0.Truncate(time.Second), Reason: "keyCompromise"}
 	entry, err := r.signSuccessor(a, head, event)
 	require.NoError(t, err)
 	a.State, a.RevocationReason, a.Head = dnsidlog.AgentStateRevoked, "keyCompromise", &head
 	e := &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventRevocation, Entry: entry}
-	link, _, err := r.link(a, e)
+	link, _, err := r.headAfter(a, e)
 	require.NoError(t, err)
 	link.Index = 5
 
 	sink := &recordingSink{}
 	r.events = sink
-	finished, err := r.finish(context.Background(), e, link, true)
+	finished, err := r.advanceHead(context.Background(), e, link, true)
 	require.NoError(t, err)
 	assert.Equal(t, link, *finished.Head)
 	assert.Empty(t, sink.events)

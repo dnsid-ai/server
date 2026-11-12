@@ -69,12 +69,12 @@ var impliedStates = map[dnsidlog.LogEventType]dnsidlog.AgentState{
 	dnsidlog.LogEventRetirement:  dnsidlog.AgentStateRetired,
 }
 
-// link is the head the agent has once e is finished, Index aside. The
+// headAfter is the head the agent has once e is finished, Index aside. The
 // state hash is of the state e implies, whatever state the agent is in,
 // so a REVOCATION queued behind an ISSUANCE chains to its ACTIVE hash; its
 // key is a KEY_ROTATION's new_thumb and the agent's key otherwise. It also
 // returns e's predecessor's event ID.
-func (r *Registry) link(agent *Agent, e *PendingEntry) (head ChainHead, prev string, err error) {
+func (r *Registry) headAfter(agent *Agent, e *PendingEntry) (head ChainHead, prev string, err error) {
 	state, ok := impliedStates[e.Type]
 	if !ok {
 		return ChainHead{}, "", fmt.Errorf("registry: no finish for a %s entry", e.Type)
