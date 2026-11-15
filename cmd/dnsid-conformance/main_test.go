@@ -1112,6 +1112,29 @@ func TestExitCodes(t *testing.T) {
 	}
 }
 
+// TestExploreFlags checks the explore subcommand refuses flags it cannot
+// use before it opens the terminal.
+func TestExploreFlags(t *testing.T) {
+	cases := map[string]struct {
+		args []string
+		code int
+	}{
+		"help":                             {[]string{"--help"}, 0},
+		"no base url":                      {nil, exitUsage},
+		"resolver without a log reference": {[]string{"--resolver", "127.0.0.1:5353"}, exitUsage},
+		"resolver without a port":          {[]string{"--base-url", "http://localhost:8080", "--resolver", "127.0.0.1"}, exitUsage},
+		"base url with wrong scheme":       {[]string{"--base-url", "ftp://localhost:8080"}, exitUsage},
+		"unknown flag":                     {[]string{"--base-url", "http://localhost:8080", "--bogus"}, exitUsage},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			var out, errb bytes.Buffer
+			code := run(append([]string{"explore"}, tc.args...), &out, &errb)
+			assert.Equalf(t, tc.code, code, "exit code; stderr: %s", errb.String())
+		})
+	}
+}
+
 func TestReport(t *testing.T) {
 	url, _ := stub(t, true)
 

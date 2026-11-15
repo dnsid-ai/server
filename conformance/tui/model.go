@@ -65,20 +65,23 @@ const (
 	paneDetail
 	paneState
 	paneDNS
+	paneTLog
+	paneTLogEntry
 )
 
-// tab is one of the right-hand views: the exchanges, the server's state
-// or the DNS records.
+// tab is one of the right-hand views: the exchanges, the server's state,
+// the DNS records or the transparency log.
 type tab int
 
 const (
 	tabExchanges tab = iota
 	tabState
 	tabDNS
+	tabTLog
 )
 
 // tabNames names the tabs in their order on screen.
-var tabNames = []string{"exchanges", "server state", "DNS records"}
+var tabNames = []string{"exchanges", "server state", "DNS records", "tlog"}
 
 // runFinished says godog's run returned with the exit code.
 type runFinished struct{ status int }
@@ -140,6 +143,10 @@ type model struct {
 	detail viewport.Model
 	state  viewport.Model
 	dns    viewport.Model
+	tlog   viewport.Model
+	// tlogEntry shows the entry tlogPick selects in the tlog tab.
+	tlogEntry viewport.Model
+	tlogPick  tlogPick
 }
 
 // newModel builds the model for a run against baseURL, with resolver
@@ -384,19 +391,26 @@ func (m *model) shown() (*Snapshot, *stepRow) {
 // statusBefore is the agent and status of the step's predecessor in the
 // step pane that has a snapshot, so a change can be marked.
 func (m *model) statusBefore(st *stepRow) (agent, status string, ok bool) {
-	var prev *stepRow
+	prev := m.snapshotBefore(st)
+	if prev == nil {
+		return "", "", false
+	}
+	return prev.Agent, prev.State, true
+}
+
+// snapshotBefore is the snapshot of the step's nearest predecessor in the
+// step pane that has one, nil when none does.
+func (m *model) snapshotBefore(st *stepRow) *Snapshot {
+	var prev *Snapshot
 	for _, l := range m.lines {
 		if l.step == st {
 			break
 		}
 		if l.step != nil && l.step.snapshot != nil {
-			prev = l.step
+			prev = l.step.snapshot
 		}
 	}
-	if prev == nil {
-		return "", "", false
-	}
-	return prev.snapshot.Agent, prev.snapshot.State, true
+	return prev
 }
 
 // record files an exchange under its step and notices a registration
@@ -511,6 +525,8 @@ func (m *model) panes() []pane {
 		return []pane{paneSteps, paneState}
 	case tabDNS:
 		return []pane{paneSteps, paneDNS}
+	case tabTLog:
+		return []pane{paneSteps, paneTLog, paneTLogEntry}
 	}
 	return []pane{paneSteps, paneExchanges, paneDetail}
 }
@@ -570,12 +586,17 @@ func (m *model) scroll(msg tea.KeyMsg) {
 		}
 		m.selected = max(0, m.selected)
 		return
+	case paneTLog:
+		m.moveTLog(msg.String())
+		return
 	case paneDetail:
 		vp = &m.detail
 	case paneState:
 		vp = &m.state
 	case paneDNS:
 		vp = &m.dns
+	case paneTLogEntry:
+		vp = &m.tlogEntry
 	}
 	switch msg.String() {
 	case "j", "down":

@@ -308,7 +308,12 @@ func TestModelSwitchesTabsWithLeftAndRight(t *testing.T) {
 	assert.Equal(t, tabDNS, m.tab)
 	assert.Contains(t, plain(m.View()), "no --resolver: the DNS records are not read")
 	m.Update(key("right"))
+	assert.Equal(t, tabTLog, m.tab)
+	assert.Contains(t, plain(m.View()), "DNS records  [tlog]")
+	m.Update(key("right"))
 	assert.Equal(t, tabExchanges, m.tab, "wraps round")
+	m.Update(key("left"))
+	assert.Equal(t, tabTLog, m.tab)
 	m.Update(key("left"))
 	assert.Equal(t, tabDNS, m.tab)
 
@@ -341,6 +346,7 @@ func TestModelShowsTheDNSRecords(t *testing.T) {
 	source := &HTTPSource{Target: &conformance.Target{BaseURL: stubRegistry(t).URL, Resolver: "127.0.0.1:5353"}, Resolver: resolver}
 	m := newModel(s, source, "http://registry.test", "127.0.0.1:5353", rows)
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	m.Update(key("left"))
 	m.Update(key("left"))
 	assert.Equal(t, tabDNS, m.tab)
 	assert.Contains(t, plain(m.View()), "no snapshot yet")
