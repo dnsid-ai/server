@@ -2,6 +2,8 @@
 # Keep this stack's volumes separate from the default local-log stack.
 services:
   dnsid-server:
+    # Development only: read the host owner's mode-0600 entity key.
+    user: "0:0"
     environment:
       DNSID_CONFIG: /etc/tlog/server.yaml
     volumes:
