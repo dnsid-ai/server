@@ -336,7 +336,7 @@ make down-remote
 
 The first run creates fresh entity, log, index and witness keys, policy documents, a matching whitelist and the registry configuration under ignored `dev/remote-tlog/state/`. Explicit initialization is `make remote-tlog-init`; it refuses to replace an existing directory. Set `DNSID_PORT` before initialization to put its value in the public prefix and origin; changing it later requires a new set of development keys and volumes. `DNSID_DNS_PORT` moves the resolver, and `DNSID_TLOG_PORT` moves the direct service port, which defaults to `8081`.
 
-The Compose project is `dnsid-remote`, with volumes separate from the default stack. Both stacks use the same default host ports, so stop one before starting the other. The tlog development container runs as root only to read the host-owned mode-0600 keys; use a properly provisioned nonroot deployment outside this profile. Keep the generated keys with all three data volumes. Do not point an existing registry volume at a different log.
+The Compose project is `dnsid-remote`, with volumes separate from the default stack. Both stacks use the same default host ports, so stop one before starting the other. The registry and tlog development containers run as root to read the host-owned mode-0600 keys; use a properly provisioned nonroot deployment outside this profile. Keep the generated keys with all three data volumes. Do not point an existing registry volume at a different log.
 
 As with the default stack, the apex scenario runs once per volume. For another run without deleting state:
 

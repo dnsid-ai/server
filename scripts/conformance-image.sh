@@ -96,12 +96,18 @@ fi
 # Waiting for the port is not enough: Docker's proxy accepts a connection
 # before the container listens and then resets it, and the runner reports
 # a reset as the target's behaviour.
+healthy=
 for _ in $(seq 1 40); do
-  if curl -fsS -o /dev/null "http://localhost:$PORT/health"; then
+  if curl --connect-timeout 1 --max-time 2 -fsS -o /dev/null "http://localhost:$PORT/health"; then
+    healthy=1
     break
   fi
   sleep 0.5
 done
+if [ -z "$healthy" ]; then
+  echo "Server did not become healthy; conformance suites were not run." >&2
+  exit 1
+fi
 
 # A server running the token authenticator has written both tokens by
 # the time it answers health.
