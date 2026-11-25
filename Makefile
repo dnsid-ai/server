@@ -64,4 +64,9 @@ down:
 notices:
 	./scripts/generate-third-party-notices.sh
 
-.PHONY: all build install test lint vuln fmt tidy generate image image-prebuilt up down notices
+# Add the Apache 2.0 header to source files that lack one; repo hygiene
+# fails when a committed file is missing it.
+headers:
+	./scripts/update-license-headers.sh
+
+.PHONY: all build install test lint vuln fmt tidy generate image image-prebuilt up down notices headers

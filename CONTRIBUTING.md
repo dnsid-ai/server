@@ -21,3 +21,7 @@ Go's version comes from `go.mod`. golangci-lint's version is pinned in the `Make
 ## Third-party notices
 
 CI regenerates `THIRD_PARTY_NOTICES` and fails when it differs from the committed file. After changing dependencies, run `make notices` and commit the result.
+
+## License headers
+
+Go files, shell scripts and the Dockerfile start with the Apache 2.0 header. After you add one of these files, run `make headers`. CI fails when a committed file lacks the header.

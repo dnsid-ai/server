@@ -1,9 +1,9 @@
 name: Repo hygiene
 
 # Everything generated is committed: go.mod and go.sum, the oapi-codegen
-# output and THIRD_PARTY_NOTICES. Each target runs from a clean tree and
-# must leave it clean, so a stale file fails the job with the diff in the
-# log.
+# output, THIRD_PARTY_NOTICES and the license headers. Each target runs
+# from a clean tree and must leave it clean, so a stale file fails the job
+# with the diff in the log.
 
 on:
   push:
@@ -47,7 +47,7 @@ jobs:
         run: go install github.com/google/go-licenses/v2@v2.0.1
 
       - name: Run repo hygiene checks
-        run: scripts/check_repo_clean.sh tidy generate notices
+        run: scripts/check_repo_clean.sh tidy generate notices headers
 
       - if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
