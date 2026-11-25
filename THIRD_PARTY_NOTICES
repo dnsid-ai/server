@@ -2118,7 +2118,7 @@ Apache License
 
 ================================================================================
 github.com/dustin/go-humanize (MIT)
-https://github.com/dustin/go-humanize/blob/v1.0.1/LICENSE
+https://github.com/dustin/go-humanize/blob/v1.1.0/LICENSE
 ================================================================================
 
 --- LICENSE ---
@@ -9722,7 +9722,7 @@ limitations under the License.
 
 ================================================================================
 golang.org/x/crypto/cryptobyte (BSD-3-Clause)
-https://cs.opensource.google/go/x/crypto/+/v0.58.0:LICENSE
+https://cs.opensource.google/go/x/crypto/+/v0.59.0:LICENSE
 ================================================================================
 
 --- LICENSE ---
@@ -9790,7 +9790,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 golang.org/x/mod/sumdb (BSD-3-Clause)
-https://cs.opensource.google/go/x/mod/+/v0.41.0:LICENSE
+https://cs.opensource.google/go/x/mod/+/v0.42.0:LICENSE
 ================================================================================
 
 --- LICENSE ---
@@ -9824,7 +9824,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 golang.org/x/net (BSD-3-Clause)
-https://cs.opensource.google/go/x/net/+/v0.62.0:LICENSE
+https://cs.opensource.google/go/x/net/+/v0.63.0:LICENSE
 ================================================================================
 
 --- LICENSE ---
@@ -9858,7 +9858,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 golang.org/x/sync/errgroup (BSD-3-Clause)
-https://cs.opensource.google/go/x/sync/+/v0.24.0:LICENSE
+https://cs.opensource.google/go/x/sync/+/v0.25.0:LICENSE
 ================================================================================
 
 --- LICENSE ---
@@ -9892,7 +9892,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 golang.org/x/sys/unix (BSD-3-Clause)
-https://cs.opensource.google/go/x/sys/+/v0.49.0:LICENSE
+https://cs.opensource.google/go/x/sys/+/v0.50.0:LICENSE
 ================================================================================
 
 --- LICENSE ---
@@ -9926,7 +9926,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 golang.org/x/text (BSD-3-Clause)
-https://cs.opensource.google/go/x/text/+/v0.43.0:LICENSE
+https://cs.opensource.google/go/x/text/+/v0.44.0:LICENSE
 ================================================================================
 
 --- LICENSE ---
@@ -10192,7 +10192,7 @@ third-party archives.
 
 ================================================================================
 modernc.org/libc (BSD-3-Clause)
-https://gitlab.com/cznic/libc/-/blob/v1.77.1/LICENSE
+https://gitlab.com/cznic/libc/-/blob/v1.80.1/LICENSE
 ================================================================================
 
 --- LICENSE ---
@@ -10294,7 +10294,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 modernc.org/sqlite (BSD-3-Clause)
-https://gitlab.com/cznic/sqlite/-/blob/v1.60.1/LICENSE
+https://gitlab.com/cznic/sqlite/-/blob/v1.63.0/LICENSE
 ================================================================================
 
 --- LICENSE ---
