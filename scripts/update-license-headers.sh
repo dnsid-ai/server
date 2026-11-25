@@ -25,7 +25,6 @@ cd "$REPO_ROOT"
 go run github.com/google/addlicense@v1.2.0 \
   -c "Known Systems AI, Inc." \
   -l apache \
-  -y 2026 \
   -ignore '**/*.yaml' \
   -ignore '**/*.yml' \
   "$@" .
