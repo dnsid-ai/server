@@ -27,7 +27,7 @@ import (
 // principal named "anonymous". It is the plugin selected by
 // auth: {name: anonymous} in the configuration file and what the local
 // profile runs with. It gives everyone who can reach the server the whole
-// of /api/v1, so a deployment selects it only behind something that has
+// of /v2, so a deployment selects it only behind something that has
 // already decided who can reach the server.
 type Anonymous struct{}
 
@@ -38,7 +38,7 @@ type Config struct{}
 
 // ApplyLogger warns on logger that every request is accepted.
 func (Anonymous) ApplyLogger(logger *slog.Logger) {
-	logger.Warn("auth is anonymous: every request under /api/v1 or to /metrics is accepted without a credential")
+	logger.Warn("auth is anonymous: every request under /v2 or to /metrics is accepted without a credential")
 }
 
 // Authenticate implements server.Authenticator.

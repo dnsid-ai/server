@@ -83,7 +83,7 @@ func TestIssuanceFails(t *testing.T) {
 	}{
 		"prepare not implemented":       {stubRegistrar{prepare: answer{http.StatusNotImplemented, `{"error":"not_implemented","message":"no"}`}}, "returned HTTP 501 not_implemented: no, want 200", 6},
 		"prepare answers 201":           {stubRegistrar{prepare: answer{http.StatusCreated, `{}`}}, "returned HTTP 201 with no error code in the body, want 200", 6},
-		"registration carries no entry": {stubRegistrar{noEntry: true}, "POST /api/v1/agent returned no issuance_entry", 1},
+		"registration carries no entry": {stubRegistrar{noEntry: true}, "POST /v2/agent returned no issuance_entry", 1},
 		"entry not base64":              {stubRegistrar{carried: "%%%"}, "returned an issuance_entry that is not base64", 1},
 		"entry not an entry":            {stubRegistrar{carried: base64.StdEncoding.EncodeToString([]byte(`{"kind":"other"}`))}, "returned a body dnsid-go does not accept as a prepared entry", 1},
 		"entry not json":                {stubRegistrar{carried: base64.StdEncoding.EncodeToString([]byte(`entry`))}, "returned a body dnsid-go does not accept as a prepared entry", 1},

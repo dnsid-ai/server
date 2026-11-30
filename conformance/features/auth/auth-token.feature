@@ -13,13 +13,13 @@ Feature: auth-token
 
   @token-required
   Scenario: a request with no credential is refused
-    When the runner reads /api/v1/agent with no credential
+    When the runner reads /v2/agent with no credential
     Then the registry refuses with 401 "unauthorized"
     And the answer asks for a Bearer credential
 
   @token-wrong
   Scenario: a token that is not the registry's is refused
-    When the runner reads /api/v1/agent with a token that is not the registry's
+    When the runner reads /v2/agent with a token that is not the registry's
     Then the registry refuses with 401 "unauthorized"
 
   @token-metrics
@@ -29,11 +29,11 @@ Feature: auth-token
 
   @token-user
   Scenario: the user token reaches the API
-    When the runner reads /api/v1/agent
+    When the runner reads /v2/agent
     Then the registry answers 200
 
   @token-admin
   Scenario: the admin token reaches the API
     Given the runner was told the registry's admin token
-    When the runner reads /api/v1/agent with the admin token
+    When the runner reads /v2/agent with the admin token
     Then the registry answers 200

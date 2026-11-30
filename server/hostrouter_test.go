@@ -65,7 +65,7 @@ func TestHostRoutingAgentHost(t *testing.T) {
 		"trailing dot":  fqdn + ".",
 	} {
 		t.Run(name, func(t *testing.T) {
-			for _, path := range []string{"/.well-known/openid-configuration", "/health", "/api/v1/agent"} {
+			for _, path := range []string{"/.well-known/openid-configuration", "/health", "/v2/agent"} {
 				resp := serveOn(t, h, host, path)
 				defer resp.Body.Close()
 				require.Equalf(t, http.StatusNotFound, resp.StatusCode, "%s on %s", path, host)
@@ -78,7 +78,7 @@ func TestHostRoutingAgentHost(t *testing.T) {
 	}
 
 	t.Run("no principal is required", func(t *testing.T) {
-		resp := serveOn(t, New(Deps{Registry: r}), fqdn, "/api/v1/agent")
+		resp := serveOn(t, New(Deps{Registry: r}), fqdn, "/v2/agent")
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode, "an agent host is public even when the API refuses everything")
 		assert.Empty(t, resp.Header.Get("WWW-Authenticate"))
@@ -120,7 +120,7 @@ func TestHostRoutingAPIHosts(t *testing.T) {
 			defer resp.Body.Close()
 			assert.Equalf(t, http.StatusOK, resp.StatusCode, "/health on %q", host)
 
-			resp = serveOn(t, h, host, "/api/v1/agent/x.agents.example.test/status")
+			resp = serveOn(t, h, host, "/v2/agent/x.agents.example.test/status")
 			defer resp.Body.Close()
 			assert.Equalf(t, http.StatusUnauthorized, resp.StatusCode, "the API's guard on %q", host)
 		})

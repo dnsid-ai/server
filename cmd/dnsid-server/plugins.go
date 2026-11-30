@@ -127,7 +127,7 @@ func openToken(plugin config.Plugin, dataDir string) (server.Authenticator, erro
 
 // openAuthenticator builds the authenticator the block selects. A file
 // with no auth block selects none, and the server then refuses every
-// /api/v1 request: a file means a deployment, and a deployment does not
+// /v2 request: a file means a deployment, and a deployment does not
 // accept anonymous callers by omission. A block with settings but no
 // name is refused rather than silently running with no authenticator.
 func openAuthenticator(plugin config.Plugin, dataDir string) (server.Authenticator, error) {

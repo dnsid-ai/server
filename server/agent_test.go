@@ -96,7 +96,7 @@ func publicJWK(t *testing.T) json.RawMessage {
 // create posts body to the create route and returns the response.
 func create(t *testing.T, h http.Handler, body string, header ...string) *http.Response {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent", strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/v2/agent", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	for i := 0; i+1 < len(header); i += 2 {
 		if header[i] == "Host" {
@@ -135,7 +135,7 @@ func TestCreateAgent(t *testing.T) {
 	assert.Equal(t, fqdn, created.Domain)
 	assert.Equal(t, fqdn, created.DomainDisplay)
 	assert.Equal(t, generated.RegistryStatusVERIFICATION, created.Status)
-	assert.Equal(t, "http://example.com/api/v1/agent/"+fqdn+"/status", created.StatusUrl, "the status URL is on the origin the caller used")
+	assert.Equal(t, "http://example.com/v2/agent/"+fqdn+"/status", created.StatusUrl, "the status URL is on the origin the caller used")
 	require.NotNil(t, created.Name)
 	assert.Equal(t, "Alice's agent", *created.Name)
 	assert.Nil(t, created.OidcIssuerUrl)
@@ -358,14 +358,14 @@ func TestCreateAgentStatusURL(t *testing.T) {
 	}
 
 	resp := create(t, h, `{"domain":"a.agents.example.test","public_key":`+key+`}`, "Host", "registry.example.test:8443")
-	assert.Equal(t, "http://registry.example.test:8443/api/v1/agent/a.agents.example.test/status", statusURL(resp))
+	assert.Equal(t, "http://registry.example.test:8443/v2/agent/a.agents.example.test/status", statusURL(resp))
 
 	resp = create(t, h, `{"domain":"b.agents.example.test","public_key":`+key+`}`, "Host", "registry.example.test", "X-Forwarded-Proto", "https, http")
-	assert.Equal(t, "https://registry.example.test/api/v1/agent/b.agents.example.test/status", statusURL(resp))
+	assert.Equal(t, "https://registry.example.test/v2/agent/b.agents.example.test/status", statusURL(resp))
 
-	req := httptest.NewRequest(http.MethodPost, "https://registry.example.test/api/v1/agent", strings.NewReader(`{"domain":"c.agents.example.test","public_key":`+key+`}`))
+	req := httptest.NewRequest(http.MethodPost, "https://registry.example.test/v2/agent", strings.NewReader(`{"domain":"c.agents.example.test","public_key":`+key+`}`))
 	req.Header.Set("Content-Type", "application/json")
-	assert.Equal(t, "https://registry.example.test/api/v1/agent/c.agents.example.test/status", statusURL(serve(t, h, req)))
+	assert.Equal(t, "https://registry.example.test/v2/agent/c.agents.example.test/status", statusURL(serve(t, h, req)))
 }
 
 // TestCreateAgentDisplayName checks that an internationalised name comes
@@ -428,7 +428,7 @@ func TestRegistryStatus(t *testing.T) {
 // returns the response.
 func getStatus(t *testing.T, h http.Handler, fqdn string) *http.Response {
 	t.Helper()
-	return serve(t, h, httptest.NewRequest(http.MethodGet, "/api/v1/agent/"+fqdn+"/status", nil))
+	return serve(t, h, httptest.NewRequest(http.MethodGet, "/v2/agent/"+fqdn+"/status", nil))
 }
 
 // decodeDetail decodes a 200 answer of the status route both as the
@@ -470,7 +470,7 @@ func TestGetAgentStatus(t *testing.T) {
 	assert.Equal(t, generated.ProtocolStatusPROVISIONING, detail.ProtocolStatus.State)
 	assert.WithinDuration(t, t0, detail.ProtocolStatus.LastTransitionAt, 0)
 	assert.Nil(t, detail.ProtocolStatus.RevocationReason)
-	assert.Equal(t, "http://example.com/api/v1/agent/"+fqdn+"/status", detail.StatusUrl)
+	assert.Equal(t, "http://example.com/v2/agent/"+fqdn+"/status", detail.StatusUrl)
 	assert.Equal(t, generated.ManagedModeDnsid, detail.Managed)
 	assert.False(t, detail.DnsPublished, "nothing is published before the ISSUANCE is submitted")
 	assert.WithinDuration(t, t0, detail.CreatedAt, 0)

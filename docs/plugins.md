@@ -70,7 +70,7 @@ A store constructor returns the part's interface plus `io.Closer`. The `serve` c
 func (s *Store) Close() error { return nil }
 ```
 
-An authenticator constructor takes the block and the data directory and returns `server.Authenticator`, since no authenticator has anything to close yet. A file with no `auth` block selects no authenticator rather than a default one, and the server refuses every `/api/v1` request.
+An authenticator constructor takes the block and the data directory and returns `server.Authenticator`, since no authenticator has anything to close yet. A file with no `auth` block selects no authenticator rather than a default one, and the server refuses every `/v2` request.
 
 A DNS provider constructor takes the block, the configured zone and the data directory, and returns `registry.DNSProvider`. Every provider must hold the configured zone, since assigned names go under it; `serve` checks that once at start and fails naming the zone and the plugin. The data directory is for a default location, as the `zonefile` plugin's `zones` directory. A file with no `dns` block selects the memory plugin holding the zone alone.
 

@@ -36,7 +36,7 @@ The documents beside this one are current where they disagree with it. The body 
 
 ## Spec surface and reference contract
 
-The draft defines the operational key, entity key, status and log services by their semantics and required properties, and names them only by URL inside the `_dnsid` TXT record. Their paths and document shapes are this server's choice; a second implementation may use any path as long as its record points there. Everything under `/api/v1`, registration and lifecycle, is this server's own contract, which a second implementation may adopt for compatibility with the SDKs but which the specification does not require. The conformance runner mirrors the split: its spec suite reaches the server the way a relying party does, from the TXT record alone, and never touches `/api/v1`; the reference suites drive the API. Which surface each route belongs to is in [surface.md](surface.md); the runner, its suites, its statuses and the rule that it imports no server code are in [conformance.md](conformance.md).
+The draft defines the operational key, entity key, status and log services by their semantics and required properties, and names them only by URL inside the `_dnsid` TXT record. Their paths and document shapes are this server's choice; a second implementation may use any path as long as its record points there. Everything under `/v2`, registration and lifecycle, is this server's own contract, which a second implementation may adopt for compatibility with the SDKs but which the specification does not require. The conformance runner mirrors the split: its spec suite reaches the server the way a relying party does, from the TXT record alone, and never touches `/v2`; the reference suites drive the API. Which surface each route belongs to is in [surface.md](surface.md); the runner, its suites, its statuses and the rule that it imports no server code are in [conformance.md](conformance.md).
 
 ## 1. Purpose and scope
 
@@ -88,21 +88,21 @@ The server does the following. Each item names the routes that realise it.
 
 Register an agent, prove possession of its key, and move it through the lifecycle `PENDING → PROVISIONING → VERIFICATION → VERIFIED → READY`, with revocation, retirement, rejection and cancellation. By default the registry publishes the agent's record itself under a managed zone (2.2, 2.12). Registering a self-managed agent, where the caller publishes the record under a domain they control, uses the same state machine and stays exposed for developers, tests and power users; it is not the default path. The transitions are the same in both modes and stay individually callable so a test can drive them one at a time.
 
-- Routes: `POST /api/v1/agent`, `GET /api/v1/agent`, `GET /api/v1/agent/{fqdn}/status`, `GET /api/v1/agent/{fqdn}/events`, `POST /api/v1/agent/{fqdn}/{verify,challenge,revoke,retire,reject,cancel,renew}`.
+- Routes: `POST /v2/agent`, `GET /v2/agent`, `GET /v2/agent/{fqdn}/status`, `GET /v2/agent/{fqdn}/events`, `POST /v2/agent/{fqdn}/{verify,challenge,revoke,retire,reject,cancel,renew}`.
 - Behaviour that is protocol, not operator policy: one active agent per domain, key ban and domain block, small-order Ed25519 point rejection, exactly-one-key JWKS enforcement with thumbprint-equals-`kid`, idempotent create through the `Idempotency-Key` header.
 
 ### 2.2 Identity record publication
 
 Produce the canonical `_dnsid` record content for an agent to sign, accept the owner's signature, and publish the record. By default the registry signs with its owner key and publishes and republishes the record itself into a managed zone (2.12). For a self-managed agent it returns DNS-ready zone records for the owner to publish.
 
-- Routes: `POST /api/v1/agent/{fqdn}/record`, `POST /api/v1/agent/{fqdn}/signature`, `POST /api/v1/agent/{fqdn}/republish`.
+- Routes: `POST /v2/agent/{fqdn}/record`, `POST /v2/agent/{fqdn}/signature`, `POST /v2/agent/{fqdn}/republish`.
 - Record format from `dnsid-go` (`TXTRecord`, `ParseTXTRecord`, `DefaultPublishProfile`).
 
 ### 2.3 Public status and verification
 
 Answer "is this domain's agent identity valid right now" for anyone, without credentials.
 
-- Routes: `GET /v1/status/{domain}` (JSON or server-rendered HTML; this is the `su=` target published in the record), `POST /api/v1/verify`.
+- Routes: `GET /v1/status/{domain}` (JSON or server-rendered HTML; this is the `su=` target published in the record), `POST /v2/verify`.
 - Verification is `dnsid.NewVerifier` from the SDK plus log-evidence checks, in-process or delegated to a standalone verifier service (`POST /v1/{delegation,tls,domain,jwks,entity-jwks}`) when `VERIFIER_URL` is set.
 
 ### 2.4 Discovery and key publication
@@ -123,9 +123,9 @@ Exchange an agent's Ed25519-signed assertion for an OIDC token (RFC 7523 JWT-bea
 
 Prepare lifecycle entries (issuance, key rotation) for the agent to countersign, accept the fully signed entry, append it to a C2SP tile log, and serve checkpoints, tiles, entries, the policy document and per-domain completeness bundles.
 
-- Routes: `POST /api/v1/agent/{fqdn}/tlog/issuance/prepare`, `POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare`, `POST /api/v1/agent/{fqdn}/tlog/events`; `GET /checkpoint`, `/tile/*`, `/entries/*`, `/dnsid-policy`, `/streams/{fqdn}`.
+- Routes: `POST /v2/agent/{fqdn}/tlog/issuance/prepare`, `POST /v2/agent/{fqdn}/tlog/key-rotation/prepare`, `POST /v2/agent/{fqdn}/tlog/events`; `GET /checkpoint`, `/tile/*`, `/entries/*`, `/dnsid-policy`, `/streams/{fqdn}`.
 - Storage: tessera on the `posix` driver. A cloud driver, replica and KMS note signer attach through the same interfaces (3.9).
-- Boundary: the package has two halves. Preparing and validating entries is registry work (the `/api/v1/agent/{fqdn}/tlog/*` routes). Appending and serving the log (`/checkpoint`, `/tile/*`, `/entries/*`, `/streams/*`) reaches the registry only through `tlog.Backend` and `tlog.SubmissionStore`. Whether the serving half becomes its own project is open question 6.12. The boundary stays clean so that split is a file move if it happens.
+- Boundary: the package has two halves. Preparing and validating entries is registry work (the `/v2/agent/{fqdn}/tlog/*` routes). Appending and serving the log (`/checkpoint`, `/tile/*`, `/entries/*`, `/streams/*`) reaches the registry only through `tlog.Backend` and `tlog.SubmissionStore`. Whether the serving half becomes its own project is open question 6.12. The boundary stays clean so that split is a file move if it happens.
 
 ### 2.7 Co-signing (deferred)
 
@@ -136,7 +136,7 @@ Not in the first release. Section 7 records what it involves.
 Authenticate the human or automation that manages agents. The server uses API keys under its single internal tenant, plus agent self-authentication (Ed25519 JWTs) on the routes agents call themselves (`renew`, `tlog/*`).
 
 - Keys are HMAC-hashed `dnsid_` tokens behind a small `Store` interface with memory and SQLite implementations.
-- Routes: the key-management routes at `/api/v1/api-keys`, with no organisation segment; the caller's tenant comes from the principal. An importer with organisations mounts organisation-scoped routes in its own route group over the same service.
+- Routes: the key-management routes at `/v2/api-keys`, with no organisation segment; the caller's tenant comes from the principal. An importer with organisations mounts organisation-scoped routes in its own route group over the same service.
 - CLI: `dnsid api-key create|list|revoke` ships in the protocol CLI (2.10), authenticated with whatever key the caller holds.
 - Bootstrap: `dnsid-server api-key bootstrap` opens the store on the volume, creates one admin key for the default tenant and prints it once. The operator mints further keys with the CLI and puts the bootstrap key away. `DNSID_ROOT_API_KEY_HASH` remains for deployments that want the key declared up front; an operator cannot compute the HMAC without the server's secret, so the subcommand is the usual path.
 - Not shipped: a UI for keys, and organisation-scoped key management.
@@ -246,7 +246,7 @@ type Toolkit struct {
     WriteError  func(w http.ResponseWriter, status int, code, msg string)
 }
 
-func WithRouteGroup(g RouteGroup) Option                 // mounted under /api/v1 after core middleware
+func WithRouteGroup(g RouteGroup) Option                 // mounted under /v2 after core middleware
 func WithHandler(pattern string, h http.Handler) Option   // root-level mount (OIDC provider, co-sign handler, tlog handlers)
 func WithHostHandler(host string, h http.Handler) Option  // host-routed mount (per-agent hosts, OIDC issuer hosts, ek host)
 func WithNotFound(h http.Handler) Option                  // what answers a route nothing owns
@@ -358,7 +358,7 @@ func Chain(a ...Authenticator) Authenticator
 
 Agent self-authentication (Ed25519 JWTs on `renew` and `tlog/*`) is protocol behaviour and is a third authenticator in the chain.
 
-The **open default** is API keys: HMAC-hashed `dnsid_` tokens, a `Store` with five methods, memory and SQLite stores. The first admin key for the default tenant comes from `dnsid-server api-key bootstrap` or from `DNSID_ROOT_API_KEY_HASH` (2.8); the `/api/v1/api-keys` routes and the `dnsid api-key` command let a self-hoster mint more. A server with no authenticator configured refuses to start unless `--allow-insecure-anonymous` is passed, which installs an accept-all principal and warns on every start. The local profile uses that flag.
+The **open default** is API keys: HMAC-hashed `dnsid_` tokens, a `Store` with five methods, memory and SQLite stores. The first admin key for the default tenant comes from `dnsid-server api-key bootstrap` or from `DNSID_ROOT_API_KEY_HASH` (2.8); the `/v2/api-keys` routes and the `dnsid api-key` command let a self-hoster mint more. A server with no authenticator configured refuses to start unless `--allow-insecure-anonymous` is passed, which installs an accept-all principal and warns on every start. The local profile uses that flag.
 
 An importer with human users adds a **session authenticator** (reads the session cookie or bearer, validates it with its identity provider, resolves the tenant, sets `Cookie: true`) plus a route group for login. None of that enters the module.
 
@@ -427,7 +427,7 @@ How features a larger service might add attach. P = in-process plugin implementi
 | Durable workflow engine | P | `api.Workflows` | A small adapter; the worker is a process role. |
 | Human sessions, organisations, users | X + P | `Authenticator`; route groups | Organisations are the importer's; the server sets `Principal.TenantID` to the default tenant. |
 | Billing and entitlements | P | `WithCreateGate` | Must run inside `POST /agent`'s transaction. |
-| API keys | here | `/api/v1/api-keys`, `dnsid api-key` | Organisation-scoped routes and a management UI are an importer's. |
+| API keys | here | `/v2/api-keys`, `dnsid api-key` | Organisation-scoped routes and a management UI are an importer's. |
 | Managed zones | here | `WithManagedZoneResolver`, `WithDNSPublisher`, `WithJWKSPublisher/Reader`, `WithIdentityRecordSigner`, `WithHostHandler` | The default registration path (2.12). |
 | Hosted multi-tenant zone tier | X + P | `WithManagedTier`, a zones route group, a naming scheme | Salted names, caps, ACME, billing (5.1). |
 | Domain purchase at registration | X | a route group; a domain store; its own workflow | Purchase, budgets, ACME. |
@@ -645,8 +645,8 @@ What decides it: whether anyone needs to run the log separately from the registr
 
 ### 7.1 Co-signing
 
-Not in the first release. A registry-signed witness JWT over an agent identity with one-time-use `jti` enforcement, served at `POST /api/v1/cosign`. Shipping it is a matter of generating the co-sign Ed25519 key on the volume (2.14) and mounting the route through `WithHandler` (3.2). Until then the route is not mounted and the key is not generated.
+Not in the first release. A registry-signed witness JWT over an agent identity with one-time-use `jti` enforcement, served at `POST /v2/cosign`. Shipping it is a matter of generating the co-sign Ed25519 key on the volume (2.14) and mounting the route through `WithHandler` (3.2). Until then the route is not mounted and the key is not generated.
 
 ## Appendix A. Route inventory
 
-`GET /health`, `/status`, `/version`, `/metrics` (Prometheus); `GET /v1/status/{domain}`; `GET /.well-known/openid-configuration`, `/.well-known/jwks.json`, `/.well-known/dnsid/entity.jwks`, `/.well-known/http-message-signatures-directory`, `/.well-known/openapi.json`; `GET /docs`; `POST /token`; tlog `GET /checkpoint`, `/tile/*`, `/entries/*`, `/dnsid-policy`, `/streams/{fqdn}`; `POST /api/v1/verify`; `/api/v1/api-keys` (create, list, revoke; 2.8); under `/api/v1/agent`: `POST /`, `GET /`, `GET /{fqdn}/status`, `GET /{fqdn}/events`, `POST /{fqdn}/verify`, `/{fqdn}/challenge`, `/{fqdn}/revoke`, `/{fqdn}/retire`, `/{fqdn}/reject`, `/{fqdn}/cancel`, `/{fqdn}/renew`, `/{fqdn}/record`, `/{fqdn}/signature`, `/{fqdn}/republish`, `/{fqdn}/tlog/issuance/prepare`, `/{fqdn}/tlog/key-rotation/prepare`, `/{fqdn}/tlog/events`; host-routed per-agent JWKS, OIDC discovery and Web Bot Auth directory. `POST /api/v1/cosign` is deferred (section 7).
+`GET /health`, `/status`, `/version`, `/metrics` (Prometheus); `GET /v1/status/{domain}`; `GET /.well-known/openid-configuration`, `/.well-known/jwks.json`, `/.well-known/dnsid/entity.jwks`, `/.well-known/http-message-signatures-directory`, `/.well-known/openapi.json`; `GET /docs`; `POST /token`; tlog `GET /checkpoint`, `/tile/*`, `/entries/*`, `/dnsid-policy`, `/streams/{fqdn}`; `POST /v2/verify`; `/v2/api-keys` (create, list, revoke; 2.8); under `/v2/agent`: `POST /`, `GET /`, `GET /{fqdn}/status`, `GET /{fqdn}/events`, `POST /{fqdn}/verify`, `/{fqdn}/challenge`, `/{fqdn}/revoke`, `/{fqdn}/retire`, `/{fqdn}/reject`, `/{fqdn}/cancel`, `/{fqdn}/renew`, `/{fqdn}/record`, `/{fqdn}/signature`, `/{fqdn}/republish`, `/{fqdn}/tlog/issuance/prepare`, `/{fqdn}/tlog/key-rotation/prepare`, `/{fqdn}/tlog/events`; host-routed per-agent JWKS, OIDC discovery and Web Bot Auth directory. `POST /v2/cosign` is deferred (section 7).

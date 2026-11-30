@@ -30,7 +30,7 @@ func TestBodyLimit(t *testing.T) {
 	h := New(Deps{Authenticator: anonymous, MaxRequestBytes: 64})
 	post := func(body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/agent/a.example.test/signature", strings.NewReader(body)))
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v2/agent/a.example.test/signature", strings.NewReader(body)))
 		return rec
 	}
 

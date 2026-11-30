@@ -353,7 +353,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		_, _ = w.Write([]byte("# TYPE http_requests_total counter\nhttp_requests_total{method=\"GET\",route=\"/health\",status_code=\"200\"} 1\n"))
 	})
-	mux.HandleFunc("POST /api/v1/agent", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v2/agent", func(w http.ResponseWriter, r *http.Request) {
 		raw, err := io.ReadAll(r.Body)
 		// assert and return, not require: the handler runs on the
 		// server's goroutine, where FailNow is undefined.
@@ -399,7 +399,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		_, _ = w.Write([]byte(`{"id":"` + fqdn + `","domain":"` + fqdn + `","status":"VERIFICATION","status_url":"u","publication_config":{"log_ref":"` + ref + `"},"issuance_entry":"` +
 			base64.StdEncoding.EncodeToString(prepared) + `"}`))
 	})
-	mux.HandleFunc("GET /api/v1/agent", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v2/agent", func(w http.ResponseWriter, r *http.Request) {
 		names := []string{fqdn, "b." + zone}
 		limit := 50
 		if v := r.URL.Query().Get("limit"); v != "" {
@@ -432,7 +432,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		page["agents"] = entries
 		_ = json.NewEncoder(w).Encode(page)
 	})
-	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v2/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != fqdn {
 			refuse(w, http.StatusNotFound, "not_found")
 			return
@@ -470,7 +470,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		body["status"], body["protocolStatus"] = status, protocol
 		_ = json.NewEncoder(w).Encode(body)
 	})
-	mux.HandleFunc("GET /api/v1/agent/{fqdn}/tlog/issuance/prepare", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v2/agent/{fqdn}/tlog/issuance/prepare", func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.PathValue("fqdn") != fqdn:
 			refuse(w, http.StatusNotFound, "not_found")
@@ -482,7 +482,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 			_, _ = w.Write(prepared)
 		}
 	})
-	mux.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/events", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v2/agent/{fqdn}/tlog/events", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != fqdn {
 			refuse(w, http.StatusNotFound, "not_found")
 			return
@@ -559,7 +559,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = fmt.Fprintf(w, `{"state":"submitting","entry_hash":%q}`, dnsidcrypto.EntryHash(entry))
 	})
-	mux.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v2/agent/{fqdn}/tlog/key-rotation/prepare", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Previous string          `json:"previous_key_id"`
 			Key      json.RawMessage `json:"public_key"`
@@ -605,7 +605,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 			_, _ = w.Write(entry)
 		}
 	})
-	mux.HandleFunc("POST /api/v1/agent/{fqdn}/revoke", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v2/agent/{fqdn}/revoke", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			AgentID string `json:"agent_id"`
 			Reason  string `json:"reason"`
@@ -629,7 +629,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 			revoke(w, reason)
 		}
 	})
-	mux.HandleFunc("POST /api/v1/agent/{fqdn}/cancel", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v2/agent/{fqdn}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.PathValue("fqdn") != fqdn:
 			refuse(w, http.StatusNotFound, "not_found")
@@ -642,7 +642,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 			revoke(w, "cessationOfOperation")
 		}
 	})
-	mux.HandleFunc("POST /api/v1/agent/{fqdn}/retire", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v2/agent/{fqdn}/retire", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			AgentID string `json:"agent_id"`
 		}
@@ -667,7 +667,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 			_, _ = w.Write(lifecycle)
 		}
 	})
-	mux.HandleFunc("POST /api/v1/agent/{fqdn}/record", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v2/agent/{fqdn}/record", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != fqdn {
 			refuse(w, http.StatusNotFound, "not_found")
 			return
@@ -676,7 +676,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		rec.LogRef = ref
 		_ = json.NewEncoder(w).Encode(map[string]any{"fqdn": fqdn, "signingKid": entityKid, "canonicalContent": string(rec.CanonicalContent()), "tags": dnsid.Tags(rec)})
 	})
-	mux.HandleFunc("POST /api/v1/agent/{fqdn}/signature", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v2/agent/{fqdn}/signature", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != fqdn {
 			refuse(w, http.StatusNotFound, "not_found")
 			return
@@ -809,7 +809,7 @@ const (
 )
 
 // tokenStub is stub behind the token authenticator's rule: a request under
-// /api/v1 or to /metrics needs Bearer and stubToken or stubAdminToken, and
+// /v2 or to /metrics needs Bearer and stubToken or stubAdminToken, and
 // gets 401 unauthorized with WWW-Authenticate: Bearer otherwise.
 func tokenStub(t *testing.T) string {
 	t.Helper()
@@ -819,7 +819,7 @@ func tokenStub(t *testing.T) string {
 	proxy := httputil.NewSingleHostReverseProxy(next)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
-		guarded := r.URL.Path == "/api/v1" || strings.HasPrefix(r.URL.Path, "/api/v1/") || r.URL.Path == "/metrics"
+		guarded := r.URL.Path == "/v2" || strings.HasPrefix(r.URL.Path, "/v2/") || r.URL.Path == "/metrics"
 		if guarded && auth != "Bearer "+stubToken && auth != "Bearer "+stubAdminToken {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			w.WriteHeader(http.StatusUnauthorized)
@@ -1237,7 +1237,7 @@ func TestSpecSuite(t *testing.T) {
 		resolver := stubNameserver(t, func() string { return "" })
 		code, stdout, _ := runArgs(t, "--base-url", refusing.URL, "--resolver", resolver, "spec")
 		require.Equal(t, 1, code)
-		assert.Contains(t, stdout, "registering an agent for the spec suite: POST /api/v1/agent returned HTTP 503 unavailable: later, want 201")
+		assert.Contains(t, stdout, "registering an agent for the spec suite: POST /v2/agent returned HTTP 503 unavailable: later, want 201")
 		assert.Contains(t, stdout, "\n0 passed, 7 failed, 0 skipped\n")
 	})
 
@@ -1258,7 +1258,7 @@ func stubCounting(t *testing.T, registrations, submissions *int) (string, func()
 	t.Helper()
 	url, record := stub(t, true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/agent" {
+		if r.Method == http.MethodPost && r.URL.Path == "/v2/agent" {
 			*registrations++
 		}
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/tlog/events") {

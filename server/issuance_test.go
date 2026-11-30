@@ -116,7 +116,7 @@ func postEntry(t *testing.T, h http.Handler, fqdn, route, key string, body []byt
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/"+fqdn+"/tlog/"+route, reader)
+	req := httptest.NewRequest(http.MethodPost, "/v2/agent/"+fqdn+"/tlog/"+route, reader)
 	req.Host = "registry.example.test"
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -135,7 +135,7 @@ func postEntry(t *testing.T, h http.Handler, fqdn, route, key string, body []byt
 // with its body read, checked against the contract.
 func getPrepared(t *testing.T, h http.Handler, fqdn string) (*http.Response, []byte) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/agent/"+fqdn+"/tlog/issuance/prepare", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v2/agent/"+fqdn+"/tlog/issuance/prepare", nil)
 	req.Host = "registry.example.test"
 	resp := serve(t, h, req)
 	defer resp.Body.Close()
@@ -209,7 +209,7 @@ func runRegistry(t *testing.T, r *registry.Registry) {
 func waitAccepted(t *testing.T, h http.Handler) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/agent/"+issuanceFQDN+"/status", nil)
+		req := httptest.NewRequest(http.MethodGet, "/v2/agent/"+issuanceFQDN+"/status", nil)
 		req.Host = "registry.example.test"
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -221,7 +221,7 @@ func waitAccepted(t *testing.T, h http.Handler) {
 
 func agentStatus(t *testing.T, h http.Handler) generated.AgentDetail {
 	t.Helper()
-	resp := serveOn(t, h, "registry.example.test", "/api/v1/agent/"+issuanceFQDN+"/status")
+	resp := serveOn(t, h, "registry.example.test", "/v2/agent/"+issuanceFQDN+"/status")
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var detail generated.AgentDetail
@@ -505,7 +505,7 @@ func TestSubmitLogUnavailableLogs(t *testing.T) {
 	require.Equalf(t, http.StatusServiceUnavailable, resp.StatusCode, "body: %s", body)
 	assert.Equal(t, "tlog_unavailable", errorBody(t, body).Error)
 	line := logs.String()
-	assert.True(t, strings.HasPrefix(line, `level=ERROR msg="request failed" method=POST path=/api/v1/agent/`+issuanceFQDN+`/tlog/events status=503 error=`), line)
+	assert.True(t, strings.HasPrefix(line, `level=ERROR msg="request failed" method=POST path=/v2/agent/`+issuanceFQDN+`/tlog/events status=503 error=`), line)
 	assert.Contains(t, line, assert.AnError.Error())
 	assert.Equal(t, 1, strings.Count(line, "\n"), "one line")
 }

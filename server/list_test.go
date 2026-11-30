@@ -35,7 +35,7 @@ import (
 // returns the response.
 func list(t *testing.T, h http.Handler, query url.Values) *http.Response {
 	t.Helper()
-	target := "/api/v1/agent"
+	target := "/v2/agent"
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}

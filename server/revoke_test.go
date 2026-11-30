@@ -76,7 +76,7 @@ func lifecycleWith(t *testing.T, ctx context.Context, h http.Handler, route, bod
 	if body != "" {
 		reader = strings.NewReader(body)
 	}
-	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/agent/"+issuanceFQDN+"/"+route, reader)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v2/agent/"+issuanceFQDN+"/"+route, reader)
 	req.Host = "registry.example.test"
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -194,7 +194,7 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 	})
 	t.Run("unknown agent", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/other.agents.example.test/cancel", nil)
+		req := httptest.NewRequest(http.MethodPost, "/v2/agent/other.agents.example.test/cancel", nil)
 		req.Host = "registry.example.test"
 		resp := serve(t, h, req)
 		defer resp.Body.Close()

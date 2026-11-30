@@ -29,7 +29,7 @@ import (
 // prefixes each entry with a uint16 length, so no entry can be longer.
 const maxEntryBytes = math.MaxUint16
 
-// PrepareIssuance answers GET /api/v1/agent/{fqdn}/tlog/issuance/prepare
+// PrepareIssuance answers GET /v2/agent/{fqdn}/tlog/issuance/prepare
 // with the agent's ISSUANCE entry as the registry prepared and signed it
 // at the registration, for the agent to countersign and submit unchanged.
 // It creates nothing. A name the registry does not hold is 404 not_found,
@@ -59,7 +59,7 @@ func (e issuanceEntry) VisitPrepareIssuanceResponse(w http.ResponseWriter) error
 	return writePreparedEntry(w, e)
 }
 
-// SubmitPreparedEvent answers POST /api/v1/agent/{fqdn}/tlog/events:
+// SubmitPreparedEvent answers POST /v2/agent/{fqdn}/tlog/events:
 // the body is a prepared entry the agent signed, an ISSUANCE with its
 // countersignature or a KEY_ROTATION with its previous and new keys'
 // signatures, which the registry journals and appends on its own. It

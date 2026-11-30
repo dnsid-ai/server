@@ -18,45 +18,45 @@ import (
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
-	// ListAgents List agents with cursor-based pagination
-	// (GET /api/v1/agent)
-	ListAgents(w http.ResponseWriter, r *http.Request, params ListAgentsParams)
-	// CreateAgent Register an agent
-	// (POST /api/v1/agent)
-	CreateAgent(w http.ResponseWriter, r *http.Request)
-	// CancelAgent Cancel a registration in progress
-	// (POST /api/v1/agent/{fqdn}/cancel)
-	CancelAgent(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
-	// GetIdentityRecord Canonical record content to sign
-	// (POST /api/v1/agent/{fqdn}/record)
-	GetIdentityRecord(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
-	// RejectAgent Reject a registration in progress
-	// (POST /api/v1/agent/{fqdn}/reject)
-	RejectAgent(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
-	// RetireAgent Retire an ACTIVE agent
-	// (POST /api/v1/agent/{fqdn}/retire)
-	RetireAgent(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
-	// RevokeAgent Revoke an agent
-	// (POST /api/v1/agent/{fqdn}/revoke)
-	RevokeAgent(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
-	// SubmitSignature Submit the entity signature over the record
-	// (POST /api/v1/agent/{fqdn}/signature)
-	SubmitSignature(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
-	// GetAgentStatus Get an agent
-	// (GET /api/v1/agent/{fqdn}/status)
-	GetAgentStatus(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
-	// SubmitPreparedEvent Submit a signed log entry
-	// (POST /api/v1/agent/{fqdn}/tlog/events)
-	SubmitPreparedEvent(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params SubmitPreparedEventParams)
-	// PrepareIssuance Read the prepared ISSUANCE log entry
-	// (GET /api/v1/agent/{fqdn}/tlog/issuance/prepare)
-	PrepareIssuance(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
-	// PrepareKeyRotation Prepare a KEY_ROTATION log entry
-	// (POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare)
-	PrepareKeyRotation(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params PrepareKeyRotationParams)
 	// GetHealth Health check
 	// (GET /health)
 	GetHealth(w http.ResponseWriter, r *http.Request)
+	// ListAgents List agents with cursor-based pagination
+	// (GET /v2/agent)
+	ListAgents(w http.ResponseWriter, r *http.Request, params ListAgentsParams)
+	// CreateAgent Register an agent
+	// (POST /v2/agent)
+	CreateAgent(w http.ResponseWriter, r *http.Request)
+	// CancelAgent Cancel a registration in progress
+	// (POST /v2/agent/{fqdn}/cancel)
+	CancelAgent(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
+	// GetIdentityRecord Canonical record content to sign
+	// (POST /v2/agent/{fqdn}/record)
+	GetIdentityRecord(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
+	// RejectAgent Reject a registration in progress
+	// (POST /v2/agent/{fqdn}/reject)
+	RejectAgent(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
+	// RetireAgent Retire an ACTIVE agent
+	// (POST /v2/agent/{fqdn}/retire)
+	RetireAgent(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
+	// RevokeAgent Revoke an agent
+	// (POST /v2/agent/{fqdn}/revoke)
+	RevokeAgent(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
+	// SubmitSignature Submit the entity signature over the record
+	// (POST /v2/agent/{fqdn}/signature)
+	SubmitSignature(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
+	// GetAgentStatus Get an agent
+	// (GET /v2/agent/{fqdn}/status)
+	GetAgentStatus(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
+	// SubmitPreparedEvent Submit a signed log entry
+	// (POST /v2/agent/{fqdn}/tlog/events)
+	SubmitPreparedEvent(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params SubmitPreparedEventParams)
+	// PrepareIssuance Read the prepared ISSUANCE log entry
+	// (GET /v2/agent/{fqdn}/tlog/issuance/prepare)
+	PrepareIssuance(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
+	// PrepareKeyRotation Prepare a KEY_ROTATION log entry
+	// (POST /v2/agent/{fqdn}/tlog/key-rotation/prepare)
+	PrepareKeyRotation(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params PrepareKeyRotationParams)
 	// GetVersion Build version
 	// (GET /version)
 	GetVersion(w http.ResponseWriter, r *http.Request)
@@ -70,6 +70,20 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetHealth operation middleware
+func (siw *ServerInterfaceWrapper) GetHealth(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetHealth(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListAgents operation middleware
 func (siw *ServerInterfaceWrapper) ListAgents(w http.ResponseWriter, r *http.Request) {
@@ -439,20 +453,6 @@ func (siw *ServerInterfaceWrapper) PrepareKeyRotation(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
-// GetHealth operation middleware
-func (siw *ServerInterfaceWrapper) GetHealth(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetHealth(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // GetVersion operation middleware
 func (siw *ServerInterfaceWrapper) GetVersion(w http.ResponseWriter, r *http.Request) {
 
@@ -589,18 +589,18 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/health", wrapper.GetHealth)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/version", wrapper.GetVersion)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/agent", wrapper.ListAgents)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent", wrapper.CreateAgent)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/agent/{fqdn}/status", wrapper.GetAgentStatus)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/record", wrapper.GetIdentityRecord)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/signature", wrapper.SubmitSignature)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/revoke", wrapper.RevokeAgent)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/cancel", wrapper.CancelAgent)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/retire", wrapper.RetireAgent)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/reject", wrapper.RejectAgent)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/agent/{fqdn}/tlog/issuance/prepare", wrapper.PrepareIssuance)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/tlog/key-rotation/prepare", wrapper.PrepareKeyRotation)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/agent/{fqdn}/tlog/events", wrapper.SubmitPreparedEvent)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/agent", wrapper.ListAgents)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent", wrapper.CreateAgent)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/agent/{fqdn}/status", wrapper.GetAgentStatus)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/record", wrapper.GetIdentityRecord)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/signature", wrapper.SubmitSignature)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/revoke", wrapper.RevokeAgent)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/cancel", wrapper.CancelAgent)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/retire", wrapper.RetireAgent)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/reject", wrapper.RejectAgent)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/agent/{fqdn}/tlog/issuance/prepare", wrapper.PrepareIssuance)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/tlog/key-rotation/prepare", wrapper.PrepareKeyRotation)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/tlog/events", wrapper.SubmitPreparedEvent)
 
 	return m
 }
@@ -616,6 +616,41 @@ type NotFoundJSONResponse ErrorResponse
 type UnauthorizedJSONResponse ErrorResponse
 
 type WrongStateJSONResponse ErrorResponse
+
+type GetHealthRequestObject struct {
+}
+
+type GetHealthResponseObject interface {
+	VisitGetHealthResponse(w http.ResponseWriter) error
+}
+
+type GetHealth200JSONResponse HealthResponse
+
+func (response GetHealth200JSONResponse) VisitGetHealthResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetHealth503JSONResponse HealthResponse
+
+func (response GetHealth503JSONResponse) VisitGetHealthResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type ListAgentsRequestObject struct {
 	Params ListAgentsParams
@@ -1893,41 +1928,6 @@ func (response PrepareKeyRotationdefaultJSONResponse) VisitPrepareKeyRotationRes
 	return err
 }
 
-type GetHealthRequestObject struct {
-}
-
-type GetHealthResponseObject interface {
-	VisitGetHealthResponse(w http.ResponseWriter) error
-}
-
-type GetHealth200JSONResponse HealthResponse
-
-func (response GetHealth200JSONResponse) VisitGetHealthResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetHealth503JSONResponse HealthResponse
-
-func (response GetHealth503JSONResponse) VisitGetHealthResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(503)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type GetVersionRequestObject struct {
 }
 
@@ -1951,45 +1951,45 @@ func (response GetVersion200JSONResponse) VisitGetVersionResponse(w http.Respons
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
-	// ListAgents List agents with cursor-based pagination
-	// (GET /api/v1/agent)
-	ListAgents(ctx context.Context, request ListAgentsRequestObject) (ListAgentsResponseObject, error)
-	// CreateAgent Register an agent
-	// (POST /api/v1/agent)
-	CreateAgent(ctx context.Context, request CreateAgentRequestObject) (CreateAgentResponseObject, error)
-	// CancelAgent Cancel a registration in progress
-	// (POST /api/v1/agent/{fqdn}/cancel)
-	CancelAgent(ctx context.Context, request CancelAgentRequestObject) (CancelAgentResponseObject, error)
-	// GetIdentityRecord Canonical record content to sign
-	// (POST /api/v1/agent/{fqdn}/record)
-	GetIdentityRecord(ctx context.Context, request GetIdentityRecordRequestObject) (GetIdentityRecordResponseObject, error)
-	// RejectAgent Reject a registration in progress
-	// (POST /api/v1/agent/{fqdn}/reject)
-	RejectAgent(ctx context.Context, request RejectAgentRequestObject) (RejectAgentResponseObject, error)
-	// RetireAgent Retire an ACTIVE agent
-	// (POST /api/v1/agent/{fqdn}/retire)
-	RetireAgent(ctx context.Context, request RetireAgentRequestObject) (RetireAgentResponseObject, error)
-	// RevokeAgent Revoke an agent
-	// (POST /api/v1/agent/{fqdn}/revoke)
-	RevokeAgent(ctx context.Context, request RevokeAgentRequestObject) (RevokeAgentResponseObject, error)
-	// SubmitSignature Submit the entity signature over the record
-	// (POST /api/v1/agent/{fqdn}/signature)
-	SubmitSignature(ctx context.Context, request SubmitSignatureRequestObject) (SubmitSignatureResponseObject, error)
-	// GetAgentStatus Get an agent
-	// (GET /api/v1/agent/{fqdn}/status)
-	GetAgentStatus(ctx context.Context, request GetAgentStatusRequestObject) (GetAgentStatusResponseObject, error)
-	// SubmitPreparedEvent Submit a signed log entry
-	// (POST /api/v1/agent/{fqdn}/tlog/events)
-	SubmitPreparedEvent(ctx context.Context, request SubmitPreparedEventRequestObject) (SubmitPreparedEventResponseObject, error)
-	// PrepareIssuance Read the prepared ISSUANCE log entry
-	// (GET /api/v1/agent/{fqdn}/tlog/issuance/prepare)
-	PrepareIssuance(ctx context.Context, request PrepareIssuanceRequestObject) (PrepareIssuanceResponseObject, error)
-	// PrepareKeyRotation Prepare a KEY_ROTATION log entry
-	// (POST /api/v1/agent/{fqdn}/tlog/key-rotation/prepare)
-	PrepareKeyRotation(ctx context.Context, request PrepareKeyRotationRequestObject) (PrepareKeyRotationResponseObject, error)
 	// GetHealth Health check
 	// (GET /health)
 	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
+	// ListAgents List agents with cursor-based pagination
+	// (GET /v2/agent)
+	ListAgents(ctx context.Context, request ListAgentsRequestObject) (ListAgentsResponseObject, error)
+	// CreateAgent Register an agent
+	// (POST /v2/agent)
+	CreateAgent(ctx context.Context, request CreateAgentRequestObject) (CreateAgentResponseObject, error)
+	// CancelAgent Cancel a registration in progress
+	// (POST /v2/agent/{fqdn}/cancel)
+	CancelAgent(ctx context.Context, request CancelAgentRequestObject) (CancelAgentResponseObject, error)
+	// GetIdentityRecord Canonical record content to sign
+	// (POST /v2/agent/{fqdn}/record)
+	GetIdentityRecord(ctx context.Context, request GetIdentityRecordRequestObject) (GetIdentityRecordResponseObject, error)
+	// RejectAgent Reject a registration in progress
+	// (POST /v2/agent/{fqdn}/reject)
+	RejectAgent(ctx context.Context, request RejectAgentRequestObject) (RejectAgentResponseObject, error)
+	// RetireAgent Retire an ACTIVE agent
+	// (POST /v2/agent/{fqdn}/retire)
+	RetireAgent(ctx context.Context, request RetireAgentRequestObject) (RetireAgentResponseObject, error)
+	// RevokeAgent Revoke an agent
+	// (POST /v2/agent/{fqdn}/revoke)
+	RevokeAgent(ctx context.Context, request RevokeAgentRequestObject) (RevokeAgentResponseObject, error)
+	// SubmitSignature Submit the entity signature over the record
+	// (POST /v2/agent/{fqdn}/signature)
+	SubmitSignature(ctx context.Context, request SubmitSignatureRequestObject) (SubmitSignatureResponseObject, error)
+	// GetAgentStatus Get an agent
+	// (GET /v2/agent/{fqdn}/status)
+	GetAgentStatus(ctx context.Context, request GetAgentStatusRequestObject) (GetAgentStatusResponseObject, error)
+	// SubmitPreparedEvent Submit a signed log entry
+	// (POST /v2/agent/{fqdn}/tlog/events)
+	SubmitPreparedEvent(ctx context.Context, request SubmitPreparedEventRequestObject) (SubmitPreparedEventResponseObject, error)
+	// PrepareIssuance Read the prepared ISSUANCE log entry
+	// (GET /v2/agent/{fqdn}/tlog/issuance/prepare)
+	PrepareIssuance(ctx context.Context, request PrepareIssuanceRequestObject) (PrepareIssuanceResponseObject, error)
+	// PrepareKeyRotation Prepare a KEY_ROTATION log entry
+	// (POST /v2/agent/{fqdn}/tlog/key-rotation/prepare)
+	PrepareKeyRotation(ctx context.Context, request PrepareKeyRotationRequestObject) (PrepareKeyRotationResponseObject, error)
 	// GetVersion Build version
 	// (GET /version)
 	GetVersion(ctx context.Context, request GetVersionRequestObject) (GetVersionResponseObject, error)
@@ -2032,6 +2032,30 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// GetHealth operation middleware
+func (sh *strictHandler) GetHealth(w http.ResponseWriter, r *http.Request) {
+	var request GetHealthRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetHealth(ctx, request.(GetHealthRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetHealth")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetHealthResponseObject); ok {
+		if err := validResponse.VisitGetHealthResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // ListAgents operation middleware
@@ -2388,30 +2412,6 @@ func (sh *strictHandler) PrepareKeyRotation(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PrepareKeyRotationResponseObject); ok {
 		if err := validResponse.VisitPrepareKeyRotationResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// GetHealth operation middleware
-func (sh *strictHandler) GetHealth(w http.ResponseWriter, r *http.Request) {
-	var request GetHealthRequestObject
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.GetHealth(ctx, request.(GetHealthRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetHealth")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(GetHealthResponseObject); ok {
-		if err := validResponse.VisitGetHealthResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

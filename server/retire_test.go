@@ -120,7 +120,7 @@ func TestRetireRouteRefuses(t *testing.T) {
 	})
 	t.Run("unknown agent", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/other.agents.example.test/retire", strings.NewReader(retireBody("other.agents.example.test")))
+		req := httptest.NewRequest(http.MethodPost, "/v2/agent/other.agents.example.test/retire", strings.NewReader(retireBody("other.agents.example.test")))
 		req.Host = "registry.example.test"
 		req.Header.Set("Content-Type", "application/json")
 		resp := serve(t, h, req)

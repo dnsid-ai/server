@@ -120,7 +120,7 @@ func TestAgentRegisterCorpusFails(t *testing.T) {
 		stub   stubRegistrar
 		detail string
 	}{
-		"accepts everything":   {stubRegistrar{lenient: true}, "POST /api/v1/agent with register-private-key.json returned HTTP 201, want 400"},
+		"accepts everything":   {stubRegistrar{lenient: true}, "POST /v2/agent with register-private-key.json returned HTTP 201, want 400"},
 		"wrong status":         {stubRegistrar{refuse: answer{http.StatusUnprocessableEntity, badRequest}}, "with register-self-managed.json returned HTTP 422, want 403"},
 		"refuses without JSON": {stubRegistrar{refuse: answer{http.StatusBadRequest, "bad request\n"}}, "with register-not-json.txt body is not the expected JSON"},
 		"refuses without code": {stubRegistrar{refuse: answer{http.StatusBadRequest, `{"message":"no"}`}}, "with register-empty.txt returned no error code"},

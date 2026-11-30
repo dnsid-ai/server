@@ -160,7 +160,7 @@ const dnsTimeout = 5 * time.Second
 const (
 	healthPath  = "/health"
 	versionPath = "/version"
-	agentsPath  = "/api/v1/agent/"
+	agentsPath  = "/v2/agent/"
 )
 
 // Snapshot reads the state for agent, "" for none.

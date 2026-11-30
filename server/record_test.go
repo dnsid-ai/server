@@ -60,7 +60,7 @@ func recordServer(t *testing.T) (http.Handler, *registry.Registry, *sqlite.Store
 // response, checked against the document by serve.
 func post(t *testing.T, h http.Handler, fqdn, route, body string) *http.Response {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/"+fqdn+"/"+route, strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/v2/agent/"+fqdn+"/"+route, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	return serve(t, h, req)
 }

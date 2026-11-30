@@ -34,7 +34,7 @@ import (
 // no Registry.
 var errNoRegistry = errors.New("server: no registry configured")
 
-// CreateAgent answers POST /api/v1/agent: it registers a managed agent in
+// CreateAgent answers POST /v2/agent: it registers a managed agent in
 // PROVISIONING and answers its ISSUANCE entry, which the agent
 // countersigns and submits to become ACTIVE (ADR 0001). A self-managed
 // registration is self_managed_disabled until slice 13.
@@ -101,7 +101,7 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 	return created, nil
 }
 
-// GetAgentStatus answers GET /api/v1/agent/{fqdn}/status with the agent in
+// GetAgentStatus answers GET /v2/agent/{fqdn}/status with the agent in
 // the contract's AgentDetail shape, with its chain head and
 // chain_record_status. A name the registry does not hold, or that is not a
 // name at all, is 404 not_found, since the route exists and the agent does
@@ -204,7 +204,7 @@ func (s *server) refuseCreate(status int, key errorKey, message string) generate
 
 // statusPath is the reference API's status route for an agent.
 func statusPath(fqdn string) string {
-	return "/api/v1/agent/" + url.PathEscape(fqdn) + "/status"
+	return "/v2/agent/" + url.PathEscape(fqdn) + "/status"
 }
 
 // displayName is the Unicode form of an FQDN, for domain_display. A name

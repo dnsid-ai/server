@@ -41,7 +41,7 @@ var specReasons = map[generated.RevocationReason]string{
 	generated.RevocationReasonKeyCompromise: "keyCompromise",
 }
 
-// RevokeAgent answers POST /api/v1/agent/{fqdn}/revoke with 200 and the
+// RevokeAgent answers POST /v2/agent/{fqdn}/revoke with 200 and the
 // agent's status, CANCELLED when it had nothing submitted, with a
 // status_note while its entries are pending; the same reason again
 // answers the same. An agent_id that is not the agent is 409 wrong_agent,
@@ -71,7 +71,7 @@ func (s *server) RevokeAgent(ctx context.Context, req generated.RevokeAgentReque
 	return generated.RevokeAgent200JSONResponse(lifecycleResponse(agent, pending)), nil
 }
 
-// CancelAgent answers POST /api/v1/agent/{fqdn}/cancel, a revoke with
+// CancelAgent answers POST /v2/agent/{fqdn}/cancel, a revoke with
 // owner_request of an agent with nothing submitted, with CANCELLED. An
 // agent whose ISSUANCE is submitted or issued is 409 wrong_state; the
 // other answers are as on the revoke route.

@@ -38,11 +38,11 @@ import (
 
 // The reference API's log write routes for an agent.
 func issuancePreparePath(fqdn string) string {
-	return "/api/v1/agent/" + url.PathEscape(fqdn) + "/tlog/issuance/prepare"
+	return "/v2/agent/" + url.PathEscape(fqdn) + "/tlog/issuance/prepare"
 }
 
 func eventsPath(fqdn string) string {
-	return "/api/v1/agent/" + url.PathEscape(fqdn) + "/tlog/events"
+	return "/v2/agent/" + url.PathEscape(fqdn) + "/tlog/events"
 }
 
 // registeredAt reads the agent's status, keeps its publication_config

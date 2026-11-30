@@ -41,7 +41,7 @@ func TestRecorderRecordsEachExchange(t *testing.T) {
 	target := conformance.Target{BaseURL: srv.URL, HTTPClient: &http.Client{Transport: rec}}
 	ctx := WithStep(context.Background(), "step-1")
 
-	status, _, body, err := target.Post(ctx, "/api/v1/agent", []byte(`{"a":1}`))
+	status, _, body, err := target.Post(ctx, "/v2/agent", []byte(`{"a":1}`))
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, status)
 	assert.Contains(t, string(body), `"got":"{\"a\":1}"`, "the transport got the body the recorder read")
@@ -50,7 +50,7 @@ func TestRecorderRecordsEachExchange(t *testing.T) {
 	assert.Equal(t, 1, ex.Seq)
 	assert.Equal(t, "step-1", ex.StepID)
 	assert.Equal(t, http.MethodPost, ex.Method)
-	assert.Equal(t, srv.URL+"/api/v1/agent", ex.URL)
+	assert.Equal(t, srv.URL+"/v2/agent", ex.URL)
 	assert.Empty(t, ex.Host)
 	assert.Equal(t, "application/json", ex.RequestHeader.Get("Content-Type"))
 	assert.Equal(t, `{"a":1}`, string(ex.RequestBody))
@@ -92,7 +92,7 @@ func TestRecorderRecordsTransportFailure(t *testing.T) {
 
 func TestRecorderNoticesTheRegisteredAgent(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/agent" {
+		if r.URL.Path == "/v2/agent" {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"id":"a.test","domain":"a.test"}`))
 			return
@@ -104,10 +104,10 @@ func TestRecorderNoticesTheRegisteredAgent(t *testing.T) {
 	rec := &Recorder{}
 	target := conformance.Target{BaseURL: srv.URL, HTTPClient: &http.Client{Transport: rec}}
 	assert.Empty(t, rec.Agent())
-	_, _, _, err := target.Post(context.Background(), "/api/v1/agent", []byte(`{}`))
+	_, _, _, err := target.Post(context.Background(), "/v2/agent", []byte(`{}`))
 	require.NoError(t, err)
 	assert.Equal(t, "a.test", rec.Agent())
-	_, _, _, err = target.Post(context.Background(), "/api/v1/agent/b.test/record", []byte(`{}`))
+	_, _, _, err = target.Post(context.Background(), "/v2/agent/b.test/record", []byte(`{}`))
 	require.NoError(t, err)
 	assert.Equal(t, "a.test", rec.Agent(), "only a 201 to the registration route names an agent")
 }

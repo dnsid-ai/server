@@ -28,12 +28,12 @@ import (
 )
 
 func TestAnonymous(t *testing.T) {
-	p, err := Anonymous{}.Authenticate(httptest.NewRequest(http.MethodGet, "/api/v1/agent", nil))
+	p, err := Anonymous{}.Authenticate(httptest.NewRequest(http.MethodGet, "/v2/agent", nil))
 	require.NoError(t, err)
 	assert.Equal(t, &server.Principal{Name: "anonymous"}, p)
 
 	var logs bytes.Buffer
 	Anonymous{}.ApplyLogger(slog.New(slog.NewTextHandler(&logs, nil)))
 	assert.Contains(t, logs.String(), "level=WARN")
-	assert.Contains(t, logs.String(), "every request under /api/v1 or to /metrics is accepted")
+	assert.Contains(t, logs.String(), "every request under /v2 or to /metrics is accepted")
 }

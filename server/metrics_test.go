@@ -41,7 +41,7 @@ func TestMetrics(t *testing.T) {
 	h := New(Deps{Metrics: reg, Registry: r, Authenticator: anonymous})
 	fqdn := registerAgent(t, h)
 
-	for _, path := range []string{"/health", "/api/v1/agent/" + fqdn + "/status", "/nope"} {
+	for _, path := range []string{"/health", "/v2/agent/" + fqdn + "/status", "/nope"} {
 		resp, _ := read(t, h, http.MethodGet, path)
 		resp.Body.Close()
 	}
@@ -49,8 +49,8 @@ func TestMetrics(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, body)
 	assert.Contains(t, resp.Header.Get("Content-Type"), "text/plain")
 	assert.Contains(t, body, `http_requests_total{method="GET",route="/health",status_code="200"} 1`+"\n")
-	assert.Contains(t, body, `http_requests_total{method="GET",route="/api/v1/agent/{fqdn}/status",status_code="200"} 1`+"\n")
-	assert.Contains(t, body, `http_requests_total{method="POST",route="/api/v1/agent",status_code="201"} 1`+"\n")
+	assert.Contains(t, body, `http_requests_total{method="GET",route="/v2/agent/{fqdn}/status",status_code="200"} 1`+"\n")
+	assert.Contains(t, body, `http_requests_total{method="POST",route="/v2/agent",status_code="201"} 1`+"\n")
 	assert.Contains(t, body, `http_requests_total{method="GET",route="unmatched",status_code="404"} 1`+"\n")
 	assert.Contains(t, body, `http_request_duration_seconds_count{method="GET",route="/health",status_code="200"} 1`+"\n")
 	assert.NotContains(t, body, fqdn, "a label never takes an agent's name")
