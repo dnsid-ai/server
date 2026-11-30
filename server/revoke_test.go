@@ -118,6 +118,7 @@ func TestRevokeRoutes(t *testing.T) {
 	ctx := context.Background()
 	client := func(t *testing.T, h http.Handler) *dnsid.HTTPRegistryClient {
 		t.Helper()
+		t.Skip(skipSDK)
 		srv := httptest.NewServer(h)
 		t.Cleanup(srv.Close)
 		c, err := dnsid.NewRegistryClientWithOptions(srv.URL, dnsid.WithRegistryHTTPClient(srv.Client()))

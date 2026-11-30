@@ -39,6 +39,7 @@ func retireBody(id string) string {
 // withdrawn, its RETIREMENT in the log, its key still served and its
 // status document RETIRED, and retiring again answers the same.
 func TestRetireRoute(t *testing.T) {
+	t.Skip(skipSDK)
 	ctx := context.Background()
 	l := openTLog(t)
 	h, r, _ := issuanceServer(t, l)

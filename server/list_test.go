@@ -205,6 +205,7 @@ func TestListAgentsRefusals(t *testing.T) {
 // TestListAgentsWithSDK pages through the list with dnsid-go's client,
 // the way the CLI's agent list does, and sees every agent once.
 func TestListAgentsWithSDK(t *testing.T) {
+	t.Skip(skipSDK)
 	r, store := newRegistry(t, "agents.example.test", "example.test")
 	srv := httptest.NewServer(New(Deps{Authenticator: anonymous, Registry: r}))
 	defer srv.Close()
