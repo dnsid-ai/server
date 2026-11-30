@@ -88,6 +88,9 @@ func TestRequireAuth(t *testing.T) {
 
 	for _, deps := range []Deps{{}, {Authenticator: anonymous}} {
 		h := New(deps)
+		resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/api/v1/agent", nil))
+		resp.Body.Close()
+		assert.Equalf(t, http.StatusNotFound, resp.StatusCode, "the old prefix with authenticator %T", deps.Authenticator)
 		for _, path := range []string{"/health", "/version"} {
 			resp := serve(t, h, httptest.NewRequest(http.MethodGet, path, nil))
 			resp.Body.Close()
