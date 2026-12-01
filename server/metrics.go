@@ -25,7 +25,7 @@ import (
 )
 
 // metricsPath is where the server serves Prometheus's text exposition,
-// behind the authenticator as /api/v1 is.
+// behind the authenticator as /v2 is.
 const metricsPath = "/metrics"
 
 // unmatchedRoute is the route label of a request no ServeMux pattern
@@ -89,7 +89,7 @@ func methodLabel(method string) string {
 }
 
 // routeLabel is the ServeMux pattern with its method removed, such as
-// /api/v1/agent/{fqdn}/status, or unmatched when no pattern served the
+// /v2/agent/{fqdn}/status, or unmatched when no pattern served the
 // request. Every CONNECT is unmatched: the mux names a CONNECT's redirect
 // by the request's path, which must never become a label.
 func routeLabel(r *http.Request) string {

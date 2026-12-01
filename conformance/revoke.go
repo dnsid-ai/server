@@ -35,8 +35,8 @@ import (
 // the agent's documents and its stream in the log.
 
 // The reference API's lifecycle routes for an agent.
-func revokePath(fqdn string) string { return "/api/v1/agent/" + url.PathEscape(fqdn) + "/revoke" }
-func cancelPath(fqdn string) string { return "/api/v1/agent/" + url.PathEscape(fqdn) + "/cancel" }
+func revokePath(fqdn string) string { return "/v2/agent/" + url.PathEscape(fqdn) + "/revoke" }
+func cancelPath(fqdn string) string { return "/v2/agent/" + url.PathEscape(fqdn) + "/cancel" }
 
 // revoke posts the revoke route with the agent's id and the reason.
 func (w *world) revoke(ctx context.Context, reason string) error {

@@ -96,7 +96,7 @@ func stubRegistry(t *testing.T) *httptest.Server {
 	mux.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"version":"test"}`))
 	})
-	mux.HandleFunc("GET /api/v1/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v2/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != stubAgent {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -107,14 +107,14 @@ func stubRegistry(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"keys":[` + stubEntityKey + `]}`))
 	})
-	mux.HandleFunc("POST /api/v1/agent/{fqdn}/record", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v2/agent/{fqdn}/record", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			SigningKid string `json:"signingKid"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		_ = json.NewEncoder(w).Encode(map[string]any{"fqdn": stubAgent, "canonicalContent": canonical, "signingKid": req.SigningKid, "tags": map[string]string{}})
 	})
-	mux.HandleFunc("POST /api/v1/agent/{fqdn}/signature", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v2/agent/{fqdn}/signature", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != stubAgent {
 			w.WriteHeader(http.StatusNotFound)
 			return

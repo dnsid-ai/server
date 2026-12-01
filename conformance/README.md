@@ -117,7 +117,7 @@ The tag, `@record-published`, is the name `--tags` selects and the reports use. 
 | Outcome | Meaning |
 |---|---|
 | PASS | Every step passed. |
-| FAIL | A step failed. The report names the step and what came back, for example `POST /api/v1/agent returned HTTP 200 with no error code in the body, want 201`. |
+| FAIL | A step failed. The report names the step and what came back, for example `POST /v2/agent returned HTTP 200 with no error code in the body, want 201`. |
 | SKIPPED | The target said, with a stable error code such as `self_managed_disabled`, that it does not offer what the scenario needs. There is no separate PRECONDITION status; a precondition shows up as a skip that carries its code. |
 | NOT RUN | `--stop-on-failure` stopped the run before this scenario. |
 

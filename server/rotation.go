@@ -26,7 +26,7 @@ import (
 )
 
 // PrepareKeyRotation answers POST
-// /api/v1/agent/{fqdn}/tlog/key-rotation/prepare with the KEY_ROTATION
+// /v2/agent/{fqdn}/tlog/key-rotation/prepare with the KEY_ROTATION
 // entry the registry prepared, for the agent to sign with its current
 // key and the new one; it stores nothing. A new key the registry would
 // not register, the current key or the entity key is 400

@@ -77,7 +77,7 @@ func waitHealthy(t *testing.T, addr string) {
 	t.Fatalf("%s did not answer /health in time", addr)
 }
 
-// getAPI makes a GET to a route under /api/v1 on addr and returns the
+// getAPI makes a GET to a route under /v2 on addr and returns the
 // status and the error body the server answered with.
 func getAPI(t *testing.T, addr, path string) (int, generated.ErrorResponse) {
 	t.Helper()
@@ -292,7 +292,7 @@ func createAgent(t *testing.T, addr string) (int, generated.CreatedAgent) {
 	t.Helper()
 	key, err := json.Marshal(dnsid.GenerateEd25519KeyProvider().JWK())
 	require.NoError(t, err)
-	resp, err := http.Post("http://"+addr+"/api/v1/agent", "application/json",
+	resp, err := http.Post("http://"+addr+"/v2/agent", "application/json",
 		strings.NewReader(`{"managed":true,"public_key":`+string(key)+`}`))
 	require.NoError(t, err)
 	defer resp.Body.Close()
@@ -305,7 +305,7 @@ func createAgent(t *testing.T, addr string) (int, generated.CreatedAgent) {
 // server and returns the status code and the decoded answer.
 func getStatus(t *testing.T, addr, fqdn string) (int, generated.AgentDetail) {
 	t.Helper()
-	resp, err := http.Get("http://" + addr + "/api/v1/agent/" + url.PathEscape(fqdn) + "/status")
+	resp, err := http.Get("http://" + addr + "/v2/agent/" + url.PathEscape(fqdn) + "/status")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	var detail generated.AgentDetail
@@ -333,7 +333,7 @@ func TestServeWithoutFile(t *testing.T) {
 		done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--listen", addr})
 	}()
 	waitHealthy(t, addr)
-	status, body := getAPI(t, addr, "/api/v1/agent")
+	status, body := getAPI(t, addr, "/v2/agent")
 	createStatus, created := createAgent(t, addr)
 	detailStatus, detail := getStatus(t, addr, created.Domain)
 	metricsStatus, metrics := getText(t, addr, "/metrics")
@@ -344,13 +344,13 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Equal(t, http.StatusOK, metricsStatus)
 	assert.Contains(t, metrics, "\ngo_goroutines ")
 	assert.Contains(t, metrics, "\nprocess_resident_memory_bytes ")
-	assert.Contains(t, metrics, `http_requests_total{method="GET",route="/api/v1/agent",status_code="200"} 1`)
+	assert.Contains(t, metrics, `http_requests_total{method="GET",route="/v2/agent",status_code="200"} 1`)
 	assert.Contains(t, metrics, "\ndnsid_pending_log_entries 0\n")
 	assert.NotContains(t, metrics, created.Domain)
 	assert.Equal(t, http.StatusCreated, createStatus)
 	assert.True(t, strings.HasSuffix(created.Domain, "."+localZone), "domain %q is not under the local zone", created.Domain)
 	assert.Equal(t, generated.RegistryStatusVERIFICATION, created.Status)
-	assert.Equal(t, "http://"+addr+"/api/v1/agent/"+created.Domain+"/status", created.StatusUrl)
+	assert.Equal(t, "http://"+addr+"/v2/agent/"+created.Domain+"/status", created.StatusUrl)
 	assert.Equal(t, http.StatusOK, detailStatus)
 	assert.Equal(t, created.Id, detail.Id)
 	assert.Equal(t, generated.RegistryStatusVERIFICATION, detail.Status)
@@ -476,7 +476,7 @@ func TestServeRejectsInvalidZone(t *testing.T) {
 
 // TestServeWithFileRefusesAPIWithoutAuth is the done-when check of step
 // 2.1: a file with no auth block serves health but answers 401 on every
-// /api/v1 request, in the contract's error shape. It logs the file
+// /v2 request, in the contract's error shape. It logs the file
 // signer's warning and not the anonymous one.
 func TestServeWithFileRefusesAPIWithoutAuth(t *testing.T) {
 	logs := captureLog(t)
@@ -488,7 +488,7 @@ func TestServeWithFileRefusesAPIWithoutAuth(t *testing.T) {
 		done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--config", path})
 	}()
 	waitHealthy(t, addr)
-	status, body := getAPI(t, addr, "/api/v1/agent")
+	status, body := getAPI(t, addr, "/v2/agent")
 	cancel()
 	require.NoError(t, <-done)
 	assert.Equal(t, http.StatusUnauthorized, status)
@@ -512,10 +512,10 @@ func TestServeWithAnonymousFile(t *testing.T) {
 		done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--config", path})
 	}()
 	waitHealthy(t, addr)
-	status, body := getAPI(t, addr, "/api/v1/agent")
+	status, body := getAPI(t, addr, "/v2/agent")
 	createStatus, created := createAgent(t, addr)
 	// The wrapper hides the reader's length, so the body is sent chunked.
-	resp, err := http.Post("http://"+addr+"/api/v1/agent", "application/json", struct{ io.Reader }{strings.NewReader(strings.Repeat("a", 1025))})
+	resp, err := http.Post("http://"+addr+"/v2/agent", "application/json", struct{ io.Reader }{strings.NewReader(strings.Repeat("a", 1025))})
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	cancel()
@@ -547,10 +547,10 @@ func TestServeWithTokenFile(t *testing.T) {
 			raw, err := os.ReadFile(filepath.Join(data, name))
 			require.NoError(t, err)
 			tokens[i] = strings.TrimSpace(string(raw))
-			withToken[i], _ = getAPIWithToken(t, addr, "/api/v1/agent", tokens[i])
+			withToken[i], _ = getAPIWithToken(t, addr, "/v2/agent", tokens[i])
 		}
-		none, _ = getAPI(t, addr, "/api/v1/agent")
-		wrong, _ = getAPIWithToken(t, addr, "/api/v1/agent", tokens[0]+"x")
+		none, _ = getAPI(t, addr, "/v2/agent")
+		wrong, _ = getAPIWithToken(t, addr, "/v2/agent", tokens[0]+"x")
 	})
 	assert.Equal(t, [2]int{http.StatusOK, http.StatusOK}, withToken)
 	assert.Equal(t, http.StatusUnauthorized, none)
@@ -661,7 +661,7 @@ func createAgentNamed(t *testing.T, addr, domain string) (int, generated.Created
 	t.Helper()
 	key, err := json.Marshal(dnsid.GenerateEd25519KeyProvider().JWK())
 	require.NoError(t, err)
-	resp, err := http.Post("http://"+addr+"/api/v1/agent", "application/json",
+	resp, err := http.Post("http://"+addr+"/v2/agent", "application/json",
 		strings.NewReader(`{"managed":true,"domain":"`+domain+`","public_key":`+string(key)+`}`))
 	require.NoError(t, err)
 	defer resp.Body.Close()
@@ -715,7 +715,7 @@ func postAPI(t *testing.T, addr, domain string) (int, generated.ErrorResponse) {
 	t.Helper()
 	key, err := json.Marshal(dnsid.GenerateEd25519KeyProvider().JWK())
 	require.NoError(t, err)
-	resp, err := http.Post("http://"+addr+"/api/v1/agent", "application/json",
+	resp, err := http.Post("http://"+addr+"/v2/agent", "application/json",
 		strings.NewReader(`{"managed":true,"domain":"`+domain+`","public_key":`+string(key)+`}`))
 	require.NoError(t, err)
 	defer resp.Body.Close()
@@ -802,11 +802,11 @@ func issueAgent(t *testing.T, addr, domain string) {
 		require.NoError(t, err)
 		return resp.StatusCode, raw
 	}
-	status, raw := post("/api/v1/agent", []byte(`{"managed":true,"domain":"`+domain+`","public_key":`+string(testkeys.JWK(t, "ed25519-a"))+`}`))
+	status, raw := post("/v2/agent", []byte(`{"managed":true,"domain":"`+domain+`","public_key":`+string(testkeys.JWK(t, "ed25519-a"))+`}`))
 	require.Equalf(t, http.StatusCreated, status, "register: %s", raw)
 	var created generated.CreatedAgent
 	require.NoError(t, json.Unmarshal(raw, &created))
-	status, raw = post("/api/v1/agent/"+domain+"/tlog/events", countersigned(t, created.IssuanceEntry))
+	status, raw = post("/v2/agent/"+domain+"/tlog/events", countersigned(t, created.IssuanceEntry))
 	require.Equalf(t, http.StatusAccepted, status, "submit: %s", raw)
 	require.Eventually(t, func() bool {
 		_, detail := getStatus(t, addr, domain)
@@ -1160,7 +1160,7 @@ func TestServeWithErrorCodesFile(t *testing.T) {
 	var body generated.ErrorResponse
 	logs := serveFile(t, path, func(*syncBuffer) {
 		waitHealthy(t, addr)
-		status, body = getAPI(t, addr, "/api/v1/agent?limit=abc")
+		status, body = getAPI(t, addr, "/v2/agent?limit=abc")
 	})
 	assert.Equal(t, http.StatusBadRequest, status)
 	assert.Equal(t, "BAD", body.Error)

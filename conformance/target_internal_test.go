@@ -85,13 +85,13 @@ func TestTokenGoesToBaseURLAlone(t *testing.T) {
 	target := &Target{BaseURL: base.URL, Token: "the-token"}
 	ctx := context.Background()
 
-	_, _, _, err := target.Get(ctx, "/api/v1/agent")
+	_, _, _, err := target.Get(ctx, "/v2/agent")
 	require.NoError(t, err)
 	_, _, _, err = target.Fetch(ctx, "https://agent.example.test/.well-known/jwks.json")
 	require.NoError(t, err)
-	_, _, _, err = target.Get(withAuthorization(ctx, ""), "/api/v1/agent")
+	_, _, _, err = target.Get(withAuthorization(ctx, ""), "/v2/agent")
 	require.NoError(t, err)
-	_, _, _, err = target.Get(withAuthorization(ctx, "Bearer admin"), "/api/v1/agent")
+	_, _, _, err = target.Get(withAuthorization(ctx, "Bearer admin"), "/v2/agent")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"Bearer the-token", "Bearer the-token", "", "Bearer admin"}, *atBase)
 

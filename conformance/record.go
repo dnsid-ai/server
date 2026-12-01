@@ -31,7 +31,7 @@ import (
 
 // recordPath is the reference API's canonical record route for an agent.
 func recordPath(fqdn string) string {
-	return "/api/v1/agent/" + url.PathEscape(fqdn) + "/record"
+	return "/v2/agent/" + url.PathEscape(fqdn) + "/record"
 }
 
 // learnedEntityKey is the Given that fetches the entity key document and

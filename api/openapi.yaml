@@ -1,10 +1,10 @@
 openapi: 3.0.3
 info:
   title: Open DNSid Server reference contract
-  version: 0.1.0
+  version: 0.2.0
   description: |
     The HTTP API this server defines beyond the spec surface: agent
-    registration and lifecycle under `/api/v1`, and the health and version
+    registration and lifecycle under `/v2`, and the health and version
     routes. A second implementation of the
     registry role may adopt it for compatibility; the DNSid specification
     does not require it.
@@ -73,7 +73,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/VersionResponse"
 
-  /api/v1/agent:
+  /v2/agent:
     get:
       operationId: listAgents
       summary: List agents with cursor-based pagination
@@ -163,7 +163,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /api/v1/agent/{fqdn}/status:
+  /v2/agent/{fqdn}/status:
     get:
       operationId: getAgentStatus
       summary: Get an agent
@@ -189,7 +189,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /api/v1/agent/{fqdn}/record:
+  /v2/agent/{fqdn}/record:
     post:
       operationId: getIdentityRecord
       summary: Canonical record content to sign
@@ -229,7 +229,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /api/v1/agent/{fqdn}/signature:
+  /v2/agent/{fqdn}/signature:
     post:
       operationId: submitSignature
       summary: Submit the entity signature over the record
@@ -277,7 +277,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /api/v1/agent/{fqdn}/revoke:
+  /v2/agent/{fqdn}/revoke:
     post:
       operationId: revokeAgent
       summary: Revoke an agent
@@ -317,7 +317,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /api/v1/agent/{fqdn}/cancel:
+  /v2/agent/{fqdn}/cancel:
     post:
       operationId: cancelAgent
       summary: Cancel a registration in progress
@@ -348,7 +348,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /api/v1/agent/{fqdn}/retire:
+  /v2/agent/{fqdn}/retire:
     post:
       operationId: retireAgent
       summary: Retire an ACTIVE agent
@@ -387,7 +387,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /api/v1/agent/{fqdn}/reject:
+  /v2/agent/{fqdn}/reject:
     post:
       operationId: rejectAgent
       summary: Reject a registration in progress
@@ -413,7 +413,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /api/v1/agent/{fqdn}/tlog/issuance/prepare:
+  /v2/agent/{fqdn}/tlog/issuance/prepare:
     get:
       operationId: prepareIssuance
       summary: Read the prepared ISSUANCE log entry
@@ -455,7 +455,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /api/v1/agent/{fqdn}/tlog/key-rotation/prepare:
+  /v2/agent/{fqdn}/tlog/key-rotation/prepare:
     post:
       operationId: prepareKeyRotation
       summary: Prepare a KEY_ROTATION log entry
@@ -506,7 +506,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /api/v1/agent/{fqdn}/tlog/events:
+  /v2/agent/{fqdn}/tlog/events:
     post:
       operationId: submitPreparedEvent
       summary: Submit a signed log entry

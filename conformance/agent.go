@@ -131,9 +131,9 @@ func (a *agent) registerBody() (map[string]any, error) {
 }
 
 // registerPath is the reference API's registration route.
-const registerPath = "/api/v1/agent"
+const registerPath = "/v2/agent"
 
 // statusPath is the reference API's status route for an agent.
 func statusPath(fqdn string) string {
-	return "/api/v1/agent/" + url.PathEscape(fqdn) + "/status"
+	return "/v2/agent/" + url.PathEscape(fqdn) + "/status"
 }

@@ -143,7 +143,7 @@ func (r *Recorder) record(ex Exchange) {
 // the agent, "" for any other exchange.
 func registeredAgent(ex Exchange) string {
 	u, err := url.Parse(ex.URL)
-	if err != nil || ex.Method != http.MethodPost || ex.Status != http.StatusCreated || !strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/api/v1/agent") {
+	if err != nil || ex.Method != http.MethodPost || ex.Status != http.StatusCreated || !strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/v2/agent") {
 		return ""
 	}
 	var body struct {

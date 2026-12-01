@@ -37,7 +37,7 @@ The top level is closed. A field that is not in the following table fails the st
 | `log_format` | `json` | How the server writes its log to standard error: `json`, one JSON object per line, or `text`, one line of `key=value` pairs. Any other value fails the start naming the field. The no-file profile writes JSON. The start line names the format as `log_format`. See [Failures in the log](#failures-in-the-log). |
 | `max_request_bytes` | `1048576` (1 MiB) | The largest request body, in bytes, on every route. `0` means the default; a negative value fails the start. See [Request size](#request-size). |
 | `store` | the sqlite plugin | The registry's store. See [Blocks](#blocks). |
-| `auth` | none: every `/api/v1` request is refused | The server's authenticator, which establishes who a `/api/v1` request comes from. See [Blocks](#blocks). |
+| `auth` | none: every `/v2` request is refused | The server's authenticator, which establishes who a `/v2` request comes from. See [Blocks](#blocks). |
 | `signer` | the file plugin | The entity key, which signs every record. See [Blocks](#blocks). |
 | `dns` | the memory plugin holding `zone` | The registry's DNS provider, which says which zones exist and publishes the records. See [Blocks](#blocks). |
 | `tlog` | the tessera plugin | The transparency log. See [Blocks](#blocks). |
@@ -49,7 +49,7 @@ With no `--config`, the server runs the local profile: the `listen` and `data` f
 
 ## Managed zones
 
-The DNS provider is the source of truth for zones: a zone exists when the provider holds it, and the server keeps no list of its own. `POST /api/v1/agent` with a `domain` asks the provider about the name itself and then each of its parents, longest first, until one is held; that zone is the agent's, so a name that is itself a held zone registers at the zone apex, and a name at or under no held zone is refused with `domain_outside_zone`. The walk goes down to the top-level label; the server keeps no list of public suffixes, so a provider that holds `test` makes `agent.example.test` a name, which is how the local profile works. The provider's answers are kept for `zone_cache_ttl`, a minute unless the file says otherwise, positive and negative. A burst of refused names therefore asks the provider once per zone, and a zone added after a refusal is seen after the entry expires. A test profile sets it to a second or less; under a millisecond an answer is gone by the next request. The cache holds the thousand zones asked about most recently. A request without a `domain` gets `<label>.<zone>`, so `zone` is the default for an agent that asked for no name and nothing more. The provider must hold it, and the server fails the start when it does not.
+The DNS provider is the source of truth for zones: a zone exists when the provider holds it, and the server keeps no list of its own. `POST /v2/agent` with a `domain` asks the provider about the name itself and then each of its parents, longest first, until one is held; that zone is the agent's, so a name that is itself a held zone registers at the zone apex, and a name at or under no held zone is refused with `domain_outside_zone`. The walk goes down to the top-level label; the server keeps no list of public suffixes, so a provider that holds `test` makes `agent.example.test` a name, which is how the local profile works. The provider's answers are kept for `zone_cache_ttl`, a minute unless the file says otherwise, positive and negative. A burst of refused names therefore asks the provider once per zone, and a zone added after a refusal is seen after the entry expires. A test profile sets it to a second or less; under a millisecond an answer is gone by the next request. The cache holds the thousand zones asked about most recently. A request without a `domain` gets `<label>.<zone>`, so `zone` is the default for an agent that asked for no name and nothing more. The provider must hold it, and the server fails the start when it does not.
 
 Two names are never agents, whatever zone covers them: the `entity`, whose host serves the entity key document, and the host of `external_url`, which serves the API. The server routes a request by its host, and an agent there would take those documents' place, so both are refused with `domain_reserved`. The local profile has the API on its zone, `https://test`, so there `test` is refused while the apex of a second held zone is not. An agent at an apex also needs the host of `external_url` to be an IP literal. A name there would put a `CNAME` beside the zone's SOA and NS, which DNS forbids (RFC 1034, section 3.6.2), so that registration is refused with `apex_needs_address`. Publishing the TXT record alone was the alternative; it would leave a name that does not resolve.
 
@@ -120,7 +120,7 @@ A name other than `default` or `legacy` is a path, read at start. A relative pat
 | `signature_invalid` | `signature_invalid` | the same | 422 | An entry without a valid operational countersignature. |
 | `entry_busy` | `submission_busy` | `TLOG_SUBMISSION_BUSY` | 409 | A submit, revoke, cancel or retire while another log entry for the agent is being submitted. |
 | `tlog_unavailable` | `tlog_unavailable` | the same | 503 | No transparency log, or one that did not answer. |
-| `unauthorized` | `unauthorized` | the same | 401 | A `/api/v1` request with no credential the authenticator accepts. |
+| `unauthorized` | `unauthorized` | the same | 401 | A `/v2` request with no credential the authenticator accepts. |
 | `internal` | `internal` | the same | 500 | A fault in a handler. |
 | `internal_server_error` | `internal_server_error` | the same | 500 | A request the validator could not check. |
 | `not_implemented` | `not_implemented` | the same | 501 | A route no step has landed yet. |
@@ -130,7 +130,7 @@ A name other than `default` or `legacy` is a path, read at start. A relative pat
 
 ## Request size
 
-The server reads no more than `max_request_bytes` of any request body, with Go's `http.MaxBytesHandler`. An authenticated `/api/v1` request whose body is larger is answered 413 `request_too_large`, with or without a `Content-Length`; a request that fails authentication is answered 401 before its body is read. The API document does not declare 413, so a client generated from it sees it as an undeclared status.
+The server reads no more than `max_request_bytes` of any request body, with Go's `http.MaxBytesHandler`. An authenticated `/v2` request whose body is larger is answered 413 `request_too_large`, with or without a `Content-Length`; a request that fails authentication is answered 401 before its body is read. The API document does not declare 413, so a client generated from it sees it as an undeclared status.
 
 The server has no rate limit: the proxy or load balancer in front of it, which already terminates TLS, is where to limit how often a client may call.
 
@@ -160,11 +160,11 @@ A JSON line looks like this:
 
 ## Metrics
 
-`GET /metrics` serves the server's metrics in Prometheus's text exposition format, on the one port. It needs a principal as `/api/v1` does: either token under the `token` plugin, anyone under `anonymous`, and no one with no `auth` block. Nothing configures it. Every metric counts what passes through the server or the registry; none is read from the log or the store. No label takes an agent's name, a request path, a token or an error message, so the set of series is bounded.
+`GET /metrics` serves the server's metrics in Prometheus's text exposition format, on the one port. It needs a principal as `/v2` does: either token under the `token` plugin, anyone under `anonymous`, and no one with no `auth` block. Nothing configures it. Every metric counts what passes through the server or the registry; none is read from the log or the store. No label takes an agent's name, a request path, a token or an error message, so the set of series is bounded.
 
 | Name | Type | Labels | What it counts | What to look at |
 |---|---|---|---|---|
-| `http_requests_total` | counter | `method`, `route`, `status_code` | Every request answered, the `request failed` line's 500 and 503 among them under their `status_code`. `route` is the pattern that served the request, such as `/api/v1/agent/{fqdn}/status` or `/tlog/checkpoint`, or `unmatched` for a request no pattern served: a 404, a 405 from the mux, a 401, a 500 from the host router or the authenticator, or a `CONNECT`. On an agent's host every path but the key document is `/`. A method outside `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS` is `other`. | A rising rate of 500 or 503, the codes the `request failed` line explains; a 501 is a route no step has landed. |
+| `http_requests_total` | counter | `method`, `route`, `status_code` | Every request answered, the `request failed` line's 500 and 503 among them under their `status_code`. `route` is the pattern that served the request, such as `/v2/agent/{fqdn}/status` or `/tlog/checkpoint`, or `unmatched` for a request no pattern served: a 404, a 405 from the mux, a 401, a 500 from the host router or the authenticator, or a `CONNECT`. On an agent's host every path but the key document is `/`. A method outside `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS` is `other`. | A rising rate of 500 or 503, the codes the `request failed` line explains; a 501 is a route no step has landed. |
 | `http_request_duration_seconds` | histogram | the same | The time to answer, in the Prometheus client's default buckets from 5 ms to 10 s. | A route whose latency moves. |
 | `dnsid_log_entry_attempt_failures_total` | counter | `type` | Each `a failure occurred while attempting a log entry` line, by the entry's type. | The log, the DNS provider or the store, as that line's `error` says. |
 | `dnsid_journal_failures_total` | counter | `op`: `read` or `write` | Each `journal write failed` line as `write`, and each `journal read failed` or `resuming pending log entries` line as `read`. | The data volume. |
@@ -249,9 +249,9 @@ A file with no `store` block runs sqlite on `registry.db` under `data`. This dif
 | `anonymous` | none | |
 | `token` | none | `admin.token` and `api.token` under `data` |
 
-The authenticator establishes the principal of every request under `/api/v1` and of every request to `/metrics`, which needs a principal as `/api/v1` does; `/health` and `/version` need none. A request without a principal is answered `401` with the error code `unauthorized`.
+The authenticator establishes the principal of every request under `/v2` and of every request to `/metrics`, which needs a principal as `/v2` does; `/health` and `/version` need none. A request without a principal is answered `401` with the error code `unauthorized`.
 
-A file with no `auth` block configures no authenticator, and the server refuses every `/api/v1` request. This is the deployment default, for the same reason the `store` block's default is a file: a file means a deployment, and a deployment does not accept anonymous callers by omission. A block with `config` but no `name` fails the start.
+A file with no `auth` block configures no authenticator, and the server refuses every `/v2` request. This is the deployment default, for the same reason the `store` block's default is a file: a file means a deployment, and a deployment does not accept anonymous callers by omission. A block with `config` but no `name` fails the start.
 
 The `anonymous` plugin accepts every request as the principal named `anonymous`, so anyone who can reach the server has the whole of the API. It is what the no-file profile runs, and `serve` logs a warning at start whenever it is selected. Select it in a file only behind something that has already decided who can reach the server.
 

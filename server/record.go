@@ -59,7 +59,7 @@ func (s *server) recordAgent(ctx context.Context, fqdn string) (*registry.Agent,
 	return agent, nil, nil
 }
 
-// GetIdentityRecord answers POST /api/v1/agent/{fqdn}/record with the
+// GetIdentityRecord answers POST /v2/agent/{fqdn}/record with the
 // agent's record as the entity key signs it: the canonical content, the
 // entity key's kid as signingKid and the record's tags. The body must
 // name that kid, since the registry signs with nothing else, and there

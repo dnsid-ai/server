@@ -31,12 +31,12 @@ type unimplemented struct {
 	notImplemented generated.ErrorResponse
 }
 
-// RejectAgent answers POST /api/v1/agent/{fqdn}/reject with 501.
+// RejectAgent answers POST /v2/agent/{fqdn}/reject with 501.
 func (u unimplemented) RejectAgent(context.Context, generated.RejectAgentRequestObject) (generated.RejectAgentResponseObject, error) {
 	return generated.RejectAgentdefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: u.notImplemented}, nil
 }
 
-// SubmitSignature answers POST /api/v1/agent/{fqdn}/signature with 501.
+// SubmitSignature answers POST /v2/agent/{fqdn}/signature with 501.
 // TODO(13.2): sign a self-managed agent's record with the owner's sg.
 func (u unimplemented) SubmitSignature(context.Context, generated.SubmitSignatureRequestObject) (generated.SubmitSignatureResponseObject, error) {
 	return generated.SubmitSignaturedefaultJSONResponse{StatusCode: http.StatusNotImplemented, Body: u.notImplemented}, nil

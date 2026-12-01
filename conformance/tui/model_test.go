@@ -156,7 +156,7 @@ func TestModelKeepsEachStepsSnapshotAndMarksAStatusChange(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	health, version := pickles[0], pickles[1]
 	at := func(h, min, sec int) time.Time { return time.Date(2026, 10, 23, h, min, sec, 0, time.UTC) }
-	m.Update(Exchange{Seq: 1, StepID: rows[0].steps[0].id, Method: http.MethodPost, URL: "http://registry.test/api/v1/agent", Status: 201, ResponseBody: []byte(`{"domain":"a.test"}`)})
+	m.Update(Exchange{Seq: 1, StepID: rows[0].steps[0].id, Method: http.MethodPost, URL: "http://registry.test/v2/agent", Status: 201, ResponseBody: []byte(`{"domain":"a.test"}`)})
 
 	m.Update(ScenarioStarted{Scenario: health})
 	m.Update(StepStarted{Scenario: health, Step: health.Steps[0]})
@@ -232,7 +232,7 @@ func TestModelNoticesTheRegisteredAgentAndShowsTheState(t *testing.T) {
 	m := newModel(s, source, "http://registry.test", "", rows)
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 
-	m.Update(Exchange{Seq: 1, StepID: rows[0].steps[0].id, Method: http.MethodPost, URL: "http://registry.test/api/v1/agent", Status: 201, ResponseBody: []byte(`{"id":"a.test","domain":"a.test"}`)})
+	m.Update(Exchange{Seq: 1, StepID: rows[0].steps[0].id, Method: http.MethodPost, URL: "http://registry.test/v2/agent", Status: 201, ResponseBody: []byte(`{"id":"a.test","domain":"a.test"}`)})
 	assert.Equal(t, stubAgent, m.agent)
 
 	m.Update(key("right"))
@@ -358,7 +358,7 @@ func TestModelShowsTheDNSRecords(t *testing.T) {
 	m.Update(cmd())
 	assert.Contains(t, plain(m.View()), "no agent registered yet: nothing to look up")
 
-	m.Update(Exchange{Seq: 1, StepID: rows[0].steps[0].id, Method: http.MethodPost, URL: "http://registry.test/api/v1/agent", Status: 201, ResponseBody: []byte(`{"id":"a.test","domain":"a.test"}`)})
+	m.Update(Exchange{Seq: 1, StepID: rows[0].steps[0].id, Method: http.MethodPost, URL: "http://registry.test/v2/agent", Status: 201, ResponseBody: []byte(`{"id":"a.test","domain":"a.test"}`)})
 	_, cmd = m.Update(key("R"))
 	require.NotNil(t, cmd)
 	m.Update(cmd())

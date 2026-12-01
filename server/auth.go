@@ -32,7 +32,7 @@ const (
 )
 
 // Principal is who a request comes from, as the Authenticator established
-// it. Every handler under /api/v1 runs with one in its context.
+// it. Every handler under /v2 runs with one in its context.
 type Principal struct {
 	// Name says who the principal is in a log line, such as "admin" or
 	// "anonymous". It is not a secret.
@@ -55,7 +55,7 @@ type Authenticator interface {
 }
 
 // denyAll is the authenticator a server with none configured runs with:
-// no request has a principal, so every /api/v1 and /metrics request gets
+// no request has a principal, so every /v2 and /metrics request gets
 // 401 while health and version still answer. A configuration file with no auth
 // block gets it, since a file means a deployment.
 type denyAll struct{}
@@ -63,21 +63,21 @@ type denyAll struct{}
 func (denyAll) Authenticate(*http.Request) (*Principal, error) { return nil, nil }
 
 // apiPrefix is the path under which every request needs a principal.
-const apiPrefix = "/api/v1"
+const apiPrefix = "/v2"
 
 // principalKey is the context key the middleware stores the Principal
 // under.
 type principalKey struct{}
 
 // PrincipalFrom returns the Principal the auth middleware put in ctx. ok
-// is false outside /api/v1 and /metrics, where no principal is
+// is false outside /v2 and /metrics, where no principal is
 // established.
 func PrincipalFrom(ctx context.Context) (p Principal, ok bool) {
 	p, ok = ctx.Value(principalKey{}).(Principal)
 	return p, ok
 }
 
-// requireAuth guards the part of next under /api/v1 and the metrics
+// requireAuth guards the part of next under /v2 and the metrics
 // route. A request there is passed on with its principal in the context
 // or answered 401 in the contract's error shape; a request anywhere else,
 // such as health and version, passes through untouched. It wraps the
@@ -111,7 +111,7 @@ func requireAuth(auth Authenticator, codes ErrorCodes, next http.Handler) http.H
 	})
 }
 
-// underAPI reports whether path is /api/v1 or below it.
+// underAPI reports whether path is /v2 or below it.
 func underAPI(path string) bool {
 	return path == apiPrefix || strings.HasPrefix(path, apiPrefix+"/")
 }

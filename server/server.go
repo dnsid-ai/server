@@ -30,7 +30,7 @@ import (
 // Deps are the concrete values the handlers call. Each later slice adds a
 // field here as its surface lands; the composition root fills them in.
 type Deps struct {
-	// Authenticator establishes the principal of every /api/v1 request
+	// Authenticator establishes the principal of every /v2 request
 	// and every request to /metrics. Nil means no authenticator is
 	// configured: the server then refuses them all with 401, which is the
 	// deployment default.
@@ -100,7 +100,7 @@ var _ generated.StrictServerInterface = (*server)(nil)
 // the agent's handlers, and every other host reaches the API, a ServeMux
 // with every contract route, the entity key and status documents, the
 // log's read surface, the metrics route, and whatever the options mount.
-// Under /api/v1 and at /metrics a request needs a principal first, and a
+// Under /v2 and at /metrics a request needs a principal first, and a
 // contract route is validated against the document before its handler
 // runs. Every request body is capped at MaxRequestBytes, and with
 // Metrics set, the whole handler counts every request.
@@ -127,7 +127,7 @@ func New(deps Deps, opts ...Option) http.Handler {
 		ErrorHandlerFunc: codes.requestError,
 	})
 	// The entity key and status documents are spec surface, hand-written
-	// and outside /api/v1, so they are mounted here rather than generated,
+	// and outside /v2, so they are mounted here rather than generated,
 	// and no principal guards them. Each is registered without a method so
 	// that it answers 405 itself.
 	s.mux.HandleFunc(registry.EntityKeyPath, s.entityKeyDocument)

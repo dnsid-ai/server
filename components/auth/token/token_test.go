@@ -49,7 +49,7 @@ func readTokenFiles(t *testing.T, dir string) (admin, user string) {
 // Authorization header when it is empty.
 func authenticateWith(t *testing.T, tok *Token, authorization string) *server.Principal {
 	t.Helper()
-	r := httptest.NewRequest(http.MethodGet, "/api/v1/agent", nil)
+	r := httptest.NewRequest(http.MethodGet, "/v2/agent", nil)
 	if authorization != "" {
 		r.Header.Set("Authorization", authorization)
 	}
@@ -242,9 +242,9 @@ func TestPrincipalReachesHandler(t *testing.T) {
 		seen, _ = server.PrincipalFrom(r.Context())
 		w.WriteHeader(http.StatusNoContent)
 	})
-	h := server.New(server.Deps{Authenticator: tok}, server.WithHandler("GET /api/v1/extra", extra))
+	h := server.New(server.Deps{Authenticator: tok}, server.WithHandler("GET /v2/extra", extra))
 	get := func(token string) *http.Response {
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/extra", nil)
+		req := httptest.NewRequest(http.MethodGet, "/v2/extra", nil)
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}

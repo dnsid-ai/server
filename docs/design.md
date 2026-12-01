@@ -14,6 +14,7 @@ The documents beside this one are current where they disagree with it. The body 
 - The vocabulary is [GLOSSARY.md](../GLOSSARY.md): a *replaceable part* is an interface the server consumes with a working default, and a *plugin* is one implementation of it. This document says "seam" for the first and "open default" for the second.
 - The developer environment, `dnsid-devenv`, and the conformance runner, `dnsid-conformance`, are binaries in this module (6.2 decided). The package map is [architecture.md](architecture.md); the `api` package there is the generated contract and the HTTP package is `server`.
 - The memory store is the SQLite store opened at `:memory:`, not a separate implementation.
+- The reference API moved from `/api/v1` to `/v2` (#171); the routes the body names under `/api/v1` are as they were designed, and `api/openapi.yaml` is the current contract.
 
 ## Vocabulary
 

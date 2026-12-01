@@ -29,7 +29,7 @@ import (
 // document says.
 const defaultListLimit = 50
 
-// ListAgents answers GET /api/v1/agent with one page of agents in FQDN
+// ListAgents answers GET /v2/agent with one page of agents in FQDN
 // order, applying the default limit the document names. The cursor is the
 // last agent's FQDN, encoded, and the handler asks the store for one agent
 // more than the page holds, so next_cursor appears only when a next page

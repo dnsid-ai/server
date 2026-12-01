@@ -116,7 +116,7 @@ type File struct {
 	// Store selects and configures the registry's Store.
 	Store Plugin `yaml:"store"`
 	// Auth selects and configures the server's Authenticator. No block
-	// means no authenticator: the server refuses every /api/v1 request.
+	// means no authenticator: the server refuses every /v2 request.
 	Auth Plugin `yaml:"auth"`
 	// Signer selects and configures the entity key.
 	Signer Plugin `yaml:"signer"`

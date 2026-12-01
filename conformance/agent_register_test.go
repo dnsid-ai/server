@@ -71,7 +71,7 @@ const (
 	entityKeyURL  = "https://" + stubEntity + entityKeyPath
 	statusDir     = "/.well-known/dnsid/status/"
 	document      = `{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"}`
-	created       = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","domain_display":"` + stubFQDN + `","status":"VERIFICATION","status_url":"http://registry.test/api/v1/agent/` + stubFQDN + `/status","publication_config":{}}`
+	created       = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","domain_display":"` + stubFQDN + `","status":"VERIFICATION","status_url":"http://registry.test/v2/agent/` + stubFQDN + `/status","publication_config":{}}`
 	notFound      = `{"error":"not_found","message":"no agent at this name"}`
 	noDocument    = `{"error":"not_found","message":"no such document on this host"}`
 	statusURL     = "https://registry.test/.well-known/dnsid/status/" + stubFQDN
@@ -288,7 +288,7 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	})
 	// The handlers assert and return rather than require: they run on the
 	// server's goroutine, where FailNow is undefined.
-	api.HandleFunc("POST /api/v1/agent", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("POST /v2/agent", func(w http.ResponseWriter, r *http.Request) {
 		raw, err := io.ReadAll(r.Body)
 		if !assert.NoError(t, err) || !assert.Equal(t, "application/json", r.Header.Get("Content-Type")) {
 			write(w, answer{http.StatusBadRequest, badRequest})
@@ -329,7 +329,7 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	// The list pages the registered names in order, limit at a time, the
 	// cursor being the last name of the previous page encoded; a limit
 	// outside 1 to 200 or a cursor naming no registered agent is refused.
-	api.HandleFunc("GET /api/v1/agent", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("GET /v2/agent", func(w http.ResponseWriter, r *http.Request) {
 		s.lists = append(s.lists, r.URL.RequestURI())
 		query := r.URL.Query()
 		limit := 50
@@ -374,7 +374,7 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 		}
 		write(w, answer{http.StatusOK, string(body)})
 	})
-	api.HandleFunc("GET /api/v1/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("GET /v2/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != stubFQDN {
 			write(w, s.unknown)
 			return
@@ -393,7 +393,7 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	if s.record.status == 0 {
 		s.record = answer{http.StatusOK, stubRecord(t).canonicalAnswer()}
 	}
-	api.HandleFunc("POST /api/v1/agent/{fqdn}/record", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("POST /v2/agent/{fqdn}/record", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != stubFQDN {
 			write(w, s.unknown)
 			return
@@ -685,11 +685,11 @@ func TestAgentListPasses(t *testing.T) {
 	assert.Contains(t, out, "4 scenarios (4 passed)")
 	assert.Len(t, stub.bodies, 3, "one registration for the walk and two for the page scenario")
 	assert.Equal(t, []string{
-		"/api/v1/agent",
-		"/api/v1/agent?limit=1",
-		"/api/v1/agent?cursor=" + base64.RawURLEncoding.EncodeToString([]byte("a1b2-2."+stubZone)) + "&limit=1",
-		"/api/v1/agent?cursor=not-a-cursor",
-		"/api/v1/agent?limit=0",
+		"/v2/agent",
+		"/v2/agent?limit=1",
+		"/v2/agent?cursor=" + base64.RawURLEncoding.EncodeToString([]byte("a1b2-2."+stubZone)) + "&limit=1",
+		"/v2/agent?cursor=not-a-cursor",
+		"/v2/agent?limit=0",
 	}, stub.lists, "a1b2-2 sorts before a1b2, since '-' sorts before '.'")
 	assert.Equal(t, []string{stubFQDN, "a1b2-2." + stubZone, "a1b2-3." + stubZone}, stub.registered)
 
@@ -714,7 +714,7 @@ func TestAgentListFails(t *testing.T) {
 		list   answer
 		detail string
 	}{
-		"wrong status":        {answer{http.StatusInternalServerError, `{"error":"internal","message":"stub"}`}, "GET /api/v1/agent returned HTTP 500 internal: stub, want 200"},
+		"wrong status":        {answer{http.StatusInternalServerError, `{"error":"internal","message":"stub"}`}, "GET /v2/agent returned HTTP 500 internal: stub, want 200"},
 		"not json":            {answer{http.StatusOK, `agents`}, "body is not the expected JSON"},
 		"no agents":           {answer{http.StatusOK, `{"items":[]}`}, "returned no agents list"},
 		"agents not a list":   {answer{http.StatusOK, `{"agents":{}}`}, "returned agents that is not a list"},
@@ -725,11 +725,11 @@ func TestAgentListFails(t *testing.T) {
 		"created_at not a time": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"created_at":"2026-10-14T12:00:00Z"`, `"created_at":"yesterday"`) + `]}`},
 			"returned a page dnsid-go cannot read"},
 		"cursor not a string":  {answer{http.StatusOK, `{"agents":[` + otherEntry + `],"next_cursor":5}`}, "returned a next_cursor that is not a non-empty string"},
-		"agent on no page":     {answer{http.StatusOK, `{"agents":[]}`}, "the agent " + stubFQDN + " is on none of the 1 pages of /api/v1/agent"},
+		"agent on no page":     {answer{http.StatusOK, `{"agents":[]}`}, "the agent " + stubFQDN + " is on none of the 1 pages of /v2/agent"},
 		"walk that never ends": {answer{http.StatusOK, `{"agents":[` + otherEntry + `],"next_cursor":"` + cursor + `"}`}, "still had a next_cursor after 200 pages"},
-		"limit ignored":        {answer{http.StatusOK, `{"agents":[` + otherEntry + `,` + otherEntry + `],"next_cursor":"` + cursor + `"}`}, "GET /api/v1/agent?limit=1 returned 2 agents, want 1"},
+		"limit ignored":        {answer{http.StatusOK, `{"agents":[` + otherEntry + `,` + otherEntry + `],"next_cursor":"` + cursor + `"}`}, "GET /v2/agent?limit=1 returned 2 agents, want 1"},
 		"no cursor on a first page that is not the last": {answer{http.StatusOK, `{"agents":[` + otherEntry + `]}`},
-			"GET /api/v1/agent?limit=1 returned no next_cursor, want one since more agents exist"},
+			"GET /v2/agent?limit=1 returned no next_cursor, want one since more agents exist"},
 		"entry with another status": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"status":"VERIFICATION"`, `"status":"READY"`) + `]}`},
 			`the list entry for ` + stubFQDN + ` has status "READY", want "VERIFICATION"`},
 		"entry with another domain": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"domain":"`+stubFQDN+`"`, `"domain":"other.agents.test"`) + `]}`},
@@ -761,8 +761,8 @@ func TestAgentListFails(t *testing.T) {
 		target.BaseURL = acceptEveryQuery(t, target.BaseURL)
 		status, out := runCore(t, target, "@list-agents-bad-cursor,@list-agents-bad-limit")
 		assert.Equalf(t, 1, status, "report:\n%s", out)
-		assert.Contains(t, out, "GET /api/v1/agent?cursor=not-a-cursor returned HTTP 200, want 400")
-		assert.Contains(t, out, "GET /api/v1/agent?limit=0 returned HTTP 200, want 400")
+		assert.Contains(t, out, "GET /v2/agent?cursor=not-a-cursor returned HTTP 200, want 400")
+		assert.Contains(t, out, "GET /v2/agent?limit=0 returned HTTP 200, want 400")
 	})
 }
 
@@ -786,7 +786,7 @@ func proxyQuery(t *testing.T, upstream string, edit func(url.Values)) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u := *r.URL
-		if r.Method == http.MethodGet && u.Path == "/api/v1/agent" {
+		if r.Method == http.MethodGet && u.Path == "/v2/agent" {
 			q := u.Query()
 			edit(q)
 			u.RawQuery = q.Encode()
@@ -939,7 +939,7 @@ func (s *stubRegistrar) withHead(a answer) answer {
 func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write func(http.ResponseWriter, answer)) {
 	t.Helper()
 	lr := s.preparedLogRef()
-	api.HandleFunc("GET /api/v1/agent/{fqdn}/tlog/issuance/prepare", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("GET /v2/agent/{fqdn}/tlog/issuance/prepare", func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.PathValue("fqdn") != stubFQDN:
 			write(w, s.unknown)
@@ -951,7 +951,7 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 			write(w, answer{http.StatusOK, string(s.issuance.prepared)})
 		}
 	})
-	api.HandleFunc("POST /api/v1/agent/{fqdn}/tlog/events", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("POST /v2/agent/{fqdn}/tlog/events", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != stubFQDN {
 			write(w, s.unknown)
 			return

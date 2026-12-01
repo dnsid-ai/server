@@ -16,7 +16,7 @@ The behaviour the IETF draft and the C2SP log extension require of a registry: t
 
 ## Reference contract
 
-The HTTP API this server defines beyond the spec surface, such as agent registration and lifecycle under `/api/v1`. A second implementation may adopt it for compatibility but the specification does not require it.
+The HTTP API this server defines beyond the spec surface, such as agent registration and lifecycle under `/v2`. A second implementation may adopt it for compatibility but the specification does not require it.
 
 ## Replaceable part
 

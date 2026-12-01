@@ -22,7 +22,7 @@ import (
 	"github.com/dnsid-ai/server/server/generated"
 )
 
-// RetireAgent answers POST /api/v1/agent/{fqdn}/retire: an ACTIVE agent
+// RetireAgent answers POST /v2/agent/{fqdn}/retire: an ACTIVE agent
 // is RETIRED, its records withdrawn and its operational key still served,
 // and a RETIREMENT entry appended to the log after the state. It answers
 // 200 with the agent's status, and a status_note while the entry is

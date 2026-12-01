@@ -26,7 +26,7 @@ import (
 // feature's steps.
 
 // retirePath is the reference API's retire route for an agent.
-func retirePath(fqdn string) string { return "/api/v1/agent/" + url.PathEscape(fqdn) + "/retire" }
+func retirePath(fqdn string) string { return "/v2/agent/" + url.PathEscape(fqdn) + "/retire" }
 
 // retire posts the retire route with the agent's id.
 func (w *world) retire(ctx context.Context) error {
