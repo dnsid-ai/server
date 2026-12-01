@@ -21,7 +21,7 @@ From `/v2`, the reference contract uses the specification's words and says each 
 
 - **State.** An agent has one `state`, the specification's lifecycle state, and a `cancelled` flag for a registration ended before its ISSUANCE was submitted. A cancel has meaning only before issuance, so the contract promises nothing about a cancelled agent beyond the flag. The SDK's status enum goes. The fields under `protocolStatus` move to the top level as `state`, `last_transition_at` and `revocation_reason`, and `revoked_at` and `updated_at` go, since both repeat `last_transition_at`.
 - **Name and registration.**
-  - An agent is identified by `fqdn`, which registration requires; the server no longer makes up a name. `id` and `domain` go, `name` becomes `display_name`, and `domain_display` becomes `fqdn_display`.
+  - An agent is identified by `fqdn`. Registration may leave it out, and the registry then assigns a name under the default zone, which every answer carries as `fqdn`. `id` and `domain` go, `name` becomes `display_name`, and `domain_display` becomes `fqdn_display`.
   - A name can be registered again after its agent ends, so every agent shape carries `stream_id`, the registration's stream.
   - Revoke, cancel and retire take an optional `stream_id` query parameter. A request whose stream is no longer the name's current one is refused with 409, so a retry cannot end a newer registration of the same name.
 - **The record.** `publication_config` becomes `record`, keyed by the record's tags: `ku`, `ek`, `su`, `lr`, `gi` and `cu`. `max_key_age`, which is never set, and `publish_profile`, a constant, go. `managed` goes from the request and the answers until self-managed agents exist.
