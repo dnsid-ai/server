@@ -19,11 +19,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/dnsid-ai/server/server/generated"
 )
@@ -31,7 +33,7 @@ import (
 // revokePath is a contract route with a body, for name a.example.test.
 const revokePath = "/v2/agent/a.example.test/revoke"
 
-func TestHealthAndVersion(t *testing.T) {
+func TestHealthVersionAndContract(t *testing.T) {
 	h := New(Deps{Authenticator: anonymous})
 
 	t.Run("health", func(t *testing.T) {
@@ -51,6 +53,30 @@ func TestHealthAndVersion(t *testing.T) {
 		var body generated.VersionResponse
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 		assert.NotEmpty(t, body.Version)
+	})
+
+	t.Run("contract", func(t *testing.T) {
+		resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/openapi.json", nil))
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
+		assert.Equal(t, "no-cache", resp.Header.Get("Cache-Control"))
+		var served struct {
+			Info struct {
+				Version string `json:"version"`
+			} `json:"info"`
+		}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&served))
+		raw, err := os.ReadFile("../api/openapi.yaml")
+		require.NoError(t, err)
+		var document struct {
+			Info struct {
+				Version string `yaml:"version"`
+			} `yaml:"info"`
+		}
+		require.NoError(t, yaml.Unmarshal(raw, &document))
+		require.NotEmpty(t, document.Info.Version)
+		assert.Equal(t, document.Info.Version, served.Info.Version)
 	})
 
 	t.Run("unknown route", func(t *testing.T) {

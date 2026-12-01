@@ -4,8 +4,8 @@ info:
   version: 0.3.0
   description: |
     The HTTP API this server defines beyond the spec surface: agent
-    registration and lifecycle under `/v2`, and the health and version
-    routes. A second implementation of the
+    registration and lifecycle under `/v2`, and the health, version and
+    contract routes. A second implementation of the
     registry role may adopt it for compatibility; the DNSid specification
     does not require it.
 
@@ -19,7 +19,7 @@ info:
 
 tags:
   - name: system
-    description: Health and version.
+    description: Health, version and this contract.
   - name: agents
     description: Agent registration and lifecycle.
   - name: log
@@ -66,6 +66,30 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/VersionResponse"
+
+  /openapi.json:
+    get:
+      operationId: getOpenAPI
+      summary: This contract
+      description: |
+        This document as JSON, the one built into the server. A client
+        reads `info.version` to learn which version of the contract the
+        server speaks.
+      tags: [system]
+      security: []
+      responses:
+        "200":
+          description: The OpenAPI document.
+          headers:
+            Cache-Control:
+              description: Always `no-cache`, since the document changes only with the server's build.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
 
   /v2/agent:
     get:

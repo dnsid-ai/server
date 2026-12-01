@@ -16,6 +16,7 @@ package server
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/dnsid-ai/server/buildinfo"
 	"github.com/dnsid-ai/server/server/generated"
@@ -32,4 +33,26 @@ func (s *server) GetHealth(context.Context, generated.GetHealthRequestObject) (g
 // GetVersion answers GET /version.
 func (s *server) GetVersion(context.Context, generated.GetVersionRequestObject) (generated.GetVersionResponseObject, error) {
 	return generated.GetVersion200JSONResponse{Version: buildinfo.Version, Commit: buildinfo.Commit}, nil
+}
+
+// GetOpenAPI answers GET /openapi.json with the contract built into the
+// binary, as JSON.
+func (s *server) GetOpenAPI(context.Context, generated.GetOpenAPIRequestObject) (generated.GetOpenAPIResponseObject, error) {
+	doc, err := generated.GetSpecJSON()
+	if err != nil {
+		return nil, err
+	}
+	return contractDocument(doc), nil
+}
+
+// contractDocument is the document GetOpenAPI answers, written as embedded
+// rather than re-encoded.
+type contractDocument []byte
+
+func (d contractDocument) VisitGetOpenAPIResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	_, err := w.Write(d)
+	return err
 }

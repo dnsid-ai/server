@@ -245,7 +245,7 @@ A file with no `store` block runs sqlite on `registry.db` under `data`. This dif
 | `anonymous` | none | |
 | `token` | none | `admin.token` and `api.token` under `data` |
 
-The authenticator establishes the principal of every request under `/v2` and of every request to `/metrics`, which needs a principal as `/v2` does; `/health` and `/version` need none. A request without a principal is answered `401` with the error code `unauthorized`.
+The authenticator establishes the principal of every request under `/v2` and of every request to `/metrics`, which needs a principal as `/v2` does; `/health`, `/version` and `/openapi.json` need none. A request without a principal is answered `401` with the error code `unauthorized`.
 
 A file with no `auth` block configures no authenticator, and the server refuses every `/v2` request. This is the deployment default, for the same reason the `store` block's default is a file: a file means a deployment, and a deployment does not accept anonymous callers by omission. A block with `config` but no `name` fails the start.
 
