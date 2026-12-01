@@ -41,5 +41,5 @@ func TestBodyLimit(t *testing.T) {
 	assert.Equal(t, "request_too_large", got.Error)
 	assert.Equal(t, "the request body is larger than 64 bytes", got.Message)
 
-	assert.Equal(t, http.StatusNotFound, post(`{"reason":"owner_request"}`).Code, "a body under the limit reaches the handler")
+	assert.Equal(t, http.StatusNotFound, post(`{"reason":"cessationOfOperation"}`).Code, "a body under the limit reaches the handler")
 }

@@ -67,7 +67,7 @@ func TestRetireRoute(t *testing.T) {
 		assert.NotContains(t, members, "revocationReason")
 	})
 	t.Run("revoke and cancel are refused", func(t *testing.T) {
-		status, body := lifecycle(t, h, "revoke", revokeBody("key_compromise"))
+		status, body := lifecycle(t, h, "revoke", revokeBody("keyCompromise"))
 		assert.Equal(t, http.StatusConflict, status)
 		assert.Equal(t, "wrong_state", errorCode(t, body))
 		status, body = lifecycle(t, h, "cancel", "")
@@ -88,7 +88,7 @@ func TestRetireRouteRefuses(t *testing.T) {
 	t.Run("revoked", func(t *testing.T) {
 		h, r, _ := issuanceServer(t, openTLog(t))
 		activateAgent(t, h, r)
-		status, _ := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		status, _ := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 		require.Equal(t, http.StatusOK, status)
 		status, body := lifecycle(t, h, "retire", "")
 		assert.Equal(t, http.StatusConflict, status)

@@ -606,7 +606,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 			Reason string `json:"reason"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		reason, ok := map[string]string{"owner_request": "cessationOfOperation", "key_compromise": "keyCompromise"}[req.Reason]
+		reason, ok := req.Reason, map[string]bool{"keyCompromise": true, "policyViolation": true, "superseded": true, "cessationOfOperation": true}[req.Reason]
 		switch {
 		case r.PathValue("fqdn") != fqdn:
 			refuse(w, http.StatusNotFound, "not_found")

@@ -47,7 +47,7 @@ var anonymous = authenticatorFunc(func(*http.Request) (*Principal, error) {
 func TestRequireAuth(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
 	contract := func() *http.Request {
-		return httptest.NewRequest(http.MethodPost, revokePath, strings.NewReader(`{"reason":"owner_request"}`))
+		return httptest.NewRequest(http.MethodPost, revokePath, strings.NewReader(`{"reason":"cessationOfOperation"}`))
 	}
 	tests := []struct {
 		name       string

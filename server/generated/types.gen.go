@@ -200,24 +200,6 @@ func (e RegistryStatus) Valid() bool {
 	}
 }
 
-// Defines values for RevocationReason.
-const (
-	RevocationReasonKeyCompromise RevocationReason = "key_compromise"
-	RevocationReasonOwnerRequest  RevocationReason = "owner_request"
-)
-
-// Valid indicates whether the value is a known member of the RevocationReason enum.
-func (e RevocationReason) Valid() bool {
-	switch e {
-	case RevocationReasonKeyCompromise:
-		return true
-	case RevocationReasonOwnerRequest:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for SubmissionState.
 const (
 	SubmissionStateAccepted   SubmissionState = "accepted"
@@ -478,13 +460,10 @@ type PublicationConfig struct {
 // specification's state.
 type RegistryStatus string
 
-// RevocationReason The reasons a revoke request may give. The status document maps them to the specification's codes.
-type RevocationReason string
-
 // RevokeRequest defines model for RevokeRequest.
 type RevokeRequest struct {
-	// Reason The reasons a revoke request may give. The status document maps them to the specification's codes.
-	Reason RevocationReason `json:"reason"`
+	// Reason The specification's revocation reason codes.
+	Reason ProtocolRevocationReason `json:"reason"`
 }
 
 // SubmissionResult defines model for SubmissionResult.

@@ -525,7 +525,7 @@ func TestGetAgentStatusChainHead(t *testing.T) {
 		status, body := lifecycle(t, h, "cancel", "")
 		require.Equalf(t, http.StatusConflict, status, "body: %s", body)
 		assert.Contains(t, string(body), "issuance in progress")
-		status, body = lifecycle(t, h, "revoke", `{"reason":"key_compromise"}`)
+		status, body = lifecycle(t, h, "revoke", `{"reason":"keyCompromise"}`)
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
 		assert.Contains(t, string(body), `"status":"REVOKED"`)
 		detail := agentStatus(t, h)
@@ -540,7 +540,7 @@ func TestGetAgentStatusChainHead(t *testing.T) {
 		prepared, lr := prepare(t, h)
 		resp, _ := postEntry(t, h, issuanceFQDN, "tlog/events", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode)
-		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		status, body := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
 		detail := agentStatus(t, h)
 		assert.Nil(t, detail.ChainHead)
@@ -553,7 +553,7 @@ func TestGetAgentStatusChainHead(t *testing.T) {
 		issued := agentStatus(t, h).ChainHead
 		require.NotNil(t, issued)
 		l.appendErr = assert.AnError
-		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		status, body := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
 		detail := agentStatus(t, h)
 		assert.Equal(t, issued, detail.ChainHead, "the head stays at the ISSUANCE")

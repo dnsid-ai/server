@@ -75,13 +75,13 @@ func TestRequestValidation(t *testing.T) {
 		wantStatus  int
 		wantMessage string
 	}{
-		{"body that matches reaches the handler", http.MethodPost, revokePath, "application/json", `{"reason":"owner_request"}`, http.StatusNotFound, "no agent is registered"},
-		{"body with no Content-Type is taken as JSON", http.MethodPost, revokePath, "", `{"reason":"owner_request"}`, http.StatusNotFound, "no agent is registered"},
-		{"unknown field is allowed", http.MethodPost, revokePath, "application/json", `{"reason":"owner_request","bogus":1}`, http.StatusNotFound, "no agent is registered"},
+		{"body that matches reaches the handler", http.MethodPost, revokePath, "application/json", `{"reason":"cessationOfOperation"}`, http.StatusNotFound, "no agent is registered"},
+		{"body with no Content-Type is taken as JSON", http.MethodPost, revokePath, "", `{"reason":"cessationOfOperation"}`, http.StatusNotFound, "no agent is registered"},
+		{"unknown field is allowed", http.MethodPost, revokePath, "application/json", `{"reason":"cessationOfOperation","bogus":1}`, http.StatusNotFound, "no agent is registered"},
 		{"wrong field type", http.MethodPost, revokePath, "application/json", `{"reason":123}`, http.StatusBadRequest, "reason"},
 		{"missing required field", http.MethodPost, revokePath, "application/json", `{}`, http.StatusBadRequest, "reason"},
 		{"empty body", http.MethodPost, revokePath, "application/json", ``, http.StatusBadRequest, "required"},
-		{"body of another type", http.MethodPost, revokePath, "text/plain", `{"reason":"owner_request"}`, http.StatusBadRequest, "Content-Type"},
+		{"body of another type", http.MethodPost, revokePath, "text/plain", `{"reason":"cessationOfOperation"}`, http.StatusBadRequest, "Content-Type"},
 		{"query parameter outside the document", http.MethodGet, "/v2/agent?limit=abc", "", ``, http.StatusBadRequest, "limit"},
 	}
 	for _, tt := range tests {

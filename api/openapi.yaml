@@ -189,8 +189,7 @@ paths:
       summary: Revoke an agent
       description: |
         Allowed from any non-terminal state. The status document carries the
-        specification's reason code: owner_request is cessationOfOperation and
-        key_compromise is keyCompromise. An agent whose ISSUANCE entry is in the
+        reason the request gave, one of the specification's codes. An agent whose ISSUANCE entry is in the
         transparency log gets a REVOCATION entry after the state changes; while
         it is pending, status_note says so. The same reason again answers the
         same; another is 409 wrong_state.
@@ -228,7 +227,7 @@ paths:
       operationId: cancelAgent
       summary: Cancel a registration in progress
       description: |
-        A revoke with owner_request of an agent whose ISSUANCE entry is not in
+        A revoke with cessationOfOperation of an agent whose ISSUANCE entry is not in
         the transparency log, answered CANCELLED; cancelling again answers the
         same. An agent whose identity was issued is 409 wrong_state and is
         revoked or retired instead, so a cancel never puts an issuance or a
@@ -811,16 +810,11 @@ components:
           type: string
       required: [id, status]
 
-    RevocationReason:
-      type: string
-      description: The reasons a revoke request may give. The status document maps them to the specification's codes.
-      enum: [owner_request, key_compromise]
-
     RevokeRequest:
       type: object
       properties:
         reason:
-          $ref: "#/components/schemas/RevocationReason"
+          $ref: "#/components/schemas/ProtocolRevocationReason"
       required: [reason]
 
     SubmissionState:

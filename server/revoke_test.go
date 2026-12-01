@@ -119,7 +119,7 @@ func TestRevokeRoutes(t *testing.T) {
 		l := openTLog(t)
 		h, r, _ := issuanceServer(t, l)
 		activateAgent(t, h, r)
-		status, got := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		status, got := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 		require.Equalf(t, http.StatusOK, status, "body: %s", got)
 		assert.JSONEq(t, `{"id":"`+issuanceFQDN+`","status":"REVOKED"}`, string(got))
 		detail := agentStatus(t, h)
@@ -131,7 +131,7 @@ func TestRevokeRoutes(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, uint64(2), size, "the ISSUANCE and the REVOCATION")
 
-		status, again := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		status, again := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 		require.Equal(t, http.StatusOK, status)
 		assert.JSONEq(t, string(got), string(again))
 		size, err = l.Size(ctx)
@@ -152,7 +152,7 @@ func TestRevokeRoutes(t *testing.T) {
 	})
 	t.Run("revoke before the ISSUANCE is a cancel", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
-		status, body := lifecycle(t, h, "revoke", revokeBody("key_compromise"))
+		status, body := lifecycle(t, h, "revoke", revokeBody("keyCompromise"))
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
 		assert.JSONEq(t, `{"id":"`+issuanceFQDN+`","status":"CANCELLED"}`, string(body))
 	})
@@ -163,9 +163,9 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 	t.Run("another reason", func(t *testing.T) {
 		h, r, _ := issuanceServer(t, openTLog(t))
 		activateAgent(t, h, r)
-		status, _ := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		status, _ := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 		require.Equal(t, http.StatusOK, status)
-		status, body := lifecycle(t, h, "revoke", revokeBody("key_compromise"))
+		status, body := lifecycle(t, h, "revoke", revokeBody("keyCompromise"))
 		assert.Equal(t, http.StatusConflict, status)
 		assert.Equal(t, "wrong_state", errorCode(t, body))
 	})
@@ -189,7 +189,7 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		require.NoError(t, err)
 		agent.State = dnsidlog.AgentStateRetired
 		require.NoError(t, store.UpdateAgent(t.Context(), agent))
-		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		status, body := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 		assert.Equal(t, http.StatusConflict, status)
 		assert.Equal(t, "wrong_state", errorCode(t, body))
 	})
@@ -213,11 +213,11 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 			<-l.started
 			ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 			defer cancel()
-			status, body := lifecycleWith(t, ended, h, "revoke", revokeBody("owner_request"))
+			status, body := lifecycleWith(t, ended, h, "revoke", revokeBody("cessationOfOperation"))
 
 			waited := make(chan int)
 			go func() {
-				status, _ := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+				status, _ := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 				waited <- status
 			}()
 			close(l.release)
@@ -239,7 +239,7 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		resp, _ := postEntry(t, h, issuanceFQDN, "tlog/events", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode, "journaled and never appended")
 		l.appendErr = assert.AnError
-		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		status, body := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 		require.Equalf(t, http.StatusOK, status, "a revoke never waits on the log; body: %s", body)
 		var got generated.LifecycleResponse
 		require.NoError(t, json.Unmarshal(body, &got))
@@ -256,7 +256,7 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		h, r, _ := issuanceServer(t, l)
 		activateAgent(t, h, r)
 		l.sizeErr = assert.AnError
-		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		status, body := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
 		assert.Equal(t, generated.RegistryStatusREVOKED, agentStatus(t, h).Status)
 	})
@@ -270,7 +270,7 @@ func TestRevokePending(t *testing.T) {
 	h, r, _ := issuanceServer(t, l)
 	activateAgent(t, h, r)
 	l.appendErr = assert.AnError
-	status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+	status, body := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 	require.Equalf(t, http.StatusOK, status, "body: %s", body)
 	var got generated.LifecycleResponse
 	require.NoError(t, json.Unmarshal(body, &got))
@@ -280,7 +280,7 @@ func TestRevokePending(t *testing.T) {
 	assert.Equal(t, generated.RegistryStatusREVOKED, agentStatus(t, h).Status)
 
 	l.appendErr = nil
-	status, body = lifecycle(t, h, "revoke", revokeBody("owner_request"))
+	status, body = lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 	require.Equal(t, http.StatusOK, status)
 	assert.JSONEq(t, `{"id":"`+issuanceFQDN+`","status":"REVOKED"}`, string(body))
 }

@@ -76,7 +76,7 @@ Feature: agent-retirement
   Scenario: a retired agent cannot be revoked
     Given it has activated that agent through its ISSUANCE entry
     And it has retired that agent
-    When it revokes that agent with the reason "key_compromise"
+    When it revokes that agent with the reason "keyCompromise"
     Then the registry refuses with 409 "wrong_state"
 
   @cancel-after-retire
