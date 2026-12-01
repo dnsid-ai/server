@@ -138,6 +138,21 @@ func TestRevokeRoutes(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, uint64(2), size, "nothing appended again")
 	})
+	for _, reason := range []generated.ProtocolRevocationReason{
+		generated.ProtocolRevocationReasonKeyCompromise,
+		generated.ProtocolRevocationReasonPolicyViolation,
+		generated.ProtocolRevocationReasonSuperseded,
+	} {
+		t.Run("revoke for "+string(reason), func(t *testing.T) {
+			h, r, _ := issuanceServer(t, openTLog(t))
+			activateAgent(t, h, r)
+			status, got := lifecycle(t, h, "revoke", revokeBody(string(reason)))
+			require.Equalf(t, http.StatusOK, status, "body: %s", got)
+			detail := agentStatus(t, h)
+			require.NotNil(t, detail.ProtocolStatus.RevocationReason)
+			assert.Equal(t, reason, *detail.ProtocolStatus.RevocationReason)
+		})
+	}
 	t.Run("cancel a registration", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
 		status, got := lifecycle(t, h, "cancel", "")

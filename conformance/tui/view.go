@@ -172,12 +172,10 @@ func (m *model) helpView() string {
 		"after each step that ran, marked where it changed. The exchanges tab lists",
 		"the requests the selected step sent, and one of them in full. The server",
 		"state tab shows the server's state after the selected step, or the latest:",
-		"health, version, the agent's status, the documents it names (ku, ek, su,",
-		"lr), the record route and the signature route, read through HTTP, with the",
-		"signed record's sg checked against ek. The DNS records tab shows what the",
-		"--resolver serves for the agent at the same moment: the _dnsid TXT record,",
-		"compared with the one the registry signed, and the A, AAAA and CNAME at",
-		"the agent's name.",
+		"health, version, the agent's status and the documents it names (ku, ek,",
+		"su, lr), read through HTTP. The DNS records tab shows what the --resolver",
+		"serves for the agent at the same moment: the _dnsid TXT record and the A,",
+		"AAAA and CNAME at the agent's name.",
 	}, "\n")
 }
 

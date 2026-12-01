@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -138,6 +139,7 @@ func (s *server) noAgent(fqdn string) generated.NotFoundJSONResponse {
 // are left absent.
 func (s *server) agentDetail(ctx context.Context, status *registry.AgentStatus) generated.AgentDetail {
 	agent := status.Agent
+	created, transition := wireTime(agent.CreatedAt), wireTime(agent.LastTransitionAt)
 	detail := generated.AgentDetail{
 		Id:            agent.FQDN,
 		Domain:        agent.FQDN,
@@ -145,14 +147,14 @@ func (s *server) agentDetail(ctx context.Context, status *registry.AgentStatus) 
 		Status:        agentRegistryStatus(status),
 		ProtocolStatus: &generated.AgentProtocolStatus{
 			State:            generated.ProtocolStatus(agent.State),
-			LastTransitionAt: agent.LastTransitionAt,
+			LastTransitionAt: transition,
 		},
 		StatusUrl:         requestOrigin(ctx) + statusPath(agent.FQDN),
 		Managed:           generated.ManagedModeDnsid,
 		DnsPublished:      dnsPublished(status),
 		PublicationConfig: s.publicationConfig(agent),
-		CreatedAt:         agent.CreatedAt,
-		UpdatedAt:         agent.LastTransitionAt,
+		CreatedAt:         created,
+		UpdatedAt:         transition,
 	}
 	if agent.Name != "" {
 		detail.Name = &agent.Name
@@ -167,7 +169,7 @@ func (s *server) agentDetail(ctx context.Context, status *registry.AgentStatus) 
 		reason := generated.ProtocolRevocationReason(agent.RevocationReason)
 		detail.ProtocolStatus.RevocationReason = &reason
 		detail.RevocationReason = &agent.RevocationReason
-		detail.RevokedAt = &agent.LastTransitionAt
+		detail.RevokedAt = &transition
 	}
 	return detail
 }
@@ -303,3 +305,7 @@ func deref(p *string) string {
 	}
 	return *p
 }
+
+// wireTime is t as the contract answers it, UTC to the whole second, so
+// that an agent stored before the registry truncated its times reads the same.
+func wireTime(t time.Time) time.Time { return t.UTC().Truncate(time.Second) }

@@ -382,7 +382,7 @@ func TestCreateAgentDisplayName(t *testing.T) {
 }
 
 // skipSDK is why the tests that call the server through dnsid-go skip.
-const skipSDK = "dnsid-go v0.49.0 calls /api/v1; unskip when it calls /v2 (#171)"
+const skipSDK = "dnsid-go v0.49.0 calls /api/v1; unskip when it has a /v2 client (#171)"
 
 // TestCreateAgentWithSDK registers through dnsid-go's client, which
 // checks the answer the way every SDK user will: the status, the identity
@@ -729,4 +729,29 @@ func TestGetAgentStatusWithSDK(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusNotFound, apiErr.StatusCode)
 	assert.Equal(t, "not_found", apiErr.Code)
+}
+
+// TestAnswerTimesAreWholeSeconds reads an agent stored before the registry
+// truncated its times, which answers in UTC to the whole second anyway.
+func TestAnswerTimesAreWholeSeconds(t *testing.T) {
+	r, store := newRegistry(t, "agents.example.test", "example.test")
+	stored := t0.Add(750 * time.Millisecond).In(time.FixedZone("UTC+2", 2*60*60))
+	const fqdn = "old.agents.example.test"
+	require.NoError(t, store.CreateAgent(context.Background(), &registry.Agent{
+		FQDN: fqdn, Zone: "agents.example.test", CreatedAt: stored,
+		State: dnsidlog.AgentStateProvisioning, LastTransitionAt: stored,
+	}))
+	h := New(Deps{Authenticator: anonymous, Registry: r})
+
+	want := t0.UTC().Format(time.RFC3339)
+	_, raw := decodeDetail(t, getStatus(t, h, fqdn))
+	assert.Equal(t, want, raw["created_at"])
+	assert.Equal(t, want, raw["updated_at"])
+	assert.Equal(t, want, raw["protocolStatus"].(map[string]any)["lastTransitionAt"])
+
+	resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/v2/agent", nil))
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), `"created_at":"`+want+`"`)
+	assert.Contains(t, string(body), `"updated_at":"`+want+`"`)
 }
