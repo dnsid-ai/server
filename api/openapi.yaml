@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Open DNSid Server reference contract
-  version: 0.2.0
+  version: 0.3.0
   description: |
     The HTTP API this server defines beyond the spec surface: agent
     registration and lifecycle under `/v2`, and the health and version
@@ -24,12 +24,6 @@ tags:
     description: Agent registration and lifecycle.
   - name: log
     description: Agent-signed entries for the lifecycle log.
-  - name: self-managed
-    description: |
-      The handshake by which an agent whose owner holds the entity key
-      signs its own record: fetch the canonical content, sign it, submit
-      the signature. A client of a managed agent, whose record the
-      registry signs, never needs these routes and may ignore them.
 
 security:
   - apiKeyAuth: []
@@ -189,94 +183,6 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /v2/agent/{fqdn}/record:
-    post:
-      operationId: getIdentityRecord
-      summary: Canonical record content to sign
-      description: |
-        Returns the canonical `_dnsid` record content and the `kid` of the
-        key that signs it. For a managed agent that is the registry's
-        entity key, and a request naming another `kid` is refused with
-        422 `signing_kid_mismatch`. A self-managed agent signs the content
-        with its own entity key and submits the signature to the
-        signature route.
-      tags: [agents, self-managed]
-      parameters:
-        - $ref: "#/components/parameters/fqdn"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/IdentityRecordRequest"
-      responses:
-        "200":
-          description: The canonical record content.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IdentityRecordResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/WrongState"
-        default:
-          $ref: "#/components/responses/Error"
-
-  /v2/agent/{fqdn}/signature:
-    post:
-      operationId: submitSignature
-      summary: Submit the entity signature over the record
-      description: |
-        Not implemented until self-managed agents land: this server
-        answers 501. A client sends it only for an agent whose status
-        says `managed: "self"`, and a managed agent's records are
-        published by the registry once its ISSUANCE is submitted.
-      tags: [agents, self-managed]
-      parameters:
-        - $ref: "#/components/parameters/fqdn"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/SignatureRequest"
-      responses:
-        "200":
-          description: |
-            The signed record and zone file for a self-managed agent, whose
-            owner publishes them; `zoneFile` is set.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SignatureResponse"
-        "202":
-          description: |
-            The signed records of a managed agent are being published to the
-            managed zone; poll the status route for completion.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SignatureResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/WrongState"
-        default:
-          $ref: "#/components/responses/Error"
-
   /v2/agent/{fqdn}/revoke:
     post:
       operationId: revokeAgent
@@ -361,12 +267,6 @@ paths:
       tags: [agents]
       parameters:
         - $ref: "#/components/parameters/fqdn"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/RetireRequest"
       responses:
         "200":
           description: The agent is RETIRED.
@@ -374,8 +274,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LifecycleResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -387,33 +285,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /v2/agent/{fqdn}/reject:
-    post:
-      operationId: rejectAgent
-      summary: Reject a registration in progress
-      description: An admin rejects an agent that is not yet ACTIVE.
-      tags: [agents]
-      parameters:
-        - $ref: "#/components/parameters/fqdn"
-      responses:
-        "200":
-          description: The registration is REJECTED.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/LifecycleResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/WrongState"
-        default:
-          $ref: "#/components/responses/Error"
-
-  /v2/agent/{fqdn}/tlog/issuance/prepare:
+  /v2/agent/{fqdn}/prepare/issuance:
     get:
       operationId: prepareIssuance
       summary: Read the prepared ISSUANCE log entry
@@ -429,9 +301,6 @@ paths:
         the key the rebuilt entry names. A name registered again is a new
         agent with a new stream, so the route prepares its ISSUANCE.
       tags: [log]
-      security:
-        - apiKeyAuth: []
-        - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/fqdn"
       responses:
@@ -455,8 +324,8 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /v2/agent/{fqdn}/tlog/key-rotation/prepare:
-    post:
+  /v2/agent/{fqdn}/prepare/key-rotation:
+    get:
       operationId: prepareKeyRotation
       summary: Prepare a KEY_ROTATION log entry
       description: |
@@ -467,18 +336,24 @@ paths:
         entry holds no signature; the agent signs it with the current key
         and the new key and submits it to the events route. The registry
         builds the entry on each call and stores nothing, so calls in
-        different seconds differ in `ts` only. The Idempotency-Key is
-        ignored.
+        different seconds differ in `ts` only. A `public_key` that does not
+        decode to a key the registry would register, the current key or the
+        entity key is 400 `invalid_public_key`.
       tags: [log]
       parameters:
         - $ref: "#/components/parameters/fqdn"
-        - $ref: "#/components/parameters/idempotencyKey"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/PrepareKeyRotationRequest"
+        - name: previous_key_id
+          in: query
+          required: true
+          schema:
+            type: string
+          description: The RFC 7638 thumbprint or the `kid` of the current operational key, the one being rotated out.
+        - name: public_key
+          in: query
+          required: true
+          schema:
+            type: string
+          description: The new operational public key, a JWK, as base64url without padding of its JSON.
       responses:
         "200":
           description: The canonical bytes of the prepared entry, exactly as the agent must sign them.
@@ -529,12 +404,8 @@ paths:
         200 once it is the head, and 409 `wrong_state` once a later entry
         is the head. A retry sends an identical body.
       tags: [log]
-      security:
-        - apiKeyAuth: []
-        - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/fqdn"
-        - $ref: "#/components/parameters/idempotencyKey"
       requestBody:
         required: true
         content:
@@ -589,11 +460,6 @@ components:
         passed as a bearer token in the Authorization header. The token
         authenticator writes them to files under the data directory on its
         first start.
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-      description: A JWT signed by the agent's operational key, for routes the agent calls itself.
 
   parameters:
     fqdn:
@@ -603,17 +469,6 @@ components:
       schema:
         type: string
       description: The agent's fully qualified domain name.
-    idempotencyKey:
-      name: Idempotency-Key
-      in: header
-      required: false
-      deprecated: true
-      schema:
-        type: string
-      description: |
-        Deprecated and ignored. A retry with the same bytes is answered from
-        the journal or the log without a key.
-        Accepted because the SDK sends one.
 
   headers:
     Cache-Control-No-Store:
@@ -780,25 +635,10 @@ components:
           type: string
       required: [publish_profile, governance_id, ku_url, ek_url, log_ref, status_url]
 
-    AgentError:
-      type: object
-      properties:
-        code:
-          type: string
-        title:
-          type: string
-        detail:
-          type: string
-        remediation:
-          type: string
-      required: [code, title, detail, remediation]
-
     CreateAgentRequest:
       type: object
       description: |
-        The SDK's registration request. This server reads `domain`, `managed`,
-        `name`, `public_key` and `capabilities_url`; the other fields exist
-        for SDK compatibility and are ignored.
+        The SDK's registration request.
       properties:
         domain:
           type: string
@@ -833,25 +673,6 @@ components:
             published in the record's `cu` tag. It must be absolute, with no
             userinfo and no fragment, in printable ASCII without `;`. It is
             stored as sent and never fetched.
-        governance_domain:
-          type: string
-          description: Ignored; the accountable entity comes from configuration.
-        root_domain:
-          type: string
-          description: Ignored.
-        tier:
-          type: string
-          description: Ignored; there is one tier.
-        environment:
-          type: string
-          description: Ignored; there is one environment.
-        zone_id:
-          type: string
-          description: Ignored; there is one managed zone.
-        metadata:
-          type: object
-          additionalProperties: true
-          description: Ignored.
 
     CreatedAgent:
       type: object
@@ -872,9 +693,6 @@ components:
           type: string
         publication_config:
           $ref: "#/components/schemas/PublicationConfig"
-        oidc_issuer_url:
-          type: string
-          description: The issuer that mints this agent's OIDC tokens.
         issuance_entry:
           type: string
           format: byte
@@ -894,9 +712,6 @@ components:
           type: string
         domain_display:
           type: string
-        environment:
-          type: string
-          description: Always empty; there is one environment.
         status:
           $ref: "#/components/schemas/RegistryStatus"
         created_at:
@@ -905,7 +720,7 @@ components:
         updated_at:
           type: string
           format: date-time
-      required: [id, domain, domain_display, environment, status, created_at, updated_at]
+      required: [id, domain, domain_display, status, created_at, updated_at]
 
     AgentListResponse:
       type: object
@@ -931,16 +746,10 @@ components:
         name:
           type: string
           maxLength: 255
-        environment:
-          type: string
-          description: Always empty; there is one environment.
         status:
           $ref: "#/components/schemas/RegistryStatus"
         protocolStatus:
           $ref: "#/components/schemas/AgentProtocolStatus"
-        serverStatus:
-          type: string
-          description: Absent; `status` is the server's status.
         status_url:
           type: string
         managed:
@@ -950,10 +759,6 @@ components:
           description: |
             Whether the registry has published the agent's record and JWKS
             into the managed zone. False for a self-managed agent.
-        dns_published_at:
-          type: string
-          format: date-time
-          nullable: true
         chain_head:
           $ref: "#/components/schemas/ChainHead"
         chain_record_status:
@@ -969,31 +774,14 @@ components:
             has no entry, before its ISSUANCE is submitted or after a
             cancel. A client can poll this field instead of resubmitting the
             entry.
-        transaction_id:
-          type: string
-          description: Absent.
         revocation_reason:
           type: string
         revoked_at:
           type: string
           format: date-time
           nullable: true
-        identity_record_expires_at:
-          type: string
-          format: date-time
-          nullable: true
-        identity_record_expiring:
-          type: boolean
-          nullable: true
-          description: True inside the record's renewal window. Absent for a self-managed agent.
-        error:
-          nullable: true
-          allOf:
-            - $ref: "#/components/schemas/AgentError"
         publication_config:
           $ref: "#/components/schemas/PublicationConfig"
-        oidc_issuer_url:
-          type: string
         created_at:
           type: string
           format: date-time
@@ -1004,7 +792,6 @@ components:
         - id
         - domain
         - domain_display
-        - environment
         - status
         - status_url
         - managed
@@ -1012,83 +799,6 @@ components:
         - publication_config
         - created_at
         - updated_at
-
-    IdentityRecordRequest:
-      type: object
-      properties:
-        signingKid:
-          type: string
-          description: The `kid` of the entity key that will sign the record.
-      required: [signingKid]
-
-    IdentityRecordResponse:
-      type: object
-      properties:
-        fqdn:
-          type: string
-        canonicalContent:
-          type: string
-          description: The canonical form of the record, the bytes to sign.
-        signingKid:
-          type: string
-          description: The `kid` of the entity key expected to sign.
-        expiresAt:
-          type: string
-          description: |
-            When the record expires, for a registry that renews records.
-            Absent from a registry whose records do not expire.
-        tags:
-          type: object
-          additionalProperties:
-            type: string
-          description: The record's tags by name.
-      required: [fqdn, canonicalContent, signingKid, tags]
-
-    SignatureRequest:
-      type: object
-      properties:
-        signature:
-          type: string
-          description: Base64url signature over the canonical content by the entity key.
-      required: [signature]
-
-    PublicationStatus:
-      type: string
-      enum: [publishing, ready_for_publication]
-
-    DNSRecord:
-      type: object
-      properties:
-        name:
-          type: string
-        type:
-          type: string
-        ttl:
-          type: integer
-        value:
-          type: string
-      required: [name, type, ttl, value]
-
-    SignatureResponse:
-      type: object
-      description: |
-        The records the signature produced. For a managed agent the registry
-        publishes them and `message` says so; for a self-managed agent
-        `zoneFile` carries them in zone-file syntax, ready to paste.
-      properties:
-        fqdn:
-          type: string
-        status:
-          $ref: "#/components/schemas/PublicationStatus"
-        records:
-          type: array
-          items:
-            $ref: "#/components/schemas/DNSRecord"
-        message:
-          type: string
-        zoneFile:
-          type: string
-      required: [fqdn, status, records]
 
     LifecycleResponse:
       type: object
@@ -1109,33 +819,13 @@ components:
     RevokeRequest:
       type: object
       properties:
-        agent_id:
-          type: string
         reason:
           $ref: "#/components/schemas/RevocationReason"
-      required: [agent_id, reason]
-
-    RetireRequest:
-      type: object
-      properties:
-        agent_id:
-          type: string
-      required: [agent_id]
-
-    PrepareKeyRotationRequest:
-      type: object
-      properties:
-        previous_key_id:
-          type: string
-          description: The RFC 7638 thumbprint or the `kid` of the current operational key, the one being rotated out.
-        public_key:
-          type: object
-          description: The new operational public key as a JWK.
-      required: [previous_key_id, public_key]
+      required: [reason]
 
     SubmissionState:
       type: string
-      enum: [pending, prepared, submitting, accepted, rejected, indeterminate]
+      enum: [submitting, accepted]
 
     LogEventType:
       type: string
@@ -1191,8 +881,5 @@ components:
         lr:
           type: string
           description: The entry's final event reference; present when `state` is `accepted`.
-        error_code:
-          type: string
-          description: Why the entry was rejected, when it was.
       required: [state, entry_hash]
 

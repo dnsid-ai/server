@@ -30,33 +30,24 @@ type ServerInterface interface {
 	// CancelAgent Cancel a registration in progress
 	// (POST /v2/agent/{fqdn}/cancel)
 	CancelAgent(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
-	// GetIdentityRecord Canonical record content to sign
-	// (POST /v2/agent/{fqdn}/record)
-	GetIdentityRecord(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
-	// RejectAgent Reject a registration in progress
-	// (POST /v2/agent/{fqdn}/reject)
-	RejectAgent(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
+	// PrepareIssuance Read the prepared ISSUANCE log entry
+	// (GET /v2/agent/{fqdn}/prepare/issuance)
+	PrepareIssuance(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
+	// PrepareKeyRotation Prepare a KEY_ROTATION log entry
+	// (GET /v2/agent/{fqdn}/prepare/key-rotation)
+	PrepareKeyRotation(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params PrepareKeyRotationParams)
 	// RetireAgent Retire an ACTIVE agent
 	// (POST /v2/agent/{fqdn}/retire)
 	RetireAgent(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
 	// RevokeAgent Revoke an agent
 	// (POST /v2/agent/{fqdn}/revoke)
 	RevokeAgent(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
-	// SubmitSignature Submit the entity signature over the record
-	// (POST /v2/agent/{fqdn}/signature)
-	SubmitSignature(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
 	// GetAgentStatus Get an agent
 	// (GET /v2/agent/{fqdn}/status)
 	GetAgentStatus(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
 	// SubmitPreparedEvent Submit a signed log entry
 	// (POST /v2/agent/{fqdn}/tlog/events)
-	SubmitPreparedEvent(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params SubmitPreparedEventParams)
-	// PrepareIssuance Read the prepared ISSUANCE log entry
-	// (GET /v2/agent/{fqdn}/tlog/issuance/prepare)
-	PrepareIssuance(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
-	// PrepareKeyRotation Prepare a KEY_ROTATION log entry
-	// (POST /v2/agent/{fqdn}/tlog/key-rotation/prepare)
-	PrepareKeyRotation(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params PrepareKeyRotationParams)
+	SubmitPreparedEvent(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
 	// GetVersion Build version
 	// (GET /version)
 	GetVersion(w http.ResponseWriter, r *http.Request)
@@ -171,8 +162,8 @@ func (siw *ServerInterfaceWrapper) CancelAgent(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
-// GetIdentityRecord operation middleware
-func (siw *ServerInterfaceWrapper) GetIdentityRecord(w http.ResponseWriter, r *http.Request) {
+// PrepareIssuance operation middleware
+func (siw *ServerInterfaceWrapper) PrepareIssuance(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -187,7 +178,7 @@ func (siw *ServerInterfaceWrapper) GetIdentityRecord(w http.ResponseWriter, r *h
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetIdentityRecord(w, r, fqdn)
+		siw.Handler.PrepareIssuance(w, r, fqdn)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -197,8 +188,8 @@ func (siw *ServerInterfaceWrapper) GetIdentityRecord(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
-// RejectAgent operation middleware
-func (siw *ServerInterfaceWrapper) RejectAgent(w http.ResponseWriter, r *http.Request) {
+// PrepareKeyRotation operation middleware
+func (siw *ServerInterfaceWrapper) PrepareKeyRotation(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -212,8 +203,37 @@ func (siw *ServerInterfaceWrapper) RejectAgent(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PrepareKeyRotationParams
+
+	// ------------- Required query parameter "previous_key_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "previous_key_id", r.URL.Query(), &params.PreviousKeyId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "previous_key_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "previous_key_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "public_key" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "public_key", r.URL.Query(), &params.PublicKey, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "public_key"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "public_key", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RejectAgent(w, r, fqdn)
+		siw.Handler.PrepareKeyRotation(w, r, fqdn, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -275,32 +295,6 @@ func (siw *ServerInterfaceWrapper) RevokeAgent(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
-// SubmitSignature operation middleware
-func (siw *ServerInterfaceWrapper) SubmitSignature(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "fqdn" -------------
-	var fqdn Fqdn
-
-	err = runtime.BindStyledParameterWithOptions("simple", "fqdn", r.PathValue("fqdn"), &fqdn, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "fqdn", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.SubmitSignature(w, r, fqdn)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // GetAgentStatus operation middleware
 func (siw *ServerInterfaceWrapper) GetAgentStatus(w http.ResponseWriter, r *http.Request) {
 
@@ -342,108 +336,8 @@ func (siw *ServerInterfaceWrapper) SubmitPreparedEvent(w http.ResponseWriter, r 
 		return
 	}
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params SubmitPreparedEventParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "Idempotency-Key" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
-		var IdempotencyKey IdempotencyKey
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
-			return
-		}
-
-		params.IdempotencyKey = &IdempotencyKey
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.SubmitPreparedEvent(w, r, fqdn, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// PrepareIssuance operation middleware
-func (siw *ServerInterfaceWrapper) PrepareIssuance(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "fqdn" -------------
-	var fqdn Fqdn
-
-	err = runtime.BindStyledParameterWithOptions("simple", "fqdn", r.PathValue("fqdn"), &fqdn, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "fqdn", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PrepareIssuance(w, r, fqdn)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// PrepareKeyRotation operation middleware
-func (siw *ServerInterfaceWrapper) PrepareKeyRotation(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "fqdn" -------------
-	var fqdn Fqdn
-
-	err = runtime.BindStyledParameterWithOptions("simple", "fqdn", r.PathValue("fqdn"), &fqdn, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "fqdn", Err: err})
-		return
-	}
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params PrepareKeyRotationParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "Idempotency-Key" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
-		var IdempotencyKey IdempotencyKey
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
-			return
-		}
-
-		params.IdempotencyKey = &IdempotencyKey
-
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PrepareKeyRotation(w, r, fqdn, params)
+		siw.Handler.SubmitPreparedEvent(w, r, fqdn)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -592,14 +486,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/agent", wrapper.ListAgents)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent", wrapper.CreateAgent)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/agent/{fqdn}/status", wrapper.GetAgentStatus)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/record", wrapper.GetIdentityRecord)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/signature", wrapper.SubmitSignature)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/revoke", wrapper.RevokeAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/cancel", wrapper.CancelAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/retire", wrapper.RetireAgent)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/reject", wrapper.RejectAgent)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/agent/{fqdn}/tlog/issuance/prepare", wrapper.PrepareIssuance)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/tlog/key-rotation/prepare", wrapper.PrepareKeyRotation)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/agent/{fqdn}/prepare/issuance", wrapper.PrepareIssuance)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/agent/{fqdn}/prepare/key-rotation", wrapper.PrepareKeyRotation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/tlog/events", wrapper.SubmitPreparedEvent)
 
 	return m
@@ -923,46 +814,39 @@ func (response CancelAgentdefaultJSONResponse) VisitCancelAgentResponse(w http.R
 	return err
 }
 
-type GetIdentityRecordRequestObject struct {
+type PrepareIssuanceRequestObject struct {
 	Fqdn Fqdn `json:"fqdn"`
-	Body *GetIdentityRecordJSONRequestBody
 }
 
-type GetIdentityRecordResponseObject interface {
-	VisitGetIdentityRecordResponse(w http.ResponseWriter) error
+type PrepareIssuanceResponseObject interface {
+	VisitPrepareIssuanceResponse(w http.ResponseWriter) error
 }
 
-type GetIdentityRecord200JSONResponse IdentityRecordResponse
+type PrepareIssuance200ResponseHeaders struct {
+	CacheControl string
+}
 
-func (response GetIdentityRecord200JSONResponse) VisitGetIdentityRecordResponse(w http.ResponseWriter) error {
+type PrepareIssuance200JSONResponse struct {
+	Body    PreparedEntry
+	Headers PrepareIssuance200ResponseHeaders
+}
+
+func (response PrepareIssuance200JSONResponse) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
 
-type GetIdentityRecord400JSONResponse struct{ BadRequestJSONResponse }
+type PrepareIssuance401JSONResponse struct{ UnauthorizedJSONResponse }
 
-func (response GetIdentityRecord400JSONResponse) VisitGetIdentityRecordResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetIdentityRecord401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response GetIdentityRecord401JSONResponse) VisitGetIdentityRecordResponse(w http.ResponseWriter) error {
+func (response PrepareIssuance401JSONResponse) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -974,9 +858,9 @@ func (response GetIdentityRecord401JSONResponse) VisitGetIdentityRecordResponse(
 	return err
 }
 
-type GetIdentityRecord403JSONResponse struct{ ForbiddenJSONResponse }
+type PrepareIssuance403JSONResponse struct{ ForbiddenJSONResponse }
 
-func (response GetIdentityRecord403JSONResponse) VisitGetIdentityRecordResponse(w http.ResponseWriter) error {
+func (response PrepareIssuance403JSONResponse) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -988,9 +872,9 @@ func (response GetIdentityRecord403JSONResponse) VisitGetIdentityRecordResponse(
 	return err
 }
 
-type GetIdentityRecord404JSONResponse struct{ NotFoundJSONResponse }
+type PrepareIssuance404JSONResponse struct{ NotFoundJSONResponse }
 
-func (response GetIdentityRecord404JSONResponse) VisitGetIdentityRecordResponse(w http.ResponseWriter) error {
+func (response PrepareIssuance404JSONResponse) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -1002,9 +886,9 @@ func (response GetIdentityRecord404JSONResponse) VisitGetIdentityRecordResponse(
 	return err
 }
 
-type GetIdentityRecord409JSONResponse struct{ WrongStateJSONResponse }
+type PrepareIssuance409JSONResponse struct{ WrongStateJSONResponse }
 
-func (response GetIdentityRecord409JSONResponse) VisitGetIdentityRecordResponse(w http.ResponseWriter) error {
+func (response PrepareIssuance409JSONResponse) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -1016,12 +900,12 @@ func (response GetIdentityRecord409JSONResponse) VisitGetIdentityRecordResponse(
 	return err
 }
 
-type GetIdentityRecorddefaultJSONResponse struct {
+type PrepareIssuancedefaultJSONResponse struct {
 	Body       ErrorResponse
 	StatusCode int
 }
 
-func (response GetIdentityRecorddefaultJSONResponse) VisitGetIdentityRecordResponse(w http.ResponseWriter) error {
+func (response PrepareIssuancedefaultJSONResponse) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -1033,31 +917,54 @@ func (response GetIdentityRecorddefaultJSONResponse) VisitGetIdentityRecordRespo
 	return err
 }
 
-type RejectAgentRequestObject struct {
-	Fqdn Fqdn `json:"fqdn"`
+type PrepareKeyRotationRequestObject struct {
+	Fqdn   Fqdn `json:"fqdn"`
+	Params PrepareKeyRotationParams
 }
 
-type RejectAgentResponseObject interface {
-	VisitRejectAgentResponse(w http.ResponseWriter) error
+type PrepareKeyRotationResponseObject interface {
+	VisitPrepareKeyRotationResponse(w http.ResponseWriter) error
 }
 
-type RejectAgent200JSONResponse LifecycleResponse
+type PrepareKeyRotation200ResponseHeaders struct {
+	CacheControl string
+}
 
-func (response RejectAgent200JSONResponse) VisitRejectAgentResponse(w http.ResponseWriter) error {
+type PrepareKeyRotation200JSONResponse struct {
+	Body    PreparedEntry
+	Headers PrepareKeyRotation200ResponseHeaders
+}
+
+func (response PrepareKeyRotation200JSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PrepareKeyRotation400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PrepareKeyRotation400JSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
 
-type RejectAgent401JSONResponse struct{ UnauthorizedJSONResponse }
+type PrepareKeyRotation401JSONResponse struct{ UnauthorizedJSONResponse }
 
-func (response RejectAgent401JSONResponse) VisitRejectAgentResponse(w http.ResponseWriter) error {
+func (response PrepareKeyRotation401JSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -1069,9 +976,9 @@ func (response RejectAgent401JSONResponse) VisitRejectAgentResponse(w http.Respo
 	return err
 }
 
-type RejectAgent403JSONResponse struct{ ForbiddenJSONResponse }
+type PrepareKeyRotation403JSONResponse struct{ ForbiddenJSONResponse }
 
-func (response RejectAgent403JSONResponse) VisitRejectAgentResponse(w http.ResponseWriter) error {
+func (response PrepareKeyRotation403JSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -1083,9 +990,9 @@ func (response RejectAgent403JSONResponse) VisitRejectAgentResponse(w http.Respo
 	return err
 }
 
-type RejectAgent404JSONResponse struct{ NotFoundJSONResponse }
+type PrepareKeyRotation404JSONResponse struct{ NotFoundJSONResponse }
 
-func (response RejectAgent404JSONResponse) VisitRejectAgentResponse(w http.ResponseWriter) error {
+func (response PrepareKeyRotation404JSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -1097,9 +1004,9 @@ func (response RejectAgent404JSONResponse) VisitRejectAgentResponse(w http.Respo
 	return err
 }
 
-type RejectAgent409JSONResponse struct{ WrongStateJSONResponse }
+type PrepareKeyRotation409JSONResponse ErrorResponse
 
-func (response RejectAgent409JSONResponse) VisitRejectAgentResponse(w http.ResponseWriter) error {
+func (response PrepareKeyRotation409JSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -1111,12 +1018,12 @@ func (response RejectAgent409JSONResponse) VisitRejectAgentResponse(w http.Respo
 	return err
 }
 
-type RejectAgentdefaultJSONResponse struct {
+type PrepareKeyRotationdefaultJSONResponse struct {
 	Body       ErrorResponse
 	StatusCode int
 }
 
-func (response RejectAgentdefaultJSONResponse) VisitRejectAgentResponse(w http.ResponseWriter) error {
+func (response PrepareKeyRotationdefaultJSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -1130,7 +1037,6 @@ func (response RejectAgentdefaultJSONResponse) VisitRejectAgentResponse(w http.R
 
 type RetireAgentRequestObject struct {
 	Fqdn Fqdn `json:"fqdn"`
-	Body *RetireAgentJSONRequestBody
 }
 
 type RetireAgentResponseObject interface {
@@ -1147,20 +1053,6 @@ func (response RetireAgent200JSONResponse) VisitRetireAgentResponse(w http.Respo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type RetireAgent400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response RetireAgent400JSONResponse) VisitRetireAgentResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -1348,130 +1240,6 @@ func (response RevokeAgentdefaultJSONResponse) VisitRevokeAgentResponse(w http.R
 	return err
 }
 
-type SubmitSignatureRequestObject struct {
-	Fqdn Fqdn `json:"fqdn"`
-	Body *SubmitSignatureJSONRequestBody
-}
-
-type SubmitSignatureResponseObject interface {
-	VisitSubmitSignatureResponse(w http.ResponseWriter) error
-}
-
-type SubmitSignature200JSONResponse SignatureResponse
-
-func (response SubmitSignature200JSONResponse) VisitSubmitSignatureResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SubmitSignature202JSONResponse SignatureResponse
-
-func (response SubmitSignature202JSONResponse) VisitSubmitSignatureResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(202)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SubmitSignature400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response SubmitSignature400JSONResponse) VisitSubmitSignatureResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SubmitSignature401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response SubmitSignature401JSONResponse) VisitSubmitSignatureResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SubmitSignature403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response SubmitSignature403JSONResponse) VisitSubmitSignatureResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SubmitSignature404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response SubmitSignature404JSONResponse) VisitSubmitSignatureResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SubmitSignature409JSONResponse struct{ WrongStateJSONResponse }
-
-func (response SubmitSignature409JSONResponse) VisitSubmitSignatureResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(409)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SubmitSignaturedefaultJSONResponse struct {
-	Body       ErrorResponse
-	StatusCode int
-}
-
-func (response SubmitSignaturedefaultJSONResponse) VisitSubmitSignatureResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type GetAgentStatusRequestObject struct {
 	Fqdn Fqdn `json:"fqdn"`
 }
@@ -1554,9 +1322,8 @@ func (response GetAgentStatusdefaultJSONResponse) VisitGetAgentStatusResponse(w 
 }
 
 type SubmitPreparedEventRequestObject struct {
-	Fqdn   Fqdn `json:"fqdn"`
-	Params SubmitPreparedEventParams
-	Body   *SubmitPreparedEventJSONRequestBody
+	Fqdn Fqdn `json:"fqdn"`
+	Body *SubmitPreparedEventJSONRequestBody
 }
 
 type SubmitPreparedEventResponseObject interface {
@@ -1706,228 +1473,6 @@ func (response SubmitPreparedEventdefaultJSONResponse) VisitSubmitPreparedEventR
 	return err
 }
 
-type PrepareIssuanceRequestObject struct {
-	Fqdn Fqdn `json:"fqdn"`
-}
-
-type PrepareIssuanceResponseObject interface {
-	VisitPrepareIssuanceResponse(w http.ResponseWriter) error
-}
-
-type PrepareIssuance200ResponseHeaders struct {
-	CacheControl string
-}
-
-type PrepareIssuance200JSONResponse struct {
-	Body    PreparedEntry
-	Headers PrepareIssuance200ResponseHeaders
-}
-
-func (response PrepareIssuance200JSONResponse) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type PrepareIssuance401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response PrepareIssuance401JSONResponse) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type PrepareIssuance403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response PrepareIssuance403JSONResponse) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type PrepareIssuance404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response PrepareIssuance404JSONResponse) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type PrepareIssuance409JSONResponse struct{ WrongStateJSONResponse }
-
-func (response PrepareIssuance409JSONResponse) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(409)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type PrepareIssuancedefaultJSONResponse struct {
-	Body       ErrorResponse
-	StatusCode int
-}
-
-func (response PrepareIssuancedefaultJSONResponse) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type PrepareKeyRotationRequestObject struct {
-	Fqdn   Fqdn `json:"fqdn"`
-	Params PrepareKeyRotationParams
-	Body   *PrepareKeyRotationJSONRequestBody
-}
-
-type PrepareKeyRotationResponseObject interface {
-	VisitPrepareKeyRotationResponse(w http.ResponseWriter) error
-}
-
-type PrepareKeyRotation200ResponseHeaders struct {
-	CacheControl string
-}
-
-type PrepareKeyRotation200JSONResponse struct {
-	Body    PreparedEntry
-	Headers PrepareKeyRotation200ResponseHeaders
-}
-
-func (response PrepareKeyRotation200JSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type PrepareKeyRotation400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response PrepareKeyRotation400JSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type PrepareKeyRotation401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response PrepareKeyRotation401JSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type PrepareKeyRotation403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response PrepareKeyRotation403JSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type PrepareKeyRotation404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response PrepareKeyRotation404JSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type PrepareKeyRotation409JSONResponse ErrorResponse
-
-func (response PrepareKeyRotation409JSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(409)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type PrepareKeyRotationdefaultJSONResponse struct {
-	Body       ErrorResponse
-	StatusCode int
-}
-
-func (response PrepareKeyRotationdefaultJSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type GetVersionRequestObject struct {
 }
 
@@ -1963,33 +1508,24 @@ type StrictServerInterface interface {
 	// CancelAgent Cancel a registration in progress
 	// (POST /v2/agent/{fqdn}/cancel)
 	CancelAgent(ctx context.Context, request CancelAgentRequestObject) (CancelAgentResponseObject, error)
-	// GetIdentityRecord Canonical record content to sign
-	// (POST /v2/agent/{fqdn}/record)
-	GetIdentityRecord(ctx context.Context, request GetIdentityRecordRequestObject) (GetIdentityRecordResponseObject, error)
-	// RejectAgent Reject a registration in progress
-	// (POST /v2/agent/{fqdn}/reject)
-	RejectAgent(ctx context.Context, request RejectAgentRequestObject) (RejectAgentResponseObject, error)
+	// PrepareIssuance Read the prepared ISSUANCE log entry
+	// (GET /v2/agent/{fqdn}/prepare/issuance)
+	PrepareIssuance(ctx context.Context, request PrepareIssuanceRequestObject) (PrepareIssuanceResponseObject, error)
+	// PrepareKeyRotation Prepare a KEY_ROTATION log entry
+	// (GET /v2/agent/{fqdn}/prepare/key-rotation)
+	PrepareKeyRotation(ctx context.Context, request PrepareKeyRotationRequestObject) (PrepareKeyRotationResponseObject, error)
 	// RetireAgent Retire an ACTIVE agent
 	// (POST /v2/agent/{fqdn}/retire)
 	RetireAgent(ctx context.Context, request RetireAgentRequestObject) (RetireAgentResponseObject, error)
 	// RevokeAgent Revoke an agent
 	// (POST /v2/agent/{fqdn}/revoke)
 	RevokeAgent(ctx context.Context, request RevokeAgentRequestObject) (RevokeAgentResponseObject, error)
-	// SubmitSignature Submit the entity signature over the record
-	// (POST /v2/agent/{fqdn}/signature)
-	SubmitSignature(ctx context.Context, request SubmitSignatureRequestObject) (SubmitSignatureResponseObject, error)
 	// GetAgentStatus Get an agent
 	// (GET /v2/agent/{fqdn}/status)
 	GetAgentStatus(ctx context.Context, request GetAgentStatusRequestObject) (GetAgentStatusResponseObject, error)
 	// SubmitPreparedEvent Submit a signed log entry
 	// (POST /v2/agent/{fqdn}/tlog/events)
 	SubmitPreparedEvent(ctx context.Context, request SubmitPreparedEventRequestObject) (SubmitPreparedEventResponseObject, error)
-	// PrepareIssuance Read the prepared ISSUANCE log entry
-	// (GET /v2/agent/{fqdn}/tlog/issuance/prepare)
-	PrepareIssuance(ctx context.Context, request PrepareIssuanceRequestObject) (PrepareIssuanceResponseObject, error)
-	// PrepareKeyRotation Prepare a KEY_ROTATION log entry
-	// (POST /v2/agent/{fqdn}/tlog/key-rotation/prepare)
-	PrepareKeyRotation(ctx context.Context, request PrepareKeyRotationRequestObject) (PrepareKeyRotationResponseObject, error)
 	// GetVersion Build version
 	// (GET /version)
 	GetVersion(ctx context.Context, request GetVersionRequestObject) (GetVersionResponseObject, error)
@@ -2141,32 +1677,25 @@ func (sh *strictHandler) CancelAgent(w http.ResponseWriter, r *http.Request, fqd
 	}
 }
 
-// GetIdentityRecord operation middleware
-func (sh *strictHandler) GetIdentityRecord(w http.ResponseWriter, r *http.Request, fqdn Fqdn) {
-	var request GetIdentityRecordRequestObject
+// PrepareIssuance operation middleware
+func (sh *strictHandler) PrepareIssuance(w http.ResponseWriter, r *http.Request, fqdn Fqdn) {
+	var request PrepareIssuanceRequestObject
 
 	request.Fqdn = fqdn
 
-	var body GetIdentityRecordJSONRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.GetIdentityRecord(ctx, request.(GetIdentityRecordRequestObject))
+		return sh.ssi.PrepareIssuance(ctx, request.(PrepareIssuanceRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetIdentityRecord")
+		handler = middleware(handler, "PrepareIssuance")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(GetIdentityRecordResponseObject); ok {
-		if err := validResponse.VisitGetIdentityRecordResponse(w); err != nil {
+	} else if validResponse, ok := response.(PrepareIssuanceResponseObject); ok {
+		if err := validResponse.VisitPrepareIssuanceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -2174,25 +1703,26 @@ func (sh *strictHandler) GetIdentityRecord(w http.ResponseWriter, r *http.Reques
 	}
 }
 
-// RejectAgent operation middleware
-func (sh *strictHandler) RejectAgent(w http.ResponseWriter, r *http.Request, fqdn Fqdn) {
-	var request RejectAgentRequestObject
+// PrepareKeyRotation operation middleware
+func (sh *strictHandler) PrepareKeyRotation(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params PrepareKeyRotationParams) {
+	var request PrepareKeyRotationRequestObject
 
 	request.Fqdn = fqdn
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.RejectAgent(ctx, request.(RejectAgentRequestObject))
+		return sh.ssi.PrepareKeyRotation(ctx, request.(PrepareKeyRotationRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "RejectAgent")
+		handler = middleware(handler, "PrepareKeyRotation")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(RejectAgentResponseObject); ok {
-		if err := validResponse.VisitRejectAgentResponse(w); err != nil {
+	} else if validResponse, ok := response.(PrepareKeyRotationResponseObject); ok {
+		if err := validResponse.VisitPrepareKeyRotationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -2205,13 +1735,6 @@ func (sh *strictHandler) RetireAgent(w http.ResponseWriter, r *http.Request, fqd
 	var request RetireAgentRequestObject
 
 	request.Fqdn = fqdn
-
-	var body RetireAgentJSONRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.RetireAgent(ctx, request.(RetireAgentRequestObject))
@@ -2266,39 +1789,6 @@ func (sh *strictHandler) RevokeAgent(w http.ResponseWriter, r *http.Request, fqd
 	}
 }
 
-// SubmitSignature operation middleware
-func (sh *strictHandler) SubmitSignature(w http.ResponseWriter, r *http.Request, fqdn Fqdn) {
-	var request SubmitSignatureRequestObject
-
-	request.Fqdn = fqdn
-
-	var body SubmitSignatureJSONRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.SubmitSignature(ctx, request.(SubmitSignatureRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "SubmitSignature")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(SubmitSignatureResponseObject); ok {
-		if err := validResponse.VisitSubmitSignatureResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
 // GetAgentStatus operation middleware
 func (sh *strictHandler) GetAgentStatus(w http.ResponseWriter, r *http.Request, fqdn Fqdn) {
 	var request GetAgentStatusRequestObject
@@ -2326,11 +1816,10 @@ func (sh *strictHandler) GetAgentStatus(w http.ResponseWriter, r *http.Request, 
 }
 
 // SubmitPreparedEvent operation middleware
-func (sh *strictHandler) SubmitPreparedEvent(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params SubmitPreparedEventParams) {
+func (sh *strictHandler) SubmitPreparedEvent(w http.ResponseWriter, r *http.Request, fqdn Fqdn) {
 	var request SubmitPreparedEventRequestObject
 
 	request.Fqdn = fqdn
-	request.Params = params
 
 	var body SubmitPreparedEventJSONRequestBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -2352,66 +1841,6 @@ func (sh *strictHandler) SubmitPreparedEvent(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SubmitPreparedEventResponseObject); ok {
 		if err := validResponse.VisitSubmitPreparedEventResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// PrepareIssuance operation middleware
-func (sh *strictHandler) PrepareIssuance(w http.ResponseWriter, r *http.Request, fqdn Fqdn) {
-	var request PrepareIssuanceRequestObject
-
-	request.Fqdn = fqdn
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.PrepareIssuance(ctx, request.(PrepareIssuanceRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "PrepareIssuance")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(PrepareIssuanceResponseObject); ok {
-		if err := validResponse.VisitPrepareIssuanceResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// PrepareKeyRotation operation middleware
-func (sh *strictHandler) PrepareKeyRotation(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params PrepareKeyRotationParams) {
-	var request PrepareKeyRotationRequestObject
-
-	request.Fqdn = fqdn
-	request.Params = params
-
-	var body PrepareKeyRotationJSONRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.PrepareKeyRotation(ctx, request.(PrepareKeyRotationRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "PrepareKeyRotation")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(PrepareKeyRotationResponseObject); ok {
-		if err := validResponse.VisitPrepareKeyRotationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

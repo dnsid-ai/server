@@ -35,9 +35,9 @@ const listPath = registerPath
 // fails the scenario rather than running it forever.
 const maxListPages = 200
 
-// listItemFields are the members of the SDK's AgentListItem, which every
-// entry of a page must carry.
-var listItemFields = []string{"id", "domain", "domain_display", "environment", "status", "created_at", "updated_at"}
+// listItemFields are the members of the contract's Agent schema, which
+// every entry of a page must carry.
+var listItemFields = []string{"id", "domain", "domain_display", "status", "created_at", "updated_at"}
 
 // registeredSecond registers another managed agent with a fresh key, so
 // the registry holds at least two, and keeps the first as the agent the

@@ -96,11 +96,6 @@ Feature: agent-revoke
     When it revokes that agent with the reason "key_compromise"
     Then the registry refuses with 409 "wrong_state"
 
-  @revoke-wrong-id
-  Scenario: a revoke naming another agent is refused
-    When it revokes that agent with the reason "owner_request" and the agent_id "other.invalid"
-    Then the registry refuses with 409 "wrong_agent"
-
   @revoke-bad-reason
   Scenario: a reason the contract does not define is refused
     When it revokes that agent with the reason "bored"

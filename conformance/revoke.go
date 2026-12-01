@@ -38,14 +38,9 @@ import (
 func revokePath(fqdn string) string { return "/v2/agent/" + url.PathEscape(fqdn) + "/revoke" }
 func cancelPath(fqdn string) string { return "/v2/agent/" + url.PathEscape(fqdn) + "/cancel" }
 
-// revoke posts the revoke route with the agent's id and the reason.
+// revoke posts the revoke route with the reason.
 func (w *world) revoke(ctx context.Context, reason string) error {
-	return w.revokeAs(ctx, reason, w.agent.id)
-}
-
-// revokeAs posts the revoke route naming id as the agent_id.
-func (w *world) revokeAs(ctx context.Context, reason, id string) error {
-	data, err := json.Marshal(map[string]string{"agent_id": id, "reason": reason})
+	data, err := json.Marshal(map[string]string{"reason": reason})
 	if err != nil {
 		return fmt.Errorf("encoding the revoke: %w", err)
 	}

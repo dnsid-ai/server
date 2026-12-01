@@ -12,10 +12,6 @@ Feature: identity-record
   there is a JWKS with exactly one current key, carrying kid and alg as
   the draft requires, on the entity's own host or a name under it.
 
-  The record route answers the record's canonical content, the bytes the
-  entity key signs, and the kid of the key that signs them; the tags it
-  carries are the ones the status published.
-
   A managed agent's records are published once its ISSUANCE entry is
   submitted, so its status reports dns_published false until then.
   Beside the TXT record a registry may publish the agent's address
@@ -32,10 +28,3 @@ Feature: identity-record
     Given it has registered a managed agent with that key
     When it fetches the entity key document its status names
     Then the registry answers 200 with a JWKS holding one entity key
-
-  @canonical-record
-  Scenario: the canonical record carries the published values
-    Given it has registered a managed agent with that key
-    And it has learned the entity key its status names
-    When it asks for the canonical record naming that entity key
-    Then the registry answers 200 with the canonical record of that agent

@@ -16,8 +16,6 @@ package conformance
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/url"
 )
 
@@ -28,19 +26,10 @@ import (
 // retirePath is the reference API's retire route for an agent.
 func retirePath(fqdn string) string { return "/v2/agent/" + url.PathEscape(fqdn) + "/retire" }
 
-// retire posts the retire route with the agent's id.
+// retire posts the retire route with no body.
 func (w *world) retire(ctx context.Context) error {
-	return w.retireAs(ctx, w.agent.id)
-}
-
-// retireAs posts the retire route naming id as the agent_id.
-func (w *world) retireAs(ctx context.Context, id string) error {
-	data, err := json.Marshal(map[string]string{"agent_id": id})
-	if err != nil {
-		return fmt.Errorf("encoding the retire: %w", err)
-	}
 	path := retirePath(w.agent.domain)
-	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, data)
+	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, nil)
 	return w.sent("POST "+path, status, header, raw, err)
 }
 

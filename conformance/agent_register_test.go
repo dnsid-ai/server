@@ -86,8 +86,8 @@ const (
 	activeDocument = `{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"}`
 	badRequest     = `{"error":"bad_request","message":"the body is not the request shape"}`
 	invalidCursor  = `{"error":"invalid_cursor","message":"not a cursor this registry issued"}`
-	listEntry      = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","domain_display":"` + stubFQDN + `","environment":"","status":"VERIFICATION","created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
-	otherEntry     = `{"id":"other.agents.test","domain":"other.agents.test","domain_display":"other.agents.test","environment":"","status":"VERIFICATION","created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
+	listEntry      = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","domain_display":"` + stubFQDN + `","status":"VERIFICATION","created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
+	otherEntry     = `{"id":"other.agents.test","domain":"other.agents.test","domain_display":"other.agents.test","status":"VERIFICATION","created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
 )
 
 // stubRegistrar answers the routes agent-register, agent-jwks,
@@ -120,7 +120,6 @@ type stubRegistrar struct {
 	entityJWKS      answer        // the entity key document, the ed25519-a fixture when zero
 	entityHosts     []string      // the hosts the entity key document is served on; nil means every API host
 	entityIsAgent   bool          // serve the registered operational key as the entity key
-	record          answer        // the record route's answer, built from the stub's record when zero
 	document        answer        // the registered agent's status document
 	documentType    string        // its Content-Type
 	documentFor     string        // the name the last status document request named
@@ -390,16 +389,6 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	// reaches the API unless the stub is told which hosts carry it. Its
 	// private half signs the stub's record.
 	entityKey := fixture(t, "ed25519-a")
-	if s.record.status == 0 {
-		s.record = answer{http.StatusOK, stubRecord(t).canonicalAnswer()}
-	}
-	api.HandleFunc("POST /v2/agent/{fqdn}/record", func(w http.ResponseWriter, r *http.Request) {
-		if r.PathValue("fqdn") != stubFQDN {
-			write(w, s.unknown)
-			return
-		}
-		write(w, s.record)
-	})
 	api.HandleFunc("GET "+entityKeyPath, func(w http.ResponseWriter, r *http.Request) {
 		if s.entityHosts != nil && !slices.Contains(s.entityHosts, agentHost(r.Host)) {
 			http.NotFound(w, r)
@@ -720,8 +709,8 @@ func TestAgentListFails(t *testing.T) {
 		"agents not a list":   {answer{http.StatusOK, `{"agents":{}}`}, "returned agents that is not a list"},
 		"entry not an object": {answer{http.StatusOK, `{"agents":["` + stubFQDN + `"]}`}, "returned agents[0] that is not an object"},
 		"entry without id":    {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"id":"`+stubFQDN+`",`, ``) + `]}`}, "returned agents[0] with no id"},
-		"entry without environment": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"environment":"",`, ``) + `]}`},
-			"returned agents[0] with no environment"},
+		"entry without status": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"status":"VERIFICATION",`, ``) + `]}`},
+			"returned agents[0] with no status"},
 		"created_at not a time": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"created_at":"2026-10-14T12:00:00Z"`, `"created_at":"yesterday"`) + `]}`},
 			"returned a page dnsid-go cannot read"},
 		"cursor not a string":  {answer{http.StatusOK, `{"agents":[` + otherEntry + `],"next_cursor":5}`}, "returned a next_cursor that is not a non-empty string"},
@@ -939,7 +928,7 @@ func (s *stubRegistrar) withHead(a answer) answer {
 func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write func(http.ResponseWriter, answer)) {
 	t.Helper()
 	lr := s.preparedLogRef()
-	api.HandleFunc("GET /v2/agent/{fqdn}/tlog/issuance/prepare", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("GET /v2/agent/{fqdn}/prepare/issuance", func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.PathValue("fqdn") != stubFQDN:
 			write(w, s.unknown)

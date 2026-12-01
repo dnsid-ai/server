@@ -117,8 +117,8 @@ func TestListAgentsPages(t *testing.T) {
 }
 
 // TestListAgentsItem registers an agent through the route and checks its
-// entry: the SDK's fields, with status VERIFICATION for PROVISIONING,
-// environment present and empty, and the times the registry recorded.
+// entry: the SDK's fields, with status VERIFICATION for PROVISIONING and
+// the times the registry recorded.
 func TestListAgentsItem(t *testing.T) {
 	now := t0
 	r, store := newRegistryWithClock(t, "agents.example.test", "example.test", func() time.Time { return now })
@@ -135,16 +135,15 @@ func TestListAgentsItem(t *testing.T) {
 	assert.Equal(t, fqdn, item.Domain)
 	assert.Equal(t, fqdn, item.DomainDisplay)
 	assert.Equal(t, generated.RegistryStatusVERIFICATION, item.Status)
-	assert.Empty(t, item.Environment)
 	assert.WithinDuration(t, t0, item.CreatedAt, 0)
 	assert.WithinDuration(t, t0, item.UpdatedAt, 0)
 	agents, _ := raw["agents"].([]any)
 	require.Len(t, agents, 1)
 	entry, _ := agents[0].(map[string]any)
-	for _, field := range []string{"id", "domain", "domain_display", "environment", "status", "created_at", "updated_at"} {
+	for _, field := range []string{"id", "domain", "domain_display", "status", "created_at", "updated_at"} {
 		assert.Contains(t, entry, field)
 	}
-	assert.Len(t, entry, 7, "the entry carries the Agent schema's fields and nothing else")
+	assert.Len(t, entry, 6, "the entry carries the Agent schema's fields and nothing else")
 
 	// updated_at follows a transition, created_at does not.
 	t1 := t0.Add(time.Minute)

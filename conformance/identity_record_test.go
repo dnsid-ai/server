@@ -102,14 +102,6 @@ func stubRecord(t *testing.T) record {
 	}}
 }
 
-// canonicalAnswer is the record route's passing answer.
-func (r record) canonicalAnswer() string {
-	body, _ := json.Marshal(map[string]any{
-		"fqdn": stubFQDN, "signingKid": r.kid, "canonicalContent": string(r.rec.CanonicalContent()), "tags": dnsid.Tags(r.rec),
-	})
-	return string(body)
-}
-
 // signedTXT is the record signed by priv as one TXT value, as the
 // registry publishes it.
 func (r record) signedTXT(t *testing.T, priv ed25519.PrivateKey) string {
@@ -138,48 +130,4 @@ func fixturePrivate(t *testing.T, name string) ed25519.PrivateKey {
 	require.NoError(t, err)
 	require.Len(t, seed, ed25519.SeedSize)
 	return ed25519.NewKeyFromSeed(seed)
-}
-
-// TestCanonicalRecordPasses checks the passing shape of the record
-// scenario: the runner learned the entity key first and then posted the
-// kid it serves.
-func TestCanonicalRecordPasses(t *testing.T) {
-	stub := &stubRegistrar{}
-	status, out := runCore(t, stub.target(t), "@canonical-record")
-	require.Equalf(t, 0, status, "report:\n%s", out)
-	assert.Contains(t, out, "1 scenarios (1 passed)")
-	assert.Contains(t, stub.hosts, stubEntity, "the entity key was fetched on the entity's host")
-}
-
-// TestCanonicalRecordFails gives the registry one wrong record answer at
-// a time and checks the run fails with a detail naming the fault.
-func TestCanonicalRecordFails(t *testing.T) {
-	passing := stubRecord(t).canonicalAnswer()
-	otherKid := stubRecord(t)
-	otherKid.kid = "not-the-entity-key"
-	cases := map[string]struct {
-		stub   stubRegistrar
-		detail string
-	}{
-		"not implemented":          {stubRegistrar{record: answer{http.StatusNotImplemented, `{"error":"not_implemented","message":"no"}`}}, "returned HTTP 501 not_implemented: no, want 200"},
-		"other fqdn":               {stubRegistrar{record: answer{http.StatusOK, replace(passing, `"fqdn":"`+stubFQDN+`"`, `"fqdn":"other.agents.test"`)}}, `returned fqdn "other.agents.test", want "` + stubFQDN + `" as registered`},
-		"no canonicalContent":      {stubRegistrar{record: answer{http.StatusOK, replace(passing, `"canonicalContent":"`, `"canonical":"`)}}, "returned no canonicalContent"},
-		"canonical does not parse": {stubRegistrar{record: answer{http.StatusOK, replace(passing, `"canonicalContent":"`, `"canonicalContent":"nonsense;`)}}, "returned canonicalContent that dnsid-go does not parse"},
-		"canonical already signed": {stubRegistrar{record: answer{http.StatusOK, replace(passing, `"canonicalContent":"`, `"canonicalContent":"sg=AAAA;`)}}, "returned canonicalContent that dnsid-go does not parse"},
-		"signingKid not the entity key's": {stubRegistrar{record: answer{http.StatusOK, otherKid.canonicalAnswer()}},
-			`returned signingKid "not-the-entity-key", want the entity key's`},
-		"no tags":                  {stubRegistrar{record: answer{http.StatusOK, replace(passing, `"tags":{`, `"tag":{`)}}, "returned no tags"},
-		"tags not the canonical's": {stubRegistrar{record: answer{http.StatusOK, replace(passing, `"tags":{`, `"tags":{"fl":"x",`)}}, "want the canonical content's"},
-		"lr not as published":      {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, logRef, "c2sp-tlog:https://other.test/tlog")}}, `want the published publication_config.log_ref "c2sp-tlog:https://other.test/tlog"`},
-		"su not as published":      {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, statusURL, "https://other.test/status")}}, `want the published publication_config.status_url "https://other.test/status"`},
-		"no status_url published":  {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `"status_url":"`+statusURL+`",`, ``)}}, "the status published no publication_config.status_url to check su against"},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			status, out := runCore(t, tc.stub.target(t), "@canonical-record")
-			assert.Equalf(t, 1, status, "report:\n%s", out)
-			assert.Contains(t, out, tc.detail)
-			assert.Contains(t, out, "1 scenarios (1 failed)")
-		})
-	}
 }

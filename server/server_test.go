@@ -28,6 +28,9 @@ import (
 	"github.com/dnsid-ai/server/server/generated"
 )
 
+// revokePath is a contract route with a body, for name a.example.test.
+const revokePath = "/v2/agent/a.example.test/revoke"
+
 func TestHealthAndVersion(t *testing.T) {
 	h := New(Deps{Authenticator: anonymous})
 
@@ -50,15 +53,6 @@ func TestHealthAndVersion(t *testing.T) {
 		assert.NotEmpty(t, body.Version)
 	})
 
-	t.Run("contract route not implemented yet", func(t *testing.T) {
-		resp := serve(t, h, httptest.NewRequest(http.MethodPost, "/v2/agent/a.example.test/signature", strings.NewReader(`{"signature":"x"}`)))
-		defer resp.Body.Close()
-		require.Equal(t, http.StatusNotImplemented, resp.StatusCode)
-		var body generated.ErrorResponse
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-		assert.Equal(t, "not_implemented", body.Error)
-	})
-
 	t.Run("unknown route", func(t *testing.T) {
 		resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/nope", nil))
 		defer resp.Body.Close()
@@ -66,8 +60,12 @@ func TestHealthAndVersion(t *testing.T) {
 	})
 }
 
+// TestRequestValidation sends requests to the revoke route of a name the
+// registry does not hold, so one the validator passes is the handler's
+// 404.
 func TestRequestValidation(t *testing.T) {
-	h := New(Deps{Authenticator: anonymous})
+	r, _ := newRegistry(t, "agents.example.test", "example.test")
+	h := New(Deps{Authenticator: anonymous, Registry: r})
 	tests := []struct {
 		name        string
 		method      string
@@ -77,13 +75,13 @@ func TestRequestValidation(t *testing.T) {
 		wantStatus  int
 		wantMessage string
 	}{
-		{"body that matches reaches the handler", http.MethodPost, "/v2/agent/a.example.test/signature", "application/json", `{"signature":"x"}`, http.StatusNotImplemented, ""},
-		{"body with no Content-Type is taken as JSON", http.MethodPost, "/v2/agent/a.example.test/signature", "", `{"signature":"x"}`, http.StatusNotImplemented, ""},
-		{"unknown field is allowed", http.MethodPost, "/v2/agent/a.example.test/signature", "application/json", `{"signature":"x","bogus":1}`, http.StatusNotImplemented, ""},
-		{"wrong field type", http.MethodPost, "/v2/agent/a.example.test/signature", "application/json", `{"signature":123}`, http.StatusBadRequest, "signature"},
-		{"missing required field", http.MethodPost, "/v2/agent/a.example.test/signature", "application/json", `{}`, http.StatusBadRequest, "signature"},
-		{"empty body", http.MethodPost, "/v2/agent/a.example.test/signature", "application/json", ``, http.StatusBadRequest, "required"},
-		{"body of another type", http.MethodPost, "/v2/agent/a.example.test/signature", "text/plain", `{"signature":"x"}`, http.StatusBadRequest, "Content-Type"},
+		{"body that matches reaches the handler", http.MethodPost, revokePath, "application/json", `{"reason":"owner_request"}`, http.StatusNotFound, "no agent is registered"},
+		{"body with no Content-Type is taken as JSON", http.MethodPost, revokePath, "", `{"reason":"owner_request"}`, http.StatusNotFound, "no agent is registered"},
+		{"unknown field is allowed", http.MethodPost, revokePath, "application/json", `{"reason":"owner_request","bogus":1}`, http.StatusNotFound, "no agent is registered"},
+		{"wrong field type", http.MethodPost, revokePath, "application/json", `{"reason":123}`, http.StatusBadRequest, "reason"},
+		{"missing required field", http.MethodPost, revokePath, "application/json", `{}`, http.StatusBadRequest, "reason"},
+		{"empty body", http.MethodPost, revokePath, "application/json", ``, http.StatusBadRequest, "required"},
+		{"body of another type", http.MethodPost, revokePath, "text/plain", `{"reason":"owner_request"}`, http.StatusBadRequest, "Content-Type"},
 		{"query parameter outside the document", http.MethodGet, "/v2/agent?limit=abc", "", ``, http.StatusBadRequest, "limit"},
 	}
 	for _, tt := range tests {

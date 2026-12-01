@@ -84,10 +84,8 @@ func WithHandler(pattern string, handler http.Handler) Option {
 
 // server holds the dependencies the handlers call and the two muxes they
 // are registered on: mux for the API and agents for an agent's host. The
-// handlers are its methods; unimplemented answers 501 for every contract
-// route no slice has landed yet.
+// handlers are its methods.
 type server struct {
-	unimplemented
 	deps   Deps
 	codes  ErrorCodes
 	mux    *http.ServeMux
@@ -111,10 +109,9 @@ func New(deps Deps, opts ...Option) http.Handler {
 	codes := deps.ErrorCodes
 	codes.logger = cmp.Or(deps.Logger, slog.Default())
 	s := &server{
-		unimplemented: unimplemented{notImplemented: codes.body(keyNotImplemented, "this route is not implemented yet")},
-		deps:          deps,
-		codes:         codes,
-		mux:           http.NewServeMux(),
+		deps:  deps,
+		codes: codes,
+		mux:   http.NewServeMux(),
 	}
 	s.agents = s.newAgentMux()
 	strict := generated.NewStrictHandlerWithOptions(s, []generated.StrictMiddlewareFunc{withRequest}, generated.StrictHTTPServerOptions{

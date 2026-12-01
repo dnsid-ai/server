@@ -89,7 +89,7 @@ func lifecycleWith(t *testing.T, ctx context.Context, h http.Handler, route, bod
 }
 
 func revokeBody(reason string) string {
-	return `{"agent_id":"` + issuanceFQDN + `","reason":"` + reason + `"}`
+	return `{"reason":"` + reason + `"}`
 }
 
 // activateAgent takes the agent through its ISSUANCE entry, with r's Run
@@ -98,7 +98,7 @@ func activateAgent(t *testing.T, h http.Handler, r *registry.Registry) []byte {
 	t.Helper()
 	prepared, lr := prepare(t, h)
 	entry := countersign(t, lr, prepared)
-	resp, body := postEntry(t, h, issuanceFQDN, "events", "", entry)
+	resp, body := postEntry(t, h, issuanceFQDN, "tlog/events", entry)
 	require.Equalf(t, http.StatusAccepted, resp.StatusCode, "body: %s", body)
 	runRegistry(t, r)
 	waitAccepted(t, h)
@@ -169,12 +169,6 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		assert.Equal(t, http.StatusConflict, status)
 		assert.Equal(t, "wrong_state", errorCode(t, body))
 	})
-	t.Run("another agent", func(t *testing.T) {
-		h, _, _ := issuanceServer(t, openTLog(t))
-		status, body := lifecycle(t, h, "revoke", `{"agent_id":"other.agents.example.test","reason":"owner_request"}`)
-		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, "wrong_agent", errorCode(t, body))
-	})
 	t.Run("a reason outside the contract", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
 		status, _ := lifecycle(t, h, "revoke", revokeBody("bored"))
@@ -213,7 +207,7 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 			l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 2), release: make(chan struct{})}
 			h, r, _ := issuanceServerWith(t, l, codes)
 			prepared, lr := prepare(t, h)
-			resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+			resp, _ := postEntry(t, h, issuanceFQDN, "tlog/events", countersign(t, lr, prepared))
 			require.Equal(t, http.StatusAccepted, resp.StatusCode)
 			runRegistry(t, r)
 			<-l.started
@@ -242,7 +236,7 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
 		h, _, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
-		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+		resp, _ := postEntry(t, h, issuanceFQDN, "tlog/events", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode, "journaled and never appended")
 		l.appendErr = assert.AnError
 		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))

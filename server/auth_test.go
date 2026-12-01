@@ -42,11 +42,12 @@ var anonymous = authenticatorFunc(func(*http.Request) (*Principal, error) {
 
 // TestRequireAuth is the done-when check of step 2.1: without an
 // authenticator every /v2 request gets 401 in the contract's error
-// shape, with the anonymous one it reaches the stub, and health and
+// shape, with the anonymous one it reaches the handler, and health and
 // version answer either way.
 func TestRequireAuth(t *testing.T) {
+	r, _ := newRegistry(t, "agents.example.test", "example.test")
 	contract := func() *http.Request {
-		return httptest.NewRequest(http.MethodPost, "/v2/agent/a.example.test/signature", strings.NewReader(`{"signature":"x"}`))
+		return httptest.NewRequest(http.MethodPost, revokePath, strings.NewReader(`{"reason":"owner_request"}`))
 	}
 	tests := []struct {
 		name       string
@@ -61,10 +62,10 @@ func TestRequireAuth(t *testing.T) {
 		{"no authenticator refuses an unknown route under the prefix", Deps{},
 			httptest.NewRequest(http.MethodGet, "/v2/nope", nil), http.StatusUnauthorized, "unauthorized"},
 		{"no authenticator refuses before the validator answers", Deps{},
-			httptest.NewRequest(http.MethodPost, "/v2/agent/a.example.test/signature", strings.NewReader(`{"signature":123}`)), http.StatusUnauthorized, "unauthorized"},
-		{"anonymous reaches the stub", Deps{Authenticator: anonymous}, contract(), http.StatusNotImplemented, "not_implemented"},
-		{"anonymous leaves a malformed request to the validator", Deps{Authenticator: anonymous},
-			httptest.NewRequest(http.MethodPost, "/v2/agent/a.example.test/signature", strings.NewReader(`{"signature":123}`)), http.StatusBadRequest, "bad_request"},
+			httptest.NewRequest(http.MethodPost, revokePath, strings.NewReader(`{"reason":123}`)), http.StatusUnauthorized, "unauthorized"},
+		{"anonymous reaches the handler", Deps{Authenticator: anonymous, Registry: r}, contract(), http.StatusNotFound, "not_found"},
+		{"anonymous leaves a malformed request to the validator", Deps{Authenticator: anonymous, Registry: r},
+			httptest.NewRequest(http.MethodPost, revokePath, strings.NewReader(`{"reason":123}`)), http.StatusBadRequest, "bad_request"},
 		{"an authenticator that yields nothing refuses", Deps{Authenticator: authenticatorFunc(func(*http.Request) (*Principal, error) { return nil, nil })},
 			contract(), http.StatusUnauthorized, "unauthorized"},
 		{"an authenticator that fails is an internal error", Deps{Authenticator: authenticatorFunc(func(*http.Request) (*Principal, error) { return nil, errors.New("store down") })},

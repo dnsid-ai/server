@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -30,10 +29,6 @@ import (
 	"github.com/dnsid-ai/server/server/generated"
 )
 
-func retireBody(id string) string {
-	return `{"agent_id":"` + id + `"}`
-}
-
 // TestRetireRoute is the done-when check on the server side: an ACTIVE agent is retired with its records
 // withdrawn, its RETIREMENT in the log, its key still served and its
 // status document RETIRED, and retiring again answers the same.
@@ -43,7 +38,7 @@ func TestRetireRoute(t *testing.T) {
 	h, r, _ := issuanceServer(t, l)
 	activateAgent(t, h, r)
 
-	status, got := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
+	status, got := lifecycle(t, h, "retire", "")
 	require.Equalf(t, http.StatusOK, status, "body: %s", got)
 	assert.JSONEq(t, `{"id":"`+issuanceFQDN+`","status":"RETIRED"}`, string(got))
 	detail := agentStatus(t, h)
@@ -55,7 +50,7 @@ func TestRetireRoute(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, uint64(2), size, "the ISSUANCE and the RETIREMENT")
 
-	status, again := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
+	status, again := lifecycle(t, h, "retire", "")
 	require.Equal(t, http.StatusOK, status)
 	assert.JSONEq(t, string(got), string(again))
 	size, err = l.Size(ctx)
@@ -85,7 +80,7 @@ func TestRetireRoute(t *testing.T) {
 func TestRetireRouteRefuses(t *testing.T) {
 	t.Run("provisioning", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
-		status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
+		status, body := lifecycle(t, h, "retire", "")
 		assert.Equal(t, http.StatusConflict, status)
 		assert.Equal(t, "wrong_state", errorCode(t, body))
 		assert.Contains(t, errorBody(t, body).Message, "retire needs an ACTIVE agent")
@@ -95,28 +90,14 @@ func TestRetireRouteRefuses(t *testing.T) {
 		activateAgent(t, h, r)
 		status, _ := lifecycle(t, h, "revoke", revokeBody("owner_request"))
 		require.Equal(t, http.StatusOK, status)
-		status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
+		status, body := lifecycle(t, h, "retire", "")
 		assert.Equal(t, http.StatusConflict, status)
 		assert.Equal(t, "wrong_state", errorCode(t, body))
 	})
-	t.Run("another agent", func(t *testing.T) {
-		h, r, _ := issuanceServer(t, openTLog(t))
-		activateAgent(t, h, r)
-		status, body := lifecycle(t, h, "retire", retireBody("other.agents.example.test"))
-		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, "wrong_agent", errorCode(t, body))
-		assert.Equal(t, generated.RegistryStatusREADY, agentStatus(t, h).Status, "nothing changed")
-	})
-	t.Run("no agent_id", func(t *testing.T) {
-		h, _, _ := issuanceServer(t, openTLog(t))
-		status, _ := lifecycle(t, h, "retire", `{}`)
-		assert.Equal(t, http.StatusBadRequest, status)
-	})
 	t.Run("unknown agent", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
-		req := httptest.NewRequest(http.MethodPost, "/v2/agent/other.agents.example.test/retire", strings.NewReader(retireBody("other.agents.example.test")))
+		req := httptest.NewRequest(http.MethodPost, "/v2/agent/other.agents.example.test/retire", nil)
 		req.Host = "registry.example.test"
-		req.Header.Set("Content-Type", "application/json")
 		resp := serve(t, h, req)
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
@@ -125,19 +106,19 @@ func TestRetireRouteRefuses(t *testing.T) {
 		l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 2), release: make(chan struct{})}
 		h, r, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
-		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+		resp, _ := postEntry(t, h, issuanceFQDN, "tlog/events", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode)
 		runRegistry(t, r)
 		<-l.started
 		ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 		defer cancel()
-		status, body := lifecycleWith(t, ended, h, "retire", retireBody(issuanceFQDN))
+		status, body := lifecycleWith(t, ended, h, "retire", "")
 		assert.Equal(t, http.StatusConflict, status)
 		assert.Equal(t, "submission_busy", errorCode(t, body))
 
 		waited := make(chan int)
 		go func() {
-			status, _ := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
+			status, _ := lifecycle(t, h, "retire", "")
 			waited <- status
 		}()
 		close(l.release)
@@ -148,10 +129,10 @@ func TestRetireRouteRefuses(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
 		h, _, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
-		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+		resp, _ := postEntry(t, h, issuanceFQDN, "tlog/events", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode, "journaled and never appended")
 		l.findErr = assert.AnError
-		status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
+		status, body := lifecycle(t, h, "retire", "")
 		assert.Equal(t, http.StatusConflict, status)
 		assert.Equal(t, "wrong_state", errorCode(t, body))
 		assert.Equal(t, generated.RegistryStatusVERIFICATION, agentStatus(t, h).Status, "nothing changed")
@@ -166,7 +147,7 @@ func TestRetirePending(t *testing.T) {
 	h, r, _ := issuanceServer(t, l)
 	activateAgent(t, h, r)
 	l.appendErr = assert.AnError
-	status, body := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
+	status, body := lifecycle(t, h, "retire", "")
 	require.Equalf(t, http.StatusOK, status, "body: %s", body)
 	var got generated.LifecycleResponse
 	require.NoError(t, json.Unmarshal(body, &got))
@@ -176,7 +157,7 @@ func TestRetirePending(t *testing.T) {
 	assert.Equal(t, generated.RegistryStatusRETIRED, agentStatus(t, h).Status)
 
 	l.appendErr = nil
-	status, body = lifecycle(t, h, "retire", retireBody(issuanceFQDN))
+	status, body = lifecycle(t, h, "retire", "")
 	require.Equal(t, http.StatusOK, status)
 	assert.JSONEq(t, `{"id":"`+issuanceFQDN+`","status":"RETIRED"}`, string(body))
 }

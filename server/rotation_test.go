@@ -17,7 +17,10 @@ package server
 import (
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,13 +34,25 @@ import (
 	"github.com/dnsid-ai/server/testkeys"
 )
 
-// rotationBody is a prepare request naming previous and sending the
+// rotationQuery is a prepare query naming previous and sending the
 // fixture key of that name.
-func rotationBody(t *testing.T, previous, key string) []byte {
+func rotationQuery(t *testing.T, previous, key string) url.Values {
 	t.Helper()
-	body, err := json.Marshal(map[string]any{"previous_key_id": previous, "public_key": testkeys.JWK(t, key)})
+	return url.Values{"previous_key_id": {previous}, "public_key": {base64.RawURLEncoding.EncodeToString(testkeys.JWK(t, key))}}
+}
+
+// getRotation reads the key rotation prepare route for fqdn with query
+// and returns the response with its body read, checked against the
+// contract.
+func getRotation(t *testing.T, h http.Handler, fqdn string, query url.Values) (*http.Response, []byte) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/v2/agent/"+fqdn+"/prepare/key-rotation?"+query.Encode(), nil)
+	req.Host = "registry.example.test"
+	resp := serve(t, h, req)
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
-	return body
+	return resp, raw
 }
 
 // TestPrepareKeyRotationRoute: an ACTIVE agent gets 200 with the
@@ -49,7 +64,7 @@ func TestPrepareKeyRotationRoute(t *testing.T) {
 	activateAgent(t, h, r)
 	before := agentStatus(t, h)
 
-	resp, body := postEntry(t, h, issuanceFQDN, "key-rotation/prepare", "any-key", rotationBody(t, testkeys.Thumbprint(t, "ed25519-a"), "ed25519-c"))
+	resp, body := getRotation(t, h, issuanceFQDN, rotationQuery(t, testkeys.Thumbprint(t, "ed25519-a"), "ed25519-c"))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
 	assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
@@ -65,6 +80,8 @@ func TestPrepareKeyRotationRoute(t *testing.T) {
 	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), event.PreviousOperationalThumbprint)
 	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), event.NewOperationalThumbprint)
 	assert.Equal(t, before, agentStatus(t, h), "the status is unchanged")
+	resp, body = postEntry(t, h, issuanceFQDN, "prepare/key-rotation", nil)
+	assert.Equalf(t, http.StatusMethodNotAllowed, resp.StatusCode, "body: %s", body)
 }
 
 // TestPrepareKeyRotationRefused maps each refusal to its status and code.
@@ -74,20 +91,22 @@ func TestPrepareKeyRotationRefused(t *testing.T) {
 		name     string
 		active   bool
 		fqdn     string
-		body     []byte
+		query    url.Values
 		status   int
 		code     string
 		contains string
 	}{
-		{name: "not active", body: rotationBody(t, current, "ed25519-c"), status: http.StatusConflict, code: "wrong_state", contains: "PROVISIONING"},
-		{name: "another previous key", active: true, body: rotationBody(t, testkeys.Thumbprint(t, "ed25519-b"), "ed25519-c"), status: http.StatusConflict, code: "wrong_state", contains: "the key the ku document serves"},
-		{name: "the current key", active: true, body: rotationBody(t, current, "ed25519-a"), status: http.StatusBadRequest, code: "invalid_public_key"},
-		{name: "X25519", active: true, body: rotationBody(t, current, "x25519"), status: http.StatusBadRequest, code: "invalid_public_key"},
-		{name: "P-256", active: true, body: rotationBody(t, current, "p256"), status: http.StatusBadRequest, code: "invalid_public_key"},
-		{name: "a private key", active: true, body: rotationBody(t, current, "ed25519-c-private"), status: http.StatusBadRequest, code: "invalid_public_key"},
-		{name: "unknown name", fqdn: "cdcdcdcdcdcdcdcd.agents.example.test", body: rotationBody(t, current, "ed25519-c"), status: http.StatusNotFound, code: "not_found"},
-		{name: "no public_key", active: true, body: []byte(`{"previous_key_id":"` + current + `"}`), status: http.StatusBadRequest, code: "bad_request"},
-		{name: "no previous_key_id", active: true, body: []byte(`{"public_key":` + string(testkeys.JWK(t, "ed25519-c")) + `}`), status: http.StatusBadRequest, code: "bad_request"},
+		{name: "not active", query: rotationQuery(t, current, "ed25519-c"), status: http.StatusConflict, code: "wrong_state", contains: "PROVISIONING"},
+		{name: "another previous key", active: true, query: rotationQuery(t, testkeys.Thumbprint(t, "ed25519-b"), "ed25519-c"), status: http.StatusConflict, code: "wrong_state", contains: "the key the ku document serves"},
+		{name: "the current key", active: true, query: rotationQuery(t, current, "ed25519-a"), status: http.StatusBadRequest, code: "invalid_public_key"},
+		{name: "X25519", active: true, query: rotationQuery(t, current, "x25519"), status: http.StatusBadRequest, code: "invalid_public_key"},
+		{name: "P-256", active: true, query: rotationQuery(t, current, "p256"), status: http.StatusBadRequest, code: "invalid_public_key"},
+		{name: "a private key", active: true, query: rotationQuery(t, current, "ed25519-c-private"), status: http.StatusBadRequest, code: "invalid_public_key"},
+		{name: "unknown name", fqdn: "cdcdcdcdcdcdcdcd.agents.example.test", query: rotationQuery(t, current, "ed25519-c"), status: http.StatusNotFound, code: "not_found"},
+		{name: "no public_key", active: true, query: url.Values{"previous_key_id": {current}}, status: http.StatusBadRequest, code: "bad_request"},
+		{name: "no previous_key_id", active: true, query: url.Values{"public_key": {base64.RawURLEncoding.EncodeToString(testkeys.JWK(t, "ed25519-c"))}}, status: http.StatusBadRequest, code: "bad_request"},
+		{name: "public_key padded", active: true, query: url.Values{"previous_key_id": {current}, "public_key": {base64.URLEncoding.EncodeToString(testkeys.JWK(t, "ed25519-c")) + "="}}, status: http.StatusBadRequest, code: "invalid_public_key", contains: "base64url"},
+		{name: "public_key not JSON", active: true, query: url.Values{"previous_key_id": {current}, "public_key": {base64.RawURLEncoding.EncodeToString([]byte("not json"))}}, status: http.StatusBadRequest, code: "invalid_public_key"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -99,7 +118,7 @@ func TestPrepareKeyRotationRefused(t *testing.T) {
 			if c.fqdn != "" {
 				fqdn = c.fqdn
 			}
-			resp, body := postEntry(t, h, fqdn, "key-rotation/prepare", "", c.body)
+			resp, body := getRotation(t, h, fqdn, c.query)
 			require.Equalf(t, c.status, resp.StatusCode, "body: %s", body)
 			got := errorBody(t, body)
 			assert.Equal(t, c.code, got.Error)
@@ -124,7 +143,7 @@ func fixtureProvider(t *testing.T, name string) *dnsid.LocalKeyProvider {
 // and chain.
 func signedRotation(t *testing.T, h http.Handler, previous, next string, edit func(*dnsidlog.LogEvent, *c2sptlog.Chain)) []byte {
 	t.Helper()
-	resp, prepared := postEntry(t, h, issuanceFQDN, "key-rotation/prepare", "", rotationBody(t, testkeys.Thumbprint(t, "ed25519-a"), "ed25519-c"))
+	resp, prepared := getRotation(t, h, issuanceFQDN, rotationQuery(t, testkeys.Thumbprint(t, "ed25519-a"), "ed25519-c"))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", prepared)
 	client, err := c2sptlog.New(entryLR(t, prepared))
 	require.NoError(t, err)

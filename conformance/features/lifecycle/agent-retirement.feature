@@ -17,8 +17,7 @@ Feature: agent-retirement
   A stream holds one RETIREMENT, so retiring again answers the same and
   changes nothing. The route is this server's reference contract, so
   the statuses and codes are its choices: 409 wrong_state for an agent
-  that cannot retire, and 409 wrong_agent for an agent_id that is not
-  the agent's.
+  that cannot retire.
 
   Background:
     Given the runner holds a fresh operational key
@@ -91,12 +90,6 @@ Feature: agent-retirement
   Scenario: an agent whose identity was never issued cannot retire
     When it retires that agent
     Then the registry refuses with 409 "wrong_state"
-
-  @retire-wrong-id
-  Scenario: a retire naming another agent is refused
-    Given it has activated that agent through its ISSUANCE entry
-    When it retires that agent with the agent_id "other.invalid"
-    Then the registry refuses with 409 "wrong_agent"
 
   @reregister-retired
   Scenario: a retired name registers again once its RETIREMENT is in the log

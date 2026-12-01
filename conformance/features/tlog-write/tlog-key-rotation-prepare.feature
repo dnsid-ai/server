@@ -1,9 +1,10 @@
 Feature: tlog-key-rotation-prepare
   An ACTIVE agent replaces its operational key through a KEY_ROTATION
   entry in its stream. The agent asks the registry to prepare the entry,
-  naming the key it holds now and sending the new one; the registry
-  answers the entry's canonical bytes, the next entry of the agent's
-  stream, chained to the last entry submitted for it. The entry names
+  naming the key it holds now and sending the new one in the query as
+  base64url of its JSON; the registry answers the entry's canonical
+  bytes, the next entry of the agent's stream, chained to the last entry
+  submitted for it. The entry names
   the current key by its RFC 7638 thumbprint, carries the new key whole
   with its thumbprint, and holds no signature: the log method has the
   agent sign it with both keys, the old one and the new one, and gives

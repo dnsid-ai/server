@@ -216,11 +216,6 @@ func (r *Registry) EntityKey() PublicJWK { return r.signer.PublicJWK() }
 // TransparencyLog is the transparency log.
 func (r *Registry) TransparencyLog() TransparencyLog { return r.tlog }
 
-// SigningKID is the kid of the entity key, the key that signs every
-// record: what the record route reports and what a relying party
-// matches the record's signature to in the entity key document.
-func (r *Registry) SigningKID() string { return r.signer.PublicJWK().KID() }
-
 // parseOrigin checks that raw is an absolute https URL with a host and
 // nothing else, and returns it as "https://host"; http is refused because
 // dnsid-go refuses a record whose su is not https. A trailing slash alone
