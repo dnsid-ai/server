@@ -826,23 +826,15 @@ type PrepareIssuanceResponseObject interface {
 	VisitPrepareIssuanceResponse(w http.ResponseWriter) error
 }
 
-type PrepareIssuance200ResponseHeaders struct {
-	CacheControl string
-}
-
-type PrepareIssuance200JSONResponse struct {
-	Body    PreparedEntry
-	Headers PrepareIssuance200ResponseHeaders
-}
+type PrepareIssuance200JSONResponse PreparedEntry
 
 func (response PrepareIssuance200JSONResponse) VisitPrepareIssuanceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
@@ -930,23 +922,15 @@ type PrepareKeyRotationResponseObject interface {
 	VisitPrepareKeyRotationResponse(w http.ResponseWriter) error
 }
 
-type PrepareKeyRotation200ResponseHeaders struct {
-	CacheControl string
-}
-
-type PrepareKeyRotation200JSONResponse struct {
-	Body    PreparedEntry
-	Headers PrepareKeyRotation200ResponseHeaders
-}
+type PrepareKeyRotation200JSONResponse PreparedEntry
 
 func (response PrepareKeyRotation200JSONResponse) VisitPrepareKeyRotationResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err

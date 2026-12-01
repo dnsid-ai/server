@@ -43,7 +43,7 @@ var anonymous = authenticatorFunc(func(*http.Request) (*Principal, error) {
 // TestRequireAuth is the done-when check of step 2.1: without an
 // authenticator every /v2 request gets 401 in the contract's error
 // shape, with the anonymous one it reaches the handler, and health and
-// version answer either way.
+// version answer either way. Every answer under /v2 is no-store.
 func TestRequireAuth(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
 	contract := func() *http.Request {
@@ -77,6 +77,7 @@ func TestRequireAuth(t *testing.T) {
 			defer resp.Body.Close()
 			require.Equal(t, tt.wantStatus, resp.StatusCode)
 			assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
+			assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"), "every answer under /v2")
 			var body generated.ErrorResponse
 			require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 			assert.Equal(t, tt.wantError, body.Error)
@@ -96,8 +97,13 @@ func TestRequireAuth(t *testing.T) {
 			resp := serve(t, h, httptest.NewRequest(http.MethodGet, path, nil))
 			resp.Body.Close()
 			assert.Equalf(t, http.StatusOK, resp.StatusCode, "%s with authenticator %T", path, deps.Authenticator)
+			assert.Emptyf(t, resp.Header.Get("Cache-Control"), "%s is outside /v2", path)
 		}
 	}
+	resp := serve(t, New(Deps{Authenticator: anonymous, Registry: r}), httptest.NewRequest(http.MethodGet, "/v2/agent", nil))
+	resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"), "a success under /v2 too")
 }
 
 // TestPrincipalReachesHandler mounts a route under /v2 and reads the

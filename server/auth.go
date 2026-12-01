@@ -79,7 +79,8 @@ func PrincipalFrom(ctx context.Context) (p Principal, ok bool) {
 
 // requireAuth guards the part of next under /v2 and the metrics
 // route. A request there is passed on with its principal in the context
-// or answered 401 in the contract's error shape; a request anywhere else,
+// or answered 401 in the contract's error shape, and every answer under
+// /v2 is marked Cache-Control no-store; a request anywhere else,
 // such as health and version, passes through untouched. It wraps the
 // whole mux rather than each generated route so that it covers every
 // route under the prefix, including the ones an option mounts, and so
@@ -91,6 +92,9 @@ func requireAuth(auth Authenticator, codes ErrorCodes, next http.Handler) http.H
 		if !underAPI(r.URL.Path) && r.URL.Path != metricsPath {
 			next.ServeHTTP(w, r)
 			return
+		}
+		if underAPI(r.URL.Path) {
+			w.Header().Set("Cache-Control", "no-store")
 		}
 		p, err := auth.Authenticate(r)
 		if err != nil {
