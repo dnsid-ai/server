@@ -35,9 +35,9 @@ const listPath = registerPath
 // fails the scenario rather than running it forever.
 const maxListPages = 200
 
-// listItemFields are the members of the SDK's AgentListItem, which every
-// entry of a page must carry.
-var listItemFields = []string{"id", "domain", "domain_display", "environment", "status", "created_at", "updated_at"}
+// listItemFields are the members of the contract's Agent schema, which
+// every entry of a page must carry.
+var listItemFields = []string{"id", "domain", "domain_display", "status", "created_at", "updated_at"}
 
 // registeredSecond registers another managed agent with a fresh key, so
 // the registry holds at least two, and keeps the first as the agent the
@@ -183,7 +183,7 @@ func (w *world) answersOtherAgents(want int) error {
 // listPage checks the last answer as a page of the list and returns its
 // entries and its next_cursor, "" when absent: the status is want, the
 // body is JSON with an agents list whose every entry carries the members
-// of the SDK's AgentListItem and that dnsid-go decodes, and next_cursor,
+// of the contract's Agent schema, and next_cursor,
 // when present, is a non-empty string.
 func (w *world) listPage(want int) ([]map[string]any, string, error) {
 	if err := w.answers(want); err != nil {

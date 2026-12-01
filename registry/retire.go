@@ -16,7 +16,6 @@ package registry
 
 import (
 	"context"
-	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
@@ -38,7 +37,7 @@ func (r *Registry) Retire(ctx context.Context, fqdn string) (*Agent, bool, error
 		if agent.State != dnsidlog.AgentStateActive {
 			return nil, false, &TransitionError{From: agent.State, To: dnsidlog.AgentStateRetired}
 		}
-		now := r.now().UTC().Truncate(time.Second)
+		now := r.stamp()
 		event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRetirement, Domain: agent.FQDN, Timestamp: now}
 		return r.appendEntry(ctx, agent, queue, event)
 	})

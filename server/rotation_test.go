@@ -18,6 +18,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -40,6 +41,14 @@ func rotationBody(t *testing.T, previous, key string) []byte {
 	return body
 }
 
+// postRotation posts the key rotation prepare route for fqdn with body
+// and returns the response with its body read, checked against the
+// contract.
+func postRotation(t *testing.T, h http.Handler, fqdn string, body []byte) (*http.Response, []byte) {
+	t.Helper()
+	return postEntry(t, h, fqdn, "prepare/key-rotation", body)
+}
+
 // TestPrepareKeyRotationRoute: an ACTIVE agent gets 200 with the
 // KEY_ROTATION entry's bytes, never cached and with no log reference
 // header, and the agent's status is unchanged.
@@ -49,7 +58,7 @@ func TestPrepareKeyRotationRoute(t *testing.T) {
 	activateAgent(t, h, r)
 	before := agentStatus(t, h)
 
-	resp, body := postEntry(t, h, issuanceFQDN, "key-rotation/prepare", "any-key", rotationBody(t, testkeys.Thumbprint(t, "ed25519-a"), "ed25519-c"))
+	resp, body := postRotation(t, h, issuanceFQDN, rotationBody(t, testkeys.Thumbprint(t, "ed25519-a"), "ed25519-c"))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
 	assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
@@ -65,6 +74,11 @@ func TestPrepareKeyRotationRoute(t *testing.T) {
 	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), event.PreviousOperationalThumbprint)
 	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), event.NewOperationalThumbprint)
 	assert.Equal(t, before, agentStatus(t, h), "the status is unchanged")
+	req := httptest.NewRequest(http.MethodGet, "/v2/agent/"+issuanceFQDN+"/prepare/key-rotation", nil)
+	req.Host = "registry.example.test"
+	got := serve(t, h, req)
+	defer got.Body.Close()
+	assert.Equal(t, http.StatusMethodNotAllowed, got.StatusCode)
 }
 
 // TestPrepareKeyRotationRefused maps each refusal to its status and code.
@@ -88,6 +102,7 @@ func TestPrepareKeyRotationRefused(t *testing.T) {
 		{name: "unknown name", fqdn: "cdcdcdcdcdcdcdcd.agents.example.test", body: rotationBody(t, current, "ed25519-c"), status: http.StatusNotFound, code: "not_found"},
 		{name: "no public_key", active: true, body: []byte(`{"previous_key_id":"` + current + `"}`), status: http.StatusBadRequest, code: "bad_request"},
 		{name: "no previous_key_id", active: true, body: []byte(`{"public_key":` + string(testkeys.JWK(t, "ed25519-c")) + `}`), status: http.StatusBadRequest, code: "bad_request"},
+		{name: "public_key not an object", active: true, body: []byte(`{"previous_key_id":"` + current + `","public_key":"` + base64.RawURLEncoding.EncodeToString(testkeys.JWK(t, "ed25519-c")) + `"}`), status: http.StatusBadRequest, code: "bad_request"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -99,7 +114,7 @@ func TestPrepareKeyRotationRefused(t *testing.T) {
 			if c.fqdn != "" {
 				fqdn = c.fqdn
 			}
-			resp, body := postEntry(t, h, fqdn, "key-rotation/prepare", "", c.body)
+			resp, body := postRotation(t, h, fqdn, c.body)
 			require.Equalf(t, c.status, resp.StatusCode, "body: %s", body)
 			got := errorBody(t, body)
 			assert.Equal(t, c.code, got.Error)
@@ -124,7 +139,7 @@ func fixtureProvider(t *testing.T, name string) *dnsid.LocalKeyProvider {
 // and chain.
 func signedRotation(t *testing.T, h http.Handler, previous, next string, edit func(*dnsidlog.LogEvent, *c2sptlog.Chain)) []byte {
 	t.Helper()
-	resp, prepared := postEntry(t, h, issuanceFQDN, "key-rotation/prepare", "", rotationBody(t, testkeys.Thumbprint(t, "ed25519-a"), "ed25519-c"))
+	resp, prepared := postRotation(t, h, issuanceFQDN, rotationBody(t, testkeys.Thumbprint(t, "ed25519-a"), "ed25519-c"))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", prepared)
 	client, err := c2sptlog.New(entryLR(t, prepared))
 	require.NoError(t, err)

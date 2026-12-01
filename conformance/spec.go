@@ -16,11 +16,15 @@ package conformance
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
+	"github.com/lestrrat-go/jwx/v3/jwk"
 )
 
 // The spec suite's steps. They start from the agent's _dnsid record, as a
@@ -118,4 +122,35 @@ func (w *world) recordVerifies() error {
 		return fmt.Errorf("%s has v %q, want %q", subject, w.record.Version, dnsid.DefaultPublishProfile)
 	}
 	return checkSignature(subject+" carries", w.record, pub, key.Kid())
+}
+
+// ed25519Public is the Ed25519 public key a served JWK holds.
+func ed25519Public(key *dnsid.JWK) (ed25519.PublicKey, error) {
+	var pub ed25519.PublicKey
+	if err := jwk.Export(key.Raw(), &pub); err != nil {
+		return nil, err
+	}
+	return pub, nil
+}
+
+// checkSignature checks a record's sg the way dnsid-go verifies one for
+// the current profile: bare base64url without padding, 64 bytes, an
+// Ed25519 signature over the canonical content by the entity key named
+// by kid. Messages start with subject, which says where the record came
+// from.
+func checkSignature(subject string, rec *dnsid.TXTRecord, key ed25519.PublicKey, kid string) error {
+	if strings.ContainsAny(rec.Signature, ":=") {
+		return fmt.Errorf("%s sg %q, want bare base64url without padding", subject, rec.Signature)
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(rec.Signature)
+	if err != nil {
+		return fmt.Errorf("%s sg that is not base64url: %w", subject, err)
+	}
+	if len(sig) != ed25519.SignatureSize {
+		return fmt.Errorf("%s a %d-byte signature, want %d", subject, len(sig), ed25519.SignatureSize)
+	}
+	if !ed25519.Verify(key, rec.CanonicalContent(), sig) {
+		return fmt.Errorf("%s a signature that does not verify against the entity key %s", subject, kid)
+	}
+	return nil
 }

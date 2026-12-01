@@ -19,16 +19,21 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/dnsid-ai/server/server/generated"
 )
 
-func TestHealthAndVersion(t *testing.T) {
+// revokePath is a contract route with a body, for name a.example.test.
+const revokePath = "/v2/agent/a.example.test/revoke"
+
+func TestHealthVersionAndContract(t *testing.T) {
 	h := New(Deps{Authenticator: anonymous})
 
 	t.Run("health", func(t *testing.T) {
@@ -50,13 +55,28 @@ func TestHealthAndVersion(t *testing.T) {
 		assert.NotEmpty(t, body.Version)
 	})
 
-	t.Run("contract route not implemented yet", func(t *testing.T) {
-		resp := serve(t, h, httptest.NewRequest(http.MethodPost, "/v2/agent/a.example.test/signature", strings.NewReader(`{"signature":"x"}`)))
+	t.Run("contract", func(t *testing.T) {
+		resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/openapi.json", nil))
 		defer resp.Body.Close()
-		require.Equal(t, http.StatusNotImplemented, resp.StatusCode)
-		var body generated.ErrorResponse
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-		assert.Equal(t, "not_implemented", body.Error)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
+		assert.Equal(t, "no-cache", resp.Header.Get("Cache-Control"))
+		var served struct {
+			Info struct {
+				Version string `json:"version"`
+			} `json:"info"`
+		}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&served))
+		raw, err := os.ReadFile("../api/openapi.yaml")
+		require.NoError(t, err)
+		var document struct {
+			Info struct {
+				Version string `yaml:"version"`
+			} `yaml:"info"`
+		}
+		require.NoError(t, yaml.Unmarshal(raw, &document))
+		require.NotEmpty(t, document.Info.Version)
+		assert.Equal(t, document.Info.Version, served.Info.Version)
 	})
 
 	t.Run("unknown route", func(t *testing.T) {
@@ -66,8 +86,12 @@ func TestHealthAndVersion(t *testing.T) {
 	})
 }
 
+// TestRequestValidation sends requests to the revoke route of a name the
+// registry does not hold, so one the validator passes is the handler's
+// 404.
 func TestRequestValidation(t *testing.T) {
-	h := New(Deps{Authenticator: anonymous})
+	r, _ := newRegistry(t, "agents.example.test", "example.test")
+	h := New(Deps{Authenticator: anonymous, Registry: r})
 	tests := []struct {
 		name        string
 		method      string
@@ -77,13 +101,13 @@ func TestRequestValidation(t *testing.T) {
 		wantStatus  int
 		wantMessage string
 	}{
-		{"body that matches reaches the handler", http.MethodPost, "/v2/agent/a.example.test/signature", "application/json", `{"signature":"x"}`, http.StatusNotImplemented, ""},
-		{"body with no Content-Type is taken as JSON", http.MethodPost, "/v2/agent/a.example.test/signature", "", `{"signature":"x"}`, http.StatusNotImplemented, ""},
-		{"unknown field is allowed", http.MethodPost, "/v2/agent/a.example.test/signature", "application/json", `{"signature":"x","bogus":1}`, http.StatusNotImplemented, ""},
-		{"wrong field type", http.MethodPost, "/v2/agent/a.example.test/signature", "application/json", `{"signature":123}`, http.StatusBadRequest, "signature"},
-		{"missing required field", http.MethodPost, "/v2/agent/a.example.test/signature", "application/json", `{}`, http.StatusBadRequest, "signature"},
-		{"empty body", http.MethodPost, "/v2/agent/a.example.test/signature", "application/json", ``, http.StatusBadRequest, "required"},
-		{"body of another type", http.MethodPost, "/v2/agent/a.example.test/signature", "text/plain", `{"signature":"x"}`, http.StatusBadRequest, "Content-Type"},
+		{"body that matches reaches the handler", http.MethodPost, revokePath, "application/json", `{"reason":"cessationOfOperation"}`, http.StatusNotFound, "no agent is registered"},
+		{"body with no Content-Type is taken as JSON", http.MethodPost, revokePath, "", `{"reason":"cessationOfOperation"}`, http.StatusNotFound, "no agent is registered"},
+		{"unknown field is allowed", http.MethodPost, revokePath, "application/json", `{"reason":"cessationOfOperation","bogus":1}`, http.StatusNotFound, "no agent is registered"},
+		{"wrong field type", http.MethodPost, revokePath, "application/json", `{"reason":123}`, http.StatusBadRequest, "reason"},
+		{"missing required field", http.MethodPost, revokePath, "application/json", `{}`, http.StatusBadRequest, "reason"},
+		{"empty body", http.MethodPost, revokePath, "application/json", ``, http.StatusBadRequest, "required"},
+		{"body of another type", http.MethodPost, revokePath, "text/plain", `{"reason":"cessationOfOperation"}`, http.StatusBadRequest, "Content-Type"},
 		{"query parameter outside the document", http.MethodGet, "/v2/agent?limit=abc", "", ``, http.StatusBadRequest, "limit"},
 	}
 	for _, tt := range tests {
@@ -117,4 +141,44 @@ func TestWithHandler(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	assert.Equal(t, "extra", string(body))
+}
+
+// TestNoRoute: under /v2 a path no route takes is 404 not_found and a
+// method its route does not take is 405 method_not_allowed with Allow,
+// both in the contract's error shape; outside /v2 the mux answers as
+// before.
+func TestNoRoute(t *testing.T) {
+	h := New(Deps{Authenticator: anonymous})
+	tests := []struct {
+		method, path string
+		status       int
+		code, allow  string
+	}{
+		{http.MethodGet, "/v2", http.StatusNotFound, "not_found", ""},
+		{http.MethodGet, "/v2/nope", http.StatusNotFound, "not_found", ""},
+		{http.MethodPost, "/v2/agent/a.example.test/nope", http.StatusNotFound, "not_found", ""},
+		{http.MethodDelete, "/v2/agent", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD, POST"},
+		{http.MethodPost, "/v2/agent/a.example.test/status", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD"},
+		{http.MethodGet, revokePath, http.StatusMethodNotAllowed, "method_not_allowed", "POST"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			resp := serve(t, h, httptest.NewRequest(tt.method, tt.path, nil))
+			defer resp.Body.Close()
+			require.Equal(t, tt.status, resp.StatusCode)
+			assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
+			assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+			assert.Equal(t, tt.allow, resp.Header.Get("Allow"))
+			var body generated.ErrorResponse
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+			assert.Equal(t, tt.code, body.Error)
+			assert.NotEmpty(t, body.Message)
+		})
+	}
+
+	resp := serve(t, h, httptest.NewRequest(http.MethodPost, "/health", nil))
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode)
+	assert.Equal(t, "GET, HEAD", resp.Header.Get("Allow"))
+	assert.Contains(t, resp.Header.Get("Content-Type"), "text/plain", "outside /v2 the mux answers")
 }

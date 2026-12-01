@@ -198,6 +198,10 @@ func New(store Store, opts Options) (*Registry, error) {
 	return r, nil
 }
 
+// stamp is the registry's clock as every time it records: UTC, whole
+// seconds, as the log entries and the contract carry them.
+func (r *Registry) stamp() time.Time { return r.now().UTC().Truncate(time.Second) }
+
 // Zone is the default managed zone, normalised: the one an assigned name
 // goes under. A requested name may be under any zone the provider holds.
 func (r *Registry) Zone() string { return r.zone }
@@ -215,11 +219,6 @@ func (r *Registry) EntityKey() PublicJWK { return r.signer.PublicJWK() }
 
 // TransparencyLog is the transparency log.
 func (r *Registry) TransparencyLog() TransparencyLog { return r.tlog }
-
-// SigningKID is the kid of the entity key, the key that signs every
-// record: what the record route reports and what a relying party
-// matches the record's signature to in the entity key document.
-func (r *Registry) SigningKID() string { return r.signer.PublicJWK().KID() }
 
 // parseOrigin checks that raw is an absolute https URL with a host and
 // nothing else, and returns it as "https://host"; http is refused because

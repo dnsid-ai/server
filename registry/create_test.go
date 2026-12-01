@@ -384,7 +384,7 @@ func TestCreateUsesSystemDefaults(t *testing.T) {
 	r, err := newWithDefaults(t, store, registry.Options{Zone: "agents.example.test"})
 	require.NoError(t, err)
 	key, _ := publicJWK(t)
-	before := time.Now()
+	before := time.Now().Truncate(time.Second)
 	a, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	require.NoError(t, err)
 	b, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
@@ -392,6 +392,8 @@ func TestCreateUsesSystemDefaults(t *testing.T) {
 	assert.NotEqual(t, a.FQDN, b.FQDN)
 	assert.True(t, strings.HasSuffix(a.FQDN, ".agents.example.test"))
 	assert.False(t, a.LastTransitionAt.Before(before))
+	assert.Equal(t, time.UTC, a.CreatedAt.Location())
+	assert.Zero(t, a.CreatedAt.Nanosecond(), "whole seconds")
 }
 
 // TestCreateAssignedNameTooLong: a zone that is a valid name on its own

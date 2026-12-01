@@ -16,7 +16,6 @@ package conformance
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -56,10 +55,6 @@ type world struct {
 	// apexZone is the zone the runner was told with --apex-zone,
 	// normalised, which the apex scenario registers as an agent.
 	apexZone string
-	// entityKid and entityKey are the entity key the registry serves, as
-	// learnedEntityKey read it.
-	entityKid string
-	entityKey ed25519.PublicKey
 	// tlog is the log the record's lr names, policy its policy document as
 	// dnsid-go parsed it and checkpoint the checkpoint as fetched. After
 	// readTLogTiles, tlogRead is set, tlogSize is the checkpoint's size, and

@@ -1,16 +1,17 @@
 Feature: tlog-key-rotation-prepare
   An ACTIVE agent replaces its operational key through a KEY_ROTATION
   entry in its stream. The agent asks the registry to prepare the entry,
-  naming the key it holds now and sending the new one; the registry
-  answers the entry's canonical bytes, the next entry of the agent's
+  naming the key it holds now and sending the new one in a JSON body;
+  the registry answers the entry's bytes, the next entry of the agent's
   stream, chained to the last entry submitted for it. The entry names
   the current key by its RFC 7638 thumbprint, carries the new key whole
   with its thumbprint, and holds no signature: the log method has the
   agent sign it with both keys, the old one and the new one, and gives
-  the entity no role in it. Preparing writes nothing: the agent's status,
-  its operational key document and its stream are as they were, and the
-  registry stores no copy of the entry. The tlog-key-rotation feature
-  submits the signed entry.
+  the entity no role in it. Preparing is a POST only to carry the key in
+  a body, and writes nothing: the agent's status, its operational key
+  document and its stream are as they were, and the registry stores no
+  copy of the entry. The tlog-key-rotation feature submits the signed
+  entry.
 
   The route is this server's reference contract, so the statuses and
   codes are its choices: 200 with the entry as the body, never cached;
@@ -53,7 +54,7 @@ Feature: tlog-key-rotation-prepare
   @rotation-prepare-refused
   Scenario: a revoked agent is refused
     Given it has activated that agent through its ISSUANCE entry
-    And it has revoked that agent with the reason "owner_request"
+    And it has revoked that agent with the reason "cessationOfOperation"
     When it prepares a rotation to the new key
     Then the registry refuses with 409 "wrong_state"
 

@@ -72,6 +72,7 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"agent keeps its chain head", testAgentHead},
 		{"transactions on one agent are serialised", testTransactionsSerialised},
 		{"a name registers again once its agent ended", testNameReused},
+		{"a name registered again in the same second", testNameReusedSameTime},
 		{"a live agent holds its name", testLiveHoldsName},
 		{"update of an ended agent leaves the current one", testUpdateEnded},
 		{"a rolled-back reuse leaves both agents", testReuseRollsBack},
@@ -623,6 +624,26 @@ func ended(t *testing.T, s registry.Store, a *registry.Agent) *registry.Agent {
 	require.NoError(t, a.Revoke("cessationOfOperation", a.CreatedAt))
 	require.NoError(t, s.UpdateAgent(context.Background(), a))
 	return a
+}
+
+// testNameReusedSameTime checks that of two agents at a name with the
+// same creation time, the one created last is current, since the registry
+// records times to the second.
+func testNameReusedSameTime(t *testing.T, s registry.Store) {
+	// Each name's streams sort one way and the other, so neither order
+	// of stream IDs can stand in for the order of creation.
+	for name, streams := range map[string][2]string{"a.example.test": {"aaa", "zzz"}, "b.example.test": {"zzz", "aaa"}} {
+		ended(t, s, registration(t, name, streams[0], t0))
+		next := registration(t, name, streams[1], t0)
+		require.NoError(t, s.CreateAgent(context.Background(), next))
+		wantEqual(t, mustGet(t, s, name), next)
+	}
+	all, err := s.ListAgents(context.Background(), "", 0)
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	for _, a := range all {
+		assert.Equal(t, dnsidlog.AgentStateProvisioning, a.State, "the list shows the agent created last")
+	}
 }
 
 // testNameReused checks that a name whose agent is REVOKED or RETIRED

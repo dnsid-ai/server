@@ -3,8 +3,8 @@ Feature: agent-list
   operator or the CLI's agent list reads them. A page carries an agents
   list and, unless it is the last, a next_cursor that leads to the next
   page; the cursor is opaque to the client. Each entry is the SDK's view
-  of an agent: id, domain, domain_display, environment, status,
-  created_at and updated_at. A registry that has run this suite before
+  of an agent: id, domain, domain_display, status, created_at and
+  updated_at. A registry that has run this suite before
   holds many agents, so the runner walks the pages until it finds the
   one it registered, and gives up after two hundred pages.
 

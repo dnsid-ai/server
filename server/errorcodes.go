@@ -52,10 +52,7 @@ const (
 	keyMethodNotAllowed    errorKey = "method_not_allowed"
 	keyBadRequest          errorKey = "bad_request"
 	keyInvalidCursor       errorKey = "invalid_cursor"
-	keySigningKidEmpty     errorKey = "signing_kid_empty"
-	keySigningKidMismatch  errorKey = "signing_kid_mismatch"
 	keyWrongState          errorKey = "wrong_state"
-	keyWrongAgent          errorKey = "wrong_agent"
 	keyInvalidEntry        errorKey = "invalid_entry"
 	keyPreparationMismatch errorKey = "preparation_mismatch"
 	keySignatureInvalid    errorKey = "signature_invalid"
@@ -64,7 +61,6 @@ const (
 	keyUnauthorized        errorKey = "unauthorized"
 	keyInternal            errorKey = "internal"
 	keyInternalServerError errorKey = "internal_server_error"
-	keyNotImplemented      errorKey = "not_implemented"
 	keyRequestTooLarge     errorKey = "request_too_large"
 )
 
@@ -73,11 +69,9 @@ var errorKeys = []errorKey{
 	keySelfManagedDisabled, keyInvalidDomain, keyDomainOutsideZone, keyDomainReserved,
 	keyApexNeedsAddress, keyInvalidPublicKey, keyInvalidCapabilities, keyAgentExists,
 	keyNotFound, keyMethodNotAllowed, keyBadRequest, keyInvalidCursor,
-	keySigningKidEmpty, keySigningKidMismatch, keyWrongState, keyWrongAgent,
-	keyInvalidEntry, keyPreparationMismatch, keySignatureInvalid,
+	keyWrongState, keyInvalidEntry, keyPreparationMismatch, keySignatureInvalid,
 	keyEntryBusy, keyTLogUnavailable, keyUnauthorized,
-	keyInternal, keyInternalServerError, keyNotImplemented,
-	keyRequestTooLarge,
+	keyInternal, keyInternalServerError, keyRequestTooLarge,
 }
 
 // The built-in error code profiles an error_codes setting can name.

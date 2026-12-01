@@ -143,7 +143,6 @@ func TestSignedRecord(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, sig, ed25519.SignatureSize)
 	assert.True(t, ed25519.Verify(testkeys.Public(t, "ed25519-a"), rec.CanonicalContent(), sig), "the signature verifies against the entity key")
-	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), r.SigningKID(), "the kid the record route reports is the served key's")
 
 	entityKey, err := json.Marshal(r.EntityKey())
 	require.NoError(t, err)
@@ -151,7 +150,7 @@ func TestSignedRecord(t *testing.T) {
 	require.NoError(t, err)
 	served, err := set.CurrentRecordSigningKey(rec.Version)
 	require.NoError(t, err, "dnsid-go picks the record-signing key from the entity key document")
-	assert.Equal(t, r.SigningKID(), served.Kid())
+	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), served.Kid())
 	var pub ed25519.PublicKey
 	require.NoError(t, jwk.Export(served.Raw(), &pub))
 	assert.True(t, ed25519.Verify(pub, rec.CanonicalContent(), sig), "the signature verifies against the served key")
@@ -213,7 +212,8 @@ func TestSignedRecordSignerFailure(t *testing.T) {
 }
 
 // TestNewRequiresKey checks that a signer serving the zero PublicJWK, the
-// only one without a kid, fails New, since the record route reports it.
+// only one without a kid, fails New, since the entity key document names
+// the record-signing key by kid.
 func TestNewRequiresKey(t *testing.T) {
 	_, err := newWithDefaults(t, memoryStore(t), registry.Options{Zone: "agents.example.test", Signer: noKeySigner{}})
 	assert.ErrorContains(t, err, "serves no key")

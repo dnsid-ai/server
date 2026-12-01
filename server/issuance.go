@@ -29,7 +29,7 @@ import (
 // prefixes each entry with a uint16 length, so no entry can be longer.
 const maxEntryBytes = math.MaxUint16
 
-// PrepareIssuance answers GET /v2/agent/{fqdn}/tlog/issuance/prepare
+// PrepareIssuance answers GET /v2/agent/{fqdn}/prepare/issuance
 // with the agent's ISSUANCE entry as the registry prepared and signed it
 // at the registration, for the agent to countersign and submit unchanged.
 // It creates nothing. A name the registry does not hold is 404 not_found,
@@ -66,13 +66,13 @@ func (e issuanceEntry) VisitPrepareIssuanceResponse(w http.ResponseWriter) error
 // answers 202 submitting with the entry's hash until the entry is in the
 // log, and 200 accepted with its index and reference after; the client
 // reads the index from the status route's chain_head, or gets it by
-// sending the same bytes again. The deprecated Idempotency-Key is
-// ignored. A body over the entry size is 400; what the registry refuses
-// is 404 not_found, 409 wrong_state, or submission_busy while another
-// call holds the agent before the entry is journaled, 422 invalid_entry,
-// preparation_mismatch or signature_invalid, and 503 tlog_unavailable
-// when an accepted ISSUANCE cannot be read back; initial acceptance
-// waits for journaling, not contact with the log.
+// sending the same bytes again. A body over the entry size is 400; what
+// the registry refuses is 404 not_found, 409 wrong_state, or
+// submission_busy while another call holds the agent before the entry is
+// journaled, 422 invalid_entry, preparation_mismatch or
+// signature_invalid, and 503 tlog_unavailable when an accepted ISSUANCE
+// cannot be read back; initial acceptance waits for journaling, not
+// contact with the log.
 func (s *server) SubmitPreparedEvent(ctx context.Context, req generated.SubmitPreparedEventRequestObject) (generated.SubmitPreparedEventResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry

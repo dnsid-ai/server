@@ -74,10 +74,7 @@ func TestDefaultProfile(t *testing.T) {
 		"method_not_allowed":       "method_not_allowed",
 		"bad_request":              "bad_request",
 		"invalid_cursor":           "invalid_cursor",
-		"signing_kid_empty":        "signing_kid_empty",
-		"signing_kid_mismatch":     "signing_kid_mismatch",
 		"wrong_state":              "wrong_state",
-		"wrong_agent":              "wrong_agent",
 		"invalid_entry":            "invalid_entry",
 		"preparation_mismatch":     "preparation_mismatch",
 		"signature_invalid":        "signature_invalid",
@@ -86,7 +83,6 @@ func TestDefaultProfile(t *testing.T) {
 		"unauthorized":             "unauthorized",
 		"internal":                 "internal",
 		"internal_server_error":    "internal_server_error",
-		"not_implemented":          "not_implemented",
 		"request_too_large":        "request_too_large",
 	}
 	assert.Equal(t, want, defaultCodes)
@@ -143,15 +139,15 @@ func TestLoadErrorCodesFile(t *testing.T) {
 	t.Run("two keys missing", func(t *testing.T) {
 		var doc []byte
 		for _, k := range errorKeys {
-			if k != keyInvalidCursor && k != keyWrongAgent {
+			if k != keyInvalidCursor && k != keyWrongState {
 				doc = append(doc, string(k)+": X_"+string(k)+"\n"...)
 			}
 		}
 		codes, missing, err := LoadErrorCodes(write(t, string(doc)))
 		require.NoError(t, err)
-		assert.Equal(t, []string{"invalid_cursor", "wrong_agent"}, missing)
+		assert.Equal(t, []string{"invalid_cursor", "wrong_state"}, missing)
 		assert.Equal(t, "invalid_cursor", codes.code(keyInvalidCursor))
-		assert.Equal(t, "wrong_agent", codes.code(keyWrongAgent))
+		assert.Equal(t, "wrong_state", codes.code(keyWrongState))
 		assert.Equal(t, "X_not_found", codes.code(keyNotFound))
 	})
 	t.Run("an empty file is the default", func(t *testing.T) {

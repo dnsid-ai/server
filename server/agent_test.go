@@ -138,7 +138,6 @@ func TestCreateAgent(t *testing.T) {
 	assert.Equal(t, "http://example.com/v2/agent/"+fqdn+"/status", created.StatusUrl, "the status URL is on the origin the caller used")
 	require.NotNil(t, created.Name)
 	assert.Equal(t, "Alice's agent", *created.Name)
-	assert.Nil(t, created.OidcIssuerUrl)
 
 	pc := created.PublicationConfig
 	assert.Equal(t, dnsid.DefaultPublishProfile, pc.PublishProfile)
@@ -383,7 +382,7 @@ func TestCreateAgentDisplayName(t *testing.T) {
 }
 
 // skipSDK is why the tests that call the server through dnsid-go skip.
-const skipSDK = "dnsid-go v0.49.0 calls /api/v1; unskip when it calls /v2 (#171)"
+const skipSDK = "dnsid-go v0.49.0 calls /api/v1; unskip when it has a /v2 client (#171)"
 
 // TestCreateAgentWithSDK registers through dnsid-go's client, which
 // checks the answer the way every SDK user will: the status, the identity
@@ -468,7 +467,6 @@ func TestGetAgentStatus(t *testing.T) {
 	assert.Equal(t, fqdn, detail.DomainDisplay)
 	require.NotNil(t, detail.Name)
 	assert.Equal(t, "Alice's agent", *detail.Name)
-	assert.Empty(t, detail.Environment)
 	assert.Equal(t, generated.RegistryStatusVERIFICATION, detail.Status)
 	require.NotNil(t, detail.ProtocolStatus)
 	assert.Equal(t, generated.ProtocolStatusPROVISIONING, detail.ProtocolStatus.State)
@@ -484,9 +482,7 @@ func TestGetAgentStatus(t *testing.T) {
 	require.NotNil(t, detail.PublicationConfig.CapabilitiesUrl)
 	assert.Equal(t, "https://alice.example.test/caps", *detail.PublicationConfig.CapabilitiesUrl)
 
-	for _, absent := range []string{"serverStatus", "dns_published_at", "transaction_id",
-		"revocation_reason", "revoked_at", "identity_record_expires_at", "identity_record_expiring", "error", "oidc_issuer_url",
-		"challenge", "challenge_expires_at"} {
+	for _, absent := range []string{"revocation_reason", "revoked_at", "challenge", "challenge_expires_at"} {
 		assert.NotContains(t, raw, absent, "a field this server does not have is absent, not empty")
 	}
 }
@@ -502,7 +498,7 @@ func TestGetAgentStatusChainHead(t *testing.T) {
 	assert.Nil(t, detail.ChainRecordStatus, "prepared")
 	assert.False(t, detail.DnsPublished, "prepared")
 	entry := countersign(t, lr, prepared)
-	resp, _ := postEntry(t, h, issuanceFQDN, "events", "", entry)
+	resp, _ := postEntry(t, h, issuanceFQDN, "tlog/events", entry)
 	require.Equal(t, http.StatusAccepted, resp.StatusCode)
 	detail = agentStatus(t, h)
 	assert.Nil(t, detail.ChainHead)
@@ -513,7 +509,7 @@ func TestGetAgentStatusChainHead(t *testing.T) {
 	detail = agentStatus(t, h)
 	assert.Equal(t, "active", record(detail))
 	assert.True(t, detail.DnsPublished)
-	resp, raw := postEntry(t, h, issuanceFQDN, "events", "", entry)
+	resp, raw := postEntry(t, h, issuanceFQDN, "tlog/events", entry)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var accepted generated.SubmissionResult
 	require.NoError(t, json.Unmarshal(raw, &accepted))
@@ -524,12 +520,12 @@ func TestGetAgentStatusChainHead(t *testing.T) {
 	t.Run("revoked after the 202", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
 		prepared, lr := prepare(t, h)
-		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+		resp, _ := postEntry(t, h, issuanceFQDN, "tlog/events", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode)
 		status, body := lifecycle(t, h, "cancel", "")
 		require.Equalf(t, http.StatusConflict, status, "body: %s", body)
 		assert.Contains(t, string(body), "issuance in progress")
-		status, body = lifecycle(t, h, "revoke", `{"agent_id":"`+issuanceFQDN+`","reason":"key_compromise"}`)
+		status, body = lifecycle(t, h, "revoke", `{"reason":"keyCompromise"}`)
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
 		assert.Contains(t, string(body), `"status":"REVOKED"`)
 		detail := agentStatus(t, h)
@@ -542,9 +538,9 @@ func TestGetAgentStatusChainHead(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
 		h, _, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
-		resp, _ := postEntry(t, h, issuanceFQDN, "events", "", countersign(t, lr, prepared))
+		resp, _ := postEntry(t, h, issuanceFQDN, "tlog/events", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode)
-		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		status, body := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
 		detail := agentStatus(t, h)
 		assert.Nil(t, detail.ChainHead)
@@ -557,7 +553,7 @@ func TestGetAgentStatusChainHead(t *testing.T) {
 		issued := agentStatus(t, h).ChainHead
 		require.NotNil(t, issued)
 		l.appendErr = assert.AnError
-		status, body := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		status, body := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
 		detail := agentStatus(t, h)
 		assert.Equal(t, issued, detail.ChainHead, "the head stays at the ISSUANCE")
@@ -596,7 +592,7 @@ func TestGetAgentStatusKeyRotationPending(t *testing.T) {
 	issued := agentStatus(t, h).ChainHead
 	l.refuse.Store(true)
 
-	resp, body := postEntry(t, h, issuanceFQDN, "events", "", signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", nil))
+	resp, body := postEntry(t, h, issuanceFQDN, "tlog/events", signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", nil))
 	require.Equalf(t, http.StatusAccepted, resp.StatusCode, "body: %s", body)
 	detail := agentStatus(t, h)
 	assert.Equal(t, "key_rotation_pending", record(detail))
@@ -733,4 +729,29 @@ func TestGetAgentStatusWithSDK(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusNotFound, apiErr.StatusCode)
 	assert.Equal(t, "not_found", apiErr.Code)
+}
+
+// TestAnswerTimesAreWholeSeconds reads an agent stored before the registry
+// truncated its times, which answers in UTC to the whole second anyway.
+func TestAnswerTimesAreWholeSeconds(t *testing.T) {
+	r, store := newRegistry(t, "agents.example.test", "example.test")
+	stored := t0.Add(750 * time.Millisecond).In(time.FixedZone("UTC+2", 2*60*60))
+	const fqdn = "old.agents.example.test"
+	require.NoError(t, store.CreateAgent(context.Background(), &registry.Agent{
+		FQDN: fqdn, Zone: "agents.example.test", CreatedAt: stored,
+		State: dnsidlog.AgentStateProvisioning, LastTransitionAt: stored,
+	}))
+	h := New(Deps{Authenticator: anonymous, Registry: r})
+
+	want := t0.UTC().Format(time.RFC3339)
+	_, raw := decodeDetail(t, getStatus(t, h, fqdn))
+	assert.Equal(t, want, raw["created_at"])
+	assert.Equal(t, want, raw["updated_at"])
+	assert.Equal(t, want, raw["protocolStatus"].(map[string]any)["lastTransitionAt"])
+
+	resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/v2/agent", nil))
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), `"created_at":"`+want+`"`)
+	assert.Contains(t, string(body), `"updated_at":"`+want+`"`)
 }

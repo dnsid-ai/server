@@ -5,9 +5,8 @@ Feature: agent-revoke
   document says REVOKED with the specification's reason code, and its
   operational key document answers 410 with a tombstone, so a relying
   party stops trusting the agent on its next read. The reason a client
-  gives is the reference contract's: owner_request maps to the
-  specification's cessationOfOperation and key_compromise to
-  keyCompromise.
+  gives is the specification's code, which the status document carries
+  as given.
 
   An agent whose ISSUANCE entry is in the transparency log gets a
   REVOCATION entry in its stream after it, signed by the entity key and
@@ -30,7 +29,7 @@ Feature: agent-revoke
   @revoke
   Scenario: an active agent is revoked
     Given it has activated that agent through its ISSUANCE entry
-    When it revokes that agent with the reason "owner_request"
+    When it revokes that agent with the reason "cessationOfOperation"
     Then the registry answers 200 with:
       | id          | <as registered> |
       | status      | REVOKED         |
@@ -39,7 +38,7 @@ Feature: agent-revoke
   @wait-revoked
   Scenario: the status of a revoked agent says so
     Given it has activated that agent through its ISSUANCE entry
-    And it has revoked that agent with the reason "owner_request"
+    And it has revoked that agent with the reason "cessationOfOperation"
     When it reads the status of that agent
     Then the registry answers 200 with:
       | status                          | REVOKED              |
@@ -51,7 +50,7 @@ Feature: agent-revoke
   @revoke-log
   Scenario: the REVOCATION entry follows the ISSUANCE in the agent's stream
     Given it has activated that agent through its ISSUANCE entry
-    And it has revoked that agent with the reason "key_compromise"
+    And it has revoked that agent with the reason "keyCompromise"
     When the runner reads the stream its status names
     Then it holds a REVOCATION entry for the agent after its ISSUANCE, with an inclusion proof the policy accepts and the reason keyCompromise
     When it reads the status of that agent until its chain head is the REVOCATION
@@ -61,7 +60,7 @@ Feature: agent-revoke
 
   @revoke-before-issuance
   Scenario: an agent revoked before its ISSUANCE is cancelled
-    When it revokes that agent with the reason "owner_request"
+    When it revokes that agent with the reason "cessationOfOperation"
     Then the registry answers 200 with:
       | id     | <as registered> |
       | status | CANCELLED       |
@@ -77,29 +76,24 @@ Feature: agent-revoke
   @jwks-tombstone
   Scenario: a revoked agent's operational key document is a tombstone
     Given it has activated that agent through its ISSUANCE entry
-    And it has revoked that agent with the reason "key_compromise"
+    And it has revoked that agent with the reason "keyCompromise"
     When it fetches the operational key document its status names
     Then the registry answers 410 with a tombstone naming the reason keyCompromise
 
   @revoke-replay
   Scenario: revoking again with the same reason answers the same
     Given it has activated that agent through its ISSUANCE entry
-    And it has revoked that agent with the reason "owner_request"
-    When it revokes that agent with the reason "owner_request"
+    And it has revoked that agent with the reason "cessationOfOperation"
+    When it revokes that agent with the reason "cessationOfOperation"
     Then the registry answers 200 with the same lifecycle answer as before
     And the stream its status names holds exactly one REVOCATION entry for that agent
 
   @revoke-other-reason
   Scenario: revoking again with another reason is refused
     Given it has activated that agent through its ISSUANCE entry
-    And it has revoked that agent with the reason "owner_request"
-    When it revokes that agent with the reason "key_compromise"
+    And it has revoked that agent with the reason "cessationOfOperation"
+    When it revokes that agent with the reason "keyCompromise"
     Then the registry refuses with 409 "wrong_state"
-
-  @revoke-wrong-id
-  Scenario: a revoke naming another agent is refused
-    When it revokes that agent with the reason "owner_request" and the agent_id "other.invalid"
-    Then the registry refuses with 409 "wrong_agent"
 
   @revoke-bad-reason
   Scenario: a reason the contract does not define is refused

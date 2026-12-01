@@ -111,7 +111,7 @@ func TestModelFollowsTheRunAndShowsTheExchanges(t *testing.T) {
 	assert.Contains(t, view, "no requests yet")
 	assert.Equal(t, health.Steps[0].Id, m.selectedStep().id, "the cursor follows the running step")
 
-	m.Update(Exchange{Seq: 1, StepID: health.Steps[0].Id, Method: http.MethodGet, URL: "http://registry.test/health", Status: 200, RequestHeader: http.Header{"Accept": {"application/json"}}, ResponseHeader: http.Header{"Content-Type": {"application/json"}}, ResponseBody: []byte(`{"status":"ok","checks":{}}`)})
+	m.Update(Exchange{Seq: 1, StepID: health.Steps[0].Id, Method: http.MethodGet, URL: "http://registry.test/health", Status: 200, RequestHeader: http.Header{"Accept": {"application/json"}}, ResponseHeader: http.Header{"Content-Type": {"application/json"}}, ResponseBody: []byte(`{"status":"ok"}`)})
 	view = plain(m.View())
 	assert.Contains(t, view, "#1   GET  /health  200")
 	for i, l := range strings.Split(view, "\n") {
@@ -242,17 +242,9 @@ func TestModelNoticesTheRegisteredAgentAndShowsTheState(t *testing.T) {
 	m.Update(cmd())
 	view := plain(m.View())
 	assert.Contains(t, view, "agent a.test")
-	assert.Contains(t, view, "_dnsid record")
-	assert.Contains(t, view, "gi  registry.test")
-	assert.Contains(t, view, "ku  https://a.test/.well-known/jwks.json")
-	assert.Contains(t, view, "signed TXT record")
-	assert.Contains(t, view, "name _dnsid.a.test.   TTL 300")
-	assert.Contains(t, view, "verifies against ek")
 	assert.Contains(t, view, "health   GET")
 	state := plain(m.stateView())
-	assert.Contains(t, state, "record   POST http://")
-	assert.Contains(t, state, "signature POST http://")
-	assert.Contains(t, state, "HTTP 202")
+	assert.Contains(t, state, "ek       GET https://registry.test/.well-known/dnsid/entity.jwks  HTTP 200")
 	assert.Contains(t, state, "su       GET https://test/.well-known/dnsid/status/a.test  HTTP 404")
 
 	m.Update(key("?"))
@@ -364,7 +356,7 @@ func TestModelShowsTheDNSRecords(t *testing.T) {
 	m.Update(cmd())
 	view := plain(m.View())
 	assert.Contains(t, view, "agent a.test   resolver 127.0.0.1:5353   read at ")
-	assert.Contains(t, view, "_dnsid.a.test TXT    1 record  matches the record the registry signed")
+	assert.Contains(t, view, "_dnsid.a.test TXT    1 record")
 	assert.Contains(t, view, "    "+signed[:60])
 	assert.Contains(t, view, "a.test A      1 record")
 	assert.Contains(t, view, "    127.0.0.1")
@@ -374,15 +366,10 @@ func TestModelShowsTheDNSRecords(t *testing.T) {
 		assert.Equalf(t, 140, lipgloss.Width(l), "line %d spans the terminal: %q", i, l)
 	}
 
-	resolver.txt["_dnsid.a.test."] = []string{"v=dnsid-draft-01;stale"}
-	_, cmd = m.Update(key("R"))
-	m.Update(cmd())
-	assert.Contains(t, plain(m.View()), "1 record  differs from the record the registry signed")
-
 	delete(resolver.txt, "_dnsid.a.test.")
 	_, cmd = m.Update(key("R"))
 	m.Update(cmd())
-	assert.Contains(t, plain(m.View()), "TXT    no record  the registry signed a record; none is served")
+	assert.Contains(t, plain(m.View()), "TXT    no record")
 
 	resolver.err = &net.DNSError{Err: "read: connection refused", Name: "a.test."}
 	_, cmd = m.Update(key("R"))

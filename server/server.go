@@ -17,8 +17,10 @@ package server
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -84,10 +86,8 @@ func WithHandler(pattern string, handler http.Handler) Option {
 
 // server holds the dependencies the handlers call and the two muxes they
 // are registered on: mux for the API and agents for an agent's host. The
-// handlers are its methods; unimplemented answers 501 for every contract
-// route no slice has landed yet.
+// handlers are its methods.
 type server struct {
-	unimplemented
 	deps   Deps
 	codes  ErrorCodes
 	mux    *http.ServeMux
@@ -111,10 +111,9 @@ func New(deps Deps, opts ...Option) http.Handler {
 	codes := deps.ErrorCodes
 	codes.logger = cmp.Or(deps.Logger, slog.Default())
 	s := &server{
-		unimplemented: unimplemented{notImplemented: codes.body(keyNotImplemented, "this route is not implemented yet")},
-		deps:          deps,
-		codes:         codes,
-		mux:           http.NewServeMux(),
+		deps:  deps,
+		codes: codes,
+		mux:   http.NewServeMux(),
 	}
 	s.agents = s.newAgentMux()
 	strict := generated.NewStrictHandlerWithOptions(s, []generated.StrictMiddlewareFunc{withRequest}, generated.StrictHTTPServerOptions{
@@ -133,6 +132,8 @@ func New(deps Deps, opts ...Option) http.Handler {
 	s.mux.HandleFunc(registry.EntityKeyPath, s.entityKeyDocument)
 	s.mux.HandleFunc(registry.StatusDocumentPath+"{fqdn}", s.statusService)
 	s.mountTLog()
+	s.mux.HandleFunc(apiPrefix, s.noRoute)
+	s.mux.HandleFunc(apiPrefix+"/", s.noRoute)
 	if deps.Metrics != nil {
 		s.mux.Handle("GET "+metricsPath, metricsHandler(deps.Metrics))
 	}
@@ -183,4 +184,29 @@ func requestOrigin(ctx context.Context) string {
 		scheme = strings.TrimSpace(proto)
 	}
 	return scheme + "://" + r.Host
+}
+
+// routeMethods are the methods noRoute tries when it lists Allow.
+var routeMethods = []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
+
+// noRoute answers a request under /v2 that no route takes in the
+// contract's error shape: 405 method_not_allowed with Allow when the path
+// has a route for another method, and 404 not_found otherwise.
+func (s *server) noRoute(w http.ResponseWriter, r *http.Request) {
+	var allow []string
+	for _, method := range routeMethods {
+		probe := r.Clone(r.Context())
+		probe.Method = method
+		if _, pattern := s.mux.Handler(probe); pattern != "" && pattern != apiPrefix && pattern != apiPrefix+"/" {
+			allow = append(allow, method)
+		}
+	}
+	if len(allow) == 0 {
+		writeJSON(w, http.StatusNotFound, s.codes.body(keyNotFound, fmt.Sprintf("no route at %s", r.URL.Path)))
+		return
+	}
+	slices.Sort(allow)
+	w.Header().Set("Allow", strings.Join(allow, ", "))
+	writeJSON(w, http.StatusMethodNotAllowed, s.codes.body(keyMethodNotAllowed,
+		fmt.Sprintf("%s does not answer %s", r.URL.Path, r.Method)))
 }

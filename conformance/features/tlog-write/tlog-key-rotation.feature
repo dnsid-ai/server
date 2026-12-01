@@ -92,7 +92,7 @@ Feature: tlog-key-rotation
   Scenario: a rotation for an agent revoked since it was prepared is refused
     Given it has activated that agent through its ISSUANCE entry
     And it has prepared a rotation to the new key
-    And it has revoked that agent with the reason "owner_request"
+    And it has revoked that agent with the reason "cessationOfOperation"
     When it signs the prepared rotation with both keys and submits it
     Then the registry refuses with 409 "wrong_state"
 
@@ -114,7 +114,7 @@ Feature: tlog-key-rotation
     When it signs the prepared rotation with both keys and submits it
     Then the registry answers 202 with the entry submitting
     When it reads the status of that agent until its chain head is the KEY_ROTATION
-    And it revokes that agent with the reason "owner_request"
+    And it revokes that agent with the reason "cessationOfOperation"
     And it reads the status of that agent until its chain head is the REVOCATION
     And it submits the same entry again
     Then the registry refuses with 409 "wrong_state"

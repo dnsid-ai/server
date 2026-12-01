@@ -44,9 +44,6 @@ var (
 	styleChanged = lipgloss.NewStyle().Bold(true).Foreground(colourFocus)
 )
 
-// The order the record's tags are shown in: the draft's, then any other.
-var tagOrder = []string{"v", "gi", "ku", "ek", "su", "lr", "sg", "cu", "fl", "ka"}
-
 // layout sizes the panes to the terminal: a title line and a footer
 // line, and between them the step pane on the left and, on the right, a
 // line of tabs over the shown tab's panes, each a frame around a title
@@ -175,12 +172,10 @@ func (m *model) helpView() string {
 		"after each step that ran, marked where it changed. The exchanges tab lists",
 		"the requests the selected step sent, and one of them in full. The server",
 		"state tab shows the server's state after the selected step, or the latest:",
-		"health, version, the agent's status, the documents it names (ku, ek, su,",
-		"lr), the record route and the signature route, read through HTTP, with the",
-		"signed record's sg checked against ek. The DNS records tab shows what the",
-		"--resolver serves for the agent at the same moment: the _dnsid TXT record,",
-		"compared with the one the registry signed, and the A, AAAA and CNAME at",
-		"the agent's name.",
+		"health, version, the agent's status and the documents it names (ku, ek,",
+		"su, lr), read through HTTP. The DNS records tab shows what the --resolver",
+		"serves for the agent at the same moment: the _dnsid TXT record and the A,",
+		"AAAA and CNAME at the agent's name.",
 	}, "\n")
 }
 
@@ -386,8 +381,8 @@ func (m *model) detailView() string {
 	return wrap(b.String(), m.detail.Width)
 }
 
-// stateView renders a snapshot: whose it is, the record's tags, then
-// each endpoint with its answer.
+// stateView renders a snapshot: whose it is, then each endpoint with its
+// answer.
 func (m *model) stateView() string {
 	var b strings.Builder
 	snap, after := m.shown()
@@ -415,19 +410,6 @@ func (m *model) stateView() string {
 		b.WriteString(styleMuted.Render("   reading again…"))
 	}
 	b.WriteString("\n\n")
-	if snap.Record != nil {
-		b.WriteString(styleHeading.Render("_dnsid record") + "\n")
-		if snap.Record.Err != nil {
-			b.WriteString(lipgloss.NewStyle().Foreground(colourFail).Render("dnsid-go could not parse it: "+snap.Record.Err.Error()) + "\n")
-		}
-		for _, tag := range orderedTags(snap.Record.Tags) {
-			fmt.Fprintf(&b, "  %-3s %s\n", styleKey.Render(tag), snap.Record.Tags[tag])
-		}
-		fmt.Fprintf(&b, "  %s %s\n\n", styleMuted.Render("TXT"), snap.Record.TXT)
-	}
-	if snap.Signed != nil {
-		b.WriteString(signedRecordView(snap.Signed))
-	}
 	b.WriteString(styleHeading.Render("endpoints") + "\n")
 	for _, ep := range snap.Endpoints {
 		b.WriteString(endpointView(ep))
@@ -436,7 +418,7 @@ func (m *model) stateView() string {
 }
 
 // dnsView renders a snapshot's DNS section: whose it is, then the four
-// lookups with their answers and whether the TXT is the signed record.
+// lookups with their answers.
 func (m *model) dnsView() string {
 	if m.resolver == "" {
 		return styleMuted.Render("no --resolver: the DNS records are not read")
@@ -464,26 +446,15 @@ func (m *model) dnsView() string {
 		b.WriteString(styleMuted.Render("   reading again…"))
 	}
 	b.WriteString("\n\n")
-	verdict := styleMuted.Render("nothing to compare: the signature route answered no record")
-	switch {
-	case snap.Signed == nil:
-	case d.TXTMatchesSigned:
-		verdict = lipgloss.NewStyle().Foreground(colourPass).Render("matches the record the registry signed")
-	case len(d.TXT.Records) == 0:
-		verdict = lipgloss.NewStyle().Foreground(colourFail).Render("the registry signed a record; none is served")
-	default:
-		verdict = lipgloss.NewStyle().Foreground(colourFail).Render("differs from the record the registry signed")
+	for _, l := range []Lookup{d.TXT, d.A, d.AAAA, d.CNAME} {
+		b.WriteString(lookupView(l))
 	}
-	b.WriteString(lookupView(d.TXT, verdict))
-	b.WriteString(lookupView(d.A, ""))
-	b.WriteString(lookupView(d.AAAA, ""))
-	b.WriteString(lookupView(d.CNAME, ""))
 	return wrap(b.String(), m.dns.Width)
 }
 
-// lookupView renders one lookup: its name and type, the outcome and the
-// note after it, then each record on its own line.
-func lookupView(l Lookup, note string) string {
+// lookupView renders one lookup: its name and type and the outcome, then
+// each record on its own line.
+func lookupView(l Lookup) string {
 	var b strings.Builder
 	outcome := lipgloss.NewStyle().Foreground(colourPass).Render(fmt.Sprintf("%d record(s)", len(l.Records)))
 	switch {
@@ -494,37 +465,9 @@ func lookupView(l Lookup, note string) string {
 	case len(l.Records) == 1:
 		outcome = lipgloss.NewStyle().Foreground(colourPass).Render("1 record")
 	}
-	fmt.Fprintf(&b, "%s %s  %s", styleKey.Render(l.Name), styleKey.Render(fmt.Sprintf("%-5s", l.Type)), outcome)
-	if note != "" {
-		b.WriteString("  " + note)
-	}
-	b.WriteString("\n")
+	fmt.Fprintf(&b, "%s %s  %s\n", styleKey.Render(l.Name), styleKey.Render(fmt.Sprintf("%-5s", l.Type)), outcome)
 	for _, r := range l.Records {
 		b.WriteString("    " + r + "\n")
-	}
-	b.WriteString("\n")
-	return b.String()
-}
-
-// signedRecordView renders the TXT record the signature route answered:
-// its owner name and TTL, its sg and whether it verifies, and the value.
-func signedRecordView(signed *SignedRecord) string {
-	var b strings.Builder
-	b.WriteString(styleHeading.Render("signed TXT record") + "\n")
-	if signed.Name != "" {
-		fmt.Fprintf(&b, "  %s %s   %s %d\n", styleMuted.Render("name"), signed.Name, styleMuted.Render("TTL"), signed.TTL)
-	}
-	if sg, ok := signed.Tags["sg"]; ok {
-		verdict := lipgloss.NewStyle().Foreground(colourPass).Render("verifies against ek")
-		if signed.Err != nil {
-			verdict = lipgloss.NewStyle().Foreground(colourFail).Render(signed.Err.Error())
-		}
-		fmt.Fprintf(&b, "  %-3s %s  %s\n", styleKey.Render("sg"), sg, verdict)
-	} else if signed.Err != nil {
-		b.WriteString("  " + lipgloss.NewStyle().Foreground(colourFail).Render(signed.Err.Error()) + "\n")
-	}
-	if signed.Value != "" {
-		fmt.Fprintf(&b, "  %s %s\n", styleMuted.Render("TXT"), signed.Value)
 	}
 	b.WriteString("\n")
 	return b.String()
@@ -552,27 +495,6 @@ func endpointView(ep Endpoint) string {
 	}
 	b.WriteString("\n")
 	return b.String()
-}
-
-// orderedTags lists the record's tag names in the draft's order, then
-// any other alphabetically.
-func orderedTags(tags map[string]string) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, t := range tagOrder {
-		if _, ok := tags[t]; ok {
-			out = append(out, t)
-			seen[t] = true
-		}
-	}
-	var rest []string
-	for t := range tags {
-		if !seen[t] {
-			rest = append(rest, t)
-		}
-	}
-	sort.Strings(rest)
-	return append(out, rest...)
 }
 
 func headerLines(h http.Header) string {

@@ -1,0 +1,54 @@
+---
+status: proposed
+---
+
+# The /v2 contract uses the specification's words, not dnsid-go's
+
+Under `/api/v1`, every wire shape this server shared with dnsid-go took dnsid-go's name, and dnsid-go's names came from the hosted registry. The answers repeated themselves in two vocabularies:
+
+- An agent had a registry `status` in the SDK's words next to `protocolStatus.state` in the specification's. The SDK's words included READY for ACTIVE, VERIFICATION for PROVISIONING, and three values this server never produced.
+- It was named twice, as `id` and as `domain`.
+- Its revocation came from two places, `revocation_reason` and `protocolStatus.revocationReason`.
+- Where its log entries stood was said three ways: `chain_head`, `chain_record_status`, and a `status_note` sentence.
+- `dns_published` was computed from the state and said nothing the state did not.
+- camelCase and snake_case were mixed.
+
+Nothing calls `/v2` yet, and dnsid-go has to change to reach it anyway. So `/v2`, before an SDK adopts it, is the one point where these can go without a shim. PR #233 already removed the routes and fields nobody used, moved revoke to the specification's reason codes, and serves the contract at `GET /openapi.json`, whose `info.version` names the contract a server speaks. This ADR covers the response shapes that remain.
+
+## Decision
+
+From `/v2`, the reference contract uses the specification's words and says each thing once.
+
+- **State.** An agent has one `state`, the specification's lifecycle state, and a `cancelled` flag for a registration ended before its ISSUANCE was submitted. A cancel has meaning only before issuance, so the contract promises nothing about a cancelled agent beyond the flag. The SDK's status enum goes. The fields under `protocolStatus` move to the top level as `state`, `last_transition_at` and `revocation_reason`, and `revoked_at` and `updated_at` go, since both repeat `last_transition_at`.
+- **Name and registration.**
+  - An agent is identified by `fqdn`. Registration may leave it out, and the registry then assigns a name under the default zone, which every answer carries as `fqdn`. `id` and `domain` go, `name` becomes `display_name`, and `domain_display` becomes `fqdn_display`.
+  - A name can be registered again after its agent ends, so every agent shape carries `stream_id`, the registration's stream.
+  - Revoke, cancel and retire take an optional `stream_id` query parameter. A request whose stream is no longer the name's current one is refused with 409, so a retry cannot end a newer registration of the same name.
+- **The record.** `publication_config` becomes `record`, keyed by the record's tags: `ku`, `ek`, `su`, `lr`, `gi` and `cu`. `max_key_age`, which is never set, and `publish_profile`, a constant, go. `managed` goes from the request and the answers until self-managed agents exist.
+- **DNS.** `dns_published` is replaced by a DNS state the registry observes from its journal: `pending` while a DNS write is outstanding, then `published` or `withdrawn`.
+- **Log entries.**
+  - `chain_head` names the last entry the registry finished: `type`, `seq`, `event_id`, `entry_hash`, `index` and `event_ref` (the final event reference, `<lr>@<index>`, which is not an `lr`).
+  - `pending_entries` replaces `chain_record_status` and `status_note`. It is an ordered list, oldest first, of the current registration's entries the registry has accepted but not yet made the head, each with `type`, `seq`, `event_id` and `entry_hash`.
+  - The list leaves out journal rows kept only for DNS, which the DNS state reports, and rows of an earlier registration of the name. It includes a closing entry the registry is still finishing.
+  - An empty list means every entry is in the log.
+  - A client matches its submission's `entry_hash` against the head or a pending entry. When a later entry has become the head, the client confirms its own entry by reading the stream in the log.
+- **Answers.** Revoke, cancel and retire answer the agent in the same shape as the agent route. The submit's states are `queued` (202) and `logged` (200).
+- **Routes.** The agent is read at `GET /v2/agent/{fqdn}`, which replaces `.../status`, a name that collides with the specification's status service. Entries are submitted at `POST /v2/agent/{fqdn}/entries`, beside the `prepare/` routes.
+- **Origins.** The top-level `status_url`, built from the request's `Host` and `X-Forwarded-Proto`, goes. Every URL the contract answers then comes from configuration.
+- **Refusals.** Every error answer is `{error, message}`, and one code may cover several cases that `message` tells apart. A request the server cannot take yet because another write holds the agent answers 503 with `Retry-After`, not 409, so a generic client retries it. The `legacy` error code profile goes, since the dnsid-go version it served cannot reach `/v2`.
+- **Strict requests, open answers.** Request bodies refuse unknown fields with 400. Answers may gain fields and enum values, and a client ignores what it does not know.
+
+AGENTS.md's rule that a shape shared with dnsid-go takes dnsid-go's name is replaced: the reference contract takes the specification's names, and dnsid-go's `/v2` client follows the contract. Error codes still come from the error code profile.
+
+## Considered options
+
+- **Keep dnsid-go's and the hosted registry's names on `/v2`, so one client shape serves both registries.** Rejected. It keeps every duplicate above, and with them the mapping tables a reader of the contract has to learn. It saves nothing either: dnsid-go needs a `/v2` client in any case and can map the hosted registry's names on its own side.
+- **Address agents by `stream_id` in the path.** Rejected. Callers and the specification's documents know an agent by its name, and every call would first need a lookup. The optional precondition gives the same safety.
+- **Answer 200 for the bytes of any logged entry, not only the head.** Rejected for now. It needs a log read on a retry that only a client that went offline makes, and the log already answers it.
+
+## Consequences
+
+- Where routes are shared, the hosted registry and this server no longer answer the same shapes. Error codes are unaffected.
+- Every conformance table that names a response field changes, as do the conformance TUI and the SDK-compatibility tests. Those tests stay skipped until dnsid-go has a `/v2` client.
+- The list route's redesign (#129) uses these names and decides whether a row is a name or a registration.
+- Plans and documents written against `/api/v1` keep the old names as history.

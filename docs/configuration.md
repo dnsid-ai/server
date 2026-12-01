@@ -104,17 +104,14 @@ A name other than `default` or `legacy` is a path, read at start. A relative pat
 | `domain_outside_zone` | `domain_outside_zone` | the same | 400 | A registration whose domain no held zone covers. |
 | `domain_reserved` | `domain_reserved` | the same | 400 | A registration for the entity or the external URL's host. |
 | `apex_needs_address` | `apex_needs_address` | the same | 400 | A zone apex registration while the external URL's host is a name. |
-| `invalid_public_key` | `invalid_public_key` | the same | 400 | A registration with no key or one that is not an operational key. |
+| `invalid_public_key` | `invalid_public_key` | the same | 400 | A registration or key rotation with no key or one that is not an operational key. |
 | `invalid_capabilities_url` | `invalid_capabilities_url` | the same | 400 | A `capabilities_url` the record's `cu` tag cannot carry. |
 | `agent_exists` | `agent_exists` | the same | 409 | A registration of a name already taken. |
 | `not_found` | `not_found` | the same | 404 | An agent, document, tile or route that does not exist. |
-| `method_not_allowed` | `method_not_allowed` | the same | 405 | A method other than GET on a document or the log's read routes. |
+| `method_not_allowed` | `method_not_allowed` | the same | 405 | A method other than GET on a document or the log's read routes, or a method a route under `/v2` does not take. |
 | `bad_request` | `bad_request` | the same | 400 | A request the document or the route refuses, such as an entry over the size limit or an unknown revocation reason. |
 | `invalid_cursor` | `invalid_cursor` | the same | 400 | An agent list cursor this server did not issue. |
-| `signing_kid_empty` | `signing_kid_empty` | the same | 422 | A record request with no `signingKid`. |
-| `signing_kid_mismatch` | `signing_kid_mismatch` | the same | 422 | A record request naming a key other than the entity key. |
 | `wrong_state` | `wrong_state` | the same | 409 | A request the agent's state does not allow. |
-| `wrong_agent` | `wrong_agent` | the same | 409 | A revoke or retire whose `agent_id` is not the agent the path names. |
 | `invalid_entry` | `invalid_entry` | `TLOG_INVALID_ENTRY` | 422 | A submitted body that is not a log entry the route takes. |
 | `preparation_mismatch` | `preparation_mismatch` | `TLOG_PREPARATION_MISMATCH` | 422 | An entry whose domain, `gi`, `ek` or `ku` is not the agent's, the entity's, the entity key or the registered key, or other bytes than the entry already submitted. |
 | `signature_invalid` | `signature_invalid` | the same | 422 | An entry without a valid operational countersignature. |
@@ -123,7 +120,6 @@ A name other than `default` or `legacy` is a path, read at start. A relative pat
 | `unauthorized` | `unauthorized` | the same | 401 | A `/v2` request with no credential the authenticator accepts. |
 | `internal` | `internal` | the same | 500 | A fault in a handler. |
 | `internal_server_error` | `internal_server_error` | the same | 500 | A request the validator could not check. |
-| `not_implemented` | `not_implemented` | the same | 501 | A route no step has landed yet. |
 | `request_too_large` | `request_too_large` | the same | 413 | A request whose body is over `max_request_bytes`. |
 
 `internal_server_error` and `internal` are both 500: the first is the request validator's, for a request it could not check against the embedded document, and the second a handler's fault.
@@ -249,7 +245,7 @@ A file with no `store` block runs sqlite on `registry.db` under `data`. This dif
 | `anonymous` | none | |
 | `token` | none | `admin.token` and `api.token` under `data` |
 
-The authenticator establishes the principal of every request under `/v2` and of every request to `/metrics`, which needs a principal as `/v2` does; `/health` and `/version` need none. A request without a principal is answered `401` with the error code `unauthorized`.
+The authenticator establishes the principal of every request under `/v2` and of every request to `/metrics`, which needs a principal as `/v2` does; `/health`, `/version` and `/openapi.json` need none. A request without a principal is answered `401` with the error code `unauthorized`.
 
 A file with no `auth` block configures no authenticator, and the server refuses every `/v2` request. This is the deployment default, for the same reason the `store` block's default is a file: a file means a deployment, and a deployment does not accept anonymous callers by omission. A block with `config` but no `name` fails the start.
 

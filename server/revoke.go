@@ -34,37 +34,16 @@ const (
 	retirementPendingNote         = "the RETIREMENT entry is pending in the transparency log"
 )
 
-// specReasons maps the reference contract's revocation reasons to the
-// specification's codes.
-var specReasons = map[generated.RevocationReason]string{
-	generated.RevocationReasonOwnerRequest:  registry.ReasonCessationOfOperation,
-	generated.RevocationReasonKeyCompromise: "keyCompromise",
-}
-
 // RevokeAgent answers POST /v2/agent/{fqdn}/revoke with 200 and the
 // agent's status, CANCELLED when it had nothing submitted, with a
 // status_note while its entries are pending; the same reason again
-// answers the same. An agent_id that is not the agent is 409 wrong_agent,
-// another reason or a RETIRED agent is 409 wrong_state, and the other
-// refusals are as on the events route.
+// answers the same. Another reason or a RETIRED agent is 409 wrong_state,
+// and the other refusals are as on the events route.
 func (s *server) RevokeAgent(ctx context.Context, req generated.RevokeAgentRequestObject) (generated.RevokeAgentResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
 	}
-	reason, ok := specReasons[req.Body.Reason]
-	if !ok {
-		return generated.RevokeAgent400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(s.codes.body(keyBadRequest,
-			fmt.Sprintf("reason %q is not one this server takes", req.Body.Reason)))}, nil
-	}
-	agent, err := s.deps.Registry.Get(ctx, req.Fqdn)
-	if err != nil {
-		return s.refuseLifecycle(err, req.Fqdn, "revoke")
-	}
-	if req.Body.AgentId != agent.FQDN {
-		return generated.RevokeAgent409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyWrongAgent,
-			fmt.Sprintf("agent_id %q is not the agent at %s", req.Body.AgentId, agent.FQDN)))}, nil
-	}
-	agent, pending, err := s.deps.Registry.Revoke(ctx, req.Fqdn, reason)
+	agent, pending, err := s.deps.Registry.Revoke(ctx, req.Fqdn, string(req.Body.Reason))
 	if err != nil {
 		return s.refuseLifecycle(err, req.Fqdn, "revoke")
 	}
@@ -72,7 +51,7 @@ func (s *server) RevokeAgent(ctx context.Context, req generated.RevokeAgentReque
 }
 
 // CancelAgent answers POST /v2/agent/{fqdn}/cancel, a revoke with
-// owner_request of an agent with nothing submitted, with CANCELLED. An
+// cessationOfOperation of an agent with nothing submitted, with CANCELLED. An
 // agent whose ISSUANCE is submitted or issued is 409 wrong_state; the
 // other answers are as on the revoke route.
 func (s *server) CancelAgent(ctx context.Context, req generated.CancelAgentRequestObject) (generated.CancelAgentResponseObject, error) {

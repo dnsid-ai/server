@@ -15,6 +15,7 @@ The documents beside this one are current where they disagree with it. The body 
 - The developer environment, `dnsid-devenv`, and the conformance runner, `dnsid-conformance`, are binaries in this module (6.2 decided). The package map is [architecture.md](architecture.md); the `api` package there is the generated contract and the HTTP package is `server`.
 - The memory store is the SQLite store opened at `:memory:`, not a separate implementation.
 - The reference API moved from `/api/v1` to `/v2` (#171); the routes the body names under `/api/v1` are as they were designed, and `api/openapi.yaml` is the current contract.
+- A second #171 pass reshaped the `/v2` contract (version 0.3.0): the prepare routes are `GET .../prepare/issuance` and `POST .../prepare/key-rotation`, the second taking `previous_key_id` and `public_key` (the JWK as a JSON object) in a body that changes nothing; the record, signature and reject routes are gone, as are revoke's and retire's `agent_id`, the registration fields the server ignored, the `Idempotency-Key` header, the `bearerAuth` scheme and the agent fields the server never set.
 
 ## Vocabulary
 

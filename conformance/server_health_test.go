@@ -50,7 +50,7 @@ func jsonHandler(body string) http.HandlerFunc {
 const healthTags = "@health,@version"
 
 func TestServerHealthPasses(t *testing.T) {
-	target := stubRegistry(t, jsonHandler(`{"status":"ok","checks":{}}`), jsonHandler(`{"version":"dev","commit":"unknown"}`))
+	target := stubRegistry(t, jsonHandler(`{"status":"ok"}`), jsonHandler(`{"version":"dev","commit":"unknown"}`))
 	status, out := runCore(t, target, healthTags)
 	require.Equalf(t, 0, status, "report:\n%s", out)
 	assert.Contains(t, out, "2 scenarios (2 passed)")
@@ -96,7 +96,7 @@ func metricsHandler(body string) http.HandlerFunc {
 func stubMetrics(t *testing.T, metrics http.HandlerFunc) conformance.Target {
 	t.Helper()
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", jsonHandler(`{"status":"ok","checks":{}}`))
+	mux.HandleFunc("GET /health", jsonHandler(`{"status":"ok"}`))
 	mux.HandleFunc("GET /version", jsonHandler(`{"version":"dev","commit":"unknown"}`))
 	if metrics != nil {
 		mux.HandleFunc("GET /metrics", metrics)

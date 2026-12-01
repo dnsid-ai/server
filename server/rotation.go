@@ -25,14 +25,13 @@ import (
 	"github.com/dnsid-ai/server/server/generated"
 )
 
-// PrepareKeyRotation answers POST
-// /v2/agent/{fqdn}/tlog/key-rotation/prepare with the KEY_ROTATION
-// entry the registry prepared, for the agent to sign with its current
-// key and the new one; it stores nothing. A new key the registry would
-// not register, the current key or the entity key is 400
-// invalid_public_key, a name it does not hold 404 not_found, and an
-// agent that is not ACTIVE or a previous_key_id that is not its current
-// key 409 wrong_state.
+// PrepareKeyRotation answers POST /v2/agent/{fqdn}/prepare/key-rotation
+// with the KEY_ROTATION entry the registry prepared, for the agent to sign
+// with its current key and the new one; it stores nothing. A public_key
+// that is not a key the registry would register, the current key or the
+// entity key is 400 invalid_public_key, a name it does not hold 404
+// not_found, and an agent that is not ACTIVE or a previous_key_id that is
+// not its current key 409 wrong_state.
 func (s *server) PrepareKeyRotation(ctx context.Context, req generated.PrepareKeyRotationRequestObject) (generated.PrepareKeyRotationResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry

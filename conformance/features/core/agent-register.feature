@@ -114,7 +114,7 @@ Feature: agent-register
   Scenario: a revoked name registers again once its REVOCATION is in the log
     Given it has registered a managed agent with that key
     And it has activated that agent through its ISSUANCE entry
-    And it has revoked that agent with the reason "owner_request"
+    And it has revoked that agent with the reason "cessationOfOperation"
     When it reads the status of that agent until its chain head is the REVOCATION
     And it registers that agent's domain again with a fresh key, waiting for the name to free
     Then the registry answers 201 with:
