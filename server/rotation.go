@@ -16,7 +16,7 @@ package server
 
 import (
 	"context"
-	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -25,13 +25,13 @@ import (
 	"github.com/dnsid-ai/server/server/generated"
 )
 
-// PrepareKeyRotation answers GET /v2/agent/{fqdn}/prepare/key-rotation
+// PrepareKeyRotation answers POST /v2/agent/{fqdn}/prepare/key-rotation
 // with the KEY_ROTATION entry the registry prepared, for the agent to sign
 // with its current key and the new one; it stores nothing. A public_key
-// that is not base64url JSON of a key the registry would register, the
-// current key or the entity key is 400 invalid_public_key, a name it does
-// not hold 404 not_found, and an agent that is not ACTIVE or a
-// previous_key_id that is not its current key 409 wrong_state.
+// that is not a key the registry would register, the current key or the
+// entity key is 400 invalid_public_key, a name it does not hold 404
+// not_found, and an agent that is not ACTIVE or a previous_key_id that is
+// not its current key 409 wrong_state.
 func (s *server) PrepareKeyRotation(ctx context.Context, req generated.PrepareKeyRotationRequestObject) (generated.PrepareKeyRotationResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -42,15 +42,15 @@ func (s *server) PrepareKeyRotation(ctx context.Context, req generated.PrepareKe
 	wrongState := func(message string) (generated.PrepareKeyRotationResponseObject, error) {
 		return generated.PrepareKeyRotation409JSONResponse(s.codes.body(keyWrongState, message)), nil
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(req.Params.PublicKey)
+	raw, err := json.Marshal(req.Body.PublicKey)
 	if err != nil {
-		return invalidKey(fmt.Errorf("public_key is not base64url without padding: %w", err))
+		return nil, fmt.Errorf("encoding public_key: %w", err)
 	}
 	key, err := registry.ParseOperationalKey(raw)
 	if err != nil {
 		return invalidKey(err)
 	}
-	entry, err := s.deps.Registry.PrepareKeyRotation(ctx, req.Fqdn, req.Params.PreviousKeyId, key)
+	entry, err := s.deps.Registry.PrepareKeyRotation(ctx, req.Fqdn, req.Body.PreviousKeyId, key)
 	var transition *registry.TransitionError
 	switch {
 	case err == nil:

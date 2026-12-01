@@ -66,23 +66,26 @@ func (w *world) newPublicJWK() (json.RawMessage, error) {
 	return raw, nil
 }
 
-// getRotation reads the prepare route for fqdn with previous as
-// previous_key_id and key, base64url without padding, as public_key.
-func (w *world) getRotation(ctx context.Context, fqdn, previous string, key json.RawMessage) error {
-	query := url.Values{"previous_key_id": {previous}, "public_key": {base64.RawURLEncoding.EncodeToString(key)}}
-	path := keyRotationPreparePath(fqdn) + "?" + query.Encode()
-	status, header, raw, err := TargetFrom(ctx).Get(ctx, path)
-	return w.sent("GET "+path, status, header, raw, err)
+// postRotation posts the prepare route for fqdn with previous as
+// previous_key_id and key as public_key.
+func (w *world) postRotation(ctx context.Context, fqdn, previous string, key json.RawMessage) error {
+	data, err := json.Marshal(map[string]any{"previous_key_id": previous, "public_key": key})
+	if err != nil {
+		return fmt.Errorf("encoding the rotation: %w", err)
+	}
+	path := keyRotationPreparePath(fqdn)
+	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, data)
+	return w.sent("POST "+path, status, header, raw, err)
 }
 
-// prepareRotationTo reads the prepare route for the agent, naming its
+// prepareRotationTo posts the prepare route for the agent, naming its
 // current key by thumbprint, as dnsid-go does, and sending key.
 func (w *world) prepareRotationTo(ctx context.Context, key json.RawMessage) error {
 	previous, err := w.agent.thumbprint()
 	if err != nil {
 		return err
 	}
-	return w.getRotation(ctx, w.agent.domain, previous, key)
+	return w.postRotation(ctx, w.agent.domain, previous, key)
 }
 
 func (w *world) prepareRotation(ctx context.Context) error {
@@ -103,7 +106,7 @@ func (w *world) prepareRotationNamingNew(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return w.getRotation(ctx, w.agent.domain, previous, key)
+	return w.postRotation(ctx, w.agent.domain, previous, key)
 }
 
 func (w *world) prepareRotationToCurrent(ctx context.Context) error {
@@ -124,7 +127,7 @@ func (w *world) prepareRotationToFixture(ctx context.Context, name string) error
 	return w.prepareRotationTo(ctx, key)
 }
 
-// prepareRotationFor reads the prepare route for a name the runner did
+// prepareRotationFor posts the prepare route for a name the runner did
 // not register.
 func (w *world) prepareRotationFor(ctx context.Context, fqdn string) error {
 	key, err := w.newPublicJWK()
@@ -135,7 +138,7 @@ func (w *world) prepareRotationFor(ctx context.Context, fqdn string) error {
 	if err != nil {
 		return err
 	}
-	return w.getRotation(ctx, fqdn, previous, key)
+	return w.postRotation(ctx, fqdn, previous, key)
 }
 
 // hasPreparedRotation is the Given that prepares the rotation and keeps

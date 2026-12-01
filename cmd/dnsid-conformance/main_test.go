@@ -558,11 +558,15 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = fmt.Fprintf(w, `{"state":"submitting","entry_hash":%q}`, dnsidcrypto.EntryHash(entry))
 	})
-	mux.HandleFunc("GET /v2/agent/{fqdn}/prepare/key-rotation", func(w http.ResponseWriter, r *http.Request) {
-		previous := r.URL.Query().Get("previous_key_id")
-		key, _ := base64.RawURLEncoding.DecodeString(r.URL.Query().Get("public_key"))
+	mux.HandleFunc("POST /v2/agent/{fqdn}/prepare/key-rotation", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Previous string          `json:"previous_key_id"`
+			Key      json.RawMessage `json:"public_key"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		previous := req.Previous
 		current, _ := served()["kid"].(string)
-		next, err := jwk.ParseKey(key)
+		next, err := jwk.ParseKey(req.Key)
 		var thumb string
 		var pub ed25519.PublicKey
 		if err == nil && jwk.Export(next, &pub) == nil {

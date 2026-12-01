@@ -324,35 +324,30 @@ paths:
           $ref: "#/components/responses/Error"
 
   /v2/agent/{fqdn}/prepare/key-rotation:
-    get:
+    post:
       operationId: prepareKeyRotation
       summary: Prepare a KEY_ROTATION log entry
       description: |
-        Returns the canonical bytes of the KEY_ROTATION entry that replaces
-        an ACTIVE agent's operational key with `public_key`: the next entry
-        of its stream, chained to the last entry submitted for it, naming
-        the current key by its thumbprint and carrying the new key. The
-        entry holds no signature; the agent signs it with the current key
-        and the new key and submits it to the events route. The registry
-        builds the entry on each call and stores nothing, so calls in
-        different seconds differ in `ts` only. A `public_key` that does not
-        decode to a key the registry would register, the current key or the
-        entity key is 400 `invalid_public_key`.
+        Returns the KEY_ROTATION entry that replaces an ACTIVE agent's
+        operational key with `public_key`: the next entry of its stream,
+        chained to the last entry submitted for it, naming the current key
+        by its thumbprint and carrying the new key. The entry holds no
+        signature; the agent signs it with the current key and the new key
+        and submits it to the events route. The route is a POST only to
+        carry the key in a body; it changes nothing. The registry builds
+        the entry on each call and stores nothing, so calls in different
+        seconds differ in `ts` only. A `public_key` that is not a key the
+        registry would register, or is the current key or the entity key,
+        is 400 `invalid_public_key`.
       tags: [log]
       parameters:
         - $ref: "#/components/parameters/fqdn"
-        - name: previous_key_id
-          in: query
-          required: true
-          schema:
-            type: string
-          description: The RFC 7638 thumbprint or the `kid` of the current operational key, the one being rotated out.
-        - name: public_key
-          in: query
-          required: true
-          schema:
-            type: string
-          description: The new operational public key, a JWK, as base64url without padding of its JSON.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PrepareKeyRotationRequest"
       responses:
         "200":
           description: The canonical bytes of the prepared entry, exactly as the agent must sign them.
@@ -816,6 +811,17 @@ components:
         reason:
           $ref: "#/components/schemas/ProtocolRevocationReason"
       required: [reason]
+
+    PrepareKeyRotationRequest:
+      type: object
+      properties:
+        previous_key_id:
+          type: string
+          description: The RFC 7638 thumbprint or the `kid` of the current operational key, the one being rotated out.
+        public_key:
+          type: object
+          description: The new operational public key as a JWK, as registration takes it.
+      required: [previous_key_id, public_key]
 
     SubmissionState:
       type: string

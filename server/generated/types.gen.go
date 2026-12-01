@@ -417,6 +417,15 @@ type LogEventType string
 // its record; `self` when the domain owner does.
 type ManagedMode string
 
+// PrepareKeyRotationRequest defines model for PrepareKeyRotationRequest.
+type PrepareKeyRotationRequest struct {
+	// PreviousKeyId The RFC 7638 thumbprint or the `kid` of the current operational key, the one being rotated out.
+	PreviousKeyId string `json:"previous_key_id"`
+
+	// PublicKey The new operational public key as a JWK, as registration takes it.
+	PublicKey map[string]interface{} `json:"public_key"`
+}
+
 // PreparedEntry The exact bytes of a lifecycle log entry, the ISSUANCE entry for the
 // prepare route: the canonical (JCS) JSON envelope of the c2sp-tlog
 // method, which the log appends as it is. The bytes decode as a JSON
@@ -520,17 +529,11 @@ type ListAgentsParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
-// PrepareKeyRotationParams defines parameters for PrepareKeyRotation.
-type PrepareKeyRotationParams struct {
-	// PreviousKeyId The RFC 7638 thumbprint or the `kid` of the current operational key, the one being rotated out.
-	PreviousKeyId string `form:"previous_key_id" json:"previous_key_id"`
-
-	// PublicKey The new operational public key, a JWK, as base64url without padding of its JSON.
-	PublicKey string `form:"public_key" json:"public_key"`
-}
-
 // CreateAgentJSONRequestBody defines body for CreateAgent for application/json ContentType.
 type CreateAgentJSONRequestBody = CreateAgentRequest
+
+// PrepareKeyRotationJSONRequestBody defines body for PrepareKeyRotation for application/json ContentType.
+type PrepareKeyRotationJSONRequestBody = PrepareKeyRotationRequest
 
 // RevokeAgentJSONRequestBody defines body for RevokeAgent for application/json ContentType.
 type RevokeAgentJSONRequestBody = RevokeRequest

@@ -34,8 +34,8 @@ type ServerInterface interface {
 	// (GET /v2/agent/{fqdn}/prepare/issuance)
 	PrepareIssuance(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
 	// PrepareKeyRotation Prepare a KEY_ROTATION log entry
-	// (GET /v2/agent/{fqdn}/prepare/key-rotation)
-	PrepareKeyRotation(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params PrepareKeyRotationParams)
+	// (POST /v2/agent/{fqdn}/prepare/key-rotation)
+	PrepareKeyRotation(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
 	// RetireAgent Retire an ACTIVE agent
 	// (POST /v2/agent/{fqdn}/retire)
 	RetireAgent(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
@@ -203,37 +203,8 @@ func (siw *ServerInterfaceWrapper) PrepareKeyRotation(w http.ResponseWriter, r *
 		return
 	}
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params PrepareKeyRotationParams
-
-	// ------------- Required query parameter "previous_key_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, true, "previous_key_id", r.URL.Query(), &params.PreviousKeyId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "previous_key_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "previous_key_id", Err: err})
-		}
-		return
-	}
-
-	// ------------- Required query parameter "public_key" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, true, "public_key", r.URL.Query(), &params.PublicKey, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "public_key"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "public_key", Err: err})
-		}
-		return
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PrepareKeyRotation(w, r, fqdn, params)
+		siw.Handler.PrepareKeyRotation(w, r, fqdn)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -490,7 +461,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/cancel", wrapper.CancelAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/retire", wrapper.RetireAgent)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/agent/{fqdn}/prepare/issuance", wrapper.PrepareIssuance)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/agent/{fqdn}/prepare/key-rotation", wrapper.PrepareKeyRotation)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/prepare/key-rotation", wrapper.PrepareKeyRotation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/tlog/events", wrapper.SubmitPreparedEvent)
 
 	return m
@@ -918,8 +889,8 @@ func (response PrepareIssuancedefaultJSONResponse) VisitPrepareIssuanceResponse(
 }
 
 type PrepareKeyRotationRequestObject struct {
-	Fqdn   Fqdn `json:"fqdn"`
-	Params PrepareKeyRotationParams
+	Fqdn Fqdn `json:"fqdn"`
+	Body *PrepareKeyRotationJSONRequestBody
 }
 
 type PrepareKeyRotationResponseObject interface {
@@ -1512,7 +1483,7 @@ type StrictServerInterface interface {
 	// (GET /v2/agent/{fqdn}/prepare/issuance)
 	PrepareIssuance(ctx context.Context, request PrepareIssuanceRequestObject) (PrepareIssuanceResponseObject, error)
 	// PrepareKeyRotation Prepare a KEY_ROTATION log entry
-	// (GET /v2/agent/{fqdn}/prepare/key-rotation)
+	// (POST /v2/agent/{fqdn}/prepare/key-rotation)
 	PrepareKeyRotation(ctx context.Context, request PrepareKeyRotationRequestObject) (PrepareKeyRotationResponseObject, error)
 	// RetireAgent Retire an ACTIVE agent
 	// (POST /v2/agent/{fqdn}/retire)
@@ -1704,11 +1675,17 @@ func (sh *strictHandler) PrepareIssuance(w http.ResponseWriter, r *http.Request,
 }
 
 // PrepareKeyRotation operation middleware
-func (sh *strictHandler) PrepareKeyRotation(w http.ResponseWriter, r *http.Request, fqdn Fqdn, params PrepareKeyRotationParams) {
+func (sh *strictHandler) PrepareKeyRotation(w http.ResponseWriter, r *http.Request, fqdn Fqdn) {
 	var request PrepareKeyRotationRequestObject
 
 	request.Fqdn = fqdn
-	request.Params = params
+
+	var body PrepareKeyRotationJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.PrepareKeyRotation(ctx, request.(PrepareKeyRotationRequestObject))
