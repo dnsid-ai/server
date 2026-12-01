@@ -99,6 +99,9 @@ func TestRequireAuth(t *testing.T) {
 			assert.Equalf(t, http.StatusOK, resp.StatusCode, "%s with authenticator %T", path, deps.Authenticator)
 			assert.Emptyf(t, resp.Header.Get("Cache-Control"), "%s is outside /v2", path)
 		}
+		resp = serve(t, h, httptest.NewRequest(http.MethodGet, "/openapi.json", nil))
+		resp.Body.Close()
+		assert.Equalf(t, http.StatusOK, resp.StatusCode, "/openapi.json with authenticator %T", deps.Authenticator)
 	}
 	resp := serve(t, New(Deps{Authenticator: anonymous, Registry: r}), httptest.NewRequest(http.MethodGet, "/v2/agent", nil))
 	resp.Body.Close()

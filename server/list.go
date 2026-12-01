@@ -66,8 +66,8 @@ func (s *server) ListAgents(ctx context.Context, req generated.ListAgentsRequest
 	return generated.ListAgents200JSONResponse(page), nil
 }
 
-// listItem is the agent in the contract's Agent shape: the fields the
-// status route reports that the SDK's AgentListItem carries.
+// listItem is the agent in the contract's Agent shape, a subset of the
+// fields the status route reports.
 func listItem(status *registry.AgentStatus) generated.Agent {
 	agent := status.Agent
 	return generated.Agent{

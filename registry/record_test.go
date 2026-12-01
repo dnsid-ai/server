@@ -212,7 +212,8 @@ func TestSignedRecordSignerFailure(t *testing.T) {
 }
 
 // TestNewRequiresKey checks that a signer serving the zero PublicJWK, the
-// only one without a kid, fails New, since the record route reports it.
+// only one without a kid, fails New, since the entity key document names
+// the record-signing key by kid.
 func TestNewRequiresKey(t *testing.T) {
 	_, err := newWithDefaults(t, memoryStore(t), registry.Options{Zone: "agents.example.test", Signer: noKeySigner{}})
 	assert.ErrorContains(t, err, "serves no key")

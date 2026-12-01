@@ -183,7 +183,7 @@ func (w *world) answersOtherAgents(want int) error {
 // listPage checks the last answer as a page of the list and returns its
 // entries and its next_cursor, "" when absent: the status is want, the
 // body is JSON with an agents list whose every entry carries the members
-// of the SDK's AgentListItem and that dnsid-go decodes, and next_cursor,
+// of the contract's Agent schema, and next_cursor,
 // when present, is a non-empty string.
 func (w *world) listPage(want int) ([]map[string]any, string, error) {
 	if err := w.answers(want); err != nil {
