@@ -111,7 +111,7 @@ func TestModelFollowsTheRunAndShowsTheExchanges(t *testing.T) {
 	assert.Contains(t, view, "no requests yet")
 	assert.Equal(t, health.Steps[0].Id, m.selectedStep().id, "the cursor follows the running step")
 
-	m.Update(Exchange{Seq: 1, StepID: health.Steps[0].Id, Method: http.MethodGet, URL: "http://registry.test/health", Status: 200, RequestHeader: http.Header{"Accept": {"application/json"}}, ResponseHeader: http.Header{"Content-Type": {"application/json"}}, ResponseBody: []byte(`{"status":"ok","checks":{}}`)})
+	m.Update(Exchange{Seq: 1, StepID: health.Steps[0].Id, Method: http.MethodGet, URL: "http://registry.test/health", Status: 200, RequestHeader: http.Header{"Accept": {"application/json"}}, ResponseHeader: http.Header{"Content-Type": {"application/json"}}, ResponseBody: []byte(`{"status":"ok"}`)})
 	view = plain(m.View())
 	assert.Contains(t, view, "#1   GET  /health  200")
 	for i, l := range strings.Split(view, "\n") {

@@ -43,19 +43,13 @@ func (e AgentDetailChainRecordStatus) Valid() bool {
 
 // Defines values for HealthResponseStatus.
 const (
-	HealthResponseStatusDraining  HealthResponseStatus = "draining"
-	HealthResponseStatusOk        HealthResponseStatus = "ok"
-	HealthResponseStatusUnhealthy HealthResponseStatus = "unhealthy"
+	HealthResponseStatusOk HealthResponseStatus = "ok"
 )
 
 // Valid indicates whether the value is a known member of the HealthResponseStatus enum.
 func (e HealthResponseStatus) Valid() bool {
 	switch e {
-	case HealthResponseStatusDraining:
-		return true
 	case HealthResponseStatusOk:
-		return true
-	case HealthResponseStatusUnhealthy:
 		return true
 	default:
 		return false
@@ -391,8 +385,6 @@ type ErrorResponse struct {
 
 // HealthResponse defines model for HealthResponse.
 type HealthResponse struct {
-	// Checks One entry per dependency checked, keyed by name.
-	Checks map[string]string    `json:"checks"`
 	Status HealthResponseStatus `json:"status"`
 }
 

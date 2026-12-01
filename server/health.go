@@ -27,7 +27,7 @@ import (
 // start checks pass and the journal accepts work while the log or DNS is
 // failing.
 func (s *server) GetHealth(context.Context, generated.GetHealthRequestObject) (generated.GetHealthResponseObject, error) {
-	return generated.GetHealth200JSONResponse{Status: generated.HealthResponseStatusOk, Checks: map[string]string{}}, nil
+	return generated.GetHealth200JSONResponse{Status: generated.HealthResponseStatusOk}, nil
 }
 
 // GetVersion answers GET /version.

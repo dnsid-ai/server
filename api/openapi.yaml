@@ -46,12 +46,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthResponse"
-        "503":
-          description: The server is not ready or is draining.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/HealthResponse"
 
   /version:
     get:
@@ -541,13 +535,8 @@ components:
       properties:
         status:
           type: string
-          enum: [ok, unhealthy, draining]
-        checks:
-          type: object
-          additionalProperties:
-            type: string
-          description: One entry per dependency checked, keyed by name.
-      required: [status, checks]
+          enum: [ok]
+      required: [status]
 
     VersionResponse:
       type: object
