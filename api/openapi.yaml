@@ -289,11 +289,11 @@ paths:
       operationId: prepareIssuance
       summary: Read the prepared ISSUANCE log entry
       description: |
-        Returns the canonical bytes of the ISSUANCE entry the registry
-        prepared and signed when the agent registered, the bytes the
-        registration answered as `issuance_entry`. The agent adds only its
-        operational signature and submits the bytes unchanged to the events
-        route. The registry rebuilds the entry from the agent rather than
+        Returns the ISSUANCE entry the registry prepared and signed when the
+        agent registered, the same bytes the registration answered as
+        `issuance_entry`, as a `PreparedEntry`. The agent adds only its
+        operational signature and submits the bytes to the events route
+        without re-encoding them. The registry rebuilds the entry from the agent rather than
         storing it, so every call answers the same bytes and creates
         nothing until the ISSUANCE is in the log. From then the route
         answers 409 `wrong_state`, because a later KEY_ROTATION would change
@@ -304,7 +304,7 @@ paths:
         - $ref: "#/components/parameters/fqdn"
       responses:
         "200":
-          description: The canonical bytes of the prepared entry, exactly as the agent must sign them.
+          description: The prepared entry's bytes, exactly as the agent must sign them.
           headers:
             Cache-Control:
               $ref: "#/components/headers/Cache-Control-No-Store"
@@ -328,7 +328,7 @@ paths:
       operationId: prepareKeyRotation
       summary: Prepare a KEY_ROTATION log entry
       description: |
-        Returns the KEY_ROTATION entry that replaces an ACTIVE agent's
+        Returns, as a `PreparedEntry`, the KEY_ROTATION entry that replaces an ACTIVE agent's
         operational key with `public_key`: the next entry of its stream,
         chained to the last entry submitted for it, naming the current key
         by its thumbprint and carrying the new key. The entry holds no
@@ -350,7 +350,7 @@ paths:
               $ref: "#/components/schemas/PrepareKeyRotationRequest"
       responses:
         "200":
-          description: The canonical bytes of the prepared entry, exactly as the agent must sign them.
+          description: The prepared entry's bytes, exactly as the agent must sign them.
           headers:
             Cache-Control:
               $ref: "#/components/headers/Cache-Control-No-Store"
@@ -380,10 +380,11 @@ paths:
       operationId: submitPreparedEvent
       summary: Submit a signed log entry
       description: |
-        The body is a signed log entry, the exact bytes a prepare route
-        returned with only the agent's signatures added: an ISSUANCE with
-        its operational countersignature, or a KEY_ROTATION with `prev_op`
-        by the current key and `new_op` by the new one. The registry checks
+        The body is a signed log entry: the `PreparedEntry` bytes a prepare
+        route or the registration returned with only the agent's signatures
+        added and nothing re-encoded, an ISSUANCE with its operational
+        countersignature, or a KEY_ROTATION with `prev_op` by the current
+        key and `new_op` by the new one. The registry checks
         the entry itself: its fields must be the agent's, its timestamp not
         after the registry's clock nor before the entry it follows, and its
         signatures must verify. A KEY_ROTATION's new key becomes the one
@@ -691,9 +692,10 @@ components:
           type: string
           format: byte
           description: |
-            The agent's prepared ISSUANCE entry, base64: the exact bytes the
-            prepare route answers, which the agent countersigns and submits
-            to the events route.
+            The agent's prepared ISSUANCE entry in standard base64: the same
+            `PreparedEntry` bytes the prepare route answers, which the agent
+            decodes, countersigns without re-encoding and submits to the
+            events route.
       required: [id, domain, domain_display, status, status_url, publication_config, issuance_entry]
 
     Agent:
@@ -853,15 +855,13 @@ components:
       type: string
       format: binary
       description: |
-        The exact bytes of a lifecycle log entry, the ISSUANCE entry for the
-        prepare route: the canonical (JCS) JSON envelope of the c2sp-tlog
-        method, which the log appends as it is. The bytes decode as a JSON
-        object with `v`, `kind`, `type`, `fqdn`, `ts`, the stream's `lr`,
-        `log_origin`, `stream_id` and `seq`, the event's own members (`gi`,
-        `ku` and `ek` for ISSUANCE), and `sigs`, the signatures by role.
-        dnsid-go refuses bytes that are not canonical, so a client hands
-        them on unchanged: it adds its signature to `sigs` and does not
-        re-encode the rest.
+        A lifecycle log entry as an opaque byte string the registry
+        encodes, which the log appends as it is. A client signs and returns
+        exactly these bytes with only its signatures added, as the log
+        method adds them, and must not re-encode them. Today the encoding
+        is the c2sp-tlog method's canonical (JCS) JSON envelope; that is an
+        implementation detail of this registry, not a promise of the
+        contract.
       x-go-type: json.RawMessage
 
     SubmissionResult:

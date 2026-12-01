@@ -362,9 +362,10 @@ type CreatedAgent struct {
 	DomainDisplay string `json:"domain_display"`
 	Id            string `json:"id"`
 
-	// IssuanceEntry The agent's prepared ISSUANCE entry, base64: the exact bytes the
-	// prepare route answers, which the agent countersigns and submits
-	// to the events route.
+	// IssuanceEntry The agent's prepared ISSUANCE entry in standard base64: the same
+	// `PreparedEntry` bytes the prepare route answers, which the agent
+	// decodes, countersigns without re-encoding and submits to the
+	// events route.
 	IssuanceEntry []byte  `json:"issuance_entry"`
 	Name          *string `json:"name,omitempty"`
 
@@ -426,15 +427,13 @@ type PrepareKeyRotationRequest struct {
 	PublicKey map[string]interface{} `json:"public_key"`
 }
 
-// PreparedEntry The exact bytes of a lifecycle log entry, the ISSUANCE entry for the
-// prepare route: the canonical (JCS) JSON envelope of the c2sp-tlog
-// method, which the log appends as it is. The bytes decode as a JSON
-// object with `v`, `kind`, `type`, `fqdn`, `ts`, the stream's `lr`,
-// `log_origin`, `stream_id` and `seq`, the event's own members (`gi`,
-// `ku` and `ek` for ISSUANCE), and `sigs`, the signatures by role.
-// dnsid-go refuses bytes that are not canonical, so a client hands
-// them on unchanged: it adds its signature to `sigs` and does not
-// re-encode the rest.
+// PreparedEntry A lifecycle log entry as an opaque byte string the registry
+// encodes, which the log appends as it is. A client signs and returns
+// exactly these bytes with only its signatures added, as the log
+// method adds them, and must not re-encode them. Today the encoding
+// is the c2sp-tlog method's canonical (JCS) JSON envelope; that is an
+// implementation detail of this registry, not a promise of the
+// contract.
 type PreparedEntry = json.RawMessage
 
 // ProtocolRevocationReason The specification's revocation reason codes.
