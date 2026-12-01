@@ -142,3 +142,43 @@ func TestWithHandler(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "extra", string(body))
 }
+
+// TestNoRoute: under /v2 a path no route takes is 404 not_found and a
+// method its route does not take is 405 method_not_allowed with Allow,
+// both in the contract's error shape; outside /v2 the mux answers as
+// before.
+func TestNoRoute(t *testing.T) {
+	h := New(Deps{Authenticator: anonymous})
+	tests := []struct {
+		method, path string
+		status       int
+		code, allow  string
+	}{
+		{http.MethodGet, "/v2", http.StatusNotFound, "not_found", ""},
+		{http.MethodGet, "/v2/nope", http.StatusNotFound, "not_found", ""},
+		{http.MethodPost, "/v2/agent/a.example.test/nope", http.StatusNotFound, "not_found", ""},
+		{http.MethodDelete, "/v2/agent", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD, POST"},
+		{http.MethodPost, "/v2/agent/a.example.test/status", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD"},
+		{http.MethodGet, revokePath, http.StatusMethodNotAllowed, "method_not_allowed", "POST"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			resp := serve(t, h, httptest.NewRequest(tt.method, tt.path, nil))
+			defer resp.Body.Close()
+			require.Equal(t, tt.status, resp.StatusCode)
+			assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
+			assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+			assert.Equal(t, tt.allow, resp.Header.Get("Allow"))
+			var body generated.ErrorResponse
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+			assert.Equal(t, tt.code, body.Error)
+			assert.NotEmpty(t, body.Message)
+		})
+	}
+
+	resp := serve(t, h, httptest.NewRequest(http.MethodPost, "/health", nil))
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode)
+	assert.Equal(t, "GET, HEAD", resp.Header.Get("Allow"))
+	assert.Contains(t, resp.Header.Get("Content-Type"), "text/plain", "outside /v2 the mux answers")
+}

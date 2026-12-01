@@ -108,7 +108,7 @@ A name other than `default` or `legacy` is a path, read at start. A relative pat
 | `invalid_capabilities_url` | `invalid_capabilities_url` | the same | 400 | A `capabilities_url` the record's `cu` tag cannot carry. |
 | `agent_exists` | `agent_exists` | the same | 409 | A registration of a name already taken. |
 | `not_found` | `not_found` | the same | 404 | An agent, document, tile or route that does not exist. |
-| `method_not_allowed` | `method_not_allowed` | the same | 405 | A method other than GET on a document or the log's read routes. |
+| `method_not_allowed` | `method_not_allowed` | the same | 405 | A method other than GET on a document or the log's read routes, or a method a route under `/v2` does not take. |
 | `bad_request` | `bad_request` | the same | 400 | A request the document or the route refuses, such as an entry over the size limit or an unknown revocation reason. |
 | `invalid_cursor` | `invalid_cursor` | the same | 400 | An agent list cursor this server did not issue. |
 | `wrong_state` | `wrong_state` | the same | 409 | A request the agent's state does not allow. |
