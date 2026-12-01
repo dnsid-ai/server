@@ -49,6 +49,9 @@ import (
 	"github.com/dnsid-ai/server/testkeys"
 )
 
+// httpClient disables keep-alives to prevent an unused connection from stalling the server's Shutdown.
+var httpClient = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
 // freeAddr returns a loopback address nothing is listening on.
 func freeAddr(t *testing.T) string {
 	t.Helper()
@@ -65,7 +68,7 @@ func waitHealthy(t *testing.T, addr string) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		resp, err := http.Get("http://" + addr + "/health")
+		resp, err := httpClient.Get("http://" + addr + "/health")
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
@@ -93,7 +96,7 @@ func getAPIWithToken(t *testing.T, addr, path, token string) (int, generated.Err
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	var body generated.ErrorResponse
@@ -104,7 +107,7 @@ func getAPIWithToken(t *testing.T, addr, path, token string) (int, generated.Err
 // getText reads path on addr and returns the status and the body as text.
 func getText(t *testing.T, addr, path string) (int, string) {
 	t.Helper()
-	resp, err := http.Get("http://" + addr + path)
+	resp, err := httpClient.Get("http://" + addr + path)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
@@ -292,7 +295,7 @@ func createAgent(t *testing.T, addr string) (int, generated.CreatedAgent) {
 	t.Helper()
 	key, err := json.Marshal(dnsid.GenerateEd25519KeyProvider().JWK())
 	require.NoError(t, err)
-	resp, err := http.Post("http://"+addr+"/v2/agent", "application/json",
+	resp, err := httpClient.Post("http://"+addr+"/v2/agent", "application/json",
 		strings.NewReader(`{"managed":true,"public_key":`+string(key)+`}`))
 	require.NoError(t, err)
 	defer resp.Body.Close()
@@ -305,7 +308,7 @@ func createAgent(t *testing.T, addr string) (int, generated.CreatedAgent) {
 // server and returns the status code and the decoded answer.
 func getStatus(t *testing.T, addr, fqdn string) (int, generated.AgentDetail) {
 	t.Helper()
-	resp, err := http.Get("http://" + addr + "/v2/agent/" + url.PathEscape(fqdn) + "/status")
+	resp, err := httpClient.Get("http://" + addr + "/v2/agent/" + url.PathEscape(fqdn) + "/status")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	var detail generated.AgentDetail
@@ -389,7 +392,7 @@ func entityKeyKID(t *testing.T, addr, host string) string {
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/.well-known/dnsid/entity.jwks", nil)
 	require.NoError(t, err)
 	req.Host = host
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
@@ -515,7 +518,7 @@ func TestServeWithAnonymousFile(t *testing.T) {
 	status, body := getAPI(t, addr, "/v2/agent")
 	createStatus, created := createAgent(t, addr)
 	// The wrapper hides the reader's length, so the body is sent chunked.
-	resp, err := http.Post("http://"+addr+"/v2/agent", "application/json", struct{ io.Reader }{strings.NewReader(strings.Repeat("a", 1025))})
+	resp, err := httpClient.Post("http://"+addr+"/v2/agent", "application/json", struct{ io.Reader }{strings.NewReader(strings.Repeat("a", 1025))})
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	cancel()
@@ -661,7 +664,7 @@ func createAgentNamed(t *testing.T, addr, domain string) (int, generated.Created
 	t.Helper()
 	key, err := json.Marshal(dnsid.GenerateEd25519KeyProvider().JWK())
 	require.NoError(t, err)
-	resp, err := http.Post("http://"+addr+"/v2/agent", "application/json",
+	resp, err := httpClient.Post("http://"+addr+"/v2/agent", "application/json",
 		strings.NewReader(`{"managed":true,"domain":"`+domain+`","public_key":`+string(key)+`}`))
 	require.NoError(t, err)
 	defer resp.Body.Close()
@@ -715,7 +718,7 @@ func postAPI(t *testing.T, addr, domain string) (int, generated.ErrorResponse) {
 	t.Helper()
 	key, err := json.Marshal(dnsid.GenerateEd25519KeyProvider().JWK())
 	require.NoError(t, err)
-	resp, err := http.Post("http://"+addr+"/v2/agent", "application/json",
+	resp, err := httpClient.Post("http://"+addr+"/v2/agent", "application/json",
 		strings.NewReader(`{"managed":true,"domain":"`+domain+`","public_key":`+string(key)+`}`))
 	require.NoError(t, err)
 	defer resp.Body.Close()
@@ -795,7 +798,7 @@ dns:
 func issueAgent(t *testing.T, addr, domain string) {
 	t.Helper()
 	post := func(path string, body []byte) (int, []byte) {
-		resp, err := http.Post("http://"+addr+path, "application/json", bytes.NewReader(body))
+		resp, err := httpClient.Post("http://"+addr+path, "application/json", bytes.NewReader(body))
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		raw, err := io.ReadAll(resp.Body)
