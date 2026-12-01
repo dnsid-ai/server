@@ -853,7 +853,12 @@ components:
           description: The entry's index in the log.
         event_id:
           type: string
-          description: The entry's logical event ID, which a client compares with its own entry's to tell when that entry is the head.
+          description: |
+            The entry's logical event ID as the c2sp-tlog log method defines
+            it: the base64url, unpadded, SHA-256 of `dnsid-c2sp-event-v1`, a
+            zero byte, and the entry's signing bytes, which leave out its
+            signatures. Signatures do not change it, so a client compares it
+            with its own entry's to tell when that entry is the head.
         lr:
           type: string
           description: The entry's final event reference, `<lr>@<index>`.
@@ -879,6 +884,7 @@ components:
           $ref: "#/components/schemas/SubmissionState"
         entry_hash:
           type: string
+          description: The lowercase hex SHA-256 of the exact bytes submitted.
         index:
           type: integer
           format: uint64

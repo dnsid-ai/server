@@ -305,7 +305,11 @@ type AgentProtocolStatus struct {
 
 // ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
 type ChainHead struct {
-	// EventId The entry's logical event ID, which a client compares with its own entry's to tell when that entry is the head.
+	// EventId The entry's logical event ID as the c2sp-tlog log method defines
+	// it: the base64url, unpadded, SHA-256 of `dnsid-c2sp-event-v1`, a
+	// zero byte, and the entry's signing bytes, which leave out its
+	// signatures. Signatures do not change it, so a client compares it
+	// with its own entry's to tell when that entry is the head.
 	EventId string `json:"event_id"`
 
 	// Index The entry's index in the log.
@@ -468,6 +472,7 @@ type RevokeRequest struct {
 
 // SubmissionResult defines model for SubmissionResult.
 type SubmissionResult struct {
+	// EntryHash The lowercase hex SHA-256 of the exact bytes submitted.
 	EntryHash string `json:"entry_hash"`
 
 	// Index The entry's index in the log; present when `state` is `accepted`.
