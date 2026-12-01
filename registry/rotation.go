@@ -87,7 +87,7 @@ func (r *Registry) PrepareKeyRotation(ctx context.Context, fqdn, previousKeyID s
 	prepared, _, err := r.chainSuccessor(agent, tail, dnsidlog.LogEvent{
 		Type:                          dnsidlog.LogEventKeyRotation,
 		Domain:                        agent.FQDN,
-		Timestamp:                     r.now().UTC().Truncate(time.Second),
+		Timestamp:                     r.stamp(),
 		PreviousOperationalThumbprint: current.thumbprint(),
 		NewOperationalThumbprint:      key.thumbprint(),
 		NewOperationalPublicKey:       newKey,

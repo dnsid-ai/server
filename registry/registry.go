@@ -198,6 +198,10 @@ func New(store Store, opts Options) (*Registry, error) {
 	return r, nil
 }
 
+// stamp is the registry's clock as every time it records: UTC, whole
+// seconds, as the log entries and the contract carry them.
+func (r *Registry) stamp() time.Time { return r.now().UTC().Truncate(time.Second) }
+
 // Zone is the default managed zone, normalised: the one an assigned name
 // goes under. A requested name may be under any zone the provider holds.
 func (r *Registry) Zone() string { return r.zone }

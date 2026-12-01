@@ -140,7 +140,7 @@ func (r *Registry) newAgent(ctx context.Context, req CreateRequest) (*Agent, err
 		return nil, fmt.Errorf("%w: the key is this registry's entity key", ErrInvalidOperationalKey)
 	}
 
-	now := r.now()
+	now := r.stamp()
 	agent := NewAgent(fqdn, now)
 	agent.Zone = zone
 	if agent.StreamID, err = c2sptlog.GenerateStreamID(); err != nil {

@@ -150,8 +150,9 @@ func TestCreatePreparesIssuance(t *testing.T) {
 
 // TestPreparedIssuanceRebuilt: the entry PreparedIssuance builds from a
 // stored agent is byte-identical to the one built from the agent Create
-// held, at the registration time with its nanoseconds, in a memory and a
-// file store, the file store reopened in between.
+// held, in a memory and a file store, the file store reopened in between.
+// The clock reads a nanosecond short of a second; the registry records the
+// whole second.
 func TestPreparedIssuanceRebuilt(t *testing.T) {
 	ctx := context.Background()
 	at := t0.Add(time.Second - time.Nanosecond)
@@ -170,7 +171,7 @@ func TestPreparedIssuanceRebuilt(t *testing.T) {
 			key, _ := publicJWK(t)
 			agent, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
 			require.NoError(t, err)
-			created, err := registry.PrepareIssuance(ctx, r, agent, at)
+			created, err := registry.PrepareIssuance(ctx, r, agent, agent.CreatedAt)
 			require.NoError(t, err)
 			if reopen {
 				require.NoError(t, store.Close())
@@ -181,7 +182,7 @@ func TestPreparedIssuanceRebuilt(t *testing.T) {
 			}
 			stored, err := store.GetAgent(ctx, agent.FQDN)
 			require.NoError(t, err)
-			assert.True(t, stored.CreatedAt.Equal(at), "created_at keeps its nanoseconds")
+			assert.True(t, stored.CreatedAt.Equal(at.Truncate(time.Second)), "created_at is the whole second")
 			rebuilt, err := r.PreparedIssuance(ctx, agent.FQDN)
 			require.NoError(t, err)
 			assert.Equal(t, string(created), string(rebuilt))

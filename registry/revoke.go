@@ -19,7 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
@@ -83,7 +82,7 @@ func (r *Registry) revoke(ctx context.Context, fqdn, reason string, cancel bool)
 		if !slices.Contains(transitions[agent.State], dnsidlog.AgentStateRevoked) {
 			return nil, false, refused
 		}
-		now := r.now().UTC().Truncate(time.Second)
+		now := r.stamp()
 		if agent.Head == nil && len(queue) == 0 {
 			moved, err := r.transition(ctx, agent.FQDN, func(a *Agent) error {
 				if err := a.Revoke(reason, now); err != nil {

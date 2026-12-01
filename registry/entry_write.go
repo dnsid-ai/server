@@ -390,7 +390,7 @@ func (r *Registry) advanceHead(ctx context.Context, e *PendingEntry, want ChainH
 				return moved
 			}
 			if activate && a.State == dnsidlog.AgentStateProvisioning {
-				if err := a.Transition(dnsidlog.AgentStateActive, r.now()); err != nil {
+				if err := a.Transition(dnsidlog.AgentStateActive, r.stamp()); err != nil {
 					return err
 				}
 			}

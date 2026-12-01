@@ -71,8 +71,9 @@ CREATE UNIQUE INDEX agents_live ON agents (fqdn) WHERE ` + live + `;`
 const live = `state NOT IN ('REVOKED', 'RETIRED')`
 
 // current orders the agents at one name with the one GetAgent returns
-// first, the one created last.
-const current = `ORDER BY created_at DESC`
+// first, the one created last; rowid breaks a tie in created_at, which the
+// registry records to the second.
+const current = `ORDER BY created_at DESC, rowid DESC`
 
 // Store is a registry.Store on one SQLite database.
 //

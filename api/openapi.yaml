@@ -19,6 +19,8 @@ info:
     `not_found`, and one with a method its route does not take is 405
     `method_not_allowed` with `Allow`, both as an `ErrorResponse`.
 
+    Every timestamp the contract answers is in UTC, whole seconds.
+
     The spec surface (the operational key, entity key and status documents
     and the tiled log) and the OIDC issuer are defined by their respective
     specifications and are not described here.
