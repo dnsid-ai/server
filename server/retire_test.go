@@ -34,25 +34,18 @@ func retireBody(id string) string {
 	return `{"agent_id":"` + id + `"}`
 }
 
-// TestRetireRoute is the done-when check on the server side, through
-// dnsid-go's client: an ACTIVE agent is retired with its records
+// TestRetireRoute is the done-when check on the server side: an ACTIVE agent is retired with its records
 // withdrawn, its RETIREMENT in the log, its key still served and its
 // status document RETIRED, and retiring again answers the same.
 func TestRetireRoute(t *testing.T) {
-	t.Skip(skipSDK)
 	ctx := context.Background()
 	l := openTLog(t)
 	h, r, _ := issuanceServer(t, l)
 	activateAgent(t, h, r)
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-	c, err := dnsid.NewRegistryClientWithOptions(srv.URL, dnsid.WithRegistryHTTPClient(srv.Client()))
-	require.NoError(t, err)
 
-	req := &dnsid.RetireAgentRequest{AgentID: issuanceFQDN}
-	got, err := c.RetireAgent(ctx, issuanceFQDN, req)
-	require.NoError(t, err)
-	assert.Equal(t, dnsid.LifecycleResponse{ID: issuanceFQDN, Status: "RETIRED"}, *got)
+	status, got := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
+	require.Equalf(t, http.StatusOK, status, "body: %s", got)
+	assert.JSONEq(t, `{"id":"`+issuanceFQDN+`","status":"RETIRED"}`, string(got))
 	detail := agentStatus(t, h)
 	assert.Equal(t, generated.RegistryStatusRETIRED, detail.Status)
 	assert.Equal(t, generated.ProtocolStatusRETIRED, detail.ProtocolStatus.State)
@@ -62,9 +55,9 @@ func TestRetireRoute(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, uint64(2), size, "the ISSUANCE and the RETIREMENT")
 
-	again, err := c.RetireAgent(ctx, issuanceFQDN, req)
-	require.NoError(t, err)
-	assert.Equal(t, got, again)
+	status, again := lifecycle(t, h, "retire", retireBody(issuanceFQDN))
+	require.Equal(t, http.StatusOK, status)
+	assert.JSONEq(t, string(got), string(again))
 	size, err = l.Size(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(2), size, "nothing appended again")

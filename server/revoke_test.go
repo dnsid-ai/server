@@ -110,30 +110,18 @@ func errorCode(t *testing.T, raw []byte) string {
 	return errorBody(t, raw).Error
 }
 
-// TestRevokeRoutes is the done-when check on the server side, through
-// dnsid-go's client: an ACTIVE agent is revoked with its reason mapped to
+// TestRevokeRoutes is the done-when check on the server side: an ACTIVE agent is revoked with its reason mapped to
 // the specification's code and its REVOCATION in the log, the same
 // revoke answers the same, and a PROVISIONING agent is cancelled.
 func TestRevokeRoutes(t *testing.T) {
 	ctx := context.Background()
-	client := func(t *testing.T, h http.Handler) *dnsid.HTTPRegistryClient {
-		t.Helper()
-		t.Skip(skipSDK)
-		srv := httptest.NewServer(h)
-		t.Cleanup(srv.Close)
-		c, err := dnsid.NewRegistryClientWithOptions(srv.URL, dnsid.WithRegistryHTTPClient(srv.Client()))
-		require.NoError(t, err)
-		return c
-	}
 	t.Run("revoke an active agent", func(t *testing.T) {
 		l := openTLog(t)
 		h, r, _ := issuanceServer(t, l)
 		activateAgent(t, h, r)
-		c := client(t, h)
-		req := &dnsid.RevokeAgentRequest{AgentID: issuanceFQDN, Reason: dnsid.RegistryRevocationReasonOwnerRequest}
-		got, err := c.RevokeAgent(ctx, issuanceFQDN, req)
-		require.NoError(t, err)
-		assert.Equal(t, dnsid.LifecycleResponse{ID: issuanceFQDN, Status: "REVOKED"}, *got)
+		status, got := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		require.Equalf(t, http.StatusOK, status, "body: %s", got)
+		assert.JSONEq(t, `{"id":"`+issuanceFQDN+`","status":"REVOKED"}`, string(got))
 		detail := agentStatus(t, h)
 		assert.Equal(t, generated.RegistryStatusREVOKED, detail.Status)
 		require.NotNil(t, detail.ProtocolStatus.RevocationReason)
@@ -143,25 +131,24 @@ func TestRevokeRoutes(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, uint64(2), size, "the ISSUANCE and the REVOCATION")
 
-		again, err := c.RevokeAgent(ctx, issuanceFQDN, req)
-		require.NoError(t, err)
-		assert.Equal(t, got, again)
+		status, again := lifecycle(t, h, "revoke", revokeBody("owner_request"))
+		require.Equal(t, http.StatusOK, status)
+		assert.JSONEq(t, string(got), string(again))
 		size, err = l.Size(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, uint64(2), size, "nothing appended again")
 	})
 	t.Run("cancel a registration", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
-		c := client(t, h)
-		got, err := c.CancelAgent(ctx, issuanceFQDN)
-		require.NoError(t, err)
-		assert.Equal(t, dnsid.LifecycleResponse{ID: issuanceFQDN, Status: "CANCELLED"}, *got)
+		status, got := lifecycle(t, h, "cancel", "")
+		require.Equalf(t, http.StatusOK, status, "body: %s", got)
+		assert.JSONEq(t, `{"id":"`+issuanceFQDN+`","status":"CANCELLED"}`, string(got))
 		detail := agentStatus(t, h)
 		assert.Equal(t, generated.RegistryStatusCANCELLED, detail.Status)
 		assert.Equal(t, generated.ProtocolStatusREVOKED, detail.ProtocolStatus.State)
-		again, err := c.CancelAgent(ctx, issuanceFQDN)
-		require.NoError(t, err)
-		assert.Equal(t, got, again)
+		status, again := lifecycle(t, h, "cancel", "")
+		require.Equal(t, http.StatusOK, status)
+		assert.JSONEq(t, string(got), string(again))
 	})
 	t.Run("revoke before the ISSUANCE is a cancel", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))

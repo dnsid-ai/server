@@ -382,12 +382,12 @@ func TestCreateAgentDisplayName(t *testing.T) {
 	assert.Equal(t, "bücher.agents.example.test", created.DomainDisplay)
 }
 
-// TestCreateAgentWithSDK registers through dnsid-go's client, which
-// checks the answer the way every SDK user will: the status, the identity
-// and the publication configuration must satisfy it.
 // skipSDK is why the tests that call the server through dnsid-go skip.
 const skipSDK = "dnsid-go v0.49.0 calls /api/v1; unskip when it calls /v2 (#171)"
 
+// TestCreateAgentWithSDK registers through dnsid-go's client, which
+// checks the answer the way every SDK user will: the status, the identity
+// and the publication configuration must satisfy it.
 func TestCreateAgentWithSDK(t *testing.T) {
 	t.Skip(skipSDK)
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
