@@ -427,7 +427,7 @@ func (w *world) readStatusUntilHead(ctx context.Context, typ string) error {
 		}
 		got, _ := w.field("chain_head.type")
 		dns, _ := w.field("dns")
-		if got == typ && dns != "pending" {
+		if s, ok := dns.(string); got == typ && ok && s != "pending" {
 			return nil
 		}
 		if time.Now().After(deadline) {

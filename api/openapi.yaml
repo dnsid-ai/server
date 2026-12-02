@@ -476,10 +476,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
-          description: "`tlog_unavailable`: the accepted ISSUANCE could not be read back; or `submission_busy`: the request ended while another call held the agent. The server sets no deadline on that wait, so a client that waits gets another answer and `submission_busy` reaches only one that gave up. Retry with the exact bytes, after `Retry-After` seconds when the answer gives it. Initial acceptance waits for journaling, not contact with the log."
-          headers:
-            Retry-After:
-              $ref: "#/components/headers/Retry-After"
+          description: "`tlog_unavailable`: the accepted ISSUANCE could not be read back; retry with the exact bytes. Or `submission_busy`, as on every write route (see the `Busy` response). Initial acceptance waits for journaling, not contact with the log."
           content:
             application/json:
               schema:
@@ -517,12 +514,6 @@ components:
         name's current agent's `stream_id`, the request is refused with
         409 `wrong_state` and changes nothing, so a retry cannot end a
         newer registration of the same name.
-
-  headers:
-    Retry-After:
-      description: Seconds to wait before retrying.
-      schema:
-        type: integer
 
   responses:
     BadRequest:
@@ -562,10 +553,7 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     Busy:
-      description: "`submission_busy`: the request ended while another call held the agent. The route waits for that call with no deadline of the server's, so a client that waits gets the route's own answer; this one reaches only a client whose request ended first, which retries after `Retry-After` seconds."
-      headers:
-        Retry-After:
-          $ref: "#/components/headers/Retry-After"
+      description: "`submission_busy`: the handler's answer when the request ends while it waits for another call holding the agent. The route waits with no deadline of the server's, so this answer usually reaches no one. A client that waits gets the route's own answer within the server's write timeout (30 s in the reference server); past it the connection drops with no answer, the write may still be applied, and the client reads the status."
       content:
         application/json:
           schema:
@@ -734,7 +722,7 @@ components:
           type: array
           description: |
             The entries the registry holds for the agent past `chain_head`,
-            and any it holds at the head's seq with other bytes, oldest
+            and any it holds at the head's seq with another event ID, oldest
             first; empty when there are none. A client polls this list and
             `chain_head` instead of resubmitting an entry. A read racing a
             revoke or retire can miss its entry, with `dns` `pending`; a

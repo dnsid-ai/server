@@ -428,7 +428,6 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 			ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 			defer cancel()
 			resp, body := postEntryWith(t, ended, h, issuanceFQDN, "events", entry)
-			assert.Equal(t, "1", resp.Header.Get("Retry-After"))
 			busy := sdkError(t, resp.StatusCode, body)
 			waited := make(chan int)
 			go func() {

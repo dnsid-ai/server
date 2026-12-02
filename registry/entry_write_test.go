@@ -113,7 +113,9 @@ func (l *faultyLog) Find(ctx context.Context, fqdn string, from, limit uint64) (
 type faultyJournal struct {
 	registry.Journal
 	completeFails, recordFails, pendingFails, listFails atomic.Int32
-	putStarted, putRelease                              chan struct{}
+	// pendingPasses is how many Pending calls succeed before pendingFails.
+	pendingPasses          atomic.Int32
+	putStarted, putRelease chan struct{}
 }
 
 func (j *faultyJournal) List(ctx context.Context) ([]*registry.PendingEntry, error) {
@@ -147,7 +149,7 @@ func (j *faultyJournal) RecordAttempt(ctx context.Context, fqdn string, seq uint
 }
 
 func (j *faultyJournal) Pending(ctx context.Context, fqdn string) ([]*registry.PendingEntry, error) {
-	if countDown(&j.pendingFails) {
+	if !countDown(&j.pendingPasses) && countDown(&j.pendingFails) {
 		return nil, errJournalDown
 	}
 	return j.Journal.Pending(ctx, fqdn)
@@ -1929,4 +1931,28 @@ func TestRunWarnsNothingAfterTheRun(t *testing.T) {
 	require.NoError(t, err)
 	registry.WarnRunning(r)
 	assert.Empty(t, logs.String())
+}
+
+// TestRevokeAnswerWithoutTheQueue: a revoke whose last journal read fails
+// still answers the revoked agent, with DNS pending, since the provider
+// refused the withdrawal.
+func TestRevokeAnswerWithoutTheQueue(t *testing.T) {
+	ctx := context.Background()
+	j := &faultyJournal{Journal: registry.NewMemoryJournal()}
+	r, provider, _, entry := recovering(t, openLog(t), j)
+	_, err := r.Submit(ctx, recordFQDN, entry)
+	require.NoError(t, err)
+	pending, err := registry.ResumeAcknowledged(ctx, r, recordFQDN)
+	require.NoError(t, err)
+	require.False(t, pending)
+	provider.refuse = errors.New("the provider is down")
+	j.pendingPasses.Store(2)
+	j.pendingFails.Store(1)
+	status, err := r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+	require.NoError(t, err)
+	assert.Equal(t, dnsidlog.AgentStateRevoked, status.Agent.State)
+	require.NotNil(t, status.Head)
+	assert.Equal(t, dnsidlog.LogEventRevocation, status.Head.Type, "the REVOCATION is logged")
+	assert.Equal(t, registry.DNSPending, status.DNS, "the records may still be up")
+	assert.Zero(t, j.pendingFails.Load(), "the last read failed")
 }

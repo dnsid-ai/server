@@ -58,6 +58,7 @@ func TestAgentStatusPending(t *testing.T) {
 		dns       DNSState
 	}{
 		"nothing submitted":                 {dnsidlog.AgentStateProvisioning, false, nil, nil, nil, DNSNone},
+		"PENDING":                           {dnsidlog.AgentStatePending, false, nil, nil, nil, DNSNone},
 		"cancelled":                         {dnsidlog.AgentStateRevoked, true, nil, nil, nil, DNSNone},
 		"ISSUANCE queued":                   {dnsidlog.AgentStateProvisioning, false, nil, []*PendingEntry{issuance}, []dnsidlog.LogEventType{iss}, DNSPending},
 		"ISSUANCE and REVOCATION queued":    {dnsidlog.AgentStateRevoked, false, nil, []*PendingEntry{issuance, revocation}, []dnsidlog.LogEventType{iss, rev}, DNSPending},

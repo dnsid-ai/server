@@ -189,7 +189,7 @@ func (r *Registry) insert(ctx context.Context, agent *Agent) error {
 		case !ended(current.State):
 			return fmt.Errorf("%w: an agent named %s already exists", ErrAgentExists, agent.FQDN)
 		case len(queue) > 0:
-			return fmt.Errorf("%w: the previous registration of %s is still finishing its %s entry; the name frees once that entry is in the log and its DNS records are withdrawn", ErrAgentExists, agent.FQDN, queue[len(queue)-1].Type)
+			return fmt.Errorf("%w: the previous registration of %s is still finishing its %s entry; the name frees once the registry finishes it", ErrAgentExists, agent.FQDN, queue[len(queue)-1].Type)
 		}
 		return tx.CreateAgent(ctx, agent)
 	})

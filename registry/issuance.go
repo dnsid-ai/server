@@ -187,7 +187,11 @@ func (r *Registry) activate(ctx context.Context, name string, entry []byte) (*Su
 	if errors.Is(err, errNotSubmitted) {
 		// Another call finished the ISSUANCE while this one waited; its log
 		// read runs without the claim.
-		return r.activateEntry(ctx, name, entry, false)
+		result, err = r.activateEntry(ctx, name, entry, false)
+		if errors.Is(err, errNotSubmitted) {
+			return nil, fmt.Errorf("%w: %s was registered again", ErrPreparationMismatch, name)
+		}
+		return result, err
 	}
 	if err == nil && result.State == SubmissionQueued {
 		select {
@@ -199,11 +203,10 @@ func (r *Registry) activate(ctx context.Context, name string, entry []byte) (*Su
 	return result, err
 }
 
-// activateEntry answers bytes already submitted. Without the claim anything
-// else is errNotSubmitted; with it, an agent with a head is errNotSubmitted,
-// so the log is never read under the claim, and a first submission is
-// checked and journaled at sequence 0. Nothing is written to the store, so nothing can fail after
-// the journal write.
+// activateEntry answers bytes already submitted, and with the claim checks
+// and journals a first submission at sequence 0. It is errNotSubmitted
+// without the claim for anything else, and with it for an agent with a
+// head, so the log is never read under the claim.
 func (r *Registry) activateEntry(ctx context.Context, name string, entry []byte, claimed bool) (*Submission, error) {
 	queue, err := r.journal.Pending(ctx, name)
 	if err != nil {

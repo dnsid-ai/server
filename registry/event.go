@@ -99,11 +99,12 @@ func (e Event) LogEventType() dnsidlog.LogEventType {
 // server's log, and nil means none. The registry stores no events.
 type EventSink interface {
 	// Emit is called once per committed transition, on the request that
-	// made it, so it returns quickly and reports its own failures: the
-	// transition has happened whatever Emit does. It can be called from
-	// several goroutines at once, and two transitions of one agent can
-	// reach it in either order; an event is lost if the process stops
-	// between the commit and the call.
+	// made it; for any transition but CREATED the registry still holds the
+	// agent, so Emit must not write for it. It returns quickly and reports
+	// its own failures: the transition has happened whatever Emit does. It
+	// can be called from several goroutines at once, and two transitions of
+	// one agent can reach it in either order; an event is lost if the
+	// process stops between the commit and the call.
 	Emit(ctx context.Context, e Event)
 }
 

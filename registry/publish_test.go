@@ -323,6 +323,10 @@ func TestDNSStateFollowsTheSync(t *testing.T) {
 	require.NotNil(t, status.Head)
 	assert.Empty(t, status.Pending, "the head covers the row")
 	assert.Equal(t, registry.DNSPending, status.DNS, "ACTIVE, but its records are not written")
+	_, err = r.Cancel(ctx, agent.FQDN, "")
+	var refused *registry.TransitionError
+	require.ErrorAs(t, err, &refused)
+	assert.NotErrorIs(t, err, registry.ErrIssuanceInProgress, "the ISSUANCE is the head, so the identity is issued")
 
 	provider.refuse = nil
 	pending, err = registry.ResumeAcknowledged(ctx, r, agent.FQDN)

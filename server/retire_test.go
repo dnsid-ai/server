@@ -112,7 +112,6 @@ func TestRetireRouteRefuses(t *testing.T) {
 		defer cancel()
 		resp, body := lifecycleResponse(t, ended, h, "retire", "")
 		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
-		assert.Equal(t, "1", resp.Header.Get("Retry-After"))
 		assert.Equal(t, "submission_busy", errorCode(t, body))
 
 		waited := make(chan int)

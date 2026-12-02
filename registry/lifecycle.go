@@ -68,7 +68,12 @@ func (r *Registry) withProjectedAgent(ctx context.Context, fqdn, streamID string
 	if queue, err = r.journal.Pending(ctx, name); err != nil {
 		r.metrics.journalFailures.WithLabelValues(journalRead).Inc()
 		r.logger.Error("journal read failed", "fqdn", name, "error", err)
-		queue = nil
+		// Without the queue, DNS is not known to be finished.
+		status := r.agentStatus(after, nil)
+		if status.DNS != DNSNone {
+			status.DNS = DNSPending
+		}
+		return status, nil
 	}
 	return r.agentStatus(after, queue), nil
 }

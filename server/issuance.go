@@ -70,8 +70,8 @@ func (e issuanceEntry) VisitPrepareIssuanceResponse(w http.ResponseWriter) error
 // the registry refuses is 404 not_found, 409 wrong_state, 422
 // invalid_entry, preparation_mismatch or signature_invalid, 503
 // tlog_unavailable when an accepted ISSUANCE cannot be read back, and 503
-// submission_busy with Retry-After when the request ends while another
-// holds the agent; initial acceptance waits for journaling, not contact
+// submission_busy when the request ends while another call holds the
+// agent; initial acceptance waits for journaling, not contact
 // with the log.
 func (s *server) SubmitEntry(ctx context.Context, req generated.SubmitEntryRequestObject) (generated.SubmitEntryResponseObject, error) {
 	if s.deps.Registry == nil {
@@ -131,16 +131,13 @@ func (s *server) refuseSubmit(ctx context.Context, err error, fqdn string) (gene
 	case errors.Is(err, registry.ErrSignatureInvalid):
 		return unprocessable(keySignatureInvalid)
 	case errors.Is(err, registry.ErrEntryBusy):
-		return generated.SubmitEntry503JSONResponse{
-			Body:    s.codes.body(keyEntryBusy, "another request holds this agent; retry with the same bytes"),
-			Headers: generated.SubmitEntry503ResponseHeaders{RetryAfter: retryAfter()},
-		}, nil
+		return generated.SubmitEntry503JSONResponse(s.codes.body(keyEntryBusy, "another call holds this agent; retry with the same bytes")), nil
 	case errors.Is(err, registry.ErrLogUnavailable):
 		if r, ok := ctx.Value(requestKey{}).(*http.Request); ok {
 			s.codes.logFailure(r, http.StatusServiceUnavailable, err)
 		}
-		return generated.SubmitEntry503JSONResponse{Body: s.codes.body(keyTLogUnavailable,
-			"the transparency log did not answer; retry with the same bytes")}, nil
+		return generated.SubmitEntry503JSONResponse(s.codes.body(keyTLogUnavailable,
+			"the transparency log did not answer; retry with the same bytes")), nil
 	default:
 		return nil, err
 	}

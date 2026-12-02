@@ -535,14 +535,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 
 type BadRequestJSONResponse ErrorResponse
 
-type BusyResponseHeaders struct {
-	RetryAfter *int
-}
-type BusyJSONResponse struct {
-	Body ErrorResponse
-
-	Headers BusyResponseHeaders
-}
+type BusyJSONResponse ErrorResponse
 
 type ErrorJSONResponse ErrorResponse
 
@@ -770,13 +763,10 @@ type CreateAgent503JSONResponse struct{ BusyJSONResponse }
 func (response CreateAgent503JSONResponse) VisitCreateAgentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
-	}
 	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
@@ -883,13 +873,10 @@ type CancelAgent503JSONResponse struct{ BusyJSONResponse }
 func (response CancelAgent503JSONResponse) VisitCancelAgentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
-	}
 	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
@@ -1033,25 +1020,15 @@ func (response SubmitEntry422JSONResponse) VisitSubmitEntryResponse(w http.Respo
 	return err
 }
 
-type SubmitEntry503ResponseHeaders struct {
-	RetryAfter *int
-}
-
-type SubmitEntry503JSONResponse struct {
-	Body    ErrorResponse
-	Headers SubmitEntry503ResponseHeaders
-}
+type SubmitEntry503JSONResponse ErrorResponse
 
 func (response SubmitEntry503JSONResponse) VisitSubmitEntryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
-	}
 	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
@@ -1363,13 +1340,10 @@ type RetireAgent503JSONResponse struct{ BusyJSONResponse }
 func (response RetireAgent503JSONResponse) VisitRetireAgentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
-	}
 	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
@@ -1491,13 +1465,10 @@ type RevokeAgent503JSONResponse struct{ BusyJSONResponse }
 func (response RevokeAgent503JSONResponse) VisitRevokeAgentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
-	}
 	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err

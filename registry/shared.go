@@ -30,7 +30,7 @@ import (
 // order, leaving out a row of another registration of the name that a read
 // without the claim can see. A row the head covers, kept while DNS catches
 // up, is not pending but keeps DNS pending; a row at the head's sequence
-// with other bytes is contradicted and stays listed.
+// with another event ID is contradicted and stays listed.
 func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus {
 	queue = ownRows(agent, queue)
 	status := &AgentStatus{Agent: agent, Pending: []PendingPosition{}, DNS: dnsState(agent, len(queue) > 0)}
@@ -72,7 +72,7 @@ func dnsState(agent *Agent, rows bool) DNSState {
 	switch {
 	case rows:
 		return DNSPending
-	case agent.Cancelled, agent.Head == nil && agent.State == dnsidlog.AgentStateProvisioning:
+	case agent.Cancelled, agent.Head == nil && !ended(agent.State):
 		return DNSNone
 	case agent.Head == nil || impliedStates[agent.Head.Type] != agent.State:
 		return DNSPending

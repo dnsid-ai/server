@@ -174,7 +174,7 @@ type Agent struct {
 	LastTransitionAt time.Time `json:"last_transition_at"`
 
 	// PendingEntries The entries the registry holds for the agent past `chain_head`,
-	// and any it holds at the head's seq with other bytes, oldest
+	// and any it holds at the head's seq with another event ID, oldest
 	// first; empty when there are none. A client polls this list and
 	// `chain_head` instead of resubmitting an entry. A read racing a
 	// revoke or retire can miss its entry, with `dns` `pending`; a
@@ -382,7 +382,7 @@ type RegisteredAgent struct {
 	LastTransitionAt time.Time `json:"last_transition_at"`
 
 	// PendingEntries The entries the registry holds for the agent past `chain_head`,
-	// and any it holds at the head's seq with other bytes, oldest
+	// and any it holds at the head's seq with another event ID, oldest
 	// first; empty when there are none. A client polls this list and
 	// `chain_head` instead of resubmitting an entry. A read racing a
 	// revoke or retire can miss its entry, with `dns` `pending`; a

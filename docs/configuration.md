@@ -115,7 +115,7 @@ A name other than `default` or `legacy` is a path, read at start. A relative pat
 | `invalid_entry` | `invalid_entry` | `TLOG_INVALID_ENTRY` | 422 | A submitted body that is not a log entry the route takes. |
 | `preparation_mismatch` | `preparation_mismatch` | `TLOG_PREPARATION_MISMATCH` | 422 | An entry whose domain, `gi`, `ek` or `ku` is not the agent's, the entity's, the entity key or the registered key, or other bytes than the entry already submitted. |
 | `signature_invalid` | `signature_invalid` | the same | 422 | An entry without a valid operational countersignature. |
-| `entry_busy` | `submission_busy` | `TLOG_SUBMISSION_BUSY` | 503 | A registration, submit, revoke, cancel or retire whose request ended while another call held the agent, which the route waits for with no deadline, so only a client that gave up is sent it; the answer carries `Retry-After: 1`. |
+| `entry_busy` | `submission_busy` | `TLOG_SUBMISSION_BUSY` | 503 | A registration, submit, revoke, cancel or retire whose request ended while it waited for another call holding the agent; the route waits with no deadline, so the answer usually reaches no one. |
 | `tlog_unavailable` | `tlog_unavailable` | the same | 503 | No transparency log, or one that did not answer. |
 | `unauthorized` | `unauthorized` | the same | 401 | A `/v2` request with no credential the authenticator accepts. |
 | `internal` | `internal` | the same | 500 | A fault in a handler. |

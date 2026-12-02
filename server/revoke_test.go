@@ -254,7 +254,6 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 			ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 			defer cancel()
 			resp, body := lifecycleResponse(t, ended, h, "revoke", revokeBody("cessationOfOperation"))
-			assert.Equal(t, "1", resp.Header.Get("Retry-After"))
 
 			waited := make(chan int)
 			go func() {
@@ -388,7 +387,7 @@ func TestLifecycleStreamID(t *testing.T) {
 
 // TestBusyWhileHeld: a registration of the name and a cancel each wait
 // while the resume pending process holds the agent, and answer 503 busy
-// with Retry-After when the request ends first.
+// when the request ends first.
 func TestBusyWhileHeld(t *testing.T) {
 	l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 2), release: make(chan struct{})}
 	h, r, _ := issuanceServer(t, l)
@@ -413,13 +412,11 @@ func TestBusyWhileHeld(t *testing.T) {
 		raw, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
-		assert.Equal(t, "1", resp.Header.Get("Retry-After"))
 		assert.Equal(t, "submission_busy", errorCode(t, raw))
 	})
 	t.Run("cancel", func(t *testing.T) {
 		resp, body := lifecycleResponse(t, ended(t), h, "cancel", "")
 		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
-		assert.Equal(t, "1", resp.Header.Get("Retry-After"))
 		assert.Equal(t, "submission_busy", errorCode(t, body))
 	})
 }

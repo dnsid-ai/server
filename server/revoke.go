@@ -88,19 +88,10 @@ func (s *server) refuseLifecycle(err error, fqdn, what string) (generated.Revoke
 	}
 }
 
-// busy is the 503 a request gets when it ends while another request holds
+// busy is the 503 a request gets when it ends while another call holds
 // the agent.
 func (s *server) busy() generated.BusyJSONResponse {
-	return generated.BusyJSONResponse{
-		Body:    s.codes.body(keyEntryBusy, "another request holds this agent; retry"),
-		Headers: generated.BusyResponseHeaders{RetryAfter: retryAfter()},
-	}
-}
-
-// retryAfter is the Retry-After of a busy answer, in seconds.
-func retryAfter() *int {
-	seconds := 1
-	return &seconds
+	return generated.BusyJSONResponse(s.codes.body(keyEntryBusy, "another call holds this agent; retry"))
 }
 
 // cancelRefusal answers a refused cancel with the revoke route's answer:
