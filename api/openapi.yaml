@@ -600,6 +600,9 @@ components:
       type: object
       description: The values of the agent's `_dnsid` record, keyed by the tag each fills.
       properties:
+        v:
+          type: string
+          description: The record's version, the specification's value, such as `dnsid-draft-01`.
         ku:
           type: string
           description: The operational key document's URL.
@@ -618,7 +621,7 @@ components:
         cu:
           type: string
           description: The capabilities document's URL, present when the registration gave one.
-      required: [ku, ek, su, lr, gi]
+      required: [v, ku, ek, su, lr, gi]
 
     CreateAgentRequest:
       type: object

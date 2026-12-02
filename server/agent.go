@@ -232,20 +232,20 @@ func chainRecordStatus(status *registry.AgentStatus) (generated.AgentChainRecord
 	return "", false
 }
 
-// record is what the agent's record carries, keyed by its tags: the
-// registry's derivation of the hosts, all over HTTPS because the draft
-// requires it and the operator's ingress terminates TLS.
+// record is what the agent's record carries, keyed by its tags, read from
+// the record the registry publishes so the two cannot differ.
 func (s *server) record(agent *registry.Agent) generated.Record {
-	pub := s.deps.Registry.Publication(agent)
+	rec := s.deps.Registry.Record(agent)
 	record := generated.Record{
-		Ku: pub.OperationalKeyURL,
-		Ek: pub.EntityKeyURL,
-		Su: pub.StatusURL,
-		Lr: pub.LogRef,
-		Gi: pub.GovernanceID,
+		V:  rec.Version,
+		Ku: rec.KeyURI,
+		Ek: rec.EntityKeyURI,
+		Su: rec.StatusURI,
+		Lr: rec.LogRef,
+		Gi: rec.GovernanceID,
 	}
-	if pub.CapabilitiesURL != "" {
-		record.Cu = &pub.CapabilitiesURL
+	if rec.Capabilities != "" {
+		record.Cu = &rec.Capabilities
 	}
 	return record
 }

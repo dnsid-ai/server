@@ -76,7 +76,7 @@ const (
 	stubStream     = "c3R1Yi1zdHJlYW0tMQ"
 	logRef         = "c2sp-tlog:public:" + stubTLogPrefix + "#" + stubStream
 	agentName      = `"fqdn":"` + stubFQDN + `","fqdn_display":"` + stubFQDN + `","stream_id":"` + stubStream + `"`
-	agentRecord    = `"record":{"ku":"` + jwksURL + `","ek":"` + entityKeyURL + `","su":"` + statusURL + `","lr":"` + logRef + `","gi":"` + stubEntity + `"}`
+	agentRecord    = `"record":{"v":"dnsid-draft-01","ku":"` + jwksURL + `","ek":"` + entityKeyURL + `","su":"` + statusURL + `","lr":"` + logRef + `","gi":"` + stubEntity + `"}`
 	provisioning   = `{` + agentName + `,"state":"PROVISIONING","cancelled":false,"last_transition_at":"2026-10-14T12:00:00Z","created_at":"2026-10-14T12:00:00Z",` + agentRecord + `,"dns_published":false}`
 	created        = provisioning
 	ready          = `{` + agentName + `,"state":"ACTIVE","cancelled":false,"last_transition_at":"2026-10-14T12:01:00Z","created_at":"2026-10-14T12:00:00Z",` + agentRecord + `,"dns_published":true}`

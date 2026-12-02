@@ -40,6 +40,7 @@ Feature: agent-register
       | stream_id      | <non-empty>  |
       | state          | PROVISIONING |
       | cancelled      | false        |
+      | record.v       | <non-empty>  |
       | record.ku      | <non-empty>  |
       | issuance_entry | <non-empty>  |
       | status         | <absent>     |

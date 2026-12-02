@@ -148,6 +148,7 @@ func TestCreateAgent(t *testing.T) {
 	assert.Equal(t, "Alice's agent", *created.DisplayName)
 
 	rec := created.Record
+	assert.Equal(t, "dnsid-draft-01", rec.V, "v is the specification's record version")
 	assert.Equal(t, "example.test", rec.Gi)
 	assert.Equal(t, "https://"+fqdn+"/.well-known/jwks.json", rec.Ku)
 	assert.Equal(t, "https://example.test/.well-known/dnsid/entity.jwks", rec.Ek)

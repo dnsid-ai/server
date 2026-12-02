@@ -326,7 +326,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		}
 		body := map[string]any{"fqdn": fqdn, "fqdn_display": fqdn, "stream_id": ref[strings.LastIndex(ref, "#")+1:], "cancelled": false,
 			"created_at": createdAt.Format(time.RFC3339), "dns_published": activated,
-			"record": map[string]any{"ku": rec.KeyURI, "ek": rec.EntityKeyURI, "su": rec.StatusURI, "lr": ref, "gi": rec.GovernanceID}}
+			"record": map[string]any{"v": rec.Version, "ku": rec.KeyURI, "ek": rec.EntityKeyURI, "su": rec.StatusURI, "lr": ref, "gi": rec.GovernanceID}}
 		if revoked != "" {
 			state, transition, body["revocation_reason"] = "REVOKED", "2026-10-14T12:02:00Z", revoked
 			body["cancelled"], body["dns_published"] = !activated, false

@@ -355,6 +355,9 @@ type Record struct {
 
 	// Su The status document's URL.
 	Su string `json:"su"`
+
+	// V The record's version, the specification's value, such as `dnsid-draft-01`.
+	V string `json:"v"`
 }
 
 // RegisteredAgent The agent a registration created, with its prepared ISSUANCE entry.
