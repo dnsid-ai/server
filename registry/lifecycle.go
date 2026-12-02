@@ -33,8 +33,9 @@ var ErrStreamMoved = errors.New("registry: the stream is not the name's current 
 // the queue. A non-empty streamID other than the agent's is ErrStreamMoved
 // before fn runs. It writes nothing for the queue: resume makes those
 // moves. Nothing waits on the log before fn decides. It answers the agent
-// fn returns with its queue as read afterwards, under the claim; once fn
-// has changed the agent, a failed read answers it without the queue.
+// fn returns with its queue as read afterwards, under the claim; when that
+// read fails, it answers the agent without its queue, since fn may have
+// changed it.
 func (r *Registry) withProjectedAgent(ctx context.Context, fqdn, streamID string, fn func(agent *Agent, queue []*PendingEntry) (*Agent, error)) (*AgentStatus, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {

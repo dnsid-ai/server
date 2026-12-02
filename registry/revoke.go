@@ -29,8 +29,8 @@ const ReasonCessationOfOperation = "cessationOfOperation"
 
 // ErrRevokedForAnotherReason reports a revoke of an agent already REVOKED
 // with a different reason: its stream holds one REVOCATION, so the first
-// reason is the one on record. A cancelled agent has no REVOCATION, so any
-// reason answers it.
+// reason is the one on record. A cancelled agent has no REVOCATION, so a
+// revoke of it with any reason answers it unchanged.
 var ErrRevokedForAnotherReason = errors.New("registry: the agent is revoked for another reason")
 
 // ErrIssuanceInProgress reports a cancel of an agent whose ISSUANCE is

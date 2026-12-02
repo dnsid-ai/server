@@ -258,8 +258,8 @@ paths:
       description: |
         Ends an agent whose ISSUANCE entry is not submitted: it becomes
         REVOKED with `cancelled` true and no `revocation_reason`, since no
-        REVOCATION is logged. Cancelling a cancelled agent again answers the
-        same, as does a revoke of it with any reason. An agent whose ISSUANCE is submitted is 409
+        REVOCATION is logged. Cancelling it again, or revoking it with any
+        reason, answers the same. An agent whose ISSUANCE is submitted is 409
         `wrong_state` and is revoked or retired instead, so a cancel never
         puts an issuance or a revocation in the log, which a revoke racing
         a pending ISSUANCE can.
@@ -456,7 +456,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: The agent's state does not allow this entry (`wrong_state`), or another request holds the agent (`submission_busy`), and the client retries the same bytes.
+          description: The agent's state does not allow this entry (`wrong_state`), or another request holds the agent (`submission_busy`), which the client retries with the same bytes.
           content:
             application/json:
               schema:
