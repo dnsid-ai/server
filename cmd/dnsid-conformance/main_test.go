@@ -64,9 +64,6 @@ const (
 	logRef = "c2sp-tlog:public:https://" + zone + "/tlog#" + stream
 )
 
-// refuseRegistration judges a registration body the way the registry
-// does: 0 to create the agent and 400 for a body it cannot use, so the
-// malformed-registration outline passes.
 // strictDecode decodes JSON into v, refusing a member v does not name as
 // the contract's request bodies do.
 func strictDecode(r io.Reader, v any) error {
@@ -75,6 +72,9 @@ func strictDecode(r io.Reader, v any) error {
 	return d.Decode(v)
 }
 
+// refuseRegistration judges a registration body the way the registry
+// does: 0 to create the agent and 400 for a body it cannot use, so the
+// malformed-registration outline passes.
 func refuseRegistration(raw []byte) int {
 	var req struct {
 		FQDN            string          `json:"fqdn"`

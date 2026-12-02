@@ -95,3 +95,13 @@ func HoldAgent(r *Registry, fqdn string) func() {
 	}
 	return func() { r.release(fqdn) }
 }
+
+// IssueHeld journals entry as fqdn's ISSUANCE and resumes it, for a caller
+// that holds fqdn.
+func IssueHeld(ctx context.Context, r *Registry, fqdn string, entry []byte) error {
+	if err := r.journalEntry(ctx, fqdn, 0, dnsidlog.LogEventIssuance, entry, r.logSize.Load()); err != nil {
+		return err
+	}
+	_, _, err := r.resume(ctx, fqdn)
+	return err
+}

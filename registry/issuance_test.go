@@ -487,3 +487,31 @@ func TestSubmitIssuanceFromTheCreatedSink(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, journaled)
 }
+
+// TestSubmitIssuanceFinishedWhileWaiting: a first submit that waits while
+// another call journals and logs the ISSUANCE answers logged, from a log
+// read made without the claim.
+func TestSubmitIssuanceFinishedWhileWaiting(t *testing.T) {
+	ctx := context.Background()
+	r, _, store, entry := recovering(t, openLog(t), nil)
+	release := registry.HoldAgent(r, recordFQDN)
+	type answer struct {
+		result *registry.Submission
+		err    error
+	}
+	submitted := make(chan answer)
+	go func() {
+		result, err := r.Submit(ctx, recordFQDN, entry)
+		submitted <- answer{result, err}
+	}()
+	time.Sleep(50 * time.Millisecond)
+	require.NoError(t, registry.IssueHeld(ctx, r, recordFQDN, entry))
+	release()
+	got := <-submitted
+	require.NoError(t, got.err)
+	assert.Equal(t, registry.SubmissionLogged, got.result.State)
+	agent, err := store.GetAgent(ctx, recordFQDN)
+	require.NoError(t, err)
+	require.NotNil(t, agent.Head)
+	assert.Equal(t, agent.Head.Index, got.result.Index)
+}

@@ -17,7 +17,7 @@ The registry emits the event after the store transaction commits, never inside i
 This leaves the server unlike its clients and other registries on one route:
 
 - **dnsid-go.** `HTTPRegistryClient.GetAgentEvents`, with its `AgentEvent` and `EventListResponse` types, is part of the SDK's `RegistryClient` interface. Against this server it fails with 404 `not_found`, since the route is not in the contract. Nothing else in dnsid-go calls it, so verification, signing, tokens and publication are unaffected. The TypeScript and Python SDKs have no such call.
-- **A hosted registry.** A hosted registry that serves the same reference contract answers the route with every transition of the agent, and its own end-to-end tests read that list. A client that reads an agent's history through the route works there and not here. The event types this server emits are a subset of that contract's: `CREATED`, `READY`, `REVOKED` and `RETIRED` of its twelve.
+- **A hosted registry.** A hosted registry that serves the same reference contract answers the route with every transition of the agent, and its own end-to-end tests read that list. A client that reads an agent's history through the route works there and not here. The event types this server emitted were a subset of that contract's: `CREATED`, `READY`, `REVOKED` and `RETIRED` of its twelve. ADR 0009 renamed `READY` to `ACTIVE`, the specification's name.
 
 Pre-1.0, a breaking change to the contract is a minor bump with no shim, so taking the route out of `api/openapi.yaml` needs nothing more. If clients come to need the route, it can come back, served by a sink that stores events or by reading the agent's entries from the log.
 

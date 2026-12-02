@@ -265,9 +265,7 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 			assert.Equal(t, generated.AgentStateREVOKED, agentStatus(t, h).State)
 			return sdkError(t, resp.StatusCode, body)
 		}
-		e := busy(t, ErrorCodes{})
-		assert.Equal(t, http.StatusServiceUnavailable, e.StatusCode)
-		assert.Equal(t, "submission_busy", e.Code)
+		assertRetrySame(t, busy(t, ErrorCodes{}), http.StatusServiceUnavailable, "submission_busy", dnsid.SubmissionStatePending)
 		t.Run("legacy", func(t *testing.T) {
 			assertRetrySame(t, busy(t, legacyCodes(t)), http.StatusServiceUnavailable, "TLOG_SUBMISSION_BUSY", dnsid.SubmissionStatePending)
 		})

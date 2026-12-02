@@ -58,7 +58,7 @@ const (
 	// no ISSUANCE journaled, or cancelled.
 	DNSNone DNSState = "none"
 	// DNSPending is an agent with a row in the journal, which keeps it
-	// until DNS matches the store.
+	// until DNS matches the store, or whose state its head does not imply.
 	DNSPending DNSState = "pending"
 	// DNSPublished is an agent whose records are written.
 	DNSPublished DNSState = "published"

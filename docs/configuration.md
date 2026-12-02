@@ -80,7 +80,7 @@ Every refusal the server answers has an error code, the `error` member of the bo
 Two profiles are built in:
 
 - `default`: this server's own codes, in lower case. A file with no `error_codes` field runs it, as does the no-file profile.
-- `legacy`: the `default` codes with the three this server sends that dnsid-go v0.40.0 classifies a submission by in dnsid-go's spelling. Under `default`, dnsid-go reads the 503 `submission_busy` by its status as an indeterminate submission and retries the same bytes; under `legacy`, it reads `TLOG_SUBMISSION_BUSY` as a pending one and retries them too. The other two codes it classifies the same way under both, by status under `default` and by name under `legacy`. The busy key answers on the registration, revoke, cancel and retire routes as well as the events route, so those routes follow.
+- `legacy`: the `default` codes with the three this server sends that dnsid-go v0.40.0 classifies a submission by in dnsid-go's spelling. Under `default`, dnsid-go retries the 503 `submission_busy` with the same bytes: v0.40.0 reads it by its status as an indeterminate submission, and v0.49.0 by its code as a pending one. Under `legacy`, it reads `TLOG_SUBMISSION_BUSY` as a pending one and retries them too. The other two codes it classifies the same way under both, by status under `default` and by name under `legacy`. The busy key answers on the registration, revoke, cancel and retire routes as well as the events route, so those routes follow.
 
 To switch a server to `legacy`, add one line to its file:
 

@@ -449,9 +449,7 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 			return busy
 		}
 
-		busy := run(t, ErrorCodes{})
-		assert.Equal(t, http.StatusServiceUnavailable, busy.StatusCode)
-		assert.Equal(t, "submission_busy", busy.Code, "the request ended while the agent was held")
+		assertRetrySame(t, run(t, ErrorCodes{}), http.StatusServiceUnavailable, "submission_busy", dnsid.SubmissionStatePending)
 
 		t.Run("legacy", func(t *testing.T) {
 			assertRetrySame(t, run(t, legacyCodes(t)), http.StatusServiceUnavailable, "TLOG_SUBMISSION_BUSY", dnsid.SubmissionStatePending)
