@@ -158,10 +158,20 @@ func (r *Registry) newAgent(ctx context.Context, req CreateRequest) (*Agent, err
 	return agent, nil
 }
 
-// register stores agent if its name is free and emits CREATED. It holds
-// the name's claim, so no resume of the ended agent's rows runs between
-// the journal read and the insert.
+// register stores agent if its name is free and emits CREATED once it has
+// released the name, so a sink can submit the agent's ISSUANCE.
 func (r *Registry) register(ctx context.Context, agent *Agent) error {
+	if err := r.insert(ctx, agent); err != nil {
+		return err
+	}
+	r.emit(ctx, eventFor(agent, dnsidlog.AgentStatePending))
+	return nil
+}
+
+// insert stores agent if its name is free. It holds the name's claim, so
+// no resume of the ended agent's rows runs between the journal read and
+// the insert.
+func (r *Registry) insert(ctx context.Context, agent *Agent) error {
 	if err := r.claimWait(ctx, agent.FQDN); err != nil {
 		return err
 	}
@@ -170,7 +180,7 @@ func (r *Registry) register(ctx context.Context, agent *Agent) error {
 	if err != nil {
 		return err
 	}
-	err = r.store.InTransaction(ctx, func(tx Store) error {
+	return r.store.InTransaction(ctx, func(tx Store) error {
 		current, err := tx.GetAgent(ctx, agent.FQDN)
 		switch {
 		case errors.Is(err, ErrAgentNotFound):
@@ -179,15 +189,10 @@ func (r *Registry) register(ctx context.Context, agent *Agent) error {
 		case !ended(current.State):
 			return fmt.Errorf("%w: an agent named %s already exists", ErrAgentExists, agent.FQDN)
 		case len(queue) > 0:
-			return fmt.Errorf("%w: the previous registration of %s is still writing its %s entry; the name frees once it is in the log", ErrAgentExists, agent.FQDN, queue[len(queue)-1].Type)
+			return fmt.Errorf("%w: the previous registration of %s is still finishing its %s entry; the name frees once that entry is in the log and its DNS records are withdrawn", ErrAgentExists, agent.FQDN, queue[len(queue)-1].Type)
 		}
 		return tx.CreateAgent(ctx, agent)
 	})
-	if err != nil {
-		return err
-	}
-	r.emit(ctx, eventFor(agent, dnsidlog.AgentStatePending))
-	return nil
 }
 
 // domain returns the agent's FQDN and its zone: the requested domain,

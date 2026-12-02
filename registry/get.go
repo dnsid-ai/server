@@ -91,7 +91,8 @@ type PendingPosition struct {
 	EntryHash string
 	// QueuedAt is when the entry was journaled.
 	QueuedAt time.Time
-	// Attempts counts the lookups, appends or moves that failed.
+	// Attempts counts the failed attempts to finish the entry, a failed
+	// DNS write counted on the last row.
 	Attempts int
 }
 

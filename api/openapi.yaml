@@ -154,8 +154,8 @@ paths:
         `domain_outside_zone`, `domain_reserved` (the entity or the external
         URL's host), `apex_needs_address` (a zone's own name while the
         external URL's host is a name), `invalid_public_key` or
-        `invalid_capabilities_url`, or 409 with `agent_exists` when the name
-        is taken.
+        `invalid_capabilities_url`, or `bad_request` for a body the contract
+        does not allow, or 409 with `agent_exists` when the name is taken.
       tags: [agents]
       requestBody:
         required: true
@@ -562,7 +562,7 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     Busy:
-      description: "`submission_busy`: the request ended while another request held the agent. The client retries after `Retry-After` seconds."
+      description: "`submission_busy`: the request ended while another call held the agent. The client retries after `Retry-After` seconds."
       headers:
         Retry-After:
           $ref: "#/components/headers/Retry-After"
@@ -733,11 +733,12 @@ components:
         pending_entries:
           type: array
           description: |
-            The entries the registry holds for the agent and has not
-            finished, oldest first; empty when there are none. A client
-            polls this list and `chain_head` instead of resubmitting an
-            entry. A read racing a revoke or retire can miss its entry, and
-            the next read lists it.
+            The entries the registry holds for the agent past `chain_head`,
+            and any it holds at the head's seq with other bytes, oldest
+            first; empty when there are none. A client polls this list and
+            `chain_head` instead of resubmitting an entry. A read racing a
+            revoke or retire can miss its entry, with `dns` `pending`; a
+            later read shows the entry here or at the head.
           items:
             $ref: "#/components/schemas/PendingEntry"
       required:
@@ -812,12 +813,13 @@ components:
       description: |
         Where the agent's records stand in DNS. `none` before anything was
         written: the agent is PROVISIONING with no ISSUANCE submitted, or
-        was cancelled. `pending` while the registry holds an entry for the
-        agent, since it writes DNS to match before it finishes the entry;
-        it also stays while a write failed, until a later run succeeds.
-        With nothing pending, `published` once the agent's ISSUANCE is in
-        the log and it is ACTIVE, and `withdrawn` once it is REVOKED or
-        RETIRED. A client can query DNS itself.
+        was cancelled. `pending` until the registry has finished every
+        entry it holds for the agent, DNS write included, and while the
+        state is not the one `chain_head` implies; it can be `pending` with
+        `pending_entries` empty, since the registry keeps an entry that is
+        the head until DNS matches it. Then `published` for an ACTIVE agent
+        and `withdrawn` for a REVOKED or RETIRED one. A client can query
+        DNS itself.
 
     PendingEntry:
       type: object
@@ -841,7 +843,7 @@ components:
           description: When the registry took the entry.
         attempts:
           type: integer
-          description: How many lookups, appends or moves for the entry have failed; a client can stop waiting on its own deadline.
+          description: How many attempts to finish the entry have failed, a failed DNS write counted on the agent's last entry; a client can stop waiting on its own deadline.
       required: [type, seq, event_id, entry_hash, queued_at, attempts]
 
     LogEventType:

@@ -453,3 +453,37 @@ func TestSubmitIssuanceWaitsForTheClaim(t *testing.T) {
 	require.NoError(t, err, "journaled bytes answer without the claim")
 	assert.Equal(t, registry.SubmissionQueued, result.State)
 }
+
+// submittingSink submits each new agent's ISSUANCE from inside Emit.
+type submittingSink struct {
+	t    *testing.T
+	r    *registry.Registry
+	done chan error
+}
+
+func (s *submittingSink) Emit(ctx context.Context, e registry.Event) {
+	if e.From != dnsidlog.AgentStatePending {
+		return
+	}
+	prepared, err := s.r.PreparedIssuance(ctx, e.FQDN)
+	if err == nil {
+		bounded, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		_, err = s.r.Submit(bounded, e.FQDN, countersign(s.t, entryLR(s.t, prepared), prepared, operationalProvider(s.t)))
+	}
+	s.done <- err
+}
+
+// TestSubmitIssuanceFromTheCreatedSink: CREATED is emitted after the
+// registration releases the name, so a sink can submit the ISSUANCE.
+func TestSubmitIssuanceFromTheCreatedSink(t *testing.T) {
+	sink := &submittingSink{t: t, done: make(chan error, 1)}
+	sink.r = newRegistry(t, memoryStore(t), registry.Options{Entity: "example.test", ExternalURL: issuanceURL, TransparencyLog: openLog(t), Events: sink})
+	key, _ := publicJWK(t)
+	_, err := sink.r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	require.NoError(t, err)
+	require.NoError(t, <-sink.done)
+	journaled, err := registry.Journaled(context.Background(), sink.r, recordFQDN)
+	require.NoError(t, err)
+	assert.True(t, journaled)
+}

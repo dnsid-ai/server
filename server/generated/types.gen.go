@@ -159,12 +159,13 @@ type Agent struct {
 
 	// Dns Where the agent's records stand in DNS. `none` before anything was
 	// written: the agent is PROVISIONING with no ISSUANCE submitted, or
-	// was cancelled. `pending` while the registry holds an entry for the
-	// agent, since it writes DNS to match before it finishes the entry;
-	// it also stays while a write failed, until a later run succeeds.
-	// With nothing pending, `published` once the agent's ISSUANCE is in
-	// the log and it is ACTIVE, and `withdrawn` once it is REVOKED or
-	// RETIRED. A client can query DNS itself.
+	// was cancelled. `pending` until the registry has finished every
+	// entry it holds for the agent, DNS write included, and while the
+	// state is not the one `chain_head` implies; it can be `pending` with
+	// `pending_entries` empty, since the registry keeps an entry that is
+	// the head until DNS matches it. Then `published` for an ACTIVE agent
+	// and `withdrawn` for a REVOKED or RETIRED one. A client can query
+	// DNS itself.
 	Dns  DNSState `json:"dns"`
 	Fqdn string   `json:"fqdn"`
 
@@ -172,11 +173,12 @@ type Agent struct {
 	FqdnDisplay      string    `json:"fqdn_display"`
 	LastTransitionAt time.Time `json:"last_transition_at"`
 
-	// PendingEntries The entries the registry holds for the agent and has not
-	// finished, oldest first; empty when there are none. A client
-	// polls this list and `chain_head` instead of resubmitting an
-	// entry. A read racing a revoke or retire can miss its entry, and
-	// the next read lists it.
+	// PendingEntries The entries the registry holds for the agent past `chain_head`,
+	// and any it holds at the head's seq with other bytes, oldest
+	// first; empty when there are none. A client polls this list and
+	// `chain_head` instead of resubmitting an entry. A read racing a
+	// revoke or retire can miss its entry, with `dns` `pending`; a
+	// later read shows the entry here or at the head.
 	PendingEntries []PendingEntry `json:"pending_entries"`
 
 	// Record The values of the agent's `_dnsid` record, keyed by the tag each fills.
@@ -255,12 +257,13 @@ type CreateAgentRequest struct {
 
 // DNSState Where the agent's records stand in DNS. `none` before anything was
 // written: the agent is PROVISIONING with no ISSUANCE submitted, or
-// was cancelled. `pending` while the registry holds an entry for the
-// agent, since it writes DNS to match before it finishes the entry;
-// it also stays while a write failed, until a later run succeeds.
-// With nothing pending, `published` once the agent's ISSUANCE is in
-// the log and it is ACTIVE, and `withdrawn` once it is REVOKED or
-// RETIRED. A client can query DNS itself.
+// was cancelled. `pending` until the registry has finished every
+// entry it holds for the agent, DNS write included, and while the
+// state is not the one `chain_head` implies; it can be `pending` with
+// `pending_entries` empty, since the registry keeps an entry that is
+// the head until DNS matches it. Then `published` for an ACTIVE agent
+// and `withdrawn` for a REVOKED or RETIRED one. A client can query
+// DNS itself.
 type DNSState string
 
 // ErrorResponse defines model for ErrorResponse.
@@ -285,7 +288,7 @@ type LogEventType string
 
 // PendingEntry An entry the registry holds for the agent and has not finished.
 type PendingEntry struct {
-	// Attempts How many lookups, appends or moves for the entry have failed; a client can stop waiting on its own deadline.
+	// Attempts How many attempts to finish the entry have failed, a failed DNS write counted on the agent's last entry; a client can stop waiting on its own deadline.
 	Attempts int `json:"attempts"`
 
 	// EntryHash The lowercase hex SHA-256 of the entry's exact bytes, as the submit answered it.
@@ -358,12 +361,13 @@ type RegisteredAgent struct {
 
 	// Dns Where the agent's records stand in DNS. `none` before anything was
 	// written: the agent is PROVISIONING with no ISSUANCE submitted, or
-	// was cancelled. `pending` while the registry holds an entry for the
-	// agent, since it writes DNS to match before it finishes the entry;
-	// it also stays while a write failed, until a later run succeeds.
-	// With nothing pending, `published` once the agent's ISSUANCE is in
-	// the log and it is ACTIVE, and `withdrawn` once it is REVOKED or
-	// RETIRED. A client can query DNS itself.
+	// was cancelled. `pending` until the registry has finished every
+	// entry it holds for the agent, DNS write included, and while the
+	// state is not the one `chain_head` implies; it can be `pending` with
+	// `pending_entries` empty, since the registry keeps an entry that is
+	// the head until DNS matches it. Then `published` for an ACTIVE agent
+	// and `withdrawn` for a REVOKED or RETIRED one. A client can query
+	// DNS itself.
 	Dns  DNSState `json:"dns"`
 	Fqdn string   `json:"fqdn"`
 
@@ -377,11 +381,12 @@ type RegisteredAgent struct {
 	IssuanceEntry    []byte    `json:"issuance_entry"`
 	LastTransitionAt time.Time `json:"last_transition_at"`
 
-	// PendingEntries The entries the registry holds for the agent and has not
-	// finished, oldest first; empty when there are none. A client
-	// polls this list and `chain_head` instead of resubmitting an
-	// entry. A read racing a revoke or retire can miss its entry, and
-	// the next read lists it.
+	// PendingEntries The entries the registry holds for the agent past `chain_head`,
+	// and any it holds at the head's seq with other bytes, oldest
+	// first; empty when there are none. A client polls this list and
+	// `chain_head` instead of resubmitting an entry. A read racing a
+	// revoke or retire can miss its entry, with `dns` `pending`; a
+	// later read shows the entry here or at the head.
 	PendingEntries []PendingEntry `json:"pending_entries"`
 
 	// Record The values of the agent's `_dnsid` record, keyed by the tag each fills.

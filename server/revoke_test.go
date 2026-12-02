@@ -385,3 +385,41 @@ func TestLifecycleStreamID(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
 }
+
+// TestBusyWhileHeld: a registration of the name and a cancel each wait
+// while the resume pending process holds the agent, and answer 503 busy
+// with Retry-After when the request ends first.
+func TestBusyWhileHeld(t *testing.T) {
+	l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 2), release: make(chan struct{})}
+	h, r, _ := issuanceServer(t, l)
+	prepared, lr := prepare(t, h)
+	resp, _ := postEntry(t, h, issuanceFQDN, "events", countersign(t, lr, prepared))
+	require.Equal(t, http.StatusAccepted, resp.StatusCode)
+	runRegistry(t, r)
+	<-l.started
+	defer close(l.release)
+	ended := func(t *testing.T) context.Context {
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		t.Cleanup(cancel)
+		return ctx
+	}
+
+	t.Run("registration", func(t *testing.T) {
+		body := `{"fqdn":"` + issuanceFQDN + `","public_key":` + string(publicJWK(t)) + `}`
+		req := httptest.NewRequestWithContext(ended(t), http.MethodPost, "/v2/agent", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp := serve(t, h, req)
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+		assert.Equal(t, "1", resp.Header.Get("Retry-After"))
+		assert.Equal(t, "submission_busy", errorCode(t, raw))
+	})
+	t.Run("cancel", func(t *testing.T) {
+		resp, body := lifecycleResponse(t, ended(t), h, "cancel", "")
+		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+		assert.Equal(t, "1", resp.Header.Get("Retry-After"))
+		assert.Equal(t, "submission_busy", errorCode(t, body))
+	})
+}

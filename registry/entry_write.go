@@ -33,10 +33,9 @@ import (
 // an accepted ISSUANCE; the caller retries the same bytes.
 var ErrLogUnavailable = errors.New("registry: the transparency log did not answer")
 
-// ErrEntryBusy reports a write for an agent whose log entry another call
-// is appending or resuming right now. The caller retries with the same
-// bytes.
-var ErrEntryBusy = errors.New("registry: a log entry for the agent is being submitted")
+// ErrEntryBusy reports a write whose context ended while another call held
+// the agent. The caller retries with the same bytes.
+var ErrEntryBusy = errors.New("registry: another call holds the agent")
 
 // ErrResumeRunning is ResumePending's answer when the previous run has
 // not finished: it starts no second one.

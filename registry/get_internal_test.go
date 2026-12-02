@@ -25,14 +25,29 @@ import (
 	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
-// TestAgentStatusPending: the rows past the head are pending, oldest
-// first, and a row the head covers is not; any row keeps DNS pending, and
-// otherwise DNS follows the state and the head.
+// TestAgentStatusPending: the rows past the head or contradicting it are
+// pending, oldest first, and a row the head covers is not; any row, or a
+// state the head does not imply, keeps DNS pending.
 func TestAgentStatusPending(t *testing.T) {
-	issued := ChainHead{Type: dnsidlog.LogEventIssuance, Sequence: 0, Index: 7, EventID: "issued", EntryHash: "aa"}
-	revoked := ChainHead{Type: dnsidlog.LogEventRevocation, Sequence: 1, Index: 8, EventID: "revoked"}
-	issuance := &PendingEntry{Sequence: 0, Type: dnsidlog.LogEventIssuance}
-	revocation := &PendingEntry{Sequence: 1, Type: dnsidlog.LogEventRevocation}
+	const fqdn = "alice.agents.example.test"
+	r, _, store := transitionRegistry(t)
+	a := store.agents[fqdn]
+	entry, err := r.prepareIssuance(t.Context(), a, r.now())
+	require.NoError(t, err)
+	issuance := &PendingEntry{FQDN: fqdn, Sequence: 0, Type: dnsidlog.LogEventIssuance, Entry: entry}
+	issued, _, err := r.headAfter(a, issuance)
+	require.NoError(t, err)
+	issued.Index, issued.EntryHash = 7, "aa"
+	revoke := func(at time.Time) *PendingEntry {
+		event := dnsidlog.LogEvent{Type: dnsidlog.LogEventRevocation, Domain: fqdn, Timestamp: at.Truncate(time.Second), Reason: "keyCompromise"}
+		entry, err := r.signSuccessor(a, issued, event)
+		require.NoError(t, err)
+		return &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventRevocation, Entry: entry}
+	}
+	revocation, other := revoke(t0), revoke(t0.Add(time.Hour))
+	revoked, _, err := r.headAfter(a, revocation)
+	require.NoError(t, err)
+	revoked.Index = 8
 	iss, rev := dnsidlog.LogEventIssuance, dnsidlog.LogEventRevocation
 	for name, tc := range map[string]struct {
 		state     dnsidlog.AgentState
@@ -49,17 +64,18 @@ func TestAgentStatusPending(t *testing.T) {
 		"finished ISSUANCE kept":            {dnsidlog.AgentStateActive, false, &issued, []*PendingEntry{issuance}, nil, DNSPending},
 		"finished REVOCATION kept":          {dnsidlog.AgentStateRevoked, false, &revoked, []*PendingEntry{issuance, revocation}, nil, DNSPending},
 		"finished row, REVOCATION queued":   {dnsidlog.AgentStateRevoked, false, &issued, []*PendingEntry{issuance, revocation}, []dnsidlog.LogEventType{rev}, DNSPending},
+		"another REVOCATION at the head":    {dnsidlog.AgentStateRevoked, false, &revoked, []*PendingEntry{other}, []dnsidlog.LogEventType{rev}, DNSPending},
 		"RETIREMENT whose store move fails": {dnsidlog.AgentStateActive, false, &issued, []*PendingEntry{{Sequence: 1, Type: dnsidlog.LogEventRetirement}}, []dnsidlog.LogEventType{dnsidlog.LogEventRetirement}, DNSPending},
 		"ACTIVE":                            {dnsidlog.AgentStateActive, false, &issued, nil, nil, DNSPublished},
-		"REVOKED, row read after finish":    {dnsidlog.AgentStateRevoked, false, &issued, nil, nil, DNSWithdrawn},
-		"RETIRED, row read after finish":    {dnsidlog.AgentStateRetired, false, &issued, nil, nil, DNSWithdrawn},
+		"REVOKED, row read after finish":    {dnsidlog.AgentStateRevoked, false, &issued, nil, nil, DNSPending},
+		"RETIRED, row read after finish":    {dnsidlog.AgentStateRetired, false, &issued, nil, nil, DNSPending},
+		"REVOKED with no head, row unread":  {dnsidlog.AgentStateRevoked, false, nil, nil, nil, DNSPending},
 		"REVOKED":                           {dnsidlog.AgentStateRevoked, false, &revoked, nil, nil, DNSWithdrawn},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r, _, store := transitionRegistry(t)
-			agent := store.agents["alice.agents.example.test"]
+			agent := *a
 			agent.State, agent.Cancelled, agent.Head = tc.state, tc.cancelled, tc.head
-			status := r.agentStatus(agent, tc.queue)
+			status := r.agentStatus(&agent, tc.queue)
 			types := []dnsidlog.LogEventType{}
 			for _, p := range status.Pending {
 				types = append(types, p.Type)
@@ -71,7 +87,7 @@ func TestAgentStatusPending(t *testing.T) {
 				return
 			}
 			require.NotNil(t, status.Head)
-			ref := string(r.streamReference(agent).FinalEventRef(tc.head.Index))
+			ref := string(r.streamReference(&agent).FinalEventRef(tc.head.Index))
 			want := LogPosition{Type: tc.head.Type, Sequence: tc.head.Sequence, Index: tc.head.Index, EventID: tc.head.EventID, EntryHash: tc.head.EntryHash, LogRef: ref}
 			assert.Equal(t, want, *status.Head)
 		})

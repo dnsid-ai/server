@@ -53,7 +53,8 @@ type PendingEntry struct {
 	FromSize uint64
 	// MarkedAt is when the entry was journaled.
 	MarkedAt time.Time
-	// Attempts counts the lookups, appends or moves that failed.
+	// Attempts counts the failed attempts to finish the entry, a failed
+	// DNS write counted on the last row.
 	Attempts int
 	// LastError is the last failure's message, empty before one.
 	LastError string

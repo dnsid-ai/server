@@ -365,15 +365,15 @@ func (w *world) answersLogged(want int) error {
 	return nil
 }
 
-// finalRef checks that lr, the field what returned, is the final event
+// finalRef checks that value, the field what returned, is the final event
 // reference stream@index.
-func finalRef(what, field, lr string, stream c2sptlog.Reference, index uint64) error {
-	ref, at, err := c2sptlog.ParseFinalEventRef(dnsidlog.LogRef(lr))
+func finalRef(what, field, value string, stream c2sptlog.Reference, index uint64) error {
+	ref, at, err := c2sptlog.ParseFinalEventRef(dnsidlog.LogRef(value))
 	if err != nil {
-		return fmt.Errorf("%s returned %s %q, which is not a final event reference: %w", what, field, lr, err)
+		return fmt.Errorf("%s returned %s %q, which is not a final event reference: %w", what, field, value, err)
 	}
 	if ref.String() != stream.String() || at != index {
-		return fmt.Errorf("%s returned %s %q, want %s@%d", what, field, lr, stream, index)
+		return fmt.Errorf("%s returned %s %q, want %s@%d", what, field, value, stream, index)
 	}
 	return nil
 }
@@ -413,8 +413,9 @@ var (
 )
 
 // readStatusUntilHead reads the agent's status until its chain_head is an
-// entry of type typ and pending_entries is empty, keeping the last answer
-// for the next step. A status that does not answer 200 ends it at once.
+// entry of type typ and its dns is no longer pending, keeping the last
+// answer for the next step; the registry moves the head before it finishes
+// the entry's DNS. A status that does not answer 200 ends it at once.
 func (w *world) readStatusUntilHead(ctx context.Context, typ string) error {
 	deadline := time.Now().Add(headWithin)
 	for {
@@ -425,13 +426,12 @@ func (w *world) readStatusUntilHead(ctx context.Context, typ string) error {
 			return err
 		}
 		got, _ := w.field("chain_head.type")
-		pending, _ := w.field("pending_entries")
-		queued, _ := pending.([]any)
-		if got == typ && len(queued) == 0 {
+		dns, _ := w.field("dns")
+		if got == typ && dns != "pending" {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s still returned chain_head.type %v with %d pending entries after %s, want %s and none", w.what, got, len(queued), headWithin, typ)
+			return fmt.Errorf("%s still returned chain_head.type %v with dns %v after %s, want %s and dns not pending", w.what, got, dns, headWithin, typ)
 		}
 		select {
 		case <-ctx.Done():

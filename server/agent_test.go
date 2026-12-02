@@ -652,11 +652,20 @@ func TestGetAgentAfterTransition(t *testing.T) {
 		assert.WithinDuration(t, t1, detail.LastTransitionAt, 0)
 		assert.WithinDuration(t, t0, detail.CreatedAt, 0, "created_at does not move")
 		assert.Equal(t, generated.DNSStatePublished, detail.Dns)
+		assert.Equal(t, []any{}, raw["pending_entries"], "an empty list, never null")
 		assert.NotContains(t, raw, "display_name", "no display name was given")
 	})
 
 	t2 := t1.Add(time.Minute)
 	require.NoError(t, agent.Revoke("keyCompromise", t2))
+	require.NoError(t, store.UpdateAgent(t.Context(), agent))
+
+	t.Run("revoked, REVOCATION unfinished", func(t *testing.T) {
+		detail, _ := decodeAgent(t, getAgent(t, h, fqdn))
+		assert.Equal(t, generated.DNSStatePending, detail.Dns, "the head is still the ISSUANCE")
+	})
+
+	agent.Head = &registry.ChainHead{Type: dnsidlog.LogEventRevocation, Sequence: 1, EventID: "revoked"}
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 
 	t.Run("revoked", func(t *testing.T) {

@@ -29,7 +29,8 @@ import (
 // agentStatus is the status of agent with queue, its rows in sequence
 // order, leaving out a row of another registration of the name that a read
 // without the claim can see. A row the head covers, kept while DNS catches
-// up, is not pending but keeps DNS pending.
+// up, is not pending but keeps DNS pending; a row at the head's sequence
+// with other bytes is contradicted and stays listed.
 func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus {
 	queue = ownRows(agent, queue)
 	status := &AgentStatus{Agent: agent, Pending: []PendingPosition{}, DNS: dnsState(agent, len(queue) > 0)}
@@ -45,12 +46,12 @@ func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus
 		}
 	}
 	for _, e := range queue {
-		if h != nil && e.Sequence <= h.Sequence {
-			continue
-		}
 		// The registry built the row's bytes, so they parse; a row that
 		// does not is listed without its event ID.
 		id, _, _, _ := entryChain(e.Entry)
+		if h != nil && (e.Sequence < h.Sequence || e.Sequence == h.Sequence && id == h.EventID) {
+			continue
+		}
 		status.Pending = append(status.Pending, PendingPosition{
 			Type:      e.Type,
 			Sequence:  e.Sequence,
@@ -64,14 +65,18 @@ func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus
 }
 
 // dnsState is where the agent's records stand: pending while it has a row,
-// since resume syncs DNS before it completes one; otherwise from its state.
+// since resume syncs DNS before it completes one, or while its state is not
+// the one its head implies, which only an unfinished entry leaves; otherwise
+// from its state.
 func dnsState(agent *Agent, rows bool) DNSState {
 	switch {
 	case rows:
 		return DNSPending
 	case agent.Cancelled, agent.Head == nil && agent.State == dnsidlog.AgentStateProvisioning:
 		return DNSNone
-	case agent.Head != nil && Published(agent.State):
+	case agent.Head == nil || impliedStates[agent.Head.Type] != agent.State:
+		return DNSPending
+	case Published(agent.State):
 		return DNSPublished
 	default:
 		return DNSWithdrawn

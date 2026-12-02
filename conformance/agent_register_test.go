@@ -567,7 +567,7 @@ func TestRegisterApex(t *testing.T) {
 	}{
 		"refused":         {stubRegistrar{apexZone: "other.test"}, "HTTP 400"},
 		"another name":    {stubRegistrar{apexZone: "x." + stubZone}, `fqdn "` + stubFQDN + `", want "x.` + stubZone + `" as --apex-zone names it`},
-		"not published":   {stubRegistrar{apexZone: stubFQDN, active: answer{http.StatusOK, replace(ready, `"dns":"published"`, `"dns":"pending"`)}}, `dns "pending", want "published"`},
+		"not published":   {stubRegistrar{apexZone: stubFQDN, active: answer{http.StatusOK, replace(ready, `"dns":"published"`, `"dns":"withdrawn"`)}}, `dns "withdrawn", want "published"`},
 		"published early": {stubRegistrar{apexZone: stubFQDN, status: answer{http.StatusOK, replace(provisioning, `"dns":"none"`, `"dns":"published"`)}}, `dns "published", want "none"`},
 		"not a DNS name":  {stubRegistrar{apexZone: "not a zone"}, "is not a DNS name"},
 	}

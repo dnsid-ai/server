@@ -28,8 +28,8 @@ type EventType string
 
 // The event types a transition of this registry can have.
 const (
-	// EventCreated is the registration: PENDING to PROVISIONING, with the
-	// records published.
+	// EventCreated is the registration: PENDING to PROVISIONING, with
+	// nothing written to DNS.
 	EventCreated EventType = "CREATED"
 	// EventActive is activation: the agent entered ACTIVE.
 	EventActive EventType = "ACTIVE"

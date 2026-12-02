@@ -184,6 +184,11 @@ func (r *Registry) activate(ctx context.Context, name string, entry []byte) (*Su
 	}
 	result, err = r.activateEntry(ctx, name, entry, true)
 	r.release(name)
+	if errors.Is(err, errNotSubmitted) {
+		// Another call finished the ISSUANCE while this one waited; its log
+		// read runs without the claim.
+		return r.activateEntry(ctx, name, entry, false)
+	}
 	if err == nil && result.State == SubmissionQueued {
 		select {
 		case r.acknowledged <- name:
@@ -195,8 +200,9 @@ func (r *Registry) activate(ctx context.Context, name string, entry []byte) (*Su
 }
 
 // activateEntry answers bytes already submitted. Without the claim anything
-// else is errNotSubmitted; with it, a first submission is checked and
-// journaled at sequence 0. Nothing is written to the store, so nothing can fail after
+// else is errNotSubmitted; with it, an agent with a head is errNotSubmitted,
+// so the log is never read under the claim, and a first submission is
+// checked and journaled at sequence 0. Nothing is written to the store, so nothing can fail after
 // the journal write.
 func (r *Registry) activateEntry(ctx context.Context, name string, entry []byte, claimed bool) (*Submission, error) {
 	queue, err := r.journal.Pending(ctx, name)
@@ -206,6 +212,9 @@ func (r *Registry) activateEntry(ctx context.Context, name string, entry []byte,
 	agent, err := r.store.GetAgent(ctx, name)
 	if err != nil {
 		return nil, err
+	}
+	if claimed && agent.Head != nil {
+		return nil, errNotSubmitted
 	}
 	if result, ok, err := r.submitted(ctx, agent, queue, entry); ok || err != nil {
 		return result, err
@@ -227,9 +236,10 @@ func (r *Registry) activateEntry(ctx context.Context, name string, entry []byte,
 
 // submitted answers entry when the agent's ISSUANCE was submitted
 // already, with ok true: from the log once the agent has a head, and from
-// the agent's queue while its ISSUANCE is journaled. The queue is read
+// the agent's own rows while its ISSUANCE is journaled. The queue is read
 // before the agent, since a row leaves only after the store holds its
-// finish. ok is false for an ISSUANCE not submitted yet.
+// finish, so it can hold a previous registration's rows, which are left
+// out. ok is false for an ISSUANCE not submitted yet.
 func (r *Registry) submitted(ctx context.Context, agent *Agent, queue []*PendingEntry, entry []byte) (result *Submission, ok bool, err error) {
 	if agent.Head != nil {
 		index, err := r.loggedIssuance(ctx, agent, entry)
@@ -239,7 +249,7 @@ func (r *Registry) submitted(ctx context.Context, agent *Agent, queue []*Pending
 		ref := string(r.streamReference(agent).FinalEventRef(index))
 		return &Submission{State: SubmissionLogged, EntryHash: dnsidcrypto.EntryHash(entry), Index: index, LogRef: ref}, true, nil
 	}
-	for _, e := range queue {
+	for _, e := range ownRows(agent, queue) {
 		if e.Type != dnsidlog.LogEventIssuance {
 			continue
 		}
