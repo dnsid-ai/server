@@ -413,7 +413,7 @@ var (
 )
 
 // readStatusUntilHead reads the agent's status until its chain_head is an
-// entry of type typ and its dns is no longer pending, keeping the last
+// entry of type typ and its dns is a settled value, keeping the last
 // answer for the next step; the registry moves the head before it finishes
 // the entry's DNS. A status that does not answer 200 ends it at once.
 func (w *world) readStatusUntilHead(ctx context.Context, typ string) error {
@@ -427,7 +427,7 @@ func (w *world) readStatusUntilHead(ctx context.Context, typ string) error {
 		}
 		got, _ := w.field("chain_head.type")
 		dns, _ := w.field("dns")
-		if s, ok := dns.(string); got == typ && ok && s != "pending" {
+		if got == typ && (dns == "none" || dns == "published" || dns == "withdrawn") {
 			return nil
 		}
 		if time.Now().After(deadline) {

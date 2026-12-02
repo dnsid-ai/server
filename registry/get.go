@@ -99,8 +99,8 @@ type PendingPosition struct {
 // Status returns the agent named fqdn with where its stream stands, for
 // the status route. The queue is read before the agent, since a row
 // leaves only after the store holds its finish, so a closing entry
-// journaled between the two reads is missed, with DNS pending; a later read
-// shows it pending or at the head. It returns
+// journaled between the two reads is missed, with DNS pending unless it
+// also reached the head; a later read shows it pending or at the head. It returns
 // Get's errors and the journal's.
 func (r *Registry) Status(ctx context.Context, fqdn string) (*AgentStatus, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)

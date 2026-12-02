@@ -177,8 +177,10 @@ type Agent struct {
 	// and any it holds at the head's seq with another event ID, oldest
 	// first; empty when there are none. A client polls this list and
 	// `chain_head` instead of resubmitting an entry. A read racing a
-	// revoke or retire can miss its entry, with `dns` `pending`; a
-	// later read shows the entry here or at the head.
+	// revoke or retire can miss its entry, with `dns` `pending`, or,
+	// when the entry also reached the head between the read's two
+	// steps while its DNS write failed, with `dns` settled; a later
+	// read shows the entry here or at the head.
 	PendingEntries []PendingEntry `json:"pending_entries"`
 
 	// Record The values of the agent's `_dnsid` record, keyed by the tag each fills.
@@ -385,8 +387,10 @@ type RegisteredAgent struct {
 	// and any it holds at the head's seq with another event ID, oldest
 	// first; empty when there are none. A client polls this list and
 	// `chain_head` instead of resubmitting an entry. A read racing a
-	// revoke or retire can miss its entry, with `dns` `pending`; a
-	// later read shows the entry here or at the head.
+	// revoke or retire can miss its entry, with `dns` `pending`, or,
+	// when the entry also reached the head between the read's two
+	// steps while its DNS write failed, with `dns` settled; a later
+	// read shows the entry here or at the head.
 	PendingEntries []PendingEntry `json:"pending_entries"`
 
 	// Record The values of the agent's `_dnsid` record, keyed by the tag each fills.

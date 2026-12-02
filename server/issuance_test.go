@@ -206,7 +206,7 @@ func runRegistry(t *testing.T, r *registry.Registry) {
 }
 
 // waitLogged polls the agent's status until its chain head is the
-// ISSUANCE.
+// ISSUANCE and its DNS is no longer pending.
 func waitLogged(t *testing.T, h http.Handler) {
 	t.Helper()
 	require.Eventually(t, func() bool {
@@ -216,7 +216,7 @@ func waitLogged(t *testing.T, h http.Handler) {
 		h.ServeHTTP(rec, req)
 		var detail generated.Agent
 		return json.Unmarshal(rec.Body.Bytes(), &detail) == nil && detail.ChainHead != nil &&
-			detail.ChainHead.Type == generated.LogEventTypeISSUANCE
+			detail.ChainHead.Type == generated.LogEventTypeISSUANCE && detail.Dns != generated.DNSStatePending
 	}, 5*time.Second, 10*time.Millisecond)
 }
 
