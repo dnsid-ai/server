@@ -24,7 +24,10 @@ From `/v2`, the reference contract uses the specification's words and says each 
   - An agent is identified by `fqdn`. Registration may leave it out, and the registry then assigns a name under the default zone, which every answer carries as `fqdn`. `id` and `domain` go, `name` becomes `display_name`, and `domain_display` becomes `fqdn_display`.
   - A name can be registered again after its agent ends, so every agent shape carries `stream_id`, the registration's stream.
   - Revoke, cancel and retire take an optional `stream_id` query parameter. A request whose stream is no longer the name's current one is refused with 409, so a retry cannot end a newer registration of the same name.
-- **The record.** `publication_config` becomes `record`, keyed by the record's tags: `v`, `ku`, `ek`, `su`, `lr`, `gi` and `cu`. `publish_profile` becomes `v`, the record's version, which the specification requires. `max_key_age`, which is never set, goes. `managed` goes from the request and the answers until self-managed agents exist.
+- **The record.**
+  - `publication_config` becomes `record`, keyed by the record's tags: `v`, `ku`, `ek`, `su`, `lr`, `gi` and `cu`. `publish_profile` becomes `v`, the record's version, which the specification requires. `max_key_age`, which is never set, goes. `managed` goes from the request and the answers until self-managed agents exist.
+  - `record` holds every tag of the `_dnsid` record the registry publishes except the signature `sg`, with the value the published record carries, and is built from that record. A member goes only when the published record stops carrying its tag. A value that is the same for every agent is still the record's, so it stays.
+  - A draft of this ADR dropped `publish_profile` as a constant before anyone checked it against the specification's tags, and the contract briefly had no `v`.
 - **DNS.** `dns_published` is replaced by a DNS state the registry observes from its journal: `pending` while a DNS write is outstanding, then `published` or `withdrawn`.
 - **Log entries.**
   - `chain_head` names the last entry the registry finished: `type`, `seq`, `event_id`, `entry_hash`, `index` and `event_ref` (the final event reference, `<lr>@<index>`, which is not an `lr`).
