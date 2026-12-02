@@ -93,8 +93,19 @@ func TestStatusAndListRevokedWithIssuanceQueued(t *testing.T) {
 	for name, got := range map[string]*registry.AgentStatus{"status": status, "list": statuses[0]} {
 		assert.Equalf(t, dnsidlog.AgentStateRevoked, got.Agent.State, "%s state", name)
 		assert.Falsef(t, got.Agent.Cancelled, "%s cancelled", name)
-		assert.Equalf(t, dnsidlog.LogEventRevocation, got.Pending, "%s pending", name)
+		assert.Equalf(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance, dnsidlog.LogEventRevocation}, pendingTypes(got), "%s pending", name)
+		assert.Equalf(t, registry.DNSPending, got.DNS, "%s dns", name)
+		assert.Equalf(t, 1, got.Pending[0].Attempts, "%s: the failed lookup is counted", name)
 	}
+}
+
+// pendingTypes is the types of the status's pending entries, in order.
+func pendingTypes(status *registry.AgentStatus) []dnsidlog.LogEventType {
+	types := []dnsidlog.LogEventType{}
+	for _, p := range status.Pending {
+		types = append(types, p.Type)
+	}
+	return types
 }
 
 // straddlingJournal runs after once, the next time Pending or List
@@ -157,6 +168,7 @@ func TestStatusAndListStraddleAReregistration(t *testing.T) {
 			assert.Equal(t, agent.StreamID, status.Agent.StreamID, "the new agent")
 			assert.False(t, status.Agent.Cancelled)
 			assert.Empty(t, status.Pending, "as read before its submit")
+			assert.Equal(t, registry.DNSNone, status.DNS, "the new agent's row was not read")
 		})
 		t.Run(name+" as the ended agent's last row leaves", func(t *testing.T) {
 			j := &straddlingJournal{Journal: registry.NewMemoryJournal()}
@@ -182,6 +194,7 @@ func TestStatusAndListStraddleAReregistration(t *testing.T) {
 			assert.Equal(t, agent.StreamID, status.Agent.StreamID, "the new agent")
 			assert.Equal(t, dnsidlog.AgentStateProvisioning, status.Agent.State)
 			assert.Empty(t, status.Pending, "the ended agent's row is not the new agent's")
+			assert.Equal(t, registry.DNSNone, status.DNS, "nor does it make the new agent's DNS pending")
 		})
 	}
 }

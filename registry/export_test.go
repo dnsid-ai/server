@@ -86,3 +86,22 @@ func IssuanceHead(fqdn string, l LoggedEntry) (*ChainHead, error) {
 func PrepareIssuance(ctx context.Context, r *Registry, agent *Agent, at time.Time) ([]byte, error) {
 	return r.prepareIssuance(ctx, agent, at)
 }
+
+// HoldAgent claims fqdn as a call writing its log entry does, and returns
+// the release.
+func HoldAgent(r *Registry, fqdn string) func() {
+	if !r.claim(fqdn) {
+		panic("registry: " + fqdn + " is held")
+	}
+	return func() { r.release(fqdn) }
+}
+
+// IssueHeld journals entry as fqdn's ISSUANCE and resumes it, for a caller
+// that holds fqdn.
+func IssueHeld(ctx context.Context, r *Registry, fqdn string, entry []byte) error {
+	if err := r.journalEntry(ctx, fqdn, 0, dnsidlog.LogEventIssuance, entry, r.logSize.Load()); err != nil {
+		return err
+	}
+	_, _, err := r.resume(ctx, fqdn)
+	return err
+}

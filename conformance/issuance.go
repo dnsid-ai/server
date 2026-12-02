@@ -52,6 +52,16 @@ const (
 	submissionLogged dnsid.SubmissionState = "logged"
 )
 
+// submissionResult is the events route's answer. dnsid-go's names the
+// final event reference lr, so the runner reads its own.
+type submissionResult struct {
+	State     dnsid.SubmissionState `json:"state"`
+	EntryHash string                `json:"entry_hash"`
+	Index     *uint64               `json:"index,omitempty"`
+	KeyID     string                `json:"key_id,omitempty"`
+	EventRef  string                `json:"event_ref,omitempty"`
+}
+
 // registeredAt reads the agent, keeps its record and returns its
 // created_at in UTC.
 func (w *world) registeredAt(ctx context.Context) (time.Time, error) {
@@ -328,7 +338,7 @@ func (w *world) answersLogged(want int) error {
 	if w.bodyErr != nil {
 		return fmt.Errorf("%s body is not the expected JSON: %w", w.what, w.bodyErr)
 	}
-	var result dnsid.SubmissionResult
+	var result submissionResult
 	if err := json.Unmarshal(w.raw, &result); err != nil {
 		return fmt.Errorf("%s returned a body that is not a submission result: %w", w.what, err)
 	}
@@ -341,29 +351,29 @@ func (w *world) answersLogged(want int) error {
 	if result.Index == nil {
 		return fmt.Errorf("%s returned no index", w.what)
 	}
-	if result.LogRef == "" {
-		return fmt.Errorf("%s returned no lr", w.what)
+	if result.EventRef == "" {
+		return fmt.Errorf("%s returned no event_ref", w.what)
 	}
 	stream, err := c2sptlog.ParseReference(w.issuanceLR)
 	if err != nil {
 		return fmt.Errorf("the runner holds no stream reference for the entry: %w", err)
 	}
-	if err := finalRef(w.what, "lr", result.LogRef, stream, *result.Index); err != nil {
+	if err := finalRef(w.what, "event_ref", result.EventRef, stream, *result.Index); err != nil {
 		return err
 	}
 	w.submission = &result
 	return nil
 }
 
-// finalRef checks that lr, the field what returned, is the final event
+// finalRef checks that value, the field what returned, is the final event
 // reference stream@index.
-func finalRef(what, field, lr string, stream c2sptlog.Reference, index uint64) error {
-	ref, at, err := c2sptlog.ParseFinalEventRef(dnsidlog.LogRef(lr))
+func finalRef(what, field, value string, stream c2sptlog.Reference, index uint64) error {
+	ref, at, err := c2sptlog.ParseFinalEventRef(dnsidlog.LogRef(value))
 	if err != nil {
-		return fmt.Errorf("%s returned %s %q, which is not a final event reference: %w", what, field, lr, err)
+		return fmt.Errorf("%s returned %s %q, which is not a final event reference: %w", what, field, value, err)
 	}
 	if ref.String() != stream.String() || at != index {
-		return fmt.Errorf("%s returned %s %q, want %s@%d", what, field, lr, stream, index)
+		return fmt.Errorf("%s returned %s %q, want %s@%d", what, field, value, stream, index)
 	}
 	return nil
 }
@@ -371,7 +381,7 @@ func finalRef(what, field, lr string, stream c2sptlog.Reference, index uint64) e
 // answersQueued checks the events route's acknowledgement: the status
 // is want, the body is a submission result in state queued whose
 // entry_hash is the SHA-256 of the bytes submitted, with no index and no
-// lr yet.
+// event_ref yet.
 func (w *world) answersQueued(want int) error {
 	if err := w.answers(want); err != nil {
 		return err
@@ -379,7 +389,7 @@ func (w *world) answersQueued(want int) error {
 	if w.bodyErr != nil {
 		return fmt.Errorf("%s body is not the expected JSON: %w", w.what, w.bodyErr)
 	}
-	var result dnsid.SubmissionResult
+	var result submissionResult
 	if err := json.Unmarshal(w.raw, &result); err != nil {
 		return fmt.Errorf("%s returned a body that is not a submission result: %w", w.what, err)
 	}
@@ -389,8 +399,8 @@ func (w *world) answersQueued(want int) error {
 	if hash := dnsidcrypto.EntryHash(w.entry); result.EntryHash != hash {
 		return fmt.Errorf("%s returned entry_hash %q, want %s, the SHA-256 of the entry submitted", w.what, result.EntryHash, hash)
 	}
-	if result.Index != nil || result.LogRef != "" {
-		return fmt.Errorf("%s returned an index or an lr with state queued", w.what)
+	if result.Index != nil || result.EventRef != "" {
+		return fmt.Errorf("%s returned an index or an event_ref with state queued", w.what)
 	}
 	return nil
 }
@@ -403,8 +413,9 @@ var (
 )
 
 // readStatusUntilHead reads the agent's status until its chain_head is an
-// entry of type typ, keeping the last answer for the next step. A status
-// that does not answer 200 ends it at once.
+// entry of type typ and its dns is a settled value, keeping the last
+// answer for the next step; the registry moves the head before it finishes
+// the entry's DNS. A status that does not answer 200 ends it at once.
 func (w *world) readStatusUntilHead(ctx context.Context, typ string) error {
 	deadline := time.Now().Add(headWithin)
 	for {
@@ -415,11 +426,12 @@ func (w *world) readStatusUntilHead(ctx context.Context, typ string) error {
 			return err
 		}
 		got, _ := w.field("chain_head.type")
-		if got == typ {
+		dns, _ := w.field("dns")
+		if got == typ && (dns == "none" || dns == "published" || dns == "withdrawn") {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s still returned chain_head.type %v after %s, want %s", w.what, got, headWithin, typ)
+			return fmt.Errorf("%s still returned chain_head.type %v with dns %v after %s, want %s and dns not pending", w.what, got, dns, headWithin, typ)
 		}
 		select {
 		case <-ctx.Done():
@@ -443,7 +455,7 @@ func (w *world) headIsLastEntry(ctx context.Context) error {
 		Head *struct {
 			Type  dnsidlog.LogEventType `json:"type"`
 			Index *uint64               `json:"index"`
-			LR    string                `json:"lr"`
+			Ref   string                `json:"event_ref"`
 		} `json:"chain_head"`
 	}
 	if err := json.Unmarshal(w.raw, &status); err != nil || status.Head == nil || status.Head.Index == nil {
@@ -463,7 +475,7 @@ func (w *world) headIsLastEntry(ctx context.Context) error {
 	if head.Type != event.Type || *head.Index != last.Index {
 		return fmt.Errorf("%s returned chain_head %s at index %d, want the stream's last entry, %s at index %d", what, head.Type, *head.Index, event.Type, last.Index)
 	}
-	if err := finalRef(what, "chain_head.lr", head.LR, w.tlog, last.Index); err != nil {
+	if err := finalRef(what, "chain_head.event_ref", head.Ref, w.tlog, last.Index); err != nil {
 		return err
 	}
 	if w.entry == nil || entryType(w.entry) != head.Type {
@@ -472,7 +484,7 @@ func (w *world) headIsLastEntry(ctx context.Context) error {
 	if !bytes.Equal(last.Entry, w.entry) {
 		return fmt.Errorf("the %s at index %d under %s is not the entry the runner submitted", head.Type, last.Index, w.tlog.LogPrefix)
 	}
-	w.submission = &dnsid.SubmissionResult{State: submissionLogged, EntryHash: dnsidcrypto.EntryHash(w.entry), Index: head.Index, LogRef: head.LR}
+	w.submission = &submissionResult{State: submissionLogged, EntryHash: dnsidcrypto.EntryHash(w.entry), Index: head.Index, EventRef: head.Ref}
 	return nil
 }
 
@@ -496,9 +508,9 @@ func (w *world) answersSameResult(want int) error {
 	if err := w.answersLogged(want); err != nil {
 		return err
 	}
-	if got := w.submission; got.EntryHash != before.EntryHash || *got.Index != *before.Index || got.LogRef != before.LogRef {
-		return fmt.Errorf("%s returned entry_hash %q, index %d and lr %q, want %q, %d and %q as before", w.what,
-			got.EntryHash, *got.Index, got.LogRef, before.EntryHash, *before.Index, before.LogRef)
+	if got := w.submission; got.EntryHash != before.EntryHash || *got.Index != *before.Index || got.EventRef != before.EventRef {
+		return fmt.Errorf("%s returned entry_hash %q, index %d and event_ref %q, want %q, %d and %q as before", w.what,
+			got.EntryHash, *got.Index, got.EventRef, before.EntryHash, *before.Index, before.EventRef)
 	}
 	return nil
 }
@@ -521,4 +533,60 @@ func (w *world) activated(ctx context.Context) error {
 		return err
 	}
 	return w.headIsLastEntry(ctx)
+}
+
+// listsSubmitted is the Then that the status the runner last read lists
+// the entry it last submitted, of type typ, in pending_entries with its
+// hash, seq and event ID, or names it as chain_head, since the append may
+// be done by the time of the read.
+func (w *world) listsSubmitted(typ string) error {
+	if err := w.answers(http.StatusOK); err != nil {
+		return err
+	}
+	if w.entry == nil {
+		return errors.New("the runner submitted no entry: the scenario submits one first")
+	}
+	var status struct {
+		Pending []struct {
+			Type      string  `json:"type"`
+			Seq       *uint64 `json:"seq"`
+			EventID   string  `json:"event_id"`
+			EntryHash string  `json:"entry_hash"`
+			QueuedAt  string  `json:"queued_at"`
+			Attempts  *int    `json:"attempts"`
+		} `json:"pending_entries"`
+		Head *struct {
+			Type      string `json:"type"`
+			EntryHash string `json:"entry_hash"`
+		} `json:"chain_head"`
+	}
+	if err := json.Unmarshal(w.raw, &status); err != nil {
+		return fmt.Errorf("%s body is not an agent: %w", w.what, err)
+	}
+	if status.Pending == nil {
+		return fmt.Errorf("%s returned no pending_entries", w.what)
+	}
+	hash := dnsidcrypto.EntryHash(w.entry)
+	if h := status.Head; h != nil && h.Type == typ && h.EntryHash == hash {
+		return nil
+	}
+	for _, e := range status.Pending {
+		if e.Type != typ || e.EntryHash != hash {
+			continue
+		}
+		if e.Seq == nil || e.EventID == "" || e.QueuedAt == "" || e.Attempts == nil {
+			return fmt.Errorf("%s lists the %s without seq, event_id, queued_at or attempts", w.what, typ)
+		}
+		return nil
+	}
+	return fmt.Errorf("%s lists no %s with entry_hash %s in pending_entries, nor as chain_head", w.what, typ, hash)
+}
+
+// headNamesHash is the Then that the status the runner last read names in
+// chain_head.entry_hash the hash of the entry it last submitted.
+func (w *world) headNamesHash() error {
+	if w.entry == nil {
+		return errors.New("the runner submitted no entry: the scenario submits one first")
+	}
+	return w.expect("chain_head.entry_hash", dnsidcrypto.EntryHash(w.entry))
 }

@@ -154,8 +154,8 @@ paths:
         `domain_outside_zone`, `domain_reserved` (the entity or the external
         URL's host), `apex_needs_address` (a zone's own name while the
         external URL's host is a name), `invalid_public_key` or
-        `invalid_capabilities_url`, or 409 with `agent_exists` when the name
-        is taken.
+        `invalid_capabilities_url`, or `bad_request` for a body the contract
+        does not allow, or 409 with `agent_exists` when the name is taken.
       tags: [agents]
       requestBody:
         required: true
@@ -182,6 +182,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          $ref: "#/components/responses/Busy"
         default:
           $ref: "#/components/responses/Error"
 
@@ -220,7 +222,8 @@ paths:
         reason the request gave, one of the specification's codes. An agent
         whose ISSUANCE entry is submitted gets a REVOCATION entry after the
         state changes; one with nothing submitted is cancelled. The same
-        reason again answers the same; another is 409 `wrong_state`.
+        reason again answers the same; another is 409 `wrong_state`, except
+        for a cancelled agent, which answers the same for any reason.
       tags: [agents]
       parameters:
         - $ref: "#/components/parameters/fqdn"
@@ -248,6 +251,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/LifecycleConflict"
+        "503":
+          $ref: "#/components/responses/Busy"
         default:
           $ref: "#/components/responses/Error"
 
@@ -282,6 +287,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/LifecycleConflict"
+        "503":
+          $ref: "#/components/responses/Busy"
         default:
           $ref: "#/components/responses/Error"
 
@@ -314,6 +321,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/LifecycleConflict"
+        "503":
+          $ref: "#/components/responses/Busy"
         default:
           $ref: "#/components/responses/Error"
 
@@ -416,7 +425,7 @@ paths:
         after the registry's clock nor before the entry it follows, and its
         signatures must verify. A KEY_ROTATION's new key becomes the one
         key at `ku` once the entry is in the log; until then the status
-        route reports `chain_record_status` `key_rotation_pending`. A
+        route lists it in `pending_entries`. A
         KEY_ROTATION is 409 `wrong_state` for an agent that is not ACTIVE,
         when the key it replaces is no longer current, or when it does not
         follow the last entry submitted for the agent. A rotation already in
@@ -456,7 +465,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: The agent's state does not allow this entry (`wrong_state`), or another request holds the agent (`submission_busy`), which the client retries with the same bytes.
+          description: The agent's state does not allow this entry (`wrong_state`).
           content:
             application/json:
               schema:
@@ -468,7 +477,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
-          description: "`tlog_unavailable`: the accepted ISSUANCE could not be read back. Retry with the exact bytes. Initial acceptance waits for journaling, not contact with the log."
+          description: "`tlog_unavailable`: the accepted ISSUANCE could not be read back; retry with the exact bytes. `submission_busy` is as on every write route (see the `Busy` response). Initial acceptance waits for journaling, not contact with the log."
           content:
             application/json:
               schema:
@@ -539,7 +548,13 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     LifecycleConflict:
-      description: The agent's state does not allow this transition, or `stream_id` is not the name's current agent's stream (`wrong_state`); or another request holds the agent (`submission_busy`), and the client retries.
+      description: The agent's state does not allow this transition, or `stream_id` is not the name's current agent's stream (`wrong_state`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Busy:
+      description: "`submission_busy`: the handler's answer when the request ends while it waits for another call holding the agent. The route waits with no deadline of the server's, so this answer usually reaches no one. A client that waits gets the route's own answer within the server's write timeout (30 s in the reference server). Past it, the connection drops with no answer and the write might still be applied, so the client reads the agent's status, or lists the agents if its registration named no `fqdn`."
       content:
         application/json:
           schema:
@@ -630,6 +645,8 @@ components:
 
     CreateAgentRequest:
       type: object
+      additionalProperties: false
+      description: A member the contract does not define is 400 `bad_request`.
       properties:
         fqdn:
           type: string
@@ -698,26 +715,24 @@ components:
           format: date-time
         record:
           $ref: "#/components/schemas/Record"
-        dns_published:
-          type: boolean
-          description: |
-            Whether the agent's state calls for its record in DNS: true
-            when ACTIVE, and when PROVISIONING with its ISSUANCE submitted.
+        dns:
+          $ref: "#/components/schemas/DNSState"
         chain_head:
           $ref: "#/components/schemas/ChainHead"
-        chain_record_status:
-          type: string
-          enum: [issuance_pending, key_rotation_pending, active, revocation_pending, revoked, retirement_pending, retired]
+        pending_entries:
+          type: array
           description: |
-            Where the agent's log entries stand: `issuance_pending`,
-            `key_rotation_pending`, `revocation_pending` or
-            `retirement_pending` while the registry
-            holds that entry and has not finished it, named for the last one
-            when several wait; `active`, `revoked` or `retired` once
-            `chain_head` is the agent's last entry; absent while the agent
-            has no entry, before its ISSUANCE is submitted or after a
-            cancel. A client can poll this field instead of resubmitting the
-            entry.
+            The entries the registry holds for the agent past `chain_head`,
+            and any it holds at the head's seq with another event ID, oldest
+            first; empty when there are none. A client polls this list and
+            `chain_head` instead of resubmitting an entry. A read racing a
+            revoke or retire can miss its entry, with `dns` `pending`, or,
+            when the entry also reached the head between the journal read
+            and the agent read while its DNS write failed, with `dns`
+            settled; a later
+            read shows the entry here or at the head.
+          items:
+            $ref: "#/components/schemas/PendingEntry"
       required:
         - fqdn
         - fqdn_display
@@ -727,7 +742,8 @@ components:
         - last_transition_at
         - created_at
         - record
-        - dns_published
+        - dns
+        - pending_entries
 
     RegisteredAgent:
       description: The agent a registration created, with its prepared ISSUANCE entry.
@@ -759,6 +775,8 @@ components:
 
     RevokeRequest:
       type: object
+      additionalProperties: false
+      description: A member the contract does not define is 400 `bad_request`.
       properties:
         reason:
           $ref: "#/components/schemas/RevocationReason"
@@ -766,6 +784,8 @@ components:
 
     PrepareKeyRotationRequest:
       type: object
+      additionalProperties: false
+      description: A member the contract does not define is 400 `bad_request`.
       properties:
         previous_key_id:
           type: string
@@ -779,6 +799,45 @@ components:
       type: string
       enum: [queued, logged]
 
+    DNSState:
+      type: string
+      enum: [none, pending, published, withdrawn]
+      description: |
+        Where the agent's records stand in DNS. `none` before anything was
+        written: the agent is PROVISIONING with no ISSUANCE submitted, or
+        was cancelled. `pending` until the registry has finished every
+        entry it holds for the agent, DNS write included, and while the
+        state is not the one `chain_head` implies; it can be `pending` with
+        `pending_entries` empty, since the registry keeps an entry that is
+        the head until DNS matches it. Then `published` for an ACTIVE agent
+        and `withdrawn` for a REVOKED or RETIRED one. A client can query
+        DNS itself.
+
+    PendingEntry:
+      type: object
+      description: An entry the registry holds for the agent and has not finished.
+      properties:
+        type:
+          $ref: "#/components/schemas/LogEventType"
+        seq:
+          type: integer
+          format: uint64
+          description: The entry's seq in the agent's stream, 0 for the ISSUANCE.
+        event_id:
+          type: string
+          description: The entry's logical event ID, as `chain_head.event_id` defines it.
+        entry_hash:
+          type: string
+          description: The lowercase hex SHA-256 of the entry's exact bytes, as the submit answered it.
+        queued_at:
+          type: string
+          format: date-time
+          description: When the registry took the entry.
+        attempts:
+          type: integer
+          description: How many attempts to finish the entry have failed, a failed DNS write counted on the agent's last entry; a client can stop waiting on its own deadline.
+      required: [type, seq, event_id, entry_hash, queued_at, attempts]
+
     LogEventType:
       type: string
       enum: [ISSUANCE, KEY_ROTATION, REVOCATION, RETIREMENT]
@@ -789,10 +848,17 @@ components:
       properties:
         type:
           $ref: "#/components/schemas/LogEventType"
+        seq:
+          type: integer
+          format: uint64
+          description: The entry's seq in the agent's stream, 0 for the ISSUANCE.
         index:
           type: integer
           format: uint64
           description: The entry's index in the log.
+        entry_hash:
+          type: string
+          description: The lowercase hex SHA-256 of the entry's exact bytes; absent on a head finished before the registry kept it.
         event_id:
           type: string
           description: |
@@ -801,10 +867,10 @@ components:
             zero byte, and the entry's signing bytes, which leave out its
             signatures. Signatures do not change it, so a client compares it
             with its own entry's to tell when that entry is the head.
-        lr:
+        event_ref:
           type: string
           description: The entry's final event reference, `<lr>@<index>`.
-      required: [type, index, event_id, lr]
+      required: [type, seq, index, event_id, event_ref]
 
     PreparedEntry:
       type: string
@@ -834,8 +900,8 @@ components:
         key_id:
           type: string
           description: The new key's `kid`; present when a logged entry is a KEY_ROTATION.
-        lr:
+        event_ref:
           type: string
-          description: The entry's final event reference; present when `state` is `logged`.
+          description: The entry's final event reference, `<lr>@<index>`; present when `state` is `logged`.
       required: [state, entry_hash]
 

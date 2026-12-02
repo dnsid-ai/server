@@ -67,12 +67,12 @@ func (e issuanceEntry) VisitPrepareIssuanceResponse(w http.ResponseWriter) error
 // log, and 200 logged with its index and reference after; the client
 // reads the index from the status route's chain_head, or gets it by
 // sending the same bytes again. A body over the entry size is 400; what
-// the registry refuses is 404 not_found, 409 wrong_state, or
-// submission_busy while another call holds the agent before the entry is
-// journaled, 422 invalid_entry, preparation_mismatch or
-// signature_invalid, and 503 tlog_unavailable when an accepted ISSUANCE
-// cannot be read back; initial acceptance waits for journaling, not
-// contact with the log.
+// the registry refuses is 404 not_found, 409 wrong_state, 422
+// invalid_entry, preparation_mismatch or signature_invalid, 503
+// tlog_unavailable when an accepted ISSUANCE cannot be read back, and 503
+// submission_busy when the request ends while another call holds the
+// agent; initial acceptance waits for journaling, not contact
+// with the log.
 func (s *server) SubmitEntry(ctx context.Context, req generated.SubmitEntryRequestObject) (generated.SubmitEntryResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -96,7 +96,7 @@ func (s *server) SubmitEntry(ctx context.Context, req generated.SubmitEntryReque
 		State:     generated.SubmissionStateLogged,
 		EntryHash: result.EntryHash,
 		Index:     &result.Index,
-		Lr:        &result.LogRef,
+		EventRef:  &result.LogRef,
 	}
 	if result.KeyID != "" {
 		logged.KeyId = &result.KeyID
@@ -131,8 +131,7 @@ func (s *server) refuseSubmit(ctx context.Context, err error, fqdn string) (gene
 	case errors.Is(err, registry.ErrSignatureInvalid):
 		return unprocessable(keySignatureInvalid)
 	case errors.Is(err, registry.ErrEntryBusy):
-		return generated.SubmitEntry409JSONResponse(s.codes.body(keyEntryBusy,
-			"a submission for this agent is in progress; retry with the same bytes")), nil
+		return generated.SubmitEntry503JSONResponse(s.codes.body(keyEntryBusy, "another call holds this agent; retry with the same bytes")), nil
 	case errors.Is(err, registry.ErrLogUnavailable):
 		if r, ok := ctx.Value(requestKey{}).(*http.Request); ok {
 			s.codes.logFailure(r, http.StatusServiceUnavailable, err)

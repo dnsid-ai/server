@@ -140,9 +140,9 @@ func TestCreateAgent(t *testing.T) {
 	assert.Equal(t, agent.StreamID, created.StreamId)
 	assert.Equal(t, generated.AgentStatePROVISIONING, created.State)
 	assert.False(t, created.Cancelled)
-	assert.False(t, created.DnsPublished, "nothing is published before the ISSUANCE is submitted")
+	assert.Equal(t, generated.DNSStateNone, created.Dns, "nothing is published before the ISSUANCE is submitted")
 	assert.Nil(t, created.ChainHead)
-	assert.Nil(t, created.ChainRecordStatus)
+	assert.Empty(t, created.PendingEntries)
 	assert.Nil(t, created.RevocationReason)
 	require.NotNil(t, created.DisplayName)
 	assert.Equal(t, "Alice's agent", *created.DisplayName)
@@ -469,7 +469,7 @@ func TestGetAgent(t *testing.T) {
 	assert.False(t, detail.Cancelled)
 	assert.WithinDuration(t, t0, detail.LastTransitionAt, 0)
 	assert.Nil(t, detail.RevocationReason)
-	assert.False(t, detail.DnsPublished, "nothing is published before the ISSUANCE is submitted")
+	assert.Equal(t, generated.DNSStateNone, detail.Dns, "nothing is published before the ISSUANCE is submitted")
 	assert.WithinDuration(t, t0, detail.CreatedAt, 0)
 	assert.Equal(t, "example.test", detail.Record.Gi)
 	assert.Equal(t, "https://"+fqdn+"/.well-known/jwks.json", detail.Record.Ku)
@@ -483,35 +483,45 @@ func TestGetAgent(t *testing.T) {
 	}
 }
 
-// TestGetAgentChainHead: the status reports the agent's chain head
-// with the index and lr a resubmit would answer, and chain_record_status
-// named for the last entry still pending, or for the head once none is.
+// TestGetAgentChainHead: the status lists the submitted ISSUANCE as
+// pending with its hash, then reports it as the chain head with the
+// index and event reference a resubmit answers, and dns follows.
 func TestGetAgentChainHead(t *testing.T) {
 	h, r, _ := issuanceServer(t, openTLog(t))
 	prepared, lr := prepare(t, h)
 	detail := agentStatus(t, h)
 	assert.Nil(t, detail.ChainHead, "prepared")
-	assert.Nil(t, detail.ChainRecordStatus, "prepared")
-	assert.False(t, detail.DnsPublished, "prepared")
+	assert.Empty(t, detail.PendingEntries, "prepared")
+	assert.Equal(t, generated.DNSStateNone, detail.Dns, "prepared")
 	entry := countersign(t, lr, prepared)
-	resp, _ := postEntry(t, h, issuanceFQDN, "events", entry)
+	resp, raw := postEntry(t, h, issuanceFQDN, "events", entry)
 	require.Equal(t, http.StatusAccepted, resp.StatusCode)
+	var queued generated.SubmissionResult
+	require.NoError(t, json.Unmarshal(raw, &queued))
 	detail = agentStatus(t, h)
 	assert.Nil(t, detail.ChainHead)
-	assert.Equal(t, "issuance_pending", record(detail))
-	assert.True(t, detail.DnsPublished, "published from the journal write")
+	require.Len(t, detail.PendingEntries, 1)
+	pending := detail.PendingEntries[0]
+	assert.Equal(t, generated.LogEventTypeISSUANCE, pending.Type)
+	assert.Equal(t, uint64(0), pending.Seq)
+	assert.Equal(t, queued.EntryHash, pending.EntryHash, "the hash the 202 named")
+	assert.Equal(t, eventID(t, lr, entry), pending.EventId)
+	assert.Equal(t, 0, pending.Attempts)
+	assert.False(t, pending.QueuedAt.IsZero())
+	assert.Equal(t, generated.DNSStatePending, detail.Dns, "published from the journal write, finished with the row")
 	runRegistry(t, r)
 	waitLogged(t, h)
 	detail = agentStatus(t, h)
-	assert.Equal(t, "active", record(detail))
-	assert.True(t, detail.DnsPublished)
-	resp, raw := postEntry(t, h, issuanceFQDN, "events", entry)
+	assert.Empty(t, detail.PendingEntries)
+	assert.Equal(t, generated.DNSStatePublished, detail.Dns)
+	resp, raw = postEntry(t, h, issuanceFQDN, "events", entry)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var accepted generated.SubmissionResult
 	require.NoError(t, json.Unmarshal(raw, &accepted))
 	require.NotNil(t, accepted.Index)
-	require.NotNil(t, accepted.Lr)
-	assert.Equal(t, generated.ChainHead{Type: generated.LogEventTypeISSUANCE, Index: *accepted.Index, EventId: eventID(t, lr, entry), Lr: *accepted.Lr}, *detail.ChainHead, "what a resubmit answers")
+	require.NotNil(t, accepted.EventRef)
+	hash := queued.EntryHash
+	assert.Equal(t, generated.ChainHead{Type: generated.LogEventTypeISSUANCE, Seq: 0, Index: *accepted.Index, EventId: eventID(t, lr, entry), EntryHash: &hash, EventRef: *accepted.EventRef}, *detail.ChainHead, "what a resubmit answers")
 
 	t.Run("revoked after the 202", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
@@ -528,7 +538,9 @@ func TestGetAgentChainHead(t *testing.T) {
 		assert.Equal(t, generated.AgentStateREVOKED, detail.State)
 		require.NotNil(t, detail.ChainHead, "the revoke's walk appends both entries")
 		assert.Equal(t, generated.LogEventTypeREVOCATION, detail.ChainHead.Type)
-		assert.Equal(t, "revoked", record(detail))
+		assert.Equal(t, uint64(1), detail.ChainHead.Seq)
+		assert.Empty(t, detail.PendingEntries)
+		assert.Equal(t, generated.DNSStateWithdrawn, detail.Dns)
 	})
 	t.Run("revoked after the 202 while the log fails", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
@@ -540,7 +552,8 @@ func TestGetAgentChainHead(t *testing.T) {
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
 		detail := agentStatus(t, h)
 		assert.Nil(t, detail.ChainHead)
-		assert.Equal(t, "revocation_pending", record(detail), "the last queued entry names it")
+		assert.Equal(t, []string{"ISSUANCE", "REVOCATION"}, pendingTypes(detail), "both queued, oldest first")
+		assert.Equal(t, generated.DNSStatePending, detail.Dns)
 	})
 	t.Run("revoked while the log fails", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t)}
@@ -553,7 +566,11 @@ func TestGetAgentChainHead(t *testing.T) {
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
 		detail := agentStatus(t, h)
 		assert.Equal(t, issued, detail.ChainHead, "the head stays at the ISSUANCE")
-		assert.Equal(t, "revocation_pending", record(detail))
+		assert.Equal(t, []string{"REVOCATION"}, pendingTypes(detail))
+		require.Len(t, detail.PendingEntries, 1)
+		assert.Equal(t, uint64(1), detail.PendingEntries[0].Seq)
+		assert.Positive(t, detail.PendingEntries[0].Attempts, "the failed append is counted")
+		assert.Equal(t, generated.DNSStatePending, detail.Dns)
 	})
 	t.Run("cancelled", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
@@ -561,7 +578,8 @@ func TestGetAgentChainHead(t *testing.T) {
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
 		detail := agentStatus(t, h)
 		assert.Nil(t, detail.ChainHead)
-		assert.Nil(t, detail.ChainRecordStatus, "a cancel writes no entry")
+		assert.Empty(t, detail.PendingEntries, "a cancel writes no entry")
+		assert.Equal(t, generated.DNSStateNone, detail.Dns, "nothing was ever written")
 	})
 }
 
@@ -579,7 +597,7 @@ func (l *refusingLog) Append(ctx context.Context, entry []byte) (uint64, error) 
 }
 
 // TestGetAgentKeyRotationPending: while a KEY_ROTATION is journaled
-// and the log refuses it, the status says key_rotation_pending, keeps the
+// and the log refuses it, the status lists it as pending, keeps the
 // ISSUANCE as the head with its event ID, and ku serves the old key.
 func TestGetAgentKeyRotationPending(t *testing.T) {
 	l := &refusingLog{Log: openTLog(t)}
@@ -591,7 +609,7 @@ func TestGetAgentKeyRotationPending(t *testing.T) {
 	resp, body := postEntry(t, h, issuanceFQDN, "events", signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", nil))
 	require.Equalf(t, http.StatusAccepted, resp.StatusCode, "body: %s", body)
 	detail := agentStatus(t, h)
-	assert.Equal(t, "key_rotation_pending", record(detail))
+	assert.Equal(t, []string{"KEY_ROTATION"}, pendingTypes(detail))
 	assert.Equal(t, generated.AgentStateACTIVE, detail.State)
 	require.NotNil(t, detail.ChainHead)
 	assert.Equal(t, *issued, *detail.ChainHead, "the ISSUANCE stays the head")
@@ -601,12 +619,13 @@ func TestGetAgentKeyRotationPending(t *testing.T) {
 	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), agent.OperationalKey.KID(), "ku serves the old key")
 }
 
-// record is the status's chain_record_status, empty when absent.
-func record(detail generated.Agent) string {
-	if detail.ChainRecordStatus == nil {
-		return ""
+// pendingTypes is the types of the status's pending entries, in order.
+func pendingTypes(detail generated.Agent) []string {
+	types := []string{}
+	for _, e := range detail.PendingEntries {
+		types = append(types, string(e.Type))
 	}
-	return string(*detail.ChainRecordStatus)
+	return types
 }
 
 // TestGetAgentAfterTransition drives the agent on through the store,
@@ -632,12 +651,21 @@ func TestGetAgentAfterTransition(t *testing.T) {
 		assert.Equal(t, generated.AgentStateACTIVE, detail.State)
 		assert.WithinDuration(t, t1, detail.LastTransitionAt, 0)
 		assert.WithinDuration(t, t0, detail.CreatedAt, 0, "created_at does not move")
-		assert.True(t, detail.DnsPublished)
+		assert.Equal(t, generated.DNSStatePublished, detail.Dns)
+		assert.Equal(t, []any{}, raw["pending_entries"], "an empty list, never null")
 		assert.NotContains(t, raw, "display_name", "no display name was given")
 	})
 
 	t2 := t1.Add(time.Minute)
 	require.NoError(t, agent.Revoke("keyCompromise", t2))
+	require.NoError(t, store.UpdateAgent(t.Context(), agent))
+
+	t.Run("revoked, REVOCATION unfinished", func(t *testing.T) {
+		detail, _ := decodeAgent(t, getAgent(t, h, fqdn))
+		assert.Equal(t, generated.DNSStatePending, detail.Dns, "the head is still the ISSUANCE")
+	})
+
+	agent.Head = &registry.ChainHead{Type: dnsidlog.LogEventRevocation, Sequence: 1, EventID: "revoked"}
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 
 	t.Run("revoked", func(t *testing.T) {
@@ -647,7 +675,7 @@ func TestGetAgentAfterTransition(t *testing.T) {
 		require.NotNil(t, detail.RevocationReason)
 		assert.Equal(t, generated.RevocationReasonKeyCompromise, *detail.RevocationReason)
 		assert.WithinDuration(t, t2, detail.LastTransitionAt, 0)
-		assert.False(t, detail.DnsPublished, "a revoked agent's records are withdrawn")
+		assert.Equal(t, generated.DNSStateWithdrawn, detail.Dns, "a revoked agent's records are withdrawn")
 	})
 }
 

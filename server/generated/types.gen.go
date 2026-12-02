@@ -8,39 +8,6 @@ import (
 	"time"
 )
 
-// Defines values for AgentChainRecordStatus.
-const (
-	AgentChainRecordStatusActive             AgentChainRecordStatus = "active"
-	AgentChainRecordStatusIssuancePending    AgentChainRecordStatus = "issuance_pending"
-	AgentChainRecordStatusKeyRotationPending AgentChainRecordStatus = "key_rotation_pending"
-	AgentChainRecordStatusRetired            AgentChainRecordStatus = "retired"
-	AgentChainRecordStatusRetirementPending  AgentChainRecordStatus = "retirement_pending"
-	AgentChainRecordStatusRevocationPending  AgentChainRecordStatus = "revocation_pending"
-	AgentChainRecordStatusRevoked            AgentChainRecordStatus = "revoked"
-)
-
-// Valid indicates whether the value is a known member of the AgentChainRecordStatus enum.
-func (e AgentChainRecordStatus) Valid() bool {
-	switch e {
-	case AgentChainRecordStatusActive:
-		return true
-	case AgentChainRecordStatusIssuancePending:
-		return true
-	case AgentChainRecordStatusKeyRotationPending:
-		return true
-	case AgentChainRecordStatusRetired:
-		return true
-	case AgentChainRecordStatusRetirementPending:
-		return true
-	case AgentChainRecordStatusRevocationPending:
-		return true
-	case AgentChainRecordStatusRevoked:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for AgentState.
 const (
 	AgentStateACTIVE       AgentState = "ACTIVE"
@@ -65,6 +32,30 @@ func (e AgentState) Valid() bool {
 	case AgentStateREVOKED:
 		return true
 	case AgentStateVERIFYING:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DNSState.
+const (
+	DNSStateNone      DNSState = "none"
+	DNSStatePending   DNSState = "pending"
+	DNSStatePublished DNSState = "published"
+	DNSStateWithdrawn DNSState = "withdrawn"
+)
+
+// Valid indicates whether the value is a known member of the DNSState enum.
+func (e DNSState) Valid() bool {
+	switch e {
+	case DNSStateNone:
+		return true
+	case DNSStatePending:
+		return true
+	case DNSStatePublished:
+		return true
+	case DNSStateWithdrawn:
 		return true
 	default:
 		return false
@@ -104,39 +95,6 @@ func (e LogEventType) Valid() bool {
 	case LogEventTypeRETIREMENT:
 		return true
 	case LogEventTypeREVOCATION:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for RegisteredAgentChainRecordStatus.
-const (
-	RegisteredAgentChainRecordStatusActive             RegisteredAgentChainRecordStatus = "active"
-	RegisteredAgentChainRecordStatusIssuancePending    RegisteredAgentChainRecordStatus = "issuance_pending"
-	RegisteredAgentChainRecordStatusKeyRotationPending RegisteredAgentChainRecordStatus = "key_rotation_pending"
-	RegisteredAgentChainRecordStatusRetired            RegisteredAgentChainRecordStatus = "retired"
-	RegisteredAgentChainRecordStatusRetirementPending  RegisteredAgentChainRecordStatus = "retirement_pending"
-	RegisteredAgentChainRecordStatusRevocationPending  RegisteredAgentChainRecordStatus = "revocation_pending"
-	RegisteredAgentChainRecordStatusRevoked            RegisteredAgentChainRecordStatus = "revoked"
-)
-
-// Valid indicates whether the value is a known member of the RegisteredAgentChainRecordStatus enum.
-func (e RegisteredAgentChainRecordStatus) Valid() bool {
-	switch e {
-	case RegisteredAgentChainRecordStatusActive:
-		return true
-	case RegisteredAgentChainRecordStatusIssuancePending:
-		return true
-	case RegisteredAgentChainRecordStatusKeyRotationPending:
-		return true
-	case RegisteredAgentChainRecordStatusRetired:
-		return true
-	case RegisteredAgentChainRecordStatusRetirementPending:
-		return true
-	case RegisteredAgentChainRecordStatusRevocationPending:
-		return true
-	case RegisteredAgentChainRecordStatusRevoked:
 		return true
 	default:
 		return false
@@ -195,29 +153,36 @@ type Agent struct {
 	Cancelled bool `json:"cancelled"`
 
 	// ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
-	ChainHead *ChainHead `json:"chain_head,omitempty"`
+	ChainHead   *ChainHead `json:"chain_head,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	DisplayName *string    `json:"display_name,omitempty"`
 
-	// ChainRecordStatus Where the agent's log entries stand: `issuance_pending`,
-	// `key_rotation_pending`, `revocation_pending` or
-	// `retirement_pending` while the registry
-	// holds that entry and has not finished it, named for the last one
-	// when several wait; `active`, `revoked` or `retired` once
-	// `chain_head` is the agent's last entry; absent while the agent
-	// has no entry, before its ISSUANCE is submitted or after a
-	// cancel. A client can poll this field instead of resubmitting the
-	// entry.
-	ChainRecordStatus *AgentChainRecordStatus `json:"chain_record_status,omitempty"`
-	CreatedAt         time.Time               `json:"created_at"`
-	DisplayName       *string                 `json:"display_name,omitempty"`
-
-	// DnsPublished Whether the agent's state calls for its record in DNS: true
-	// when ACTIVE, and when PROVISIONING with its ISSUANCE submitted.
-	DnsPublished bool   `json:"dns_published"`
-	Fqdn         string `json:"fqdn"`
+	// Dns Where the agent's records stand in DNS. `none` before anything was
+	// written: the agent is PROVISIONING with no ISSUANCE submitted, or
+	// was cancelled. `pending` until the registry has finished every
+	// entry it holds for the agent, DNS write included, and while the
+	// state is not the one `chain_head` implies; it can be `pending` with
+	// `pending_entries` empty, since the registry keeps an entry that is
+	// the head until DNS matches it. Then `published` for an ACTIVE agent
+	// and `withdrawn` for a REVOKED or RETIRED one. A client can query
+	// DNS itself.
+	Dns  DNSState `json:"dns"`
+	Fqdn string   `json:"fqdn"`
 
 	// FqdnDisplay The Unicode form of `fqdn`.
 	FqdnDisplay      string    `json:"fqdn_display"`
 	LastTransitionAt time.Time `json:"last_transition_at"`
+
+	// PendingEntries The entries the registry holds for the agent past `chain_head`,
+	// and any it holds at the head's seq with another event ID, oldest
+	// first; empty when there are none. A client polls this list and
+	// `chain_head` instead of resubmitting an entry. A read racing a
+	// revoke or retire can miss its entry, with `dns` `pending`, or,
+	// when the entry also reached the head between the journal read
+	// and the agent read while its DNS write failed, with `dns`
+	// settled; a later
+	// read shows the entry here or at the head.
+	PendingEntries []PendingEntry `json:"pending_entries"`
 
 	// Record The values of the agent's `_dnsid` record, keyed by the tag each fills.
 	Record Record `json:"record"`
@@ -232,17 +197,6 @@ type Agent struct {
 	StreamId string `json:"stream_id"`
 }
 
-// AgentChainRecordStatus Where the agent's log entries stand: `issuance_pending`,
-// `key_rotation_pending`, `revocation_pending` or
-// `retirement_pending` while the registry
-// holds that entry and has not finished it, named for the last one
-// when several wait; `active`, `revoked` or `retired` once
-// `chain_head` is the agent's last entry; absent while the agent
-// has no entry, before its ISSUANCE is submitted or after a
-// cancel. A client can poll this field instead of resubmitting the
-// entry.
-type AgentChainRecordStatus string
-
 // AgentListResponse defines model for AgentListResponse.
 type AgentListResponse struct {
 	Agents []Agent `json:"agents"`
@@ -256,6 +210,9 @@ type AgentState string
 
 // ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
 type ChainHead struct {
+	// EntryHash The lowercase hex SHA-256 of the entry's exact bytes; absent on a head finished before the registry kept it.
+	EntryHash *string `json:"entry_hash,omitempty"`
+
 	// EventId The entry's logical event ID as the c2sp-tlog log method defines
 	// it: the base64url, unpadded, SHA-256 of `dnsid-c2sp-event-v1`, a
 	// zero byte, and the entry's signing bytes, which leave out its
@@ -263,15 +220,18 @@ type ChainHead struct {
 	// with its own entry's to tell when that entry is the head.
 	EventId string `json:"event_id"`
 
+	// EventRef The entry's final event reference, `<lr>@<index>`.
+	EventRef string `json:"event_ref"`
+
 	// Index The entry's index in the log.
 	Index uint64 `json:"index"`
 
-	// Lr The entry's final event reference, `<lr>@<index>`.
-	Lr   string       `json:"lr"`
+	// Seq The entry's seq in the agent's stream, 0 for the ISSUANCE.
+	Seq  uint64       `json:"seq"`
 	Type LogEventType `json:"type"`
 }
 
-// CreateAgentRequest defines model for CreateAgentRequest.
+// CreateAgentRequest A member the contract does not define is 400 `bad_request`.
 type CreateAgentRequest struct {
 	// CapabilitiesUrl An optional HTTPS URL to the agent's capabilities document,
 	// published in the record's `cu` tag. It must be absolute, with no
@@ -298,6 +258,17 @@ type CreateAgentRequest struct {
 	PublicKey *map[string]interface{} `json:"public_key,omitempty"`
 }
 
+// DNSState Where the agent's records stand in DNS. `none` before anything was
+// written: the agent is PROVISIONING with no ISSUANCE submitted, or
+// was cancelled. `pending` until the registry has finished every
+// entry it holds for the agent, DNS write included, and while the
+// state is not the one `chain_head` implies; it can be `pending` with
+// `pending_entries` empty, since the registry keeps an entry that is
+// the head until DNS matches it. Then `published` for an ACTIVE agent
+// and `withdrawn` for a REVOKED or RETIRED one. A client can query
+// DNS itself.
+type DNSState string
+
 // ErrorResponse defines model for ErrorResponse.
 type ErrorResponse struct {
 	// Error A stable code, such as `wrong_state`.
@@ -318,7 +289,26 @@ type HealthResponseStatus string
 // LogEventType defines model for LogEventType.
 type LogEventType string
 
-// PrepareKeyRotationRequest defines model for PrepareKeyRotationRequest.
+// PendingEntry An entry the registry holds for the agent and has not finished.
+type PendingEntry struct {
+	// Attempts How many attempts to finish the entry have failed, a failed DNS write counted on the agent's last entry; a client can stop waiting on its own deadline.
+	Attempts int `json:"attempts"`
+
+	// EntryHash The lowercase hex SHA-256 of the entry's exact bytes, as the submit answered it.
+	EntryHash string `json:"entry_hash"`
+
+	// EventId The entry's logical event ID, as `chain_head.event_id` defines it.
+	EventId string `json:"event_id"`
+
+	// QueuedAt When the registry took the entry.
+	QueuedAt time.Time `json:"queued_at"`
+
+	// Seq The entry's seq in the agent's stream, 0 for the ISSUANCE.
+	Seq  uint64       `json:"seq"`
+	Type LogEventType `json:"type"`
+}
+
+// PrepareKeyRotationRequest A member the contract does not define is 400 `bad_request`.
 type PrepareKeyRotationRequest struct {
 	// PreviousKeyId The RFC 7638 thumbprint or the `kid` of the current operational key, the one being rotated out.
 	PreviousKeyId string `json:"previous_key_id"`
@@ -368,25 +358,21 @@ type RegisteredAgent struct {
 	Cancelled bool `json:"cancelled"`
 
 	// ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
-	ChainHead *ChainHead `json:"chain_head,omitempty"`
+	ChainHead   *ChainHead `json:"chain_head,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	DisplayName *string    `json:"display_name,omitempty"`
 
-	// ChainRecordStatus Where the agent's log entries stand: `issuance_pending`,
-	// `key_rotation_pending`, `revocation_pending` or
-	// `retirement_pending` while the registry
-	// holds that entry and has not finished it, named for the last one
-	// when several wait; `active`, `revoked` or `retired` once
-	// `chain_head` is the agent's last entry; absent while the agent
-	// has no entry, before its ISSUANCE is submitted or after a
-	// cancel. A client can poll this field instead of resubmitting the
-	// entry.
-	ChainRecordStatus *RegisteredAgentChainRecordStatus `json:"chain_record_status,omitempty"`
-	CreatedAt         time.Time                         `json:"created_at"`
-	DisplayName       *string                           `json:"display_name,omitempty"`
-
-	// DnsPublished Whether the agent's state calls for its record in DNS: true
-	// when ACTIVE, and when PROVISIONING with its ISSUANCE submitted.
-	DnsPublished bool   `json:"dns_published"`
-	Fqdn         string `json:"fqdn"`
+	// Dns Where the agent's records stand in DNS. `none` before anything was
+	// written: the agent is PROVISIONING with no ISSUANCE submitted, or
+	// was cancelled. `pending` until the registry has finished every
+	// entry it holds for the agent, DNS write included, and while the
+	// state is not the one `chain_head` implies; it can be `pending` with
+	// `pending_entries` empty, since the registry keeps an entry that is
+	// the head until DNS matches it. Then `published` for an ACTIVE agent
+	// and `withdrawn` for a REVOKED or RETIRED one. A client can query
+	// DNS itself.
+	Dns  DNSState `json:"dns"`
+	Fqdn string   `json:"fqdn"`
 
 	// FqdnDisplay The Unicode form of `fqdn`.
 	FqdnDisplay string `json:"fqdn_display"`
@@ -397,6 +383,17 @@ type RegisteredAgent struct {
 	// events route.
 	IssuanceEntry    []byte    `json:"issuance_entry"`
 	LastTransitionAt time.Time `json:"last_transition_at"`
+
+	// PendingEntries The entries the registry holds for the agent past `chain_head`,
+	// and any it holds at the head's seq with another event ID, oldest
+	// first; empty when there are none. A client polls this list and
+	// `chain_head` instead of resubmitting an entry. A read racing a
+	// revoke or retire can miss its entry, with `dns` `pending`, or,
+	// when the entry also reached the head between the journal read
+	// and the agent read while its DNS write failed, with `dns`
+	// settled; a later
+	// read shows the entry here or at the head.
+	PendingEntries []PendingEntry `json:"pending_entries"`
 
 	// Record The values of the agent's `_dnsid` record, keyed by the tag each fills.
 	Record Record `json:"record"`
@@ -411,21 +408,10 @@ type RegisteredAgent struct {
 	StreamId string `json:"stream_id"`
 }
 
-// RegisteredAgentChainRecordStatus Where the agent's log entries stand: `issuance_pending`,
-// `key_rotation_pending`, `revocation_pending` or
-// `retirement_pending` while the registry
-// holds that entry and has not finished it, named for the last one
-// when several wait; `active`, `revoked` or `retired` once
-// `chain_head` is the agent's last entry; absent while the agent
-// has no entry, before its ISSUANCE is submitted or after a
-// cancel. A client can poll this field instead of resubmitting the
-// entry.
-type RegisteredAgentChainRecordStatus string
-
 // RevocationReason The specification's revocation reason codes.
 type RevocationReason string
 
-// RevokeRequest defines model for RevokeRequest.
+// RevokeRequest A member the contract does not define is 400 `bad_request`.
 type RevokeRequest struct {
 	// Reason The specification's revocation reason codes.
 	Reason RevocationReason `json:"reason"`
@@ -436,14 +422,14 @@ type SubmissionResult struct {
 	// EntryHash The lowercase hex SHA-256 of the exact bytes submitted.
 	EntryHash string `json:"entry_hash"`
 
+	// EventRef The entry's final event reference, `<lr>@<index>`; present when `state` is `logged`.
+	EventRef *string `json:"event_ref,omitempty"`
+
 	// Index The entry's index in the log; present when `state` is `logged`.
 	Index *uint64 `json:"index,omitempty"`
 
 	// KeyId The new key's `kid`; present when a logged entry is a KEY_ROTATION.
-	KeyId *string `json:"key_id,omitempty"`
-
-	// Lr The entry's final event reference; present when `state` is `logged`.
-	Lr    *string         `json:"lr,omitempty"`
+	KeyId *string         `json:"key_id,omitempty"`
 	State SubmissionState `json:"state"`
 }
 
@@ -464,6 +450,9 @@ type StreamId = string
 
 // BadRequest defines model for BadRequest.
 type BadRequest = ErrorResponse
+
+// Busy defines model for Busy.
+type Busy = ErrorResponse
 
 // Error defines model for Error.
 type Error = ErrorResponse

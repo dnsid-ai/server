@@ -77,14 +77,14 @@ const (
 	logRef         = "c2sp-tlog:public:" + stubTLogPrefix + "#" + stubStream
 	agentName      = `"fqdn":"` + stubFQDN + `","fqdn_display":"` + stubFQDN + `","stream_id":"` + stubStream + `"`
 	agentRecord    = `"record":{"v":"dnsid-draft-01","ku":"` + jwksURL + `","ek":"` + entityKeyURL + `","su":"` + statusURL + `","lr":"` + logRef + `","gi":"` + stubEntity + `"}`
-	provisioning   = `{` + agentName + `,"state":"PROVISIONING","cancelled":false,"last_transition_at":"2026-10-14T12:00:00Z","created_at":"2026-10-14T12:00:00Z",` + agentRecord + `,"dns_published":false}`
+	provisioning   = `{` + agentName + `,"state":"PROVISIONING","cancelled":false,"last_transition_at":"2026-10-14T12:00:00Z","created_at":"2026-10-14T12:00:00Z",` + agentRecord + `,"dns":"none","pending_entries":[]}`
 	created        = provisioning
-	ready          = `{` + agentName + `,"state":"ACTIVE","cancelled":false,"last_transition_at":"2026-10-14T12:01:00Z","created_at":"2026-10-14T12:00:00Z",` + agentRecord + `,"dns_published":true}`
+	ready          = `{` + agentName + `,"state":"ACTIVE","cancelled":false,"last_transition_at":"2026-10-14T12:01:00Z","created_at":"2026-10-14T12:00:00Z",` + agentRecord + `,"dns":"published","pending_entries":[]}`
 	activeDocument = `{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"}`
 	badRequest     = `{"error":"bad_request","message":"the body is not the request shape"}`
 	invalidCursor  = `{"error":"invalid_cursor","message":"not a cursor this registry issued"}`
 	listEntry      = provisioning
-	otherEntry     = `{"fqdn":"other.agents.test","fqdn_display":"other.agents.test","stream_id":"b3RoZXI","state":"PROVISIONING","cancelled":false,"last_transition_at":"2026-10-14T12:00:00Z","created_at":"2026-10-14T12:00:00Z","record":{},"dns_published":false}`
+	otherEntry     = `{"fqdn":"other.agents.test","fqdn_display":"other.agents.test","stream_id":"b3RoZXI","state":"PROVISIONING","cancelled":false,"last_transition_at":"2026-10-14T12:00:00Z","created_at":"2026-10-14T12:00:00Z","record":{},"dns":"none","pending_entries":[]}`
 )
 
 // stubRegistrar answers the routes agent-register, agent-jwks,
@@ -151,10 +151,13 @@ type stubRegistrar struct {
 func registrationStatus(raw []byte) int {
 	var req struct {
 		FQDN            string          `json:"fqdn"`
+		DisplayName     string          `json:"display_name"`
 		CapabilitiesURL string          `json:"capabilities_url"`
 		PublicKey       json.RawMessage `json:"public_key"`
 	}
-	if err := json.Unmarshal(raw, &req); err != nil {
+	strict := json.NewDecoder(bytes.NewReader(raw))
+	strict.DisallowUnknownFields()
+	if err := strict.Decode(&req); err != nil {
 		return http.StatusBadRequest
 	}
 	if req.FQDN != "" {
@@ -564,8 +567,8 @@ func TestRegisterApex(t *testing.T) {
 	}{
 		"refused":         {stubRegistrar{apexZone: "other.test"}, "HTTP 400"},
 		"another name":    {stubRegistrar{apexZone: "x." + stubZone}, `fqdn "` + stubFQDN + `", want "x.` + stubZone + `" as --apex-zone names it`},
-		"not published":   {stubRegistrar{apexZone: stubFQDN, active: answer{http.StatusOK, replace(ready, `"dns_published":true`, `"dns_published":false`)}}, `dns_published "false", want "true"`},
-		"published early": {stubRegistrar{apexZone: stubFQDN, status: answer{http.StatusOK, replace(provisioning, `"dns_published":false`, `"dns_published":true`)}}, `dns_published "true", want "false"`},
+		"not published":   {stubRegistrar{apexZone: stubFQDN, active: answer{http.StatusOK, replace(ready, `"dns":"published"`, `"dns":"withdrawn"`)}}, `dns "withdrawn", want "published"`},
+		"published early": {stubRegistrar{apexZone: stubFQDN, status: answer{http.StatusOK, replace(provisioning, `"dns":"none"`, `"dns":"published"`)}}, `dns "published", want "none"`},
 		"not a DNS name":  {stubRegistrar{apexZone: "not a zone"}, "is not a DNS name"},
 	}
 	for name, tc := range cases {
@@ -897,15 +900,14 @@ func issuanceEntry(t *testing.T, lr, domain, governance string, at time.Time, op
 	return client.PreparedEntryBytes(ctx, prepared)
 }
 
-// withHead adds the ISSUANCE as chain_head, and chain_record_status
-// active, to an ACTIVE agent, as a registry reports them once the entry
-// is in the log.
+// withHead adds the ISSUANCE as chain_head to an ACTIVE agent, as a
+// registry reports it once the entry is in the log.
 func (s *stubRegistrar) withHead(a answer) answer {
 	if s.issuance == nil || s.issuance.entry == nil || !strings.Contains(a.body, `"state":"ACTIVE"`) {
 		return a
 	}
 	index := strconv.FormatUint(s.issuance.index, 10)
-	a.body = `{"chain_head":{"type":"ISSUANCE","index":` + index + `,"lr":"` + s.preparedLogRef() + `@` + index + `"},"chain_record_status":"active",` + strings.TrimPrefix(a.body, "{")
+	a.body = `{"chain_head":{"type":"ISSUANCE","seq":0,"index":` + index + `,"entry_hash":"` + dnsidcrypto.EntryHash(s.issuance.entry) + `","event_ref":"` + s.preparedLogRef() + `@` + index + `"},` + strings.TrimPrefix(a.body, "{")
 	return a
 }
 
@@ -944,7 +946,7 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 			return
 		}
 		result := func(status int, index uint64) {
-			write(w, answer{status, `{"state":"logged","entry_hash":"` + dnsidcrypto.EntryHash(entry) + `","index":` + strconv.FormatUint(index, 10) + `,"lr":"` + lr + `@` + strconv.FormatUint(index, 10) + `"}`})
+			write(w, answer{status, `{"state":"logged","entry_hash":"` + dnsidcrypto.EntryHash(entry) + `","index":` + strconv.FormatUint(index, 10) + `,"event_ref":"` + lr + `@` + strconv.FormatUint(index, 10) + `"}`})
 		}
 		queued := func() {
 			write(w, answer{http.StatusAccepted, `{"state":"queued","entry_hash":"` + dnsidcrypto.EntryHash(entry) + `"}`})

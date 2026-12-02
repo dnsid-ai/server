@@ -22,18 +22,17 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
-// EventType names what a transition was, in the reference contract's
-// vocabulary, so a reader of a timeline sees the names dnsid-go's
-// clients use.
+// EventType names what a transition was, in the specification's state
+// names.
 type EventType string
 
 // The event types a transition of this registry can have.
 const (
-	// EventCreated is the registration: PENDING to PROVISIONING, with the
-	// records published.
+	// EventCreated is the registration: PENDING to PROVISIONING, with
+	// nothing written to DNS.
 	EventCreated EventType = "CREATED"
-	// EventReady is activation: the agent entered ACTIVE.
-	EventReady EventType = "READY"
+	// EventActive is activation: the agent entered ACTIVE.
+	EventActive EventType = "ACTIVE"
 	// EventRevoked is a revocation, from any state that is not terminal.
 	EventRevoked EventType = "REVOKED"
 	// EventRetired is a retirement from ACTIVE.
@@ -59,14 +58,14 @@ type Event struct {
 	RevocationReason string
 }
 
-// Type is the event's type: CREATED for the registration, and READY,
+// Type is the event's type: CREATED for the registration, and ACTIVE,
 // REVOKED or RETIRED by the state entered otherwise.
 func (e Event) Type() EventType {
 	switch {
 	case e.From == dnsidlog.AgentStatePending && e.To == dnsidlog.AgentStateProvisioning:
 		return EventCreated
 	case e.To == dnsidlog.AgentStateActive:
-		return EventReady
+		return EventActive
 	case e.To == dnsidlog.AgentStateRevoked:
 		return EventRevoked
 	case e.To == dnsidlog.AgentStateRetired:
@@ -77,34 +76,18 @@ func (e Event) Type() EventType {
 	}
 }
 
-// LogEventType is the transparency log entry the transition calls for:
-// ISSUANCE on entering ACTIVE, REVOCATION on entering REVOKED and
-// RETIREMENT on entering RETIRED. It is empty for a transition with no
-// entry, such as registration.
-func (e Event) LogEventType() dnsidlog.LogEventType {
-	switch e.To {
-	case dnsidlog.AgentStateActive:
-		return dnsidlog.LogEventIssuance
-	case dnsidlog.AgentStateRevoked:
-		return dnsidlog.LogEventRevocation
-	case dnsidlog.AgentStateRetired:
-		return dnsidlog.LogEventRetirement
-	default:
-		return ""
-	}
-}
-
 // EventSink receives an event for every transition, registration
 // included, after the store transaction that made it has committed. It
 // is a replaceable part: the log plugin writes each event to the
 // server's log, and nil means none. The registry stores no events.
 type EventSink interface {
 	// Emit is called once per committed transition, on the request that
-	// made it, so it returns quickly and reports its own failures: the
-	// transition has happened whatever Emit does. It can be called from
-	// several goroutines at once, and two transitions of one agent can
-	// reach it in either order; an event is lost if the process stops
-	// between the commit and the call.
+	// made it; for any transition but CREATED the registry still holds the
+	// agent, so Emit must not write for it. It returns quickly and reports
+	// its own failures: the transition has happened whatever Emit does. It
+	// can be called from several goroutines at once, and two transitions of
+	// one agent can reach it in either order; an event is lost if the
+	// process stops between the commit and the call.
 	Emit(ctx context.Context, e Event)
 }
 
@@ -148,15 +131,12 @@ func NewLogEventSink(logger *slog.Logger) *LogEventSink {
 func (s *LogEventSink) ApplyLogger(logger *slog.Logger) { s.logger = logger }
 
 // Emit writes the event as one line: its type, the agent, the two
-// states, the time in RFC 3339, and the reason and log entry type when
-// the transition has them.
+// states, the time in RFC 3339, and the reason when the transition has
+// one.
 func (s *LogEventSink) Emit(ctx context.Context, e Event) {
 	attrs := []any{"agent", e.FQDN, "from", e.From, "to", e.To, "at", e.At.UTC().Format(time.RFC3339Nano)}
 	if e.RevocationReason != "" {
 		attrs = append(attrs, "reason", e.RevocationReason)
-	}
-	if t := e.LogEventType(); t != "" {
-		attrs = append(attrs, "log_entry", t)
 	}
 	s.logger.InfoContext(ctx, "event "+string(e.Type()), attrs...)
 }

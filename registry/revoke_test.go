@@ -163,7 +163,7 @@ func TestRevoke(t *testing.T) {
 	assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
 	assert.Equal(t, "keyCompromise", agent.RevocationReason)
 	assert.Equal(t, 1, s.provider.removes, "the records were withdrawn")
-	assert.Equal(t, []registry.EventType{registry.EventCreated, registry.EventReady, registry.EventRevoked}, s.sink.types())
+	assert.Equal(t, []registry.EventType{registry.EventCreated, registry.EventActive, registry.EventRevoked}, s.sink.types())
 
 	assertLogSize(t, l, 2)
 	found := entriesOf(t, l, dnsidlog.LogEventRevocation)

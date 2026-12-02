@@ -134,3 +134,23 @@ func TestResumeRefusesAnotherEntryAtTheHead(t *testing.T) {
 	}
 	assert.Empty(t, l.entries, "nothing appended")
 }
+
+// TestSubmittedIgnoresAPreviousRegistration: a queue read before a
+// re-registration can hold the previous stream's ISSUANCE, which answers
+// nothing for the new agent.
+func TestSubmittedIgnoresAPreviousRegistration(t *testing.T) {
+	const fqdn = "alice.agents.example.test"
+	r, _, store := transitionRegistry(t)
+	a := store.agents[fqdn]
+	previous := *a
+	previous.StreamID = "previousstream"
+	entry, err := r.prepareIssuance(t.Context(), &previous, r.now())
+	require.NoError(t, err)
+	row := &PendingEntry{FQDN: fqdn, Sequence: 0, Type: dnsidlog.LogEventIssuance, Entry: entry}
+	_, ok, err := r.submitted(t.Context(), a, []*PendingEntry{row}, entry)
+	require.NoError(t, err)
+	assert.False(t, ok, "the previous stream's row does not match")
+	_, ok, err = r.submitted(t.Context(), a, []*PendingEntry{row}, []byte(`{}`))
+	require.NoError(t, err, "nor does it refuse other bytes")
+	assert.False(t, ok)
+}

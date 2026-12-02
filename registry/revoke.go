@@ -71,7 +71,7 @@ func (r *Registry) revoke(ctx context.Context, fqdn, streamID, reason string, ca
 	}
 	return r.withProjectedAgent(ctx, fqdn, streamID, func(agent *Agent, queue []*PendingEntry) (*Agent, error) {
 		refused := &TransitionError{From: agent.State, To: dnsidlog.AgentStateRevoked}
-		if cancel && slices.ContainsFunc(queue, func(e *PendingEntry) bool { return e.Type == dnsidlog.LogEventIssuance }) {
+		if cancel && agent.Head == nil && slices.ContainsFunc(queue, func(e *PendingEntry) bool { return e.Type == dnsidlog.LogEventIssuance }) {
 			return nil, fmt.Errorf("%w: %w", ErrIssuanceInProgress, refused)
 		}
 		if cancel && (agent.Head != nil || len(queue) > 0) {

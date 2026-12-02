@@ -360,7 +360,10 @@ func TestSubmitKeyRotation(t *testing.T) {
 	assert.Equal(t, testkeys.Public(t, "ed25519-a"), s.agent(t).OperationalKey.Public(), "the old key until the log holds the entry")
 	status, err := s.r.Status(ctx, recordFQDN)
 	require.NoError(t, err)
-	assert.Equal(t, dnsidlog.LogEventKeyRotation, status.Pending)
+	require.Len(t, status.Pending, 1)
+	assert.Equal(t, registry.PendingPosition{Type: dnsidlog.LogEventKeyRotation, Sequence: 1, EventID: id, EntryHash: dnsidcrypto.EntryHash(entry), QueuedAt: status.Pending[0].QueuedAt}, status.Pending[0])
+	assert.False(t, status.Pending[0].QueuedAt.IsZero())
+	assert.Equal(t, registry.DNSPending, status.DNS)
 	assertLogSize(t, l, 1)
 
 	again, err := s.r.Submit(ctx, recordFQDN, entry)
@@ -433,7 +436,7 @@ func TestSubmitKeyRotationLogRefuses(t *testing.T) {
 	assert.Equal(t, dnsidlog.LogEventIssuance, stored.Head.Type)
 	status, err := s.r.Status(ctx, recordFQDN)
 	require.NoError(t, err)
-	assert.Equal(t, dnsidlog.LogEventKeyRotation, status.Pending)
+	assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventKeyRotation}, pendingTypes(status))
 
 	_, err = s.r.PrepareKeyRotation(ctx, recordFQDN, testkeys.Thumbprint(t, "ed25519-a"), registry.OperationalKey{})
 	require.ErrorIs(t, err, registry.ErrStaleKey, "the projected key is the new one")
@@ -489,7 +492,7 @@ func TestSubmitKeyRotationWaitsForTheClaim(t *testing.T) {
 	assert.Equal(t, registry.SubmissionQueued, got.result.State)
 	status, err := s.r.Status(ctx, recordFQDN)
 	require.NoError(t, err)
-	assert.Equal(t, dnsidlog.LogEventKeyRotation, status.Pending, "journaled behind the ISSUANCE")
+	assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventKeyRotation}, pendingTypes(status), "journaled behind the ISSUANCE")
 }
 
 // TestSubmitKeyRotationRefused: each refusal journals nothing, changes

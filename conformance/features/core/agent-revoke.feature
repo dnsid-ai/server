@@ -22,10 +22,16 @@ Feature: agent-revoke
   stream is no longer the name's current one is refused with 409
   wrong_state and leaves the newer registration as it was.
 
+  The status route's dns reads withdrawn once the REVOCATION is the
+  chain head and nothing is pending; a cancelled agent never had a record
+  written, so its dns reads none.
+
   A stream holds one REVOCATION, so revoking again with the same reason,
   or cancelling again, answers the same and changes nothing, and another
   reason is refused with 409 wrong_state. The routes are this server's
-  reference contract, so the statuses and codes are its choices.
+  reference contract, so the statuses and codes are its choices: 400
+  for a body it cannot use, a member the contract does not define
+  included.
 
   Background:
     Given the runner holds a fresh operational key
@@ -48,11 +54,12 @@ Feature: agent-revoke
   Scenario: the status of a revoked agent says so
     Given it has activated that agent through its ISSUANCE entry
     And it has revoked that agent with the reason "cessationOfOperation"
-    When it reads the status of that agent
+    When it reads the status of that agent until its chain head is the REVOCATION
     Then the registry answers 200 with:
       | state              | REVOKED              |
       | revocation_reason  | cessationOfOperation |
-      | dns_published      | false                |
+      | dns                | withdrawn            |
+      | pending_entries    | <empty>              |
       | last_transition_at | <non-empty>          |
       | revoked_at         | <absent>             |
 
@@ -64,7 +71,10 @@ Feature: agent-revoke
     Then it holds a REVOCATION entry for the agent after its ISSUANCE, with an inclusion proof the policy accepts and the reason keyCompromise
     When it reads the status of that agent until its chain head is the REVOCATION
     Then the registry answers 200 with:
-      | chain_record_status | revoked |
+      | chain_head.type     | REVOCATION |
+      | chain_head.seq      | 1          |
+      | dns                 | withdrawn  |
+      | pending_entries     | <empty>    |
     And its chain head is the last entry the stream holds for it
 
   @revoke-before-issuance
@@ -76,11 +86,12 @@ Feature: agent-revoke
       | cancelled | true            |
     When it reads the status of that agent
     Then the registry answers 200 with:
-      | state               | REVOKED              |
-      | cancelled           | true                 |
-      | revocation_reason   | <absent>             |
-      | chain_head          | <absent>             |
-      | chain_record_status | <absent>             |
+      | state             | REVOKED  |
+      | cancelled         | true     |
+      | revocation_reason | <absent> |
+      | chain_head        | <absent> |
+      | pending_entries   | <empty>  |
+      | dns               | none     |
     And the stream its status names holds no entry for that agent
 
   @jwks-tombstone
@@ -109,6 +120,14 @@ Feature: agent-revoke
   Scenario: a reason the contract does not define is refused
     When it revokes that agent with the reason "bored"
     Then the registry refuses with 400
+
+  @revoke-unknown-member
+  Scenario: a revoke body with a member the contract does not define is refused
+    When it revokes that agent with the reason "cessationOfOperation" and a member the contract does not define
+    Then the registry refuses with 400
+    When it reads the status of that agent
+    Then the registry answers 200 with:
+      | state | PROVISIONING |
 
   @cancel
   Scenario: a registration in progress is cancelled

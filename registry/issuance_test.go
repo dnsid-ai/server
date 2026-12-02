@@ -20,6 +20,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -415,4 +416,102 @@ func TestCreateRefusesEntityKey(t *testing.T) {
 	_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	assert.ErrorIs(t, err, registry.ErrInvalidOperationalKey)
 	assert.ErrorContains(t, err, "entity key")
+}
+
+// TestSubmitIssuanceWaitsForTheClaim: a first ISSUANCE submit while
+// another call holds the agent waits for it and then journals, and the
+// same bytes sent again while the agent is held answer without waiting.
+func TestSubmitIssuanceWaitsForTheClaim(t *testing.T) {
+	ctx := context.Background()
+	r, _, _, entry := recovering(t, openLog(t), nil)
+	release := registry.HoldAgent(r, recordFQDN)
+	submitted := make(chan error)
+	go func() {
+		result, err := r.Submit(ctx, recordFQDN, entry)
+		if err == nil && result.State != registry.SubmissionQueued {
+			err = fmt.Errorf("state %s, want queued", result.State)
+		}
+		submitted <- err
+	}()
+	select {
+	case err := <-submitted:
+		t.Fatalf("the submit answered while the agent was held: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	journaled, err := registry.Journaled(ctx, r, recordFQDN)
+	require.NoError(t, err)
+	assert.False(t, journaled, "nothing journaled while it waits")
+	release()
+	require.NoError(t, <-submitted)
+	journaled, err = registry.Journaled(ctx, r, recordFQDN)
+	require.NoError(t, err)
+	assert.True(t, journaled)
+
+	release = registry.HoldAgent(r, recordFQDN)
+	defer release()
+	result, err := r.Submit(ctx, recordFQDN, entry)
+	require.NoError(t, err, "journaled bytes answer without the claim")
+	assert.Equal(t, registry.SubmissionQueued, result.State)
+}
+
+// submittingSink submits each new agent's ISSUANCE from inside Emit.
+type submittingSink struct {
+	t    *testing.T
+	r    *registry.Registry
+	done chan error
+}
+
+func (s *submittingSink) Emit(ctx context.Context, e registry.Event) {
+	if e.From != dnsidlog.AgentStatePending {
+		return
+	}
+	prepared, err := s.r.PreparedIssuance(ctx, e.FQDN)
+	if err == nil {
+		bounded, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		_, err = s.r.Submit(bounded, e.FQDN, countersign(s.t, entryLR(s.t, prepared), prepared, operationalProvider(s.t)))
+	}
+	s.done <- err
+}
+
+// TestSubmitIssuanceFromTheCreatedSink: CREATED is emitted after the
+// registration releases the name, so a sink can submit the ISSUANCE.
+func TestSubmitIssuanceFromTheCreatedSink(t *testing.T) {
+	sink := &submittingSink{t: t, done: make(chan error, 1)}
+	sink.r = newRegistry(t, memoryStore(t), registry.Options{Entity: "example.test", ExternalURL: issuanceURL, TransparencyLog: openLog(t), Events: sink})
+	key, _ := publicJWK(t)
+	_, err := sink.r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	require.NoError(t, err)
+	require.NoError(t, <-sink.done)
+	journaled, err := registry.Journaled(context.Background(), sink.r, recordFQDN)
+	require.NoError(t, err)
+	assert.True(t, journaled)
+}
+
+// TestSubmitIssuanceFinishedWhileWaiting: a first submit that waits while
+// another call journals and logs the ISSUANCE answers logged, from a log
+// read made without the claim.
+func TestSubmitIssuanceFinishedWhileWaiting(t *testing.T) {
+	ctx := context.Background()
+	r, _, store, entry := recovering(t, openLog(t), nil)
+	release := registry.HoldAgent(r, recordFQDN)
+	type answer struct {
+		result *registry.Submission
+		err    error
+	}
+	submitted := make(chan answer)
+	go func() {
+		result, err := r.Submit(ctx, recordFQDN, entry)
+		submitted <- answer{result, err}
+	}()
+	time.Sleep(50 * time.Millisecond)
+	require.NoError(t, registry.IssueHeld(ctx, r, recordFQDN, entry))
+	release()
+	got := <-submitted
+	require.NoError(t, got.err)
+	assert.Equal(t, registry.SubmissionLogged, got.result.State)
+	agent, err := store.GetAgent(ctx, recordFQDN)
+	require.NoError(t, err)
+	require.NotNil(t, agent.Head)
+	assert.Equal(t, agent.Head.Index, got.result.Index)
 }

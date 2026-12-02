@@ -110,11 +110,17 @@ func issuanceServerWith(t *testing.T, l issuanceLog, codes ErrorCodes, journals 
 // returns the response with its body read, checked against the contract.
 func postEntry(t *testing.T, h http.Handler, fqdn, route string, body []byte) (*http.Response, []byte) {
 	t.Helper()
+	return postEntryWith(t, context.Background(), h, fqdn, route, body)
+}
+
+// postEntryWith is postEntry with the request's context.
+func postEntryWith(t *testing.T, ctx context.Context, h http.Handler, fqdn, route string, body []byte) (*http.Response, []byte) {
+	t.Helper()
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/v2/agent/"+fqdn+"/"+route, reader)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v2/agent/"+fqdn+"/"+route, reader)
 	req.Host = "registry.example.test"
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -200,7 +206,7 @@ func runRegistry(t *testing.T, r *registry.Registry) {
 }
 
 // waitLogged polls the agent's status until its chain head is the
-// ISSUANCE.
+// ISSUANCE and its DNS is no longer pending.
 func waitLogged(t *testing.T, h http.Handler) {
 	t.Helper()
 	require.Eventually(t, func() bool {
@@ -210,7 +216,7 @@ func waitLogged(t *testing.T, h http.Handler) {
 		h.ServeHTTP(rec, req)
 		var detail generated.Agent
 		return json.Unmarshal(rec.Body.Bytes(), &detail) == nil && detail.ChainHead != nil &&
-			detail.ChainHead.Type == generated.LogEventTypeISSUANCE
+			detail.ChainHead.Type == generated.LogEventTypeISSUANCE && detail.Dns != generated.DNSStatePending
 	}, 5*time.Second, 10*time.Millisecond)
 }
 
@@ -269,8 +275,8 @@ func TestIssuanceRoutes(t *testing.T) {
 	assert.Equal(t, dnsidcrypto.EntryHash(entry), queued.EntryHash)
 	assert.Nil(t, queued.Index)
 	assert.NotContains(t, string(body), `"index"`)
-	assert.NotContains(t, string(body), `"lr"`)
-	assert.Equal(t, "issuance_pending", record(agentStatus(t, h)))
+	assert.NotContains(t, string(body), `"event_ref"`)
+	assert.Equal(t, []string{"ISSUANCE"}, pendingTypes(agentStatus(t, h)))
 
 	runRegistry(t, r)
 	waitLogged(t, h)
@@ -282,14 +288,14 @@ func TestIssuanceRoutes(t *testing.T) {
 	assert.Equal(t, dnsidcrypto.EntryHash(entry), result.EntryHash)
 	require.NotNil(t, result.Index)
 	assert.Equal(t, uint64(0), *result.Index)
-	require.NotNil(t, result.Lr)
-	assert.Equal(t, lr+"@0", *result.Lr)
+	require.NotNil(t, result.EventRef)
+	assert.Equal(t, lr+"@0", *result.EventRef)
 	assert.Nil(t, result.KeyId, "an ISSUANCE names no key_id")
 
 	detail := agentStatus(t, h)
 	assert.Equal(t, generated.AgentStateACTIVE, detail.State)
 	assert.Equal(t, generated.AgentStateACTIVE, detail.State)
-	assert.True(t, detail.DnsPublished)
+	assert.Equal(t, generated.DNSStatePublished, detail.Dns)
 	_, doc, _ := fetchStatus(t, h, "registry.example.test", issuanceFQDN)
 	assert.Equal(t, dnsid.AgentStateActive, doc.State, "the su document follows")
 	bundle, err := l.ReadEntryBundle(context.Background(), 0, 1)
@@ -419,13 +425,22 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 				first <- resp.StatusCode
 			}()
 			<-j.started
-			busy := submitRefused(t, h, entry)
+			ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			resp, body := postEntryWith(t, ended, h, issuanceFQDN, "events", entry)
+			busy := sdkError(t, resp.StatusCode, body)
+			waited := make(chan int)
+			go func() {
+				resp, _ := postEntry(t, h, issuanceFQDN, "events", entry)
+				waited <- resp.StatusCode
+			}()
 			close(j.release)
 			require.Equal(t, http.StatusAccepted, <-first)
+			assert.Equal(t, http.StatusAccepted, <-waited, "a submit waits for the agent, then answers the bytes journaled")
 
 			runRegistry(t, r)
 			<-l.started
-			resp, body := postEntry(t, h, issuanceFQDN, "events", entry)
+			resp, body = postEntry(t, h, issuanceFQDN, "events", entry)
 			assert.Equalf(t, http.StatusAccepted, resp.StatusCode, "the same bytes during the append; body: %s", body)
 			close(l.release)
 			waitLogged(t, h)
@@ -434,12 +449,10 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 			return busy
 		}
 
-		busy := run(t, ErrorCodes{})
-		assert.Equal(t, http.StatusConflict, busy.StatusCode)
-		assert.Equal(t, "submission_busy", busy.Code, "bytes not yet journaled while the agent is held")
+		assertRetrySame(t, run(t, ErrorCodes{}), http.StatusServiceUnavailable, "submission_busy", dnsid.SubmissionStatePending)
 
 		t.Run("legacy", func(t *testing.T) {
-			assertRetrySame(t, run(t, legacyCodes(t)), http.StatusConflict, "TLOG_SUBMISSION_BUSY", dnsid.SubmissionStatePending)
+			assertRetrySame(t, run(t, legacyCodes(t)), http.StatusServiceUnavailable, "TLOG_SUBMISSION_BUSY", dnsid.SubmissionStatePending)
 		})
 	})
 
@@ -571,7 +584,8 @@ func TestSubmitKeyRotationRoute(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 	detail := agentStatus(t, h)
 	assert.Equal(t, eventID(t, entryLR(t, entry), entry), detail.ChainHead.EventId)
-	assert.Equal(t, "active", record(detail))
+	assert.Equal(t, uint64(1), detail.ChainHead.Seq)
+	assert.Empty(t, detail.PendingEntries, "a row the head covers is not pending")
 	assert.Equal(t, generated.AgentStateACTIVE, detail.State)
 	agent, err := r.Get(context.Background(), issuanceFQDN)
 	require.NoError(t, err)

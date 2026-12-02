@@ -43,7 +43,7 @@ func TestRetireRoute(t *testing.T) {
 	assert.Equal(t, detail, lifecycleAgent(t, got), "the retire answers the agent as the status route does")
 	assert.Equal(t, generated.AgentStateRETIRED, detail.State)
 	assert.Nil(t, detail.RevocationReason)
-	assert.False(t, detail.DnsPublished)
+	assert.Equal(t, generated.DNSStateWithdrawn, detail.Dns)
 	size, err := l.Size(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(2), size, "the ISSUANCE and the RETIREMENT")
@@ -110,8 +110,8 @@ func TestRetireRouteRefuses(t *testing.T) {
 		<-l.started
 		ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 		defer cancel()
-		status, body := lifecycleWith(t, ended, h, "retire", "")
-		assert.Equal(t, http.StatusConflict, status)
+		resp, body := lifecycleResponse(t, ended, h, "retire", "")
+		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 		assert.Equal(t, "submission_busy", errorCode(t, body))
 
 		waited := make(chan int)
@@ -149,7 +149,8 @@ func TestRetirePending(t *testing.T) {
 	require.Equalf(t, http.StatusOK, status, "body: %s", body)
 	got := lifecycleAgent(t, body)
 	assert.Equal(t, generated.AgentStateRETIRED, got.State)
-	assert.Equal(t, "retirement_pending", record(got))
+	assert.Equal(t, []string{"RETIREMENT"}, pendingTypes(got))
+	assert.Equal(t, generated.DNSStatePending, got.Dns, "the row stays until the entry is finished")
 	assert.Equal(t, generated.AgentStateRETIRED, agentStatus(t, h).State)
 
 	l.appendErr = nil
@@ -158,5 +159,6 @@ func TestRetirePending(t *testing.T) {
 	got = lifecycleAgent(t, body)
 	require.NotNil(t, got.ChainHead)
 	assert.Equal(t, generated.LogEventTypeRETIREMENT, got.ChainHead.Type)
-	assert.Equal(t, "retired", record(got))
+	assert.Empty(t, got.PendingEntries)
+	assert.Equal(t, generated.DNSStateWithdrawn, got.Dns)
 }

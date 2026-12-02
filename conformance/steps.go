@@ -81,7 +81,7 @@ type world struct {
 	carried    []byte
 	carriedErr error
 	entry      []byte
-	submission *dnsid.SubmissionResult
+	submission *submissionResult
 	// newKeys holds the key the agent rotates to, and rotation the
 	// KEY_ROTATION entry the registry last prepared; secondKeys and
 	// secondRotation are a second rotation prepared from the same head.
@@ -595,8 +595,8 @@ func (w *world) listsMetric(name string) error {
 
 // answersWith checks the status, then each row of the table against the
 // body: a field path such as record.ku and a literal value, or one of the
-// markers <non-empty>, <absent>, <normalised>, <as registered> and <that
-// zone>.
+// markers <non-empty>, <empty>, <absent>, <normalised>, <as registered>
+// and <that zone>.
 func (w *world) answersWith(want int, table *godog.Table) error {
 	if err := w.answers(want); err != nil {
 		return err
@@ -676,6 +676,15 @@ func (w *world) expect(path, want string) error {
 	case "<absent>":
 		if ok {
 			return fmt.Errorf("%s returned %s %v, want none", w.what, path, v)
+		}
+		return nil
+	case "<empty>":
+		list, isList := v.([]any)
+		if !ok || !isList {
+			return fmt.Errorf("%s returned no %s list", w.what, path)
+		}
+		if len(list) > 0 {
+			return fmt.Errorf("%s returned %s with %d entries, want none", w.what, path, len(list))
 		}
 		return nil
 	case "<normalised>":

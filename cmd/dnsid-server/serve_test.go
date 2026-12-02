@@ -810,8 +810,8 @@ func issueAgent(t *testing.T, addr, domain string) {
 	require.Equalf(t, http.StatusAccepted, status, "submit: %s", raw)
 	require.Eventually(t, func() bool {
 		_, detail := getAgent(t, addr, domain)
-		return detail.ChainHead != nil && detail.ChainHead.Type == generated.LogEventTypeISSUANCE
-	}, 5*time.Second, 10*time.Millisecond, "the ISSUANCE is accepted")
+		return detail.ChainHead != nil && detail.ChainHead.Type == generated.LogEventTypeISSUANCE && len(detail.PendingEntries) == 0 && detail.Dns == generated.DNSStatePublished
+	}, 5*time.Second, 10*time.Millisecond, "the ISSUANCE is finished")
 }
 
 // TestServeAddressRecord: each agent's name resolves to the external
@@ -840,7 +840,7 @@ func TestServeAddressRecord(t *testing.T) {
 				_, before = getAgent(t, addr, "other.agents.example.test")
 				issueAgent(t, addr, fqdn)
 			})
-			assert.False(t, before.DnsPublished, "nothing is published at registration")
+			assert.Equal(t, generated.DNSStateNone, before.Dns, "nothing is published at registration")
 			body, err := os.ReadFile(filepath.Join(data, zonesDir, "db.agents.example.test"))
 			require.NoError(t, err)
 			assert.Contains(t, string(body), tc.record)
@@ -951,7 +951,7 @@ dns:
 	})
 	assert.Equal(t, http.StatusOK, detailStatus)
 	assert.Equal(t, "apex.example.test", detail.Fqdn)
-	assert.True(t, detail.DnsPublished)
+	assert.Equal(t, generated.DNSStatePublished, detail.Dns)
 	body, err := os.ReadFile(filepath.Join(data, zonesDir, "db.apex.example.test"))
 	require.NoError(t, err)
 	assert.Contains(t, string(body), "apex.example.test.\t300\tIN\tA\t192.0.2.10\t; agent apex.example.test\n")

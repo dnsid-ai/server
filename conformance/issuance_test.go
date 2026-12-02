@@ -98,7 +98,7 @@ func TestIssuanceFails(t *testing.T) {
 		"events answers 201 logged":     {stubRegistrar{events: answer{http.StatusCreated, `{"state":"logged","entry_hash":"x","index":0}`}}, "returned HTTP 201 with no error code in the body, want 202", 0},
 		"replay answers another result": {stubRegistrar{replayDiffers: true}, `" as before`, 5},
 		"replay appends again":          {stubRegistrar{replayAppends: true}, "holds 2 ISSUANCE entries for " + stubFQDN + " in its stream, want exactly one", 5},
-		"status stays provisioning":     {stubRegistrar{active: answer{http.StatusOK, provisioning}}, "still returned chain_head.type <nil> after 200ms, want ISSUANCE", 4},
+		"status stays provisioning":     {stubRegistrar{active: answer{http.StatusOK, provisioning}}, "still returned chain_head.type <nil> with dns none after 200ms, want ISSUANCE and dns not pending", 4},
 		"tampered entry accepted":       {stubRegistrar{acceptTampered: true}, "returned HTTP 202, want 422", 5},
 		"not an entry under another code": {stubRegistrar{invalidEntry: `{"error":"TLOG_INVALID_ENTRY","message":"not an entry"}`},
 			`returned error code "TLOG_INVALID_ENTRY", want "invalid_entry"`, 6},

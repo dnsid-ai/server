@@ -14,6 +14,9 @@ Feature: agent-retirement
   so an agent whose identity was never issued is refused, and a retired
   agent is never revoked or cancelled afterwards.
 
+  The status route's dns reads withdrawn once the RETIREMENT is the
+  chain head and nothing is pending.
+
   A stream holds one RETIREMENT, so retiring again answers the same and
   changes nothing. The route is this server's reference contract, so
   the statuses and codes are its choices: 409 wrong_state for an agent
@@ -34,11 +37,12 @@ Feature: agent-retirement
       | state       | RETIRED         |
       | status      | <absent>        |
       | status_note | <absent>        |
-    When it reads the status of that agent
+    When it reads the status of that agent until its chain head is the RETIREMENT
     Then the registry answers 200 with:
-      | state             | RETIRED  |
-      | revocation_reason | <absent> |
-      | dns_published     | false    |
+      | state             | RETIRED   |
+      | revocation_reason | <absent>  |
+      | dns               | withdrawn |
+      | pending_entries   | <empty>   |
 
   @retire-idempotent
   Scenario: retiring again answers the same
@@ -71,7 +75,10 @@ Feature: agent-retirement
     Then it holds a RETIREMENT entry for the agent after its ISSUANCE, with an inclusion proof the policy accepts
     When it reads the status of that agent until its chain head is the RETIREMENT
     Then the registry answers 200 with:
-      | chain_record_status | retired |
+      | chain_head.type | RETIREMENT |
+      | chain_head.seq  | 1          |
+      | dns             | withdrawn  |
+      | pending_entries | <empty>    |
     And its chain head is the last entry the stream holds for it
 
   @revoke-after-retire

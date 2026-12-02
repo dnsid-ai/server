@@ -32,10 +32,15 @@ Feature: tlog-key-rotation
     And it has prepared a rotation to the new key
     When it signs the prepared rotation with both keys and submits it
     Then the registry answers 202 with the entry queued
+    When it reads the status of that agent
+    Then it lists the KEY_ROTATION it submitted as pending, or as its chain head
     When it reads the status of that agent until its chain head is the KEY_ROTATION
     Then the registry answers 200 with:
-      | state                | ACTIVE |
-      | chain_record_status  | active |
+      | state           | ACTIVE    |
+      | dns             | published |
+      | pending_entries | <empty>   |
+      | chain_head.seq  | 1         |
+    And its chain head names the hash of the entry it submitted
     And its chain head names the event ID of the rotation it submitted
     And its chain head is the last entry the stream holds for it
     And the stream holds its ISSUANCE, then the rotation it submitted

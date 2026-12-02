@@ -27,7 +27,7 @@ import (
 // makes the new agent the one the scenario plays, keeping the old one as
 // previous; any other answer leaves the agent as it was. With wait set, a
 // 409 is retried for as long as readStatusUntilHead waits, since a closed
-// agent's name frees once its closing entry is written.
+// agent's name frees once its closing entry is finished.
 func (w *world) registerAgain(ctx context.Context, wait string) error {
 	if w.agent == nil || w.agent.fqdn == "" {
 		return errors.New("no agent is registered yet to register its domain again")

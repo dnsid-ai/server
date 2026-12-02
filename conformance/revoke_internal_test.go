@@ -65,7 +65,7 @@ func TestSameLifecycle(t *testing.T) {
 	w := answered(t, http.StatusOK, nil, `{"fqdn":"a.agents.test","state":"REVOKED"}`)
 	require.NoError(t, w.keepLifecycle())
 	require.NoError(t, w.answersSameLifecycle(http.StatusOK))
-	require.NoError(t, w.sent("POST /revoke", http.StatusOK, http.Header{}, []byte(`{"fqdn":"a.agents.test","state":"REVOKED","chain_record_status":"pending"}`), nil))
+	require.NoError(t, w.sent("POST /revoke", http.StatusOK, http.Header{}, []byte(`{"fqdn":"a.agents.test","state":"REVOKED","dns":"pending"}`), nil))
 	err := w.answersSameLifecycle(http.StatusOK)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "want the earlier answer")

@@ -17,7 +17,8 @@ Feature: tlog-key-rotation-prepare
   codes are its choices: 200 with the entry as the body, never cached;
   409 wrong_state for an agent that is not ACTIVE or a previous key that
   is not the current one; 400 invalid_public_key for a new key the
-  registry would not register, the current key again included; 404
+  registry would not register, the current key again included; 400 for
+  a body with a member the contract does not define; 404
   not_found for a name it does not hold. The codes are the server's
   default profile; a server configured with another error_codes profile
   fails the scenarios whose codes it respells, on purpose.
@@ -39,9 +40,9 @@ Feature: tlog-key-rotation-prepare
     And it has prepared a rotation to the new key
     When it reads the status of that agent
     Then the registry answers 200 with:
-      | state                | ACTIVE   |
-      | chain_head.type      | ISSUANCE |
-      | chain_record_status  | active   |
+      | state           | ACTIVE   |
+      | chain_head.type | ISSUANCE |
+      | pending_entries | <empty>  |
     When it fetches the operational key document its status names
     Then the registry answers 200 with a JWKS holding exactly the key it registered
     And the stream its status names holds exactly one ISSUANCE entry for that agent
@@ -80,6 +81,12 @@ Feature: tlog-key-rotation-prepare
       | key          |
       | x25519.json  |
       | p256.json    |
+
+  @rotation-prepare-refused
+  Scenario: a body with a member the contract does not define is refused
+    Given it has activated that agent through its ISSUANCE entry
+    When it prepares a rotation to the new key with a member the contract does not define
+    Then the registry refuses with 400
 
   @rotation-prepare-refused
   Scenario: an unknown name is refused

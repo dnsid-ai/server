@@ -69,7 +69,7 @@ Every record's `lr` names this server's transparency log by its scope and its UR
 
 ## The address record
 
-An agent's records are published into its zone through the DNS provider after its ISSUANCE entry is in the pending-entry journal, and withdrawn after it is retired or revoked. Registration writes nothing to DNS. The resume pending process writes what the stored state calls for, the records or none, after the store moves and before the log walk. It repeats the write on every run until the provider takes it, and no store transaction calls the provider. A provider failure is logged on the entry's warning line and never fails a submit, a revoke or a retire. The status route's `dns_published` is best effort and reports what the state calls for: true for an ACTIVE agent and for a PROVISIONING one whose ISSUANCE is journaled, false otherwise.
+An agent's records are published into its zone through the DNS provider after its ISSUANCE entry is in the pending-entry journal, and withdrawn after it is retired or revoked. Registration writes nothing to DNS. The resume pending process writes what the stored state calls for, the records or none, after the store moves and before the log walk. It repeats the write on every run until the provider takes it, and no store transaction calls the provider. A provider failure is logged on the entry's warning line and never fails a submit, a revoke or a retire. The status route's `dns` reports where the records stand: `none` before anything is written, `pending` until the resume pending process has finished the agent's entries and its DNS write, then `published` or `withdrawn`.
 
 Two records go under the name: the signed `_dnsid` TXT record at `_dnsid.<fqdn>`, and the address record at `<fqdn>` itself, an `A` or `AAAA` when the external URL's host is an IP literal and a `CNAME` when it is a name, both with a TTL of five minutes. The address record is what makes a name under a zone the registry has just started holding resolve to the front end that serves the agent's documents, with nothing added by hand. Its target is the host of `external_url`: the one front end that reaches the API is where the agents' names go too, since the server serves each agent's operational key document on the agent's own name. An operator who needs an `A` record rather than a `CNAME`, as a name at a zone apex does, gives `external_url` an IP literal, `https://192.0.2.10`, which dnsid-go accepts in `su`. For an agent at a zone apex the `A` or `AAAA` sits beside the zone's SOA and NS, where a `CNAME` cannot, so an external URL whose host is a name refuses the apex (see [Managed zones](#managed-zones)).
 
@@ -80,7 +80,7 @@ Every refusal the server answers has an error code, the `error` member of the bo
 Two profiles are built in:
 
 - `default`: this server's own codes, in lower case. A file with no `error_codes` field runs it, as does the no-file profile.
-- `legacy`: the `default` codes with the three this server sends that dnsid-go v0.40.0 classifies a submission by in dnsid-go's spelling. Under `default`, dnsid-go reads a 409 `submission_busy` as a rejected submission and gives up; under `legacy`, it reads `TLOG_SUBMISSION_BUSY` as a pending one and retries the same bytes. The other two codes it classifies the same way under both, by status under `default` and by name under `legacy`. The busy key answers on the revoke, cancel and retire routes as well as the events route, so those routes follow.
+- `legacy`: the `default` codes with the three this server sends that dnsid-go v0.40.0 classifies a submission by in dnsid-go's spelling. Under `default`, dnsid-go retries the 503 `submission_busy` with the same bytes: v0.40.0 reads it by its status as an indeterminate submission, and v0.49.0 by its code as a pending one. Under `legacy`, it reads `TLOG_SUBMISSION_BUSY` as a pending one and retries them too. The other two codes it classifies the same way under both, by status under `default` and by name under `legacy`. The busy key answers on the registration, revoke, cancel and retire routes as well as the events route, so those routes follow.
 
 To switch a server to `legacy`, add one line to its file:
 
@@ -115,7 +115,7 @@ A name other than `default` or `legacy` is a path, read at start. A relative pat
 | `invalid_entry` | `invalid_entry` | `TLOG_INVALID_ENTRY` | 422 | A submitted body that is not a log entry the route takes. |
 | `preparation_mismatch` | `preparation_mismatch` | `TLOG_PREPARATION_MISMATCH` | 422 | An entry whose domain, `gi`, `ek` or `ku` is not the agent's, the entity's, the entity key or the registered key, or other bytes than the entry already submitted. |
 | `signature_invalid` | `signature_invalid` | the same | 422 | An entry without a valid operational countersignature. |
-| `entry_busy` | `submission_busy` | `TLOG_SUBMISSION_BUSY` | 409 | A submit, revoke, cancel or retire while another log entry for the agent is being submitted. |
+| `entry_busy` | `submission_busy` | `TLOG_SUBMISSION_BUSY` | 503 | A registration, submit, revoke, cancel or retire whose request ended while it waited for another call holding the agent; the route waits with no deadline, so the answer usually reaches no one. |
 | `tlog_unavailable` | `tlog_unavailable` | the same | 503 | No transparency log, or one that did not answer. |
 | `unauthorized` | `unauthorized` | the same | 401 | A `/v2` request with no credential the authenticator accepts. |
 | `internal` | `internal` | the same | 500 | A fault in a handler. |
@@ -321,13 +321,13 @@ tlog:
 | `log` | none | |
 | `none` | none | |
 
-Every transition of an agent has an event, registration included: `CREATED` for the registration, `READY` for activation, `REVOKED` and `RETIRED`. The registry hands each one to the plugin this block selects after the transition commits, so an event always describes a change that happened. The server stores no events, and no route serves them (ADR 0006). The transparency log keeps the signed history a relying party reads.
+Every transition of an agent has an event, registration included: `CREATED` for the registration, `ACTIVE` for activation, `REVOKED` and `RETIRED`. The registry hands each one to the plugin this block selects after the transition commits, so an event always describes a change that happened. The server stores no events, and no route serves them (ADR 0006). The transparency log keeps the signed history a relying party reads.
 
-The `log` plugin writes one line per event to the server's log, beside the start line, in the format `log_format` selects. A file with no `events` block, and the no-file profile, run it. The line's `msg` is `event` and the type, and its keys are the agent, the two spec states, the time, and the revocation reason and the log entry type when the transition has them:
+The `log` plugin writes one line per event to the server's log, beside the start line, in the format `log_format` selects. A file with no `events` block, and the no-file profile, run it. The line's `msg` is `event` and the type, and its keys are the agent, the two spec states, the time, and the revocation reason when the transition has one:
 
 ```json
 {"time":"2026-10-27T10:00:00.012345678Z","level":"INFO","msg":"event CREATED","agent":"alice.agents.example.com","from":"PENDING","to":"PROVISIONING","at":"2026-10-27T10:00:00Z"}
-{"time":"2026-10-27T10:05:00.012345678Z","level":"INFO","msg":"event READY","agent":"alice.agents.example.com","from":"PROVISIONING","to":"ACTIVE","at":"2026-10-27T10:05:00Z","log_entry":"ISSUANCE"}
+{"time":"2026-10-27T10:05:00.012345678Z","level":"INFO","msg":"event ACTIVE","agent":"alice.agents.example.com","from":"PROVISIONING","to":"ACTIVE","at":"2026-10-27T10:05:00Z"}
 ```
 
 The `none` plugin drops every event. An event is lost if the server stops between the commit and the call to the plugin. A plugin that must see every transition reads the transparency log as well. Two transitions of one agent close together can reach the plugin in either order; each line's `from`, `to` and `at` give the order.
