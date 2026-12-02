@@ -17,6 +17,7 @@ package registry
 import (
 	"context"
 	"fmt"
+	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -34,34 +35,71 @@ func (r *Registry) Get(ctx context.Context, fqdn string) (*Agent, error) {
 	return r.store.GetAgent(ctx, name)
 }
 
-// AgentStatus is an agent with where its stream stands in the log: the
-// entry its chain head names, and the last entry the journal holds after
-// it.
+// AgentStatus is an agent with where its stream stands in the log and its
+// records in DNS.
 type AgentStatus struct {
 	Agent *Agent
 	// Head is the last entry the registry finished, nil before the
 	// agent's ISSUANCE is in the log.
 	Head *LogPosition
-	// Pending is the type of the last entry queued after the head, empty
-	// when there is none.
-	Pending dnsidlog.LogEventType
+	// Pending is the entries queued after the head, oldest first, empty
+	// when there are none.
+	Pending []PendingPosition
+	// DNS is where the agent's records stand.
+	DNS DNSState
 }
 
-// LogPosition is a finished entry's place in the log.
+// DNSState is where an agent's records stand in DNS.
+type DNSState string
+
+// The DNS states an agent reports.
+const (
+	// DNSNone is an agent that never had a DNS write: PROVISIONING with
+	// no ISSUANCE journaled, or cancelled.
+	DNSNone DNSState = "none"
+	// DNSPending is an agent with a row in the journal, which keeps it
+	// until DNS matches the store.
+	DNSPending DNSState = "pending"
+	// DNSPublished is an agent whose records are written.
+	DNSPublished DNSState = "published"
+	// DNSWithdrawn is an ended agent whose records are removed.
+	DNSWithdrawn DNSState = "withdrawn"
+)
+
+// LogPosition is a finished entry's place in its stream and in the log.
 type LogPosition struct {
-	Type  dnsidlog.LogEventType
-	Index uint64
+	Type dnsidlog.LogEventType
+	// Sequence is the entry's seq, zero for the ISSUANCE.
+	Sequence uint64
+	Index    uint64
 	// EventID is the entry's logical event ID, which a client compares
 	// with its own entry's.
 	EventID string
+	// EntryHash is the hex SHA-256 of the entry's bytes, empty on a head
+	// finished before heads kept it.
+	EntryHash string
 	// LogRef is the final event reference, <lr>@<index>.
 	LogRef string
 }
 
+// PendingPosition is a journaled entry the registry has not finished.
+type PendingPosition struct {
+	Type     dnsidlog.LogEventType
+	Sequence uint64
+	EventID  string
+	// EntryHash is the hex SHA-256 of the entry's bytes.
+	EntryHash string
+	// QueuedAt is when the entry was journaled.
+	QueuedAt time.Time
+	// Attempts counts the lookups, appends or moves that failed.
+	Attempts int
+}
+
 // Status returns the agent named fqdn with where its stream stands, for
 // the status route. The queue is read before the agent, since a row
-// leaves only after the store holds its finish. It returns Get's errors
-// and the journal's.
+// leaves only after the store holds its finish, so a closing entry
+// journaled between the two reads is listed by the next read. It returns
+// Get's errors and the journal's.
 func (r *Registry) Status(ctx context.Context, fqdn string) (*AgentStatus, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {

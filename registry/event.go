@@ -22,9 +22,8 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
-// EventType names what a transition was, in the reference contract's
-// vocabulary, so a reader of a timeline sees the names dnsid-go's
-// clients use.
+// EventType names what a transition was, in the specification's state
+// names.
 type EventType string
 
 // The event types a transition of this registry can have.
@@ -32,8 +31,8 @@ const (
 	// EventCreated is the registration: PENDING to PROVISIONING, with the
 	// records published.
 	EventCreated EventType = "CREATED"
-	// EventReady is activation: the agent entered ACTIVE.
-	EventReady EventType = "READY"
+	// EventActive is activation: the agent entered ACTIVE.
+	EventActive EventType = "ACTIVE"
 	// EventRevoked is a revocation, from any state that is not terminal.
 	EventRevoked EventType = "REVOKED"
 	// EventRetired is a retirement from ACTIVE.
@@ -59,14 +58,14 @@ type Event struct {
 	RevocationReason string
 }
 
-// Type is the event's type: CREATED for the registration, and READY,
+// Type is the event's type: CREATED for the registration, and ACTIVE,
 // REVOKED or RETIRED by the state entered otherwise.
 func (e Event) Type() EventType {
 	switch {
 	case e.From == dnsidlog.AgentStatePending && e.To == dnsidlog.AgentStateProvisioning:
 		return EventCreated
 	case e.To == dnsidlog.AgentStateActive:
-		return EventReady
+		return EventActive
 	case e.To == dnsidlog.AgentStateRevoked:
 		return EventRevoked
 	case e.To == dnsidlog.AgentStateRetired:

@@ -82,11 +82,25 @@ func (s *server) refuseLifecycle(err error, fqdn, what string) (generated.Revoke
 	case errors.As(err, &transition):
 		return wrongState(fmt.Sprintf("the agent is %s; a %s needs an agent that is not RETIRED", transition.From, what))
 	case errors.Is(err, registry.ErrEntryBusy):
-		return generated.RevokeAgent409JSONResponse{LifecycleConflictJSONResponse: generated.LifecycleConflictJSONResponse(s.codes.body(keyEntryBusy,
-			"a log entry for this agent is being submitted; retry"))}, nil
+		return generated.RevokeAgent503JSONResponse{BusyJSONResponse: s.busy()}, nil
 	default:
 		return nil, err
 	}
+}
+
+// busy is the 503 a request gets when it ends while another request holds
+// the agent.
+func (s *server) busy() generated.BusyJSONResponse {
+	return generated.BusyJSONResponse{
+		Body:    s.codes.body(keyEntryBusy, "another request holds this agent; retry"),
+		Headers: generated.BusyResponseHeaders{RetryAfter: retryAfter()},
+	}
+}
+
+// retryAfter is the Retry-After of a busy answer, in seconds.
+func retryAfter() *int {
+	seconds := 1
+	return &seconds
 }
 
 // cancelRefusal answers a refused cancel with the revoke route's answer:

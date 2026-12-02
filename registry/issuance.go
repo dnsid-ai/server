@@ -139,8 +139,8 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent, at time.Ti
 //
 // For either type it returns ErrInvalidDomain, ErrAgentNotFound, and the
 // journal's or the store's error. For an ISSUANCE it also returns
-// ErrEntryBusy while another call holds the agent before its entry is
-// journaled, ErrLogUnavailable when an accepted ISSUANCE cannot be read
+// ErrEntryBusy when ctx ends while it waits for another call on the
+// agent, ErrLogUnavailable when an accepted ISSUANCE cannot be read
 // back, a *TransitionError for an agent that left PROVISIONING other than
 // through this entry, or whose head has moved past it, and
 // ErrInvalidEntry, ErrPreparationMismatch and ErrSignatureInvalid for the
@@ -168,14 +168,21 @@ func (r *Registry) Submit(ctx context.Context, fqdn string, entry []byte) (*Subm
 	return r.rotate(ctx, name, entry)
 }
 
-// activate submits an ISSUANCE: it waits for nothing, so a call that
-// cannot take the claim answers only bytes already submitted.
+// errNotSubmitted is activateEntry's answer without the claim for an
+// ISSUANCE not submitted yet.
+var errNotSubmitted = errors.New("registry: the ISSUANCE is not submitted")
+
+// activate submits an ISSUANCE: bytes already submitted are answered
+// without the claim, and a first submission waits for it.
 func (r *Registry) activate(ctx context.Context, name string, entry []byte) (*Submission, error) {
-	claimed := r.claim(name)
-	result, err := r.activateEntry(ctx, name, entry, claimed)
-	if !claimed {
+	result, err := r.activateEntry(ctx, name, entry, false)
+	if !errors.Is(err, errNotSubmitted) {
 		return result, err
 	}
+	if err := r.claimWait(ctx, name); err != nil {
+		return nil, err
+	}
+	result, err = r.activateEntry(ctx, name, entry, true)
 	r.release(name)
 	if err == nil && result.State == SubmissionQueued {
 		select {
@@ -188,8 +195,8 @@ func (r *Registry) activate(ctx context.Context, name string, entry []byte) (*Su
 }
 
 // activateEntry answers bytes already submitted. Without the claim anything
-// else is busy; with it, a first submission is checked and journaled at
-// sequence 0. Nothing is written to the store, so nothing can fail after
+// else is errNotSubmitted; with it, a first submission is checked and
+// journaled at sequence 0. Nothing is written to the store, so nothing can fail after
 // the journal write.
 func (r *Registry) activateEntry(ctx context.Context, name string, entry []byte, claimed bool) (*Submission, error) {
 	queue, err := r.journal.Pending(ctx, name)
@@ -204,7 +211,7 @@ func (r *Registry) activateEntry(ctx context.Context, name string, entry []byte,
 		return result, err
 	}
 	if !claimed {
-		return nil, fmt.Errorf("%w: %s", ErrEntryBusy, name)
+		return nil, errNotSubmitted
 	}
 	if agent.State != dnsidlog.AgentStateProvisioning {
 		return nil, &TransitionError{From: agent.State, To: dnsidlog.AgentStateActive}

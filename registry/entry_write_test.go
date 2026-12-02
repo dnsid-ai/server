@@ -511,7 +511,7 @@ func TestActivateRecovers(t *testing.T) {
 			assert.Empty(t, queueOf(t, j), "the resume finished meanwhile")
 		})
 	}
-	t.Run("a second first submit before the journal write", func(t *testing.T) {
+	t.Run("a second first submit waits for the journal write", func(t *testing.T) {
 		j := &faultyJournal{Journal: registry.NewMemoryJournal(), putStarted: make(chan struct{}, 1), putRelease: make(chan struct{})}
 		r, _, _, entry := recovering(t, openLog(t), j)
 		done := make(chan error)
@@ -520,10 +520,21 @@ func TestActivateRecovers(t *testing.T) {
 			done <- err
 		}()
 		<-j.putStarted
-		_, err := r.Submit(ctx, recordFQDN, entry)
-		assert.ErrorIs(t, err, registry.ErrEntryBusy)
+		ended, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+		defer cancel()
+		_, err := r.Submit(ended, recordFQDN, entry)
+		assert.ErrorIs(t, err, registry.ErrEntryBusy, "a submit whose context ends while it waits")
+		waited := make(chan *registry.Submission)
+		go func() {
+			result, err := r.Submit(ctx, recordFQDN, entry)
+			assert.NoError(t, err)
+			waited <- result
+		}()
 		close(j.putRelease)
 		require.NoError(t, <-done)
+		result := <-waited
+		require.NotNil(t, result)
+		assert.Equal(t, registry.SubmissionQueued, result.State, "a waiting submit answers the bytes journaled")
 	})
 	t.Run("a full channel drops the name and the pass finishes it", func(t *testing.T) {
 		l := openLog(t)

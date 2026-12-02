@@ -76,6 +76,8 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 		return s.refuseCreate(http.StatusBadRequest, keyInvalidDomain, err.Error()), nil
 	case errors.Is(err, registry.ErrInvalidCapabilitiesURL):
 		return s.refuseCreate(http.StatusBadRequest, keyInvalidCapabilities, err.Error()), nil
+	case errors.Is(err, registry.ErrEntryBusy):
+		return generated.CreateAgent503JSONResponse{BusyJSONResponse: s.busy()}, nil
 	default:
 		return nil, err
 	}
@@ -85,7 +87,7 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 // registered is the agent a registration answers, with its ISSUANCE
 // entry.
 func registered(a generated.Agent, entry []byte) generated.RegisteredAgent {
-	created := generated.RegisteredAgent{
+	return generated.RegisteredAgent{
 		Fqdn:             a.Fqdn,
 		FqdnDisplay:      a.FqdnDisplay,
 		DisplayName:      a.DisplayName,
@@ -96,15 +98,11 @@ func registered(a generated.Agent, entry []byte) generated.RegisteredAgent {
 		RevocationReason: a.RevocationReason,
 		CreatedAt:        a.CreatedAt,
 		Record:           a.Record,
-		DnsPublished:     a.DnsPublished,
+		Dns:              a.Dns,
 		ChainHead:        a.ChainHead,
+		PendingEntries:   a.PendingEntries,
 		IssuanceEntry:    entry,
 	}
-	if a.ChainRecordStatus != nil {
-		record := generated.RegisteredAgentChainRecordStatus(*a.ChainRecordStatus)
-		created.ChainRecordStatus = &record
-	}
-	return created
 }
 
 // GetAgent answers GET /v2/agent/{fqdn}/status with the name's current agent. A
@@ -145,35 +143,39 @@ func (s *server) agent(status *registry.AgentStatus) generated.Agent {
 		LastTransitionAt: wireTime(agent.LastTransitionAt),
 		CreatedAt:        wireTime(agent.CreatedAt),
 		Record:           s.record(agent),
-		DnsPublished:     dnsPublished(status),
+		Dns:              generated.DNSState(status.DNS),
+		PendingEntries:   make([]generated.PendingEntry, 0, len(status.Pending)),
 	}
 	if agent.DisplayName != "" {
 		a.DisplayName = &agent.DisplayName
 	}
 	if h := status.Head; h != nil {
-		a.ChainHead = &generated.ChainHead{Type: generated.LogEventType(h.Type), Index: h.Index, EventId: h.EventID, Lr: h.LogRef}
+		a.ChainHead = &generated.ChainHead{
+			Type:     generated.LogEventType(h.Type),
+			Seq:      h.Sequence,
+			Index:    h.Index,
+			EventId:  h.EventID,
+			EventRef: h.LogRef,
+		}
+		if h.EntryHash != "" {
+			a.ChainHead.EntryHash = &h.EntryHash
+		}
 	}
-	if record, ok := chainRecordStatus(status); ok {
-		a.ChainRecordStatus = &record
+	for _, p := range status.Pending {
+		a.PendingEntries = append(a.PendingEntries, generated.PendingEntry{
+			Type:      generated.LogEventType(p.Type),
+			Seq:       p.Sequence,
+			EventId:   p.EventID,
+			EntryHash: p.EntryHash,
+			QueuedAt:  wireTime(p.QueuedAt),
+			Attempts:  p.Attempts,
+		})
 	}
 	if agent.State == dnsidlog.AgentStateRevoked && !agent.Cancelled {
 		reason := generated.RevocationReason(agent.RevocationReason)
 		a.RevocationReason = &reason
 	}
 	return a
-}
-
-// dnsPublished reports whether the agent's state and queue call for its
-// records in DNS: true when ACTIVE, and when PROVISIONING with its
-// ISSUANCE queued. It is best effort; a client can query DNS.
-func dnsPublished(status *registry.AgentStatus) bool {
-	switch status.Agent.State {
-	case dnsidlog.AgentStateActive:
-		return true
-	case dnsidlog.AgentStateProvisioning:
-		return status.Pending != "" // a PROVISIONING agent's queue starts at its ISSUANCE
-	}
-	return false
 }
 
 // refuseCreate is a refused registration in the contract's error shape.
@@ -199,37 +201,6 @@ func displayName(fqdn string) string {
 		return fqdn
 	}
 	return display
-}
-
-// pendingRecord and settledRecord name chain_record_status after the last
-// queued entry, or after the head when nothing is queued.
-var (
-	pendingRecord = map[dnsidlog.LogEventType]generated.AgentChainRecordStatus{
-		dnsidlog.LogEventIssuance:    generated.AgentChainRecordStatusIssuancePending,
-		dnsidlog.LogEventKeyRotation: generated.AgentChainRecordStatusKeyRotationPending,
-		dnsidlog.LogEventRevocation:  generated.AgentChainRecordStatusRevocationPending,
-		dnsidlog.LogEventRetirement:  generated.AgentChainRecordStatusRetirementPending,
-	}
-	settledRecord = map[dnsidlog.LogEventType]generated.AgentChainRecordStatus{
-		dnsidlog.LogEventIssuance:    generated.AgentChainRecordStatusActive,
-		dnsidlog.LogEventKeyRotation: generated.AgentChainRecordStatusActive,
-		dnsidlog.LogEventRevocation:  generated.AgentChainRecordStatusRevoked,
-		dnsidlog.LogEventRetirement:  generated.AgentChainRecordStatusRetired,
-	}
-)
-
-// chainRecordStatus is where the agent's log entries stand, and false
-// while it has none.
-func chainRecordStatus(status *registry.AgentStatus) (generated.AgentChainRecordStatus, bool) {
-	switch {
-	case status.Pending != "":
-		record, ok := pendingRecord[status.Pending]
-		return record, ok
-	case status.Head != nil:
-		record, ok := settledRecord[status.Head.Type]
-		return record, ok
-	}
-	return "", false
 }
 
 // record is what the agent's record carries, keyed by its tags, read from

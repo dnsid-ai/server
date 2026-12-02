@@ -20,6 +20,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -415,4 +416,40 @@ func TestCreateRefusesEntityKey(t *testing.T) {
 	_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
 	assert.ErrorIs(t, err, registry.ErrInvalidOperationalKey)
 	assert.ErrorContains(t, err, "entity key")
+}
+
+// TestSubmitIssuanceWaitsForTheClaim: a first ISSUANCE submit while
+// another call holds the agent waits for it and then journals, and the
+// same bytes sent again while the agent is held answer without waiting.
+func TestSubmitIssuanceWaitsForTheClaim(t *testing.T) {
+	ctx := context.Background()
+	r, _, _, entry := recovering(t, openLog(t), nil)
+	release := registry.HoldAgent(r, recordFQDN)
+	submitted := make(chan error)
+	go func() {
+		result, err := r.Submit(ctx, recordFQDN, entry)
+		if err == nil && result.State != registry.SubmissionQueued {
+			err = fmt.Errorf("state %s, want queued", result.State)
+		}
+		submitted <- err
+	}()
+	select {
+	case err := <-submitted:
+		t.Fatalf("the submit answered while the agent was held: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	journaled, err := registry.Journaled(ctx, r, recordFQDN)
+	require.NoError(t, err)
+	assert.False(t, journaled, "nothing journaled while it waits")
+	release()
+	require.NoError(t, <-submitted)
+	journaled, err = registry.Journaled(ctx, r, recordFQDN)
+	require.NoError(t, err)
+	assert.True(t, journaled)
+
+	release = registry.HoldAgent(r, recordFQDN)
+	defer release()
+	result, err := r.Submit(ctx, recordFQDN, entry)
+	require.NoError(t, err, "journaled bytes answer without the claim")
+	assert.Equal(t, registry.SubmissionQueued, result.State)
 }

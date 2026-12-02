@@ -86,9 +86,9 @@ func TestHealthVersionAndContract(t *testing.T) {
 	})
 }
 
-// TestRequestValidation sends requests to the revoke route of a name the
+// TestRequestValidation sends requests to the routes of a name the
 // registry does not hold, so one the validator passes is the handler's
-// 404.
+// 404. A body member the contract does not define is 400.
 func TestRequestValidation(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
@@ -103,13 +103,27 @@ func TestRequestValidation(t *testing.T) {
 	}{
 		{"body that matches reaches the handler", http.MethodPost, revokePath, "application/json", `{"reason":"cessationOfOperation"}`, http.StatusNotFound, "no agent is registered"},
 		{"body with no Content-Type is taken as JSON", http.MethodPost, revokePath, "", `{"reason":"cessationOfOperation"}`, http.StatusNotFound, "no agent is registered"},
-		{"unknown field is allowed", http.MethodPost, revokePath, "application/json", `{"reason":"cessationOfOperation","bogus":1}`, http.StatusNotFound, "no agent is registered"},
+		{"unknown field", http.MethodPost, revokePath, "application/json", `{"reason":"cessationOfOperation","bogus":1}`, http.StatusBadRequest, "bogus"},
 		{"wrong field type", http.MethodPost, revokePath, "application/json", `{"reason":123}`, http.StatusBadRequest, "reason"},
 		{"missing required field", http.MethodPost, revokePath, "application/json", `{}`, http.StatusBadRequest, "reason"},
 		{"empty body", http.MethodPost, revokePath, "application/json", ``, http.StatusBadRequest, "required"},
 		{"body of another type", http.MethodPost, revokePath, "text/plain", `{"reason":"cessationOfOperation"}`, http.StatusBadRequest, "Content-Type"},
 		{"query parameter outside the document", http.MethodGet, "/v2/agent?limit=abc", "", ``, http.StatusBadRequest, "limit"},
 	}
+	key := string(publicJWK(t))
+	tests = append(tests, []struct {
+		name        string
+		method      string
+		path        string
+		contentType string
+		body        string
+		wantStatus  int
+		wantMessage string
+	}{
+		{"unknown field in a registration", http.MethodPost, "/v2/agent", "application/json", `{"public_key":` + key + `,"managed":true}`, http.StatusBadRequest, "managed"},
+		{"unknown field in a rotation", http.MethodPost, "/v2/agent/nobody.agents.example.test/prepare/key-rotation", "application/json", `{"previous_key_id":"k","public_key":` + key + `,"bogus":1}`, http.StatusBadRequest, "bogus"},
+		{"unknown member of a key is allowed", http.MethodPost, "/v2/agent/nobody.agents.example.test/prepare/key-rotation", "application/json", `{"previous_key_id":"k","public_key":` + strings.Replace(key, "{", `{"bogus":1,`, 1) + `}`, http.StatusNotFound, "no agent is registered"},
+	}...)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body))

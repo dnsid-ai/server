@@ -296,3 +296,40 @@ func TestPublished(t *testing.T) {
 		assert.Equal(t, want, registry.Published(state), state)
 	}
 }
+
+// TestDNSStateFollowsTheSync: an ACTIVE agent whose DNS write failed
+// reports dns pending, with its finished ISSUANCE kept as a row and not
+// listed, until a later run writes DNS; then it reports published (#239).
+func TestDNSStateFollowsTheSync(t *testing.T) {
+	ctx := context.Background()
+	r, provider, _ := publishingRegistry(t, "https://registry.example.test")
+	agent, err := r.Create(ctx, registry.CreateRequest{OperationalKey: publishedKey(t)})
+	require.NoError(t, err)
+	status, err := r.Status(ctx, agent.FQDN)
+	require.NoError(t, err)
+	assert.Equal(t, registry.DNSNone, status.DNS, "nothing written at registration")
+
+	provider.refuse = errors.New("the provider is down")
+	prepared, err := r.PreparedIssuance(ctx, agent.FQDN)
+	require.NoError(t, err)
+	_, err = r.Submit(ctx, agent.FQDN, countersign(t, entryLR(t, prepared), prepared, keyProvider(t, "rfc8037-private")))
+	require.NoError(t, err)
+	pending, err := registry.ResumeAcknowledged(ctx, r, agent.FQDN)
+	require.NoError(t, err)
+	assert.True(t, pending, "the failed sync keeps the row")
+	status, err = r.Status(ctx, agent.FQDN)
+	require.NoError(t, err)
+	assert.Equal(t, dnsidlog.AgentStateActive, status.Agent.State)
+	require.NotNil(t, status.Head)
+	assert.Empty(t, status.Pending, "the head covers the row")
+	assert.Equal(t, registry.DNSPending, status.DNS, "ACTIVE, but its records are not written")
+
+	provider.refuse = nil
+	pending, err = registry.ResumeAcknowledged(ctx, r, agent.FQDN)
+	require.NoError(t, err)
+	assert.False(t, pending)
+	status, err = r.Status(ctx, agent.FQDN)
+	require.NoError(t, err)
+	assert.Equal(t, registry.DNSPublished, status.DNS)
+	assert.Len(t, provider.Lookup("_dnsid."+agent.FQDN), 1)
+}

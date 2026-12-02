@@ -22,35 +22,60 @@ import (
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
-)
 
-// closingEntry is the entry that moves an agent into each closing state.
-var closingEntry = map[dnsidlog.AgentState]dnsidlog.LogEventType{
-	dnsidlog.AgentStateRevoked: dnsidlog.LogEventRevocation,
-	dnsidlog.AgentStateRetired: dnsidlog.LogEventRetirement,
-}
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
+)
 
 // agentStatus is the status of agent with queue, its rows in sequence
 // order, leaving out a row of another registration of the name that a read
-// without the claim can see; a row the head covers, kept while DNS
-// catches up, is not pending.
-// A closed agent whose head leaves it ACTIVE has its closing entry pending
-// even when queue missed the row, since that entry is journaled before the
-// move.
+// without the claim can see. A row the head covers, kept while DNS catches
+// up, is not pending but keeps DNS pending.
 func (r *Registry) agentStatus(agent *Agent, queue []*PendingEntry) *AgentStatus {
 	queue = ownRows(agent, queue)
-	status := &AgentStatus{Agent: agent}
+	status := &AgentStatus{Agent: agent, Pending: []PendingPosition{}, DNS: dnsState(agent, len(queue) > 0)}
 	h := agent.Head
 	if h != nil {
-		status.Head = &LogPosition{Type: h.Type, Index: h.Index, EventID: h.EventID, LogRef: string(r.streamReference(agent).FinalEventRef(h.Index))}
+		status.Head = &LogPosition{
+			Type:      h.Type,
+			Sequence:  h.Sequence,
+			Index:     h.Index,
+			EventID:   h.EventID,
+			EntryHash: h.EntryHash,
+			LogRef:    string(r.streamReference(agent).FinalEventRef(h.Index)),
+		}
 	}
-	switch n := len(queue); {
-	case n > 0 && (h == nil || queue[n-1].Sequence > h.Sequence):
-		status.Pending = queue[n-1].Type
-	case h != nil && impliedStates[h.Type] == dnsidlog.AgentStateActive:
-		status.Pending = closingEntry[agent.State]
+	for _, e := range queue {
+		if h != nil && e.Sequence <= h.Sequence {
+			continue
+		}
+		// The registry built the row's bytes, so they parse; a row that
+		// does not is listed without its event ID.
+		id, _, _, _ := entryChain(e.Entry)
+		status.Pending = append(status.Pending, PendingPosition{
+			Type:      e.Type,
+			Sequence:  e.Sequence,
+			EventID:   id,
+			EntryHash: dnsidcrypto.EntryHash(e.Entry),
+			QueuedAt:  e.MarkedAt,
+			Attempts:  e.Attempts,
+		})
 	}
 	return status
+}
+
+// dnsState is where the agent's records stand: pending while it has a row,
+// since resume syncs DNS before it completes one; otherwise from its state.
+func dnsState(agent *Agent, rows bool) DNSState {
+	switch {
+	case rows:
+		return DNSPending
+	case agent.Cancelled, agent.Head == nil && agent.State == dnsidlog.AgentStateProvisioning:
+		return DNSNone
+	case agent.Head != nil && Published(agent.State):
+		return DNSPublished
+	default:
+		return DNSWithdrawn
+	}
 }
 
 // ownRows is queue without the rows of another registration of the name,

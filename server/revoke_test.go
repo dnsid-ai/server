@@ -72,6 +72,14 @@ func lifecycle(t *testing.T, h http.Handler, route, body string) (int, []byte) {
 // lifecycleWith is lifecycle under ctx.
 func lifecycleWith(t *testing.T, ctx context.Context, h http.Handler, route, body string) (int, []byte) {
 	t.Helper()
+	resp, raw := lifecycleResponse(t, ctx, h, route, body)
+	return resp.StatusCode, raw
+}
+
+// lifecycleResponse is lifecycleWith answering the response, its body
+// read.
+func lifecycleResponse(t *testing.T, ctx context.Context, h http.Handler, route, body string) (*http.Response, []byte) {
+	t.Helper()
 	var reader io.Reader
 	if body != "" {
 		reader = strings.NewReader(body)
@@ -85,7 +93,7 @@ func lifecycleWith(t *testing.T, ctx context.Context, h http.Handler, route, bod
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
-	return resp.StatusCode, raw
+	return resp, raw
 }
 
 // lifecycleAgent decodes a lifecycle route's 200 body as the contract's
@@ -135,7 +143,8 @@ func TestRevokeRoutes(t *testing.T) {
 		assert.Equal(t, generated.AgentStateREVOKED, detail.State)
 		require.NotNil(t, detail.RevocationReason)
 		assert.Equal(t, generated.RevocationReasonCessationOfOperation, *detail.RevocationReason)
-		assert.False(t, detail.DnsPublished)
+		assert.Equal(t, generated.DNSStateWithdrawn, detail.Dns)
+		assert.Empty(t, detail.PendingEntries)
 		size, err := l.Size(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, uint64(2), size, "the ISSUANCE and the REVOCATION")
@@ -244,7 +253,8 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 			<-l.started
 			ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 			defer cancel()
-			status, body := lifecycleWith(t, ended, h, "revoke", revokeBody("cessationOfOperation"))
+			resp, body := lifecycleResponse(t, ended, h, "revoke", revokeBody("cessationOfOperation"))
+			assert.Equal(t, "1", resp.Header.Get("Retry-After"))
 
 			waited := make(chan int)
 			go func() {
@@ -254,13 +264,13 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 			close(l.release)
 			assert.Equal(t, http.StatusOK, <-waited, "a revoke waits for the append and goes on")
 			assert.Equal(t, generated.AgentStateREVOKED, agentStatus(t, h).State)
-			return sdkError(t, status, body)
+			return sdkError(t, resp.StatusCode, body)
 		}
 		e := busy(t, ErrorCodes{})
-		assert.Equal(t, http.StatusConflict, e.StatusCode)
+		assert.Equal(t, http.StatusServiceUnavailable, e.StatusCode)
 		assert.Equal(t, "submission_busy", e.Code)
 		t.Run("legacy", func(t *testing.T) {
-			assertRetrySame(t, busy(t, legacyCodes(t)), http.StatusConflict, "TLOG_SUBMISSION_BUSY", dnsid.SubmissionStatePending)
+			assertRetrySame(t, busy(t, legacyCodes(t)), http.StatusServiceUnavailable, "TLOG_SUBMISSION_BUSY", dnsid.SubmissionStatePending)
 		})
 	})
 	t.Run("pending ISSUANCE the log cannot append", func(t *testing.T) {
@@ -276,7 +286,7 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		assert.Equal(t, generated.AgentStateREVOKED, got.State)
 		assert.False(t, got.Cancelled, "the ISSUANCE is queued")
 		assert.Nil(t, got.ChainHead)
-		assert.Equal(t, "revocation_pending", record(got))
+		assert.Equal(t, []string{"ISSUANCE", "REVOCATION"}, pendingTypes(got))
 		assert.Equal(t, generated.AgentStateREVOKED, agentStatus(t, h).State)
 		page, _ := decodePage(t, list(t, h, nil))
 		require.Len(t, page.Agents, 1)
@@ -307,7 +317,8 @@ func TestRevokePending(t *testing.T) {
 	assert.Equal(t, generated.AgentStateREVOKED, got.State)
 	require.NotNil(t, got.ChainHead)
 	assert.Equal(t, generated.LogEventTypeISSUANCE, got.ChainHead.Type)
-	assert.Equal(t, "revocation_pending", record(got))
+	assert.Equal(t, []string{"REVOCATION"}, pendingTypes(got))
+	assert.Equal(t, generated.DNSStatePending, got.Dns, "the row stays until the entry is finished")
 	assert.Equal(t, generated.AgentStateREVOKED, agentStatus(t, h).State)
 
 	l.appendErr = nil
@@ -316,7 +327,8 @@ func TestRevokePending(t *testing.T) {
 	got = lifecycleAgent(t, body)
 	require.NotNil(t, got.ChainHead)
 	assert.Equal(t, generated.LogEventTypeREVOCATION, got.ChainHead.Type)
-	assert.Equal(t, "revoked", record(got))
+	assert.Empty(t, got.PendingEntries)
+	assert.Equal(t, generated.DNSStateWithdrawn, got.Dns)
 }
 
 // TestLifecycleStreamID: revoke, cancel and retire naming the agent's own

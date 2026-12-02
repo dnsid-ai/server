@@ -73,7 +73,7 @@ func TestCreateAgentAtApex(t *testing.T) {
 	require.Equal(t, http.StatusOK, status.StatusCode)
 	var detail generated.Agent
 	require.NoError(t, json.NewDecoder(status.Body).Decode(&detail))
-	assert.False(t, detail.DnsPublished)
+	assert.Equal(t, generated.DNSStateNone, detail.Dns)
 
 	jwks, served, _ := fetchJWKS(t, h, "other.example.test")
 	assert.Equal(t, http.StatusOK, jwks.StatusCode)

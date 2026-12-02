@@ -51,7 +51,7 @@ func TestRetire(t *testing.T) {
 	assert.Equal(t, dnsidlog.AgentStateRetired, agent.State)
 	assert.Empty(t, agent.RevocationReason)
 	assert.Equal(t, 1, s.provider.removes, "the records were withdrawn")
-	assert.Equal(t, []registry.EventType{registry.EventCreated, registry.EventReady, registry.EventRetired}, s.sink.types())
+	assert.Equal(t, []registry.EventType{registry.EventCreated, registry.EventActive, registry.EventRetired}, s.sink.types())
 
 	assertLogSize(t, l, 2)
 	found := entriesOf(t, l, dnsidlog.LogEventRetirement)

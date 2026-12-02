@@ -28,7 +28,7 @@ import (
 )
 
 // TestEventTypesForEveryTransition walks the transition table: the
-// registration is CREATED with no log entry, entering ACTIVE is READY
+// registration is CREATED with no log entry, entering ACTIVE is ACTIVE
 // and ISSUANCE, REVOKED is REVOKED and REVOCATION, RETIRED is RETIRED
 // and RETIREMENT.
 func TestEventTypesForEveryTransition(t *testing.T) {
@@ -37,7 +37,7 @@ func TestEventTypesForEveryTransition(t *testing.T) {
 		log   dnsidlog.LogEventType
 	}
 	want := map[dnsidlog.AgentState]types{
-		dnsidlog.AgentStateActive:  {EventReady, dnsidlog.LogEventIssuance},
+		dnsidlog.AgentStateActive:  {EventActive, dnsidlog.LogEventIssuance},
 		dnsidlog.AgentStateRevoked: {EventRevoked, dnsidlog.LogEventRevocation},
 		dnsidlog.AgentStateRetired: {EventRetired, dnsidlog.LogEventRetirement},
 	}
@@ -122,7 +122,7 @@ func TestLogEventSink(t *testing.T) {
 	sink.Emit(t.Context(), Event{FQDN: "alice.agents.example.test", From: dnsidlog.AgentStateActive, To: dnsidlog.AgentStateRevoked, At: at, RevocationReason: "keyCompromise"})
 	assert.Equal(t, ""+
 		"level=INFO msg=\"event CREATED\" agent=alice.agents.example.test from=PENDING to=PROVISIONING at=2026-10-27T10:00:00Z\n"+
-		"level=INFO msg=\"event READY\" agent=alice.agents.example.test from=PROVISIONING to=ACTIVE at=2026-10-27T10:00:00Z log_entry=ISSUANCE\n"+
+		"level=INFO msg=\"event ACTIVE\" agent=alice.agents.example.test from=PROVISIONING to=ACTIVE at=2026-10-27T10:00:00Z log_entry=ISSUANCE\n"+
 		"level=INFO msg=\"event REVOKED\" agent=alice.agents.example.test from=ACTIVE to=REVOKED at=2026-10-27T10:00:00Z reason=keyCompromise log_entry=REVOCATION\n",
 		buf.String())
 
@@ -131,7 +131,7 @@ func TestLogEventSink(t *testing.T) {
 
 // TestAdvanceHeadWithoutMoveEmitsNothing: a REVOCATION finish advances the
 // head of an agent already REVOKED and emits no event, nor does a move
-// that changes nothing; TestRevoke sees the ISSUANCE finish emit READY.
+// that changes nothing; TestRevoke sees the ISSUANCE finish emit ACTIVE.
 func TestAdvanceHeadWithoutMoveEmitsNothing(t *testing.T) {
 	const fqdn = "alice.agents.example.test"
 	r, _, store := transitionRegistry(t)
