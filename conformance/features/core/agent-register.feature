@@ -2,7 +2,7 @@ Feature: agent-register
   A registry creates a managed agent from an operational key alone and
   names it under its zone. The registration answers the agent's ISSUANCE
   entry, and the agent stays provisioning until the entry, countersigned,
-  makes it active. The agent route shows which.
+  makes it active. The status route shows which.
   The entity the record names as gi answers for every
   agent and serves the entity key document on its own host, so its name
   is never an agent's. A zone's own name is an agent's when the registry

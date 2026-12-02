@@ -117,7 +117,7 @@ func TestListAgentsPages(t *testing.T) {
 }
 
 // TestListAgentsItem registers an agent through the route and checks its
-// entry: the agent as the agent route answers it, with the times the
+// entry: the agent as the status route answers it, with the times the
 // registry recorded.
 func TestListAgentsItem(t *testing.T) {
 	now := t0
@@ -138,7 +138,7 @@ func TestListAgentsItem(t *testing.T) {
 	agents, _ := raw["agents"].([]any)
 	require.Len(t, agents, 1)
 	_, detail := decodeAgent(t, getAgent(t, h, fqdn))
-	assert.Equal(t, detail, agents[0], "the entry is the agent as the agent route answers it")
+	assert.Equal(t, detail, agents[0], "the entry is the agent as the status route answers it")
 
 	// last_transition_at follows a transition, created_at does not.
 	t1 := t0.Add(time.Minute)

@@ -3,7 +3,7 @@ Feature: agent-list
   operator or the CLI's agent list reads them. A page carries an agents
   list and, unless it is the last, a next_cursor that leads to the next
   page; the cursor is opaque to the client. Each entry is the agent in
-  the shape the agent route answers: fqdn, fqdn_display, stream_id,
+  the shape the status route answers: fqdn, fqdn_display, stream_id,
   state, cancelled, last_transition_at, created_at and record. A registry that has run this suite before
   holds many agents, so the runner walks the pages until it finds the
   one it registered, and gives up after two hundred pages.

@@ -40,7 +40,7 @@ type Snapshot struct {
 	// been registered yet, in which case only the routes that take no
 	// agent are read.
 	Agent string
-	// State is the agent's state as the agent route reports it, with
+	// State is the agent's state as the status route reports it, with
 	// "(cancelled)" after a cancelled agent's, or "HTTP n" when the route
 	// answered anything but 200; "" without an agent.
 	State     string
@@ -106,7 +106,7 @@ type StateSource interface {
 }
 
 // HTTPSource reads the state through the registry's own HTTP surface, as
-// the steps do: the health and version routes, the agent route, and the
+// the steps do: the health and version routes, the status route, and the
 // documents it names under record. Its Target is separate from the
 // steps', so these requests are not recorded as a step's.
 type HTTPSource struct {
@@ -135,7 +135,7 @@ func (s *HTTPSource) Snapshot(ctx context.Context, agent string) Snapshot {
 	if agent == "" {
 		return snap
 	}
-	read := snap.get(ctx, "agent", agentsPath+url.PathEscape(agent), s.Target.Get)
+	read := snap.get(ctx, "agent", agentsPath+url.PathEscape(agent)+"/status", s.Target.Get)
 	var detail struct {
 		State     string `json:"state"`
 		Cancelled bool   `json:"cancelled"`

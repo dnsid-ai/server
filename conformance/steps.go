@@ -47,7 +47,7 @@ type world struct {
 	// key: the key the runner holds, or the one the ku document served
 	// when it holds none, which the entity key must differ from.
 	operational string
-	// entity is the record.gi the agent route reported, the host the
+	// entity is the record.gi the status route reported, the host the
 	// entity key document must be on or under, and publication the whole
 	// record, which the published record's tags must match.
 	entity      string
@@ -200,9 +200,7 @@ func carriedEntry(body map[string]any) ([]byte, error) {
 
 // registerPayload posts the file of that name under testdata/requests as
 // it is, so a body the runner could not build itself reaches the registry
-// unchanged. The request is named by the file, so the skip that answers
-// grants a self_managed_disabled registration does not apply: the outline
-// says what each payload must get.
+// unchanged. The outline says what each payload must get.
 func (w *world) registerPayload(ctx context.Context, name string) error {
 	body, err := corpus.ReadFile("testdata/requests/" + name)
 	if err != nil {
@@ -213,7 +211,7 @@ func (w *world) registerPayload(ctx context.Context, name string) error {
 }
 
 // registerEntity reads the agent and asks for a second agent named as
-// the record.gi it reports, with the same key. An agent route that does
+// the record.gi it reports, with the same key. A status route that does
 // not answer or names no gi ends the step here.
 func (w *world) registerEntity(ctx context.Context) error {
 	if err := w.readOwnStatus(ctx); err != nil {

@@ -333,7 +333,7 @@ func (w *world) oneIssuanceEntry(client *c2sptlog.Client) (c2sptlog.ProvenEntry,
 func (w *world) streamHoldsOneIssuance(ctx context.Context) error {
 	lr, _ := w.publication["lr"].(string)
 	if lr == "" {
-		return errors.New("the agent route reported no record.lr to read the stream from")
+		return errors.New("the status route reported no record.lr to read the stream from")
 	}
 	if err := w.fetchPolicyAndCheckpointFor(ctx, lr); err != nil {
 		return err
@@ -376,7 +376,7 @@ func (w *world) tilesReproduceRoot() error {
 	return nil
 }
 
-// tlogPath sends method to path under the log prefix the agent route
+// tlogPath sends method to path under the log prefix the status route
 // names in record.lr, as a published URL is reached.
 func (w *world) tlogPath(ctx context.Context, method, path string) error {
 	lr, err := w.publishedURL(ctx, "record.lr")

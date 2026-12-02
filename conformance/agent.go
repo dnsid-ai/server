@@ -133,7 +133,7 @@ func (a *agent) registerBody() (map[string]any, error) {
 // registerPath is the reference API's registration route.
 const registerPath = "/v2/agent"
 
-// agentPath is the reference API's agent route.
+// agentPath is the reference API's status route.
 func agentPath(fqdn string) string {
-	return "/v2/agent/" + url.PathEscape(fqdn)
+	return "/v2/agent/" + url.PathEscape(fqdn) + "/status"
 }

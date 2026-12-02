@@ -10,7 +10,7 @@ The documents beside this one are current where they disagree with it. The body 
 - The server is built here first, as its own project; nothing is extracted from an existing codebase. Registration publishes the record before proof of key possession ([ADR 0001](adr/0001-publish-before-proof.md)).
 - The router is the standard library's `http.ServeMux`, the third option in 6.10, not chi. The reference contract is generated from an OpenAPI document ([ADR 0002](adr/0002-openapi-generated-reference-contract.md)).
 - The server is configured from one YAML file with a block per replaceable part ([ADR 0003](adr/0003-configuration-file-per-seam.md)); the `--store` flag and the profile flags this document names do not exist.
-- The registry's states are the specification's: PENDING, PROVISIONING, VERIFYING, ACTIVE, RETIRED, REVOKED. The API's `status` field keeps the SDK's names (READY, VERIFICATION) and `protocolStatus` carries the spec state. See the implementation plan.
+- The registry's states are the specification's: PENDING, PROVISIONING, VERIFYING, ACTIVE, RETIRED, REVOKED. The API's `state` field uses them too (ADR 0009).
 - The vocabulary is [GLOSSARY.md](../GLOSSARY.md): a *replaceable part* is an interface the server consumes with a working default, and a *plugin* is one implementation of it. This document says "seam" for the first and "open default" for the second.
 - The developer environment, `dnsid-devenv`, and the conformance runner, `dnsid-conformance`, are binaries in this module (6.2 decided). The package map is [architecture.md](architecture.md); the `api` package there is the generated contract and the HTTP package is `server`.
 - The memory store is the SQLite store opened at `:memory:`, not a separate implementation.

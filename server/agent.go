@@ -107,7 +107,7 @@ func registered(a generated.Agent, entry []byte) generated.RegisteredAgent {
 	return created
 }
 
-// GetAgent answers GET /v2/agent/{fqdn} with the name's current agent. A
+// GetAgent answers GET /v2/agent/{fqdn}/status with the name's current agent. A
 // name the registry does not hold, or that is not a name at all, is 404
 // not_found, since the route exists and the agent does not.
 func (s *server) GetAgent(ctx context.Context, req generated.GetAgentRequestObject) (generated.GetAgentResponseObject, error) {

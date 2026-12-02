@@ -59,7 +59,7 @@ type LogPosition struct {
 }
 
 // Status returns the agent named fqdn with where its stream stands, for
-// the agent route. The queue is read before the agent, since a row
+// the status route. The queue is read before the agent, since a row
 // leaves only after the store holds its finish. It returns Get's errors
 // and the journal's.
 func (r *Registry) Status(ctx context.Context, fqdn string) (*AgentStatus, error) {

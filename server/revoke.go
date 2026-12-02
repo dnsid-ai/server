@@ -28,7 +28,7 @@ import (
 // agent, cancelled when it had nothing submitted; the same reason again
 // answers the same. Another reason, a RETIRED agent or a stream_id that
 // is not the agent's is 409 wrong_state, and the other refusals are as on
-// the entries route.
+// the events route.
 func (s *server) RevokeAgent(ctx context.Context, req generated.RevokeAgentRequestObject) (generated.RevokeAgentResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry

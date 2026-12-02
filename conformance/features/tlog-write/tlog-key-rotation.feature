@@ -1,7 +1,7 @@
 Feature: tlog-key-rotation
   An ACTIVE agent replaces its operational key by submitting the
   KEY_ROTATION entry the registry prepared, signed with the key it holds
-  now (prev_op) and the new key (new_op), at the same entries route as its
+  now (prev_op) and the new key (new_op), at the same events route as its
   ISSUANCE. The registry checks the entry, journals it and answers 202
   queued; it appends the entry on its own. Once the entry is in the
   log the new key is the one key the operational key document serves,

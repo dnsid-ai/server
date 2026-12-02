@@ -308,7 +308,7 @@ func createAgent(t *testing.T, addr string) (int, generated.RegisteredAgent) {
 // returns the status code and the decoded answer.
 func getAgent(t *testing.T, addr, fqdn string) (int, generated.Agent) {
 	t.Helper()
-	resp, err := httpClient.Get("http://" + addr + "/v2/agent/" + url.PathEscape(fqdn))
+	resp, err := httpClient.Get("http://" + addr + "/v2/agent/" + url.PathEscape(fqdn) + "/status")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	var detail generated.Agent
@@ -806,7 +806,7 @@ func issueAgent(t *testing.T, addr, domain string) {
 	require.Equalf(t, http.StatusCreated, status, "register: %s", raw)
 	var created generated.RegisteredAgent
 	require.NoError(t, json.Unmarshal(raw, &created))
-	status, raw = post("/v2/agent/"+domain+"/entries", countersigned(t, created.IssuanceEntry))
+	status, raw = post("/v2/agent/"+domain+"/events", countersigned(t, created.IssuanceEntry))
 	require.Equalf(t, http.StatusAccepted, status, "submit: %s", raw)
 	require.Eventually(t, func() bool {
 		_, detail := getAgent(t, addr, domain)

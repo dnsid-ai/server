@@ -42,10 +42,10 @@ func issuancePreparePath(fqdn string) string {
 }
 
 func entriesPath(fqdn string) string {
-	return "/v2/agent/" + url.PathEscape(fqdn) + "/entries"
+	return "/v2/agent/" + url.PathEscape(fqdn) + "/events"
 }
 
-// The entries route's submission states. dnsid-go's client names them
+// The events route's submission states. dnsid-go's client names them
 // for the earlier contract, so the runner names them here.
 const (
 	submissionQueued dnsid.SubmissionState = "queued"
@@ -215,7 +215,7 @@ func (w *world) countersign(ctx context.Context) ([]byte, error) {
 	return entry, nil
 }
 
-// submit posts entry to the entries route.
+// submit posts entry to the events route.
 func (w *world) submit(ctx context.Context, entry []byte) error {
 	path := entriesPath(w.agent.fqdn)
 	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, entry)
@@ -289,7 +289,7 @@ func (w *world) submitSelfPrepared(ctx context.Context) error {
 	}
 	lr, _ := w.publication["lr"].(string)
 	if lr == "" {
-		return errors.New("the agent route reported no record.lr to prepare an entry for")
+		return errors.New("the status route reported no record.lr to prepare an entry for")
 	}
 	client, err := c2sptlog.New(lr)
 	if err != nil {
@@ -317,7 +317,7 @@ func (w *world) submitSelfPrepared(ctx context.Context) error {
 	return w.submit(ctx, entry)
 }
 
-// answersLogged checks the entries route's answer: the status is want,
+// answersLogged checks the events route's answer: the status is want,
 // the body is a submission result in state logged whose entry_hash is
 // the SHA-256 of the bytes submitted, with an index and a final event reference into the stream
 // the preparation was bound to at that index. It keeps the result.
@@ -368,7 +368,7 @@ func finalRef(what, field, lr string, stream c2sptlog.Reference, index uint64) e
 	return nil
 }
 
-// answersQueued checks the entries route's acknowledgement: the status
+// answersQueued checks the events route's acknowledgement: the status
 // is want, the body is a submission result in state queued whose
 // entry_hash is the SHA-256 of the bytes submitted, with no index and no
 // lr yet.

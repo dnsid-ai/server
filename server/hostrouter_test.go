@@ -120,7 +120,7 @@ func TestHostRoutingAPIHosts(t *testing.T) {
 			defer resp.Body.Close()
 			assert.Equalf(t, http.StatusOK, resp.StatusCode, "/health on %q", host)
 
-			resp = serveOn(t, h, host, "/v2/agent/x.agents.example.test")
+			resp = serveOn(t, h, host, "/v2/agent/x.agents.example.test/status")
 			defer resp.Body.Close()
 			assert.Equalf(t, http.StatusUnauthorized, resp.StatusCode, "the API's guard on %q", host)
 		})

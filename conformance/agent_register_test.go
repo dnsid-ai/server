@@ -366,7 +366,7 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 		}
 		write(w, answer{http.StatusOK, string(body)})
 	})
-	api.HandleFunc("GET /v2/agent/{fqdn}", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("GET /v2/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != stubFQDN {
 			write(w, s.unknown)
 			return
@@ -929,7 +929,7 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 			write(w, answer{http.StatusOK, string(s.issuance.prepared)})
 		}
 	})
-	api.HandleFunc("POST /v2/agent/{fqdn}/entries", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("POST /v2/agent/{fqdn}/events", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != stubFQDN {
 			write(w, s.unknown)
 			return

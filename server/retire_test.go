@@ -40,7 +40,7 @@ func TestRetireRoute(t *testing.T) {
 	status, got := lifecycle(t, h, "retire", "")
 	require.Equalf(t, http.StatusOK, status, "body: %s", got)
 	detail := agentStatus(t, h)
-	assert.Equal(t, detail, lifecycleAgent(t, got), "the retire answers the agent as the agent route does")
+	assert.Equal(t, detail, lifecycleAgent(t, got), "the retire answers the agent as the status route does")
 	assert.Equal(t, generated.AgentStateRETIRED, detail.State)
 	assert.Nil(t, detail.RevocationReason)
 	assert.False(t, detail.DnsPublished)
@@ -104,7 +104,7 @@ func TestRetireRouteRefuses(t *testing.T) {
 		l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 2), release: make(chan struct{})}
 		h, r, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
-		resp, _ := postEntry(t, h, issuanceFQDN, "entries", countersign(t, lr, prepared))
+		resp, _ := postEntry(t, h, issuanceFQDN, "events", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode)
 		runRegistry(t, r)
 		<-l.started
@@ -127,7 +127,7 @@ func TestRetireRouteRefuses(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
 		h, _, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
-		resp, _ := postEntry(t, h, issuanceFQDN, "entries", countersign(t, lr, prepared))
+		resp, _ := postEntry(t, h, issuanceFQDN, "events", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode, "journaled and never appended")
 		l.findErr = assert.AnError
 		status, body := lifecycle(t, h, "retire", "")

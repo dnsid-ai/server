@@ -107,7 +107,7 @@ func activateAgent(t *testing.T, h http.Handler, r *registry.Registry) []byte {
 	t.Helper()
 	prepared, lr := prepare(t, h)
 	entry := countersign(t, lr, prepared)
-	resp, body := postEntry(t, h, issuanceFQDN, "entries", entry)
+	resp, body := postEntry(t, h, issuanceFQDN, "events", entry)
 	require.Equalf(t, http.StatusAccepted, resp.StatusCode, "body: %s", body)
 	runRegistry(t, r)
 	waitAccepted(t, h)
@@ -131,7 +131,7 @@ func TestRevokeRoutes(t *testing.T) {
 		status, got := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 		require.Equalf(t, http.StatusOK, status, "body: %s", got)
 		detail := agentStatus(t, h)
-		assert.Equal(t, detail, lifecycleAgent(t, got), "the revoke answers the agent as the agent route does")
+		assert.Equal(t, detail, lifecycleAgent(t, got), "the revoke answers the agent as the status route does")
 		assert.Equal(t, generated.AgentStateREVOKED, detail.State)
 		require.NotNil(t, detail.RevocationReason)
 		assert.Equal(t, generated.RevocationReasonCessationOfOperation, *detail.RevocationReason)
@@ -235,7 +235,7 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 			l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 2), release: make(chan struct{})}
 			h, r, _ := issuanceServerWith(t, l, codes)
 			prepared, lr := prepare(t, h)
-			resp, _ := postEntry(t, h, issuanceFQDN, "entries", countersign(t, lr, prepared))
+			resp, _ := postEntry(t, h, issuanceFQDN, "events", countersign(t, lr, prepared))
 			require.Equal(t, http.StatusAccepted, resp.StatusCode)
 			runRegistry(t, r)
 			<-l.started
@@ -264,7 +264,7 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
 		h, _, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
-		resp, _ := postEntry(t, h, issuanceFQDN, "entries", countersign(t, lr, prepared))
+		resp, _ := postEntry(t, h, issuanceFQDN, "events", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode, "journaled and never appended")
 		l.appendErr = assert.AnError
 		status, body := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))

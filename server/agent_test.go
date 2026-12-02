@@ -269,7 +269,7 @@ func TestCreateAgentPublicationWithExternalURL(t *testing.T) {
 	assert.Nil(t, rec.Cu)
 
 	got, _ := decodeAgent(t, getAgent(t, h, "alice.agents.example.test"))
-	assert.Equal(t, rec, got.Record, "the agent route reports the same derivation")
+	assert.Equal(t, rec, got.Record, "the status route reports the same derivation")
 }
 
 // TestCreateAgentMinimal sends a key alone. The display name is absent
@@ -394,14 +394,14 @@ func TestCreateAgentWithSDK(t *testing.T) {
 	assert.Equal(t, "agent_exists", apiErr.Code)
 }
 
-// getAgent fetches the agent route for fqdn, spelled as given, and
+// getAgent fetches the status route for fqdn, spelled as given, and
 // returns the response.
 func getAgent(t *testing.T, h http.Handler, fqdn string) *http.Response {
 	t.Helper()
-	return serve(t, h, httptest.NewRequest(http.MethodGet, "/v2/agent/"+fqdn, nil))
+	return serve(t, h, httptest.NewRequest(http.MethodGet, "/v2/agent/"+fqdn+"/status", nil))
 }
 
-// decodeAgent decodes a 200 answer of an agent route both as the
+// decodeAgent decodes a 200 answer of an status route both as the
 // contract's type and as a map, for checks on which keys are present.
 func decodeAgent(t *testing.T, resp *http.Response) (generated.Agent, map[string]any) {
 	t.Helper()
@@ -465,7 +465,7 @@ func TestGetAgentChainHead(t *testing.T) {
 	assert.Nil(t, detail.ChainRecordStatus, "prepared")
 	assert.False(t, detail.DnsPublished, "prepared")
 	entry := countersign(t, lr, prepared)
-	resp, _ := postEntry(t, h, issuanceFQDN, "entries", entry)
+	resp, _ := postEntry(t, h, issuanceFQDN, "events", entry)
 	require.Equal(t, http.StatusAccepted, resp.StatusCode)
 	detail = agentStatus(t, h)
 	assert.Nil(t, detail.ChainHead)
@@ -476,7 +476,7 @@ func TestGetAgentChainHead(t *testing.T) {
 	detail = agentStatus(t, h)
 	assert.Equal(t, "active", record(detail))
 	assert.True(t, detail.DnsPublished)
-	resp, raw := postEntry(t, h, issuanceFQDN, "entries", entry)
+	resp, raw := postEntry(t, h, issuanceFQDN, "events", entry)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var accepted generated.SubmissionResult
 	require.NoError(t, json.Unmarshal(raw, &accepted))
@@ -487,7 +487,7 @@ func TestGetAgentChainHead(t *testing.T) {
 	t.Run("revoked after the 202", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
 		prepared, lr := prepare(t, h)
-		resp, _ := postEntry(t, h, issuanceFQDN, "entries", countersign(t, lr, prepared))
+		resp, _ := postEntry(t, h, issuanceFQDN, "events", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode)
 		status, body := lifecycle(t, h, "cancel", "")
 		require.Equalf(t, http.StatusConflict, status, "body: %s", body)
@@ -505,7 +505,7 @@ func TestGetAgentChainHead(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
 		h, _, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
-		resp, _ := postEntry(t, h, issuanceFQDN, "entries", countersign(t, lr, prepared))
+		resp, _ := postEntry(t, h, issuanceFQDN, "events", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode)
 		status, body := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
@@ -559,7 +559,7 @@ func TestGetAgentKeyRotationPending(t *testing.T) {
 	issued := agentStatus(t, h).ChainHead
 	l.refuse.Store(true)
 
-	resp, body := postEntry(t, h, issuanceFQDN, "entries", signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", nil))
+	resp, body := postEntry(t, h, issuanceFQDN, "events", signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", nil))
 	require.Equalf(t, http.StatusAccepted, resp.StatusCode, "body: %s", body)
 	detail := agentStatus(t, h)
 	assert.Equal(t, "key_rotation_pending", record(detail))

@@ -32,8 +32,8 @@ From `/v2`, the reference contract uses the specification's words and says each 
   - The list leaves out journal rows kept only for DNS, which the DNS state reports, and rows of an earlier registration of the name. It includes a closing entry the registry is still finishing.
   - An empty list means every entry is in the log.
   - A client matches its submission's `entry_hash` against the head or a pending entry. When a later entry has become the head, the client confirms its own entry by reading the stream in the log.
-- **Answers.** Revoke, cancel and retire answer the agent in the same shape as the agent route. The submit's states are `queued` (202) and `logged` (200).
-- **Routes.** The agent is read at `GET /v2/agent/{fqdn}`, which replaces `.../status`, a name that collides with the specification's status service. Entries are submitted at `POST /v2/agent/{fqdn}/entries`, beside the `prepare/` routes.
+- **Answers.** Revoke, cancel and retire answer the agent in the same shape as the status route. The submit's states are `queued` (202) and `logged` (200).
+- **Routes.** The agent is read at `GET /v2/agent/{fqdn}/status` and entries are submitted at `POST /v2/agent/{fqdn}/events`, beside the `prepare/` routes. The status route keeps its name although it answers the whole agent and the specification's status service (`su`) is another document.
 - **Origins.** The top-level `status_url`, built from the request's `Host` and `X-Forwarded-Proto`, goes. Every URL the contract answers then comes from configuration.
 - **Refusals.** Every error answer is `{error, message}`, and one code may cover several cases that `message` tells apart. A request the server cannot take yet because another write holds the agent answers 503 with `Retry-After`, not 409, so a generic client retries it. The `legacy` error code profile goes, since the dnsid-go version it served cannot reach `/v2`.
 - **Strict requests, open answers.** Request bodies refuse unknown fields with 400. Answers may gain fields and enum values, and a client ignores what it does not know.

@@ -92,7 +92,7 @@ func stubRegistry(t *testing.T) *httptest.Server {
 	mux.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"version":"test"}`))
 	})
-	mux.HandleFunc("GET /v2/agent/{fqdn}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v2/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != stubAgent {
 			w.WriteHeader(http.StatusNotFound)
 			return

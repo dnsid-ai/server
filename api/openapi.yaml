@@ -6,9 +6,9 @@ info:
     The HTTP API this server defines beyond the spec surface: agent
     registration and lifecycle under `/v2`, and the health, version and
     contract routes. An agent is registered at `POST /v2/agent`, read at
-    `GET /v2/agent/{fqdn}`, ended at its `revoke`, `cancel` and `retire`
+    `GET /v2/agent/{fqdn}/status`, ended at its `revoke`, `cancel` and `retire`
     routes, and its log entries are prepared under `prepare/` and
-    submitted at `POST /v2/agent/{fqdn}/entries`. The contract uses the
+    submitted at `POST /v2/agent/{fqdn}/events`. The contract uses the
     specification's names for states, reasons and record tags (ADR 0009). A second implementation of the
     registry role may adopt it for compatibility; the DNSid specification
     does not require it.
@@ -185,7 +185,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /v2/agent/{fqdn}:
+  /v2/agent/{fqdn}/status:
     get:
       operationId: getAgent
       summary: Get an agent
@@ -324,7 +324,7 @@ paths:
         Returns the ISSUANCE entry the registry prepared and signed when the
         agent registered, the same bytes the registration answered as
         `issuance_entry`, as a `PreparedEntry`. The agent adds only its
-        operational signature and submits the bytes to the entries route
+        operational signature and submits the bytes to the events route
         without re-encoding them. The registry rebuilds the entry from the agent rather than
         storing it, so every call answers the same bytes and creates
         nothing until the ISSUANCE is in the log. From then the route
@@ -362,7 +362,7 @@ paths:
         chained to the last entry submitted for it, naming the current key
         by its thumbprint and carrying the new key. The entry holds no
         signature; the agent signs it with the current key and the new key
-        and submits it to the entries route. The route is a POST only to
+        and submits it to the events route. The route is a POST only to
         carry the key in a body; it changes nothing. The registry builds
         the entry on each call and stores nothing, so calls in different
         seconds differ in `ts` only. A `public_key` that is not a key the
@@ -401,7 +401,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /v2/agent/{fqdn}/entries:
+  /v2/agent/{fqdn}/events:
     post:
       operationId: submitEntry
       summary: Submit a signed log entry
@@ -441,7 +441,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SubmissionResult"
         "202":
-          description: The registry holds the entry in its pending-entry journal and appends it on its own; poll the agent route until its `chain_head` names the entry, with its index and final event reference; sending the same bytes again is never required.
+          description: The registry holds the entry in its pending-entry journal and appends it on its own; poll the status route until its `chain_head` names the entry, with its index and final event reference; sending the same bytes again is never required.
           content:
             application/json:
               schema:
@@ -534,7 +534,7 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     LifecycleConflict:
-      description: The agent's state does not allow this transition, or `stream_id` is not the name's current agent's stream (`wrong_state`).
+      description: The agent's state does not allow this transition, or `stream_id` is not the name's current agent's stream (`wrong_state`); or another request holds the agent (`submission_busy`), and the client retries.
       content:
         application/json:
           schema:
@@ -732,7 +732,7 @@ components:
                 The agent's prepared ISSUANCE entry in standard base64: the same
                 `PreparedEntry` bytes the prepare route answers, which the agent
                 decodes, countersigns without re-encoding and submits to the
-                entries route.
+                events route.
           required: [issuance_entry]
 
     AgentListResponse:

@@ -317,7 +317,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		}
 		return signed.Bytes()
 	}
-	// agent is the agent route's answer for the one agent as it stands.
+	// agent is the status route's answer for the one agent as it stands.
 	agent := func() map[string]any {
 		rec := stubRecord()
 		state, transition := "PROVISIONING", "2026-10-14T12:00:00Z"
@@ -481,7 +481,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		page["agents"] = entries
 		_ = json.NewEncoder(w).Encode(page)
 	})
-	mux.HandleFunc("GET /v2/agent/{fqdn}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v2/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != fqdn {
 			refuse(w, http.StatusNotFound, "not_found")
 			return
@@ -500,7 +500,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 			_, _ = w.Write(prepared)
 		}
 	})
-	mux.HandleFunc("POST /v2/agent/{fqdn}/entries", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v2/agent/{fqdn}/events", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != fqdn {
 			refuse(w, http.StatusNotFound, "not_found")
 			return
@@ -1254,7 +1254,7 @@ func stubCounting(t *testing.T, registrations, submissions *int) (string, func()
 		if r.Method == http.MethodPost && r.URL.Path == "/v2/agent" {
 			*registrations++
 		}
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/entries") {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/events") {
 			*submissions++
 		}
 		proxy, err := http.NewRequestWithContext(r.Context(), r.Method, url+r.URL.RequestURI(), r.Body)

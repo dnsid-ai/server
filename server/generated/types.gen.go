@@ -391,7 +391,7 @@ type RegisteredAgent struct {
 	// IssuanceEntry The agent's prepared ISSUANCE entry in standard base64: the same
 	// `PreparedEntry` bytes the prepare route answers, which the agent
 	// decodes, countersigns without re-encoding and submits to the
-	// entries route.
+	// events route.
 	IssuanceEntry    []byte    `json:"issuance_entry"`
 	LastTransitionAt time.Time `json:"last_transition_at"`
 

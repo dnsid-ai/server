@@ -59,13 +59,13 @@ func (e issuanceEntry) VisitPrepareIssuanceResponse(w http.ResponseWriter) error
 	return writePreparedEntry(w, e)
 }
 
-// SubmitEntry answers POST /v2/agent/{fqdn}/entries:
+// SubmitEntry answers POST /v2/agent/{fqdn}/events:
 // the body is a prepared entry the agent signed, an ISSUANCE with its
 // countersignature or a KEY_ROTATION with its previous and new keys'
 // signatures, which the registry journals and appends on its own. It
 // answers 202 queued with the entry's hash until the entry is in the
 // log, and 200 logged with its index and reference after; the client
-// reads the index from the agent route's chain_head, or gets it by
+// reads the index from the status route's chain_head, or gets it by
 // sending the same bytes again. A body over the entry size is 400; what
 // the registry refuses is 404 not_found, 409 wrong_state, or
 // submission_busy while another call holds the agent before the entry is
@@ -119,7 +119,7 @@ func (s *server) refuseSubmit(ctx context.Context, err error, fqdn string) (gene
 		return generated.SubmitEntry404JSONResponse{NotFoundJSONResponse: s.noAgent(fqdn)}, nil
 	case errors.As(err, &transition) && transition.From == transition.To:
 		// An ACTIVE agent refuses only an ISSUANCE whose stream moved on.
-		return wrongState("the agent's stream has moved past this entry; read the agent route's chain_head")
+		return wrongState("the agent's stream has moved past this entry; read the status route's chain_head")
 	case errors.As(err, &transition):
 		return wrongState(fmt.Sprintf("the agent is %s; an ISSUANCE entry activates an agent in PROVISIONING, and a KEY_ROTATION needs one that is ACTIVE", transition.From))
 	case errors.Is(err, registry.ErrStaleKey), errors.Is(err, registry.ErrStaleChain):

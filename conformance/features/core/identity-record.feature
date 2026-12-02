@@ -7,7 +7,7 @@ Feature: identity-record
   is under, and it is not the agent's operational key: the draft keeps
   the two apart.
 
-  The agent route reports the entity under record.gi and the entity key
+  The status route reports the entity under record.gi and the entity key
   URL under record.ek. The document there is a JWKS with exactly one current key, carrying kid and alg as
   the draft requires, on the entity's own host or a name under it.
 
