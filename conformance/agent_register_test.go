@@ -146,7 +146,8 @@ type stubRegistrar struct {
 // registrationStatus judges a registration body the way the registry
 // does and returns 0 to create the agent, 400 for a body it cannot use
 // The key must be a public Ed25519 JWK for signing whose point is
-// canonical and not of small order, an fqdn a name under the zone, and a capabilities URL https with no fragment.
+// canonical and not of small order, an fqdn a name under the zone, and
+// a capabilities URL https with no fragment.
 func registrationStatus(raw []byte) int {
 	var req struct {
 		FQDN            string          `json:"fqdn"`

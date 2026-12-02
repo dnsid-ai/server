@@ -317,11 +317,11 @@ func (w *world) submitSelfPrepared(ctx context.Context) error {
 	return w.submit(ctx, entry)
 }
 
-// answersAccepted checks the entries route's answer: the status is want,
-// the body is a submission result in state logged whose entry_hash is the SHA-256 of the bytes
-// submitted, with an index and a final event reference into the stream
+// answersLogged checks the entries route's answer: the status is want,
+// the body is a submission result in state logged whose entry_hash is
+// the SHA-256 of the bytes submitted, with an index and a final event reference into the stream
 // the preparation was bound to at that index. It keeps the result.
-func (w *world) answersAccepted(want int) error {
+func (w *world) answersLogged(want int) error {
 	if err := w.answers(want); err != nil {
 		return err
 	}
@@ -486,14 +486,14 @@ func entryType(entry []byte) dnsidlog.LogEventType {
 	return typed.Type
 }
 
-// answersSameResult checks the answer as answersAccepted does and that it
+// answersSameResult checks the answer as answersLogged does and that it
 // reports the same hash, index and reference as the result before.
 func (w *world) answersSameResult(want int) error {
 	before := w.submission
 	if before == nil {
 		return errors.New("the runner holds no accepted result: the scenario submits the entry first")
 	}
-	if err := w.answersAccepted(want); err != nil {
+	if err := w.answersLogged(want); err != nil {
 		return err
 	}
 	if got := w.submission; got.EntryHash != before.EntryHash || *got.Index != *before.Index || got.LogRef != before.LogRef {
