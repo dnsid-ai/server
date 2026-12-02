@@ -273,6 +273,34 @@ func TestCreateAgentPublicationWithExternalURL(t *testing.T) {
 	assert.Equal(t, rec, got.Record, "the status route reports the same derivation")
 }
 
+// TestRecordMatchesPublished: the answer's record holds every tag of the
+// _dnsid record the registry signs and publishes, but sg, with the same
+// value (ADR 0009), cu included.
+func TestRecordMatchesPublished(t *testing.T) {
+	r, store := newRegistry(t, "agents.example.test", "example.test")
+	h := New(Deps{Authenticator: anonymous, Registry: r})
+	resp := create(t, h, `{"public_key":`+string(publicJWK(t))+`,"capabilities_url":"https://alice.example.test/caps"}`)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+	var created generated.RegisteredAgent
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&created))
+
+	agent, err := store.GetAgent(t.Context(), created.Fqdn)
+	require.NoError(t, err)
+	txt, err := r.SignedRecord(agent)
+	require.NoError(t, err)
+	published, err := dnsid.ParseTXTRecord(txt)
+	require.NoError(t, err)
+	want := published.Tags()
+	delete(want, "sg")
+
+	raw, err := json.Marshal(created.Record)
+	require.NoError(t, err)
+	var got map[string]string
+	require.NoError(t, json.Unmarshal(raw, &got))
+	assert.Equal(t, want, got)
+}
+
 // TestCreateAgentMinimal sends a key alone. The display name is absent
 // from the answer, not empty.
 func TestCreateAgentMinimal(t *testing.T) {
@@ -473,7 +501,7 @@ func TestGetAgentChainHead(t *testing.T) {
 	assert.Equal(t, "issuance_pending", record(detail))
 	assert.True(t, detail.DnsPublished, "published from the journal write")
 	runRegistry(t, r)
-	waitAccepted(t, h)
+	waitLogged(t, h)
 	detail = agentStatus(t, h)
 	assert.Equal(t, "active", record(detail))
 	assert.True(t, detail.DnsPublished)

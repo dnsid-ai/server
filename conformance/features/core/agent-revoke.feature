@@ -78,7 +78,7 @@ Feature: agent-revoke
     Then the registry answers 200 with:
       | state               | REVOKED              |
       | cancelled           | true                 |
-      | revocation_reason   | cessationOfOperation |
+      | revocation_reason   | <absent>             |
       | chain_head          | <absent>             |
       | chain_record_status | <absent>             |
     And the stream its status names holds no entry for that agent
@@ -122,7 +122,7 @@ Feature: agent-revoke
     Then the registry answers 200 with:
       | state             | REVOKED              |
       | cancelled         | true                 |
-      | revocation_reason | cessationOfOperation |
+      | revocation_reason | <absent>             |
 
   @cancel-replay
   Scenario: cancelling again answers the same

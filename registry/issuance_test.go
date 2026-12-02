@@ -222,7 +222,7 @@ func activate(ctx context.Context, r *registry.Registry, fqdn string, entry []by
 }
 
 // TestSubmitIssuance is the done-when check on the registry side: the submit
-// is acknowledged as submitting with the agent still PROVISIONING and its
+// is acknowledged as queued with the agent still PROVISIONING and its
 // name handed to Run; resuming it publishes the agent's records and
 // appends the entry to a real log, the agent moves to ACTIVE, and the
 // same bytes then answer the accepted entry, read back from the log,

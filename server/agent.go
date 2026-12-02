@@ -156,7 +156,7 @@ func (s *server) agent(status *registry.AgentStatus) generated.Agent {
 	if record, ok := chainRecordStatus(status); ok {
 		a.ChainRecordStatus = &record
 	}
-	if agent.State == dnsidlog.AgentStateRevoked {
+	if agent.State == dnsidlog.AgentStateRevoked && !agent.Cancelled {
 		reason := generated.RevocationReason(agent.RevocationReason)
 		a.RevocationReason = &reason
 	}

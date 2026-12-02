@@ -186,7 +186,7 @@ func (r *Registry) rotateClaimed(ctx context.Context, name string, entry []byte)
 	return &Submission{State: SubmissionQueued, EntryHash: dnsidcrypto.EntryHash(entry)}, nil
 }
 
-// acceptedHead answers entry as accepted, naming its new key, with ok true,
+// acceptedHead answers entry as logged, naming its new key, with ok true,
 // when its exact bytes are the head's: the same rotation sent again after
 // its finish. A copy signed otherwise shares the head's event ID but not
 // its hash, and goes on to validation (log method Section 11.1).

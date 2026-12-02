@@ -962,7 +962,7 @@ func (response SubmitEntry404JSONResponse) VisitSubmitEntryResponse(w http.Respo
 	return err
 }
 
-type SubmitEntry409JSONResponse struct{ WrongStateJSONResponse }
+type SubmitEntry409JSONResponse ErrorResponse
 
 func (response SubmitEntry409JSONResponse) VisitSubmitEntryResponse(w http.ResponseWriter) error {
 

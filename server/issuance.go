@@ -112,7 +112,7 @@ func (s *server) refuseSubmit(ctx context.Context, err error, fqdn string) (gene
 		return generated.SubmitEntry422JSONResponse(s.codes.body(key, err.Error())), nil
 	}
 	wrongState := func(message string) (generated.SubmitEntryResponseObject, error) {
-		return generated.SubmitEntry409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyWrongState, message))}, nil
+		return generated.SubmitEntry409JSONResponse(s.codes.body(keyWrongState, message)), nil
 	}
 	switch {
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
@@ -131,8 +131,8 @@ func (s *server) refuseSubmit(ctx context.Context, err error, fqdn string) (gene
 	case errors.Is(err, registry.ErrSignatureInvalid):
 		return unprocessable(keySignatureInvalid)
 	case errors.Is(err, registry.ErrEntryBusy):
-		return generated.SubmitEntry409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyEntryBusy,
-			"a submission for this agent is in progress; retry with the same bytes"))}, nil
+		return generated.SubmitEntry409JSONResponse(s.codes.body(keyEntryBusy,
+			"a submission for this agent is in progress; retry with the same bytes")), nil
 	case errors.Is(err, registry.ErrLogUnavailable):
 		if r, ok := ctx.Value(requestKey{}).(*http.Request); ok {
 			s.codes.logFailure(r, http.StatusServiceUnavailable, err)

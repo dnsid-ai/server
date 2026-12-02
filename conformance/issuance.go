@@ -433,7 +433,7 @@ func (w *world) readStatusUntilHead(ctx context.Context, typ string) error {
 // chain_head the last entry the stream holds for the agent, by type, index
 // and final event reference. When the runner last submitted an entry of
 // that type it also checks the bytes and keeps the position as the
-// accepted result a resubmit repeats.
+// logged result a resubmit repeats.
 func (w *world) headIsLastEntry(ctx context.Context) error {
 	if err := w.answers(http.StatusOK); err != nil {
 		return err
@@ -491,7 +491,7 @@ func entryType(entry []byte) dnsidlog.LogEventType {
 func (w *world) answersSameResult(want int) error {
 	before := w.submission
 	if before == nil {
-		return errors.New("the runner holds no accepted result: the scenario submits the entry first")
+		return errors.New("the runner holds no logged result: the scenario submits the entry first")
 	}
 	if err := w.answersLogged(want); err != nil {
 		return err

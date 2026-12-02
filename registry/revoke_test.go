@@ -280,6 +280,22 @@ func TestCancel(t *testing.T) {
 		assert.False(t, pending)
 		assert.True(t, agent.Cancelled)
 		assert.True(t, s.agent(t).Cancelled, "the cancel is stored")
+
+		_, err = s.r.Cancel(ctx, recordFQDN, "")
+		require.NoError(t, err, "a cancelled agent has no REVOCATION, so its reason refuses nothing")
+		_, err = s.r.Revoke(ctx, recordFQDN, "", "superseded")
+		require.NoError(t, err)
+		assert.Equal(t, agent.LastTransitionAt, s.agent(t).LastTransitionAt, "neither changes the agent")
+	})
+	t.Run("the answer's read fails after the move", func(t *testing.T) {
+		j := &secondReadFails{Journal: registry.NewMemoryJournal()}
+		s := newRevoking(t, openLog(t), j)
+		j.reads.Store(0)
+		answer, err := s.r.Cancel(ctx, recordFQDN, "")
+		require.NoError(t, err, "the cancel took effect, so a failed read of the queue does not refuse it")
+		assert.Equal(t, dnsidlog.AgentStateRevoked, answer.Agent.State)
+		assert.True(t, answer.Agent.Cancelled)
+		assert.True(t, s.agent(t).Cancelled)
 	})
 	t.Run("revoke with the ISSUANCE queued", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), lookupErr: context.DeadlineExceeded}
@@ -294,6 +310,20 @@ func TestCancel(t *testing.T) {
 		assert.False(t, agent.Cancelled)
 		assert.False(t, s.agent(t).Cancelled)
 	})
+}
+
+// secondReadFails is a journal whose second Pending read fails, the one a
+// lifecycle call makes for its answer after the move.
+type secondReadFails struct {
+	registry.Journal
+	reads atomic.Int32
+}
+
+func (j *secondReadFails) Pending(ctx context.Context, fqdn string) ([]*registry.PendingEntry, error) {
+	if j.reads.Add(1) == 2 {
+		return nil, errJournalDown
+	}
+	return j.Journal.Pending(ctx, fqdn)
 }
 
 // TestRevokeRefuses: each refusal leaves the agent, the journal and the

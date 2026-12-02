@@ -328,8 +328,11 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 			"created_at": createdAt.Format(time.RFC3339), "dns_published": activated,
 			"record": map[string]any{"v": rec.Version, "ku": rec.KeyURI, "ek": rec.EntityKeyURI, "su": rec.StatusURI, "lr": ref, "gi": rec.GovernanceID}}
 		if revoked != "" {
-			state, transition, body["revocation_reason"] = "REVOKED", "2026-10-14T12:02:00Z", revoked
+			state, transition = "REVOKED", "2026-10-14T12:02:00Z"
 			body["cancelled"], body["dns_published"] = !activated, false
+			if activated {
+				body["revocation_reason"] = revoked
+			}
 		}
 		if retired {
 			state, transition, body["dns_published"] = "RETIRED", "2026-10-14T12:02:00Z", false

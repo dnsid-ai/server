@@ -285,7 +285,7 @@ func agentState(t *testing.T, store registry.Store) (dnsidlog.AgentState, bool) 
 }
 
 // TestActivateRecovers: a submit writes nothing to the store, so it is
-// acknowledged once journaled; the same bytes answer submitting from the
+// acknowledged once journaled; the same bytes answer queued from the
 // queue until the entry is finished, a background resume that fails
 // leaves the row for the pass, and busy answers only a submit not yet
 // journaled.

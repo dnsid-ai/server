@@ -191,7 +191,7 @@ func (e SubmissionState) Valid() bool {
 type Agent struct {
 	// Cancelled True when the registration ended before its ISSUANCE was
 	// submitted. The log holds nothing for a cancelled agent; it is
-	// REVOKED with `cessationOfOperation`.
+	// REVOKED with no `revocation_reason`.
 	Cancelled bool `json:"cancelled"`
 
 	// ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
@@ -222,7 +222,7 @@ type Agent struct {
 	// Record The values of the agent's `_dnsid` record, keyed by the tag each fills.
 	Record Record `json:"record"`
 
-	// RevocationReason The specification's revocation reason codes.
+	// RevocationReason The reason the agent's REVOCATION records, present when it is REVOKED and not `cancelled`.
 	RevocationReason *RevocationReason `json:"revocation_reason,omitempty"`
 
 	// State The specification's lifecycle state.
@@ -356,7 +356,7 @@ type Record struct {
 	// Su The status document's URL.
 	Su string `json:"su"`
 
-	// V The record's version, the specification's value, such as `dnsid-draft-01`.
+	// V The record's publish profile, the `_dnsid` TXT behavior profile the registry emits, such as `dnsid-draft-01`.
 	V string `json:"v"`
 }
 
@@ -364,7 +364,7 @@ type Record struct {
 type RegisteredAgent struct {
 	// Cancelled True when the registration ended before its ISSUANCE was
 	// submitted. The log holds nothing for a cancelled agent; it is
-	// REVOKED with `cessationOfOperation`.
+	// REVOKED with no `revocation_reason`.
 	Cancelled bool `json:"cancelled"`
 
 	// ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
@@ -401,7 +401,7 @@ type RegisteredAgent struct {
 	// Record The values of the agent's `_dnsid` record, keyed by the tag each fills.
 	Record Record `json:"record"`
 
-	// RevocationReason The specification's revocation reason codes.
+	// RevocationReason The reason the agent's REVOCATION records, present when it is REVOKED and not `cancelled`.
 	RevocationReason *RevocationReason `json:"revocation_reason,omitempty"`
 
 	// State The specification's lifecycle state.

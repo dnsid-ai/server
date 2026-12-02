@@ -29,7 +29,8 @@ const ReasonCessationOfOperation = "cessationOfOperation"
 
 // ErrRevokedForAnotherReason reports a revoke of an agent already REVOKED
 // with a different reason: its stream holds one REVOCATION, so the first
-// reason is the one on record.
+// reason is the one on record. A cancelled agent has no REVOCATION, so any
+// reason answers it.
 var ErrRevokedForAnotherReason = errors.New("registry: the agent is revoked for another reason")
 
 // ErrIssuanceInProgress reports a cancel of an agent whose ISSUANCE is
@@ -55,7 +56,8 @@ func (r *Registry) Revoke(ctx context.Context, fqdn, streamID, reason string) (*
 }
 
 // Cancel is Revoke with ReasonCessationOfOperation for an agent with no
-// head and no pending entry, and changes nothing for a cancelled agent.
+// head and no pending entry, and changes nothing for a cancelled agent,
+// whatever reason cancelled it.
 // An agent whose ISSUANCE is journaled is a *TransitionError with
 // ErrIssuanceInProgress, and one with a head or another entry queued a
 // *TransitionError.
@@ -76,7 +78,7 @@ func (r *Registry) revoke(ctx context.Context, fqdn, streamID, reason string, ca
 			return nil, refused
 		}
 		if agent.State == dnsidlog.AgentStateRevoked {
-			if agent.RevocationReason != reason {
+			if !agent.Cancelled && agent.RevocationReason != reason {
 				return nil, fmt.Errorf("%w: %s is revoked for %s", ErrRevokedForAnotherReason, agent.FQDN, agent.RevocationReason)
 			}
 			return r.settle(ctx, agent.FQDN)

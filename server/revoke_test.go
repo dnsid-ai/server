@@ -110,7 +110,7 @@ func activateAgent(t *testing.T, h http.Handler, r *registry.Registry) []byte {
 	resp, body := postEntry(t, h, issuanceFQDN, "events", entry)
 	require.Equalf(t, http.StatusAccepted, resp.StatusCode, "body: %s", body)
 	runRegistry(t, r)
-	waitAccepted(t, h)
+	waitLogged(t, h)
 	return entry
 }
 
@@ -170,8 +170,7 @@ func TestRevokeRoutes(t *testing.T) {
 		assert.Equal(t, detail, lifecycleAgent(t, got))
 		assert.True(t, detail.Cancelled)
 		assert.Equal(t, generated.AgentStateREVOKED, detail.State)
-		require.NotNil(t, detail.RevocationReason)
-		assert.Equal(t, generated.RevocationReasonCessationOfOperation, *detail.RevocationReason)
+		assert.Nil(t, detail.RevocationReason, "a cancel logs no REVOCATION, so it has no reason")
 		status, again := lifecycle(t, h, "cancel", "")
 		require.Equal(t, http.StatusOK, status)
 		assert.JSONEq(t, string(got), string(again))
@@ -183,6 +182,10 @@ func TestRevokeRoutes(t *testing.T) {
 		got := lifecycleAgent(t, body)
 		assert.True(t, got.Cancelled)
 		assert.Equal(t, generated.AgentStateREVOKED, got.State)
+		assert.Nil(t, got.RevocationReason)
+		status, again := lifecycle(t, h, "cancel", "")
+		require.Equalf(t, http.StatusOK, status, "a cancel of the cancelled agent answers it: %s", again)
+		assert.JSONEq(t, string(body), string(again))
 	})
 }
 
