@@ -76,23 +76,6 @@ func (e Event) Type() EventType {
 	}
 }
 
-// LogEventType is the transparency log entry the transition calls for:
-// ISSUANCE on entering ACTIVE, REVOCATION on entering REVOKED and
-// RETIREMENT on entering RETIRED. It is empty for a transition with no
-// entry, such as registration.
-func (e Event) LogEventType() dnsidlog.LogEventType {
-	switch e.To {
-	case dnsidlog.AgentStateActive:
-		return dnsidlog.LogEventIssuance
-	case dnsidlog.AgentStateRevoked:
-		return dnsidlog.LogEventRevocation
-	case dnsidlog.AgentStateRetired:
-		return dnsidlog.LogEventRetirement
-	default:
-		return ""
-	}
-}
-
 // EventSink receives an event for every transition, registration
 // included, after the store transaction that made it has committed. It
 // is a replaceable part: the log plugin writes each event to the
@@ -148,15 +131,12 @@ func NewLogEventSink(logger *slog.Logger) *LogEventSink {
 func (s *LogEventSink) ApplyLogger(logger *slog.Logger) { s.logger = logger }
 
 // Emit writes the event as one line: its type, the agent, the two
-// states, the time in RFC 3339, and the reason and log entry type when
-// the transition has them.
+// states, the time in RFC 3339, and the reason when the transition has
+// one.
 func (s *LogEventSink) Emit(ctx context.Context, e Event) {
 	attrs := []any{"agent", e.FQDN, "from", e.From, "to", e.To, "at", e.At.UTC().Format(time.RFC3339Nano)}
 	if e.RevocationReason != "" {
 		attrs = append(attrs, "reason", e.RevocationReason)
-	}
-	if t := e.LogEventType(); t != "" {
-		attrs = append(attrs, "log_entry", t)
 	}
 	s.logger.InfoContext(ctx, "event "+string(e.Type()), attrs...)
 }

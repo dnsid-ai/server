@@ -28,18 +28,13 @@ import (
 )
 
 // TestEventTypesForEveryTransition walks the transition table: the
-// registration is CREATED with no log entry, entering ACTIVE is ACTIVE
-// and ISSUANCE, REVOKED is REVOKED and REVOCATION, RETIRED is RETIRED
-// and RETIREMENT.
+// registration is CREATED, and entering ACTIVE, REVOKED or RETIRED is the
+// event of that name.
 func TestEventTypesForEveryTransition(t *testing.T) {
-	type types struct {
-		event EventType
-		log   dnsidlog.LogEventType
-	}
-	want := map[dnsidlog.AgentState]types{
-		dnsidlog.AgentStateActive:  {EventActive, dnsidlog.LogEventIssuance},
-		dnsidlog.AgentStateRevoked: {EventRevoked, dnsidlog.LogEventRevocation},
-		dnsidlog.AgentStateRetired: {EventRetired, dnsidlog.LogEventRetirement},
+	want := map[dnsidlog.AgentState]EventType{
+		dnsidlog.AgentStateActive:  EventActive,
+		dnsidlog.AgentStateRevoked: EventRevoked,
+		dnsidlog.AgentStateRetired: EventRetired,
 	}
 	moves := 0
 	for from, tos := range transitions {
@@ -48,11 +43,9 @@ func TestEventTypesForEveryTransition(t *testing.T) {
 			e := Event{FQDN: "alice.agents.example.test", From: from, To: to}
 			if from == dnsidlog.AgentStatePending && to == dnsidlog.AgentStateProvisioning {
 				assert.Equal(t, EventCreated, e.Type(), "the registration")
-				assert.Empty(t, e.LogEventType(), "the registration appends no log entry")
 				continue
 			}
-			assert.Equalf(t, want[to].event, e.Type(), "%s to %s", from, to)
-			assert.Equalf(t, want[to].log, e.LogEventType(), "%s to %s", from, to)
+			assert.Equalf(t, want[to], e.Type(), "%s to %s", from, to)
 		}
 	}
 	assert.Equal(t, 6, moves, "every move the table allows was covered")
@@ -122,8 +115,8 @@ func TestLogEventSink(t *testing.T) {
 	sink.Emit(t.Context(), Event{FQDN: "alice.agents.example.test", From: dnsidlog.AgentStateActive, To: dnsidlog.AgentStateRevoked, At: at, RevocationReason: "keyCompromise"})
 	assert.Equal(t, ""+
 		"level=INFO msg=\"event CREATED\" agent=alice.agents.example.test from=PENDING to=PROVISIONING at=2026-10-27T10:00:00Z\n"+
-		"level=INFO msg=\"event ACTIVE\" agent=alice.agents.example.test from=PROVISIONING to=ACTIVE at=2026-10-27T10:00:00Z log_entry=ISSUANCE\n"+
-		"level=INFO msg=\"event REVOKED\" agent=alice.agents.example.test from=ACTIVE to=REVOKED at=2026-10-27T10:00:00Z reason=keyCompromise log_entry=REVOCATION\n",
+		"level=INFO msg=\"event ACTIVE\" agent=alice.agents.example.test from=PROVISIONING to=ACTIVE at=2026-10-27T10:00:00Z\n"+
+		"level=INFO msg=\"event REVOKED\" agent=alice.agents.example.test from=ACTIVE to=REVOKED at=2026-10-27T10:00:00Z reason=keyCompromise\n",
 		buf.String())
 
 	assert.NotNil(t, NewLogEventSink(nil).logger, "nil means the default logger")
