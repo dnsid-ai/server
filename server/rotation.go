@@ -25,7 +25,7 @@ import (
 	"github.com/dnsid-ai/server/server/generated"
 )
 
-// PrepareKeyRotation answers POST /v2/agent/{fqdn}/key-rotation
+// PrepareKeyRotation answers POST /v2/agent/{fqdn}/prepare/key-rotation
 // with the KEY_ROTATION entry the registry prepared, for the agent to sign
 // with its current key and the new one; it stores nothing. A public_key
 // that is not a key the registry would register, the current key or the

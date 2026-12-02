@@ -33,7 +33,7 @@ From `/v2`, the reference contract uses the specification's words and says each 
   - An empty list means every entry is in the log.
   - A client matches its submission's `entry_hash` against the head or a pending entry. When a later entry has become the head, the client confirms its own entry by reading the stream in the log.
 - **Answers.** Revoke, cancel and retire answer the agent in the same shape as the agent route. The submit's states are `queued` (202) and `logged` (200).
-- **Routes.** The agent is read at `GET /v2/agent/{fqdn}`, which replaces `.../status`, a name that collides with the specification's status service. Entries are submitted at `POST /v2/agent/{fqdn}/entries`, beside the prepare routes, which drop their `prepare/` prefix: `GET /v2/agent/{fqdn}/issuance` and `POST /v2/agent/{fqdn}/key-rotation`.
+- **Routes.** The agent is read at `GET /v2/agent/{fqdn}`, which replaces `.../status`, a name that collides with the specification's status service. Entries are submitted at `POST /v2/agent/{fqdn}/entries`, beside the `prepare/` routes.
 - **Origins.** The top-level `status_url`, built from the request's `Host` and `X-Forwarded-Proto`, goes. Every URL the contract answers then comes from configuration.
 - **Refusals.** Every error answer is `{error, message}`, and one code may cover several cases that `message` tells apart. A request the server cannot take yet because another write holds the agent answers 503 with `Retry-After`, not 409, so a generic client retries it. The `legacy` error code profile goes, since the dnsid-go version it served cannot reach `/v2`.
 - **Strict requests, open answers.** Request bodies refuse unknown fields with 400. Answers may gain fields and enum values, and a client ignores what it does not know.

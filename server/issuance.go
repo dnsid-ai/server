@@ -29,7 +29,7 @@ import (
 // prefixes each entry with a uint16 length, so no entry can be longer.
 const maxEntryBytes = math.MaxUint16
 
-// PrepareIssuance answers GET /v2/agent/{fqdn}/issuance
+// PrepareIssuance answers GET /v2/agent/{fqdn}/prepare/issuance
 // with the agent's ISSUANCE entry as the registry prepared and signed it
 // at the registration, for the agent to countersign and submit unchanged.
 // It creates nothing. A name the registry does not hold is 404 not_found,

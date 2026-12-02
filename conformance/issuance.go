@@ -38,7 +38,7 @@ import (
 
 // The reference API's log write routes for an agent.
 func issuancePreparePath(fqdn string) string {
-	return "/v2/agent/" + url.PathEscape(fqdn) + "/issuance"
+	return "/v2/agent/" + url.PathEscape(fqdn) + "/prepare/issuance"
 }
 
 func entriesPath(fqdn string) string {

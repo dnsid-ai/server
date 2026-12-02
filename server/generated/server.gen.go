@@ -40,10 +40,10 @@ type ServerInterface interface {
 	// (POST /v2/agent/{fqdn}/entries)
 	SubmitEntry(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
 	// PrepareIssuance Read the prepared ISSUANCE log entry
-	// (GET /v2/agent/{fqdn}/issuance)
+	// (GET /v2/agent/{fqdn}/prepare/issuance)
 	PrepareIssuance(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
 	// PrepareKeyRotation Prepare a KEY_ROTATION log entry
-	// (POST /v2/agent/{fqdn}/key-rotation)
+	// (POST /v2/agent/{fqdn}/prepare/key-rotation)
 	PrepareKeyRotation(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
 	// RetireAgent Retire an ACTIVE agent
 	// (POST /v2/agent/{fqdn}/retire)
@@ -526,8 +526,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/revoke", wrapper.RevokeAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/cancel", wrapper.CancelAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/retire", wrapper.RetireAgent)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/agent/{fqdn}/issuance", wrapper.PrepareIssuance)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/key-rotation", wrapper.PrepareKeyRotation)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/agent/{fqdn}/prepare/issuance", wrapper.PrepareIssuance)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/prepare/key-rotation", wrapper.PrepareKeyRotation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/agent/{fqdn}/entries", wrapper.SubmitEntry)
 
 	return m
@@ -1559,10 +1559,10 @@ type StrictServerInterface interface {
 	// (POST /v2/agent/{fqdn}/entries)
 	SubmitEntry(ctx context.Context, request SubmitEntryRequestObject) (SubmitEntryResponseObject, error)
 	// PrepareIssuance Read the prepared ISSUANCE log entry
-	// (GET /v2/agent/{fqdn}/issuance)
+	// (GET /v2/agent/{fqdn}/prepare/issuance)
 	PrepareIssuance(ctx context.Context, request PrepareIssuanceRequestObject) (PrepareIssuanceResponseObject, error)
 	// PrepareKeyRotation Prepare a KEY_ROTATION log entry
-	// (POST /v2/agent/{fqdn}/key-rotation)
+	// (POST /v2/agent/{fqdn}/prepare/key-rotation)
 	PrepareKeyRotation(ctx context.Context, request PrepareKeyRotationRequestObject) (PrepareKeyRotationResponseObject, error)
 	// RetireAgent Retire an ACTIVE agent
 	// (POST /v2/agent/{fqdn}/retire)

@@ -488,7 +488,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		}
 		_ = json.NewEncoder(w).Encode(agent())
 	})
-	mux.HandleFunc("GET /v2/agent/{fqdn}/issuance", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v2/agent/{fqdn}/prepare/issuance", func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.PathValue("fqdn") != fqdn:
 			refuse(w, http.StatusNotFound, "not_found")
@@ -577,7 +577,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = fmt.Fprintf(w, `{"state":"queued","entry_hash":%q}`, dnsidcrypto.EntryHash(entry))
 	})
-	mux.HandleFunc("POST /v2/agent/{fqdn}/key-rotation", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v2/agent/{fqdn}/prepare/key-rotation", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Previous string          `json:"previous_key_id"`
 			Key      json.RawMessage `json:"public_key"`
