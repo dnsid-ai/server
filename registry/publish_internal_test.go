@@ -178,7 +178,7 @@ func transitionRegistry(t *testing.T) (*Registry, *countingProvider, *fakeStore)
 	require.NoError(t, err)
 	key, err := ParseOperationalKey([]byte(`{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}`))
 	require.NoError(t, err)
-	_, err = r.Create(context.Background(), CreateRequest{Domain: "alice.agents.example.test", OperationalKey: key})
+	_, err = r.Create(context.Background(), CreateRequest{FQDN: "alice.agents.example.test", OperationalKey: key})
 	require.NoError(t, err)
 	require.Equal(t, 0, provider.publishes)
 	return r, provider, store

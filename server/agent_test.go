@@ -116,47 +116,57 @@ func decodeError(t *testing.T, resp *http.Response) generated.ErrorResponse {
 }
 
 // TestCreateAgent is the done-when check of step 2.2 on the server side:
-// 201 with id, domain and status, the agent in the store in PROVISIONING
-// with its key, the answer carrying its ISSUANCE entry, and the
-// URLs derived from the zone, the entity and the request.
+// 201 with the agent in PROVISIONING, the agent in the store with its key,
+// the answer carrying its ISSUANCE entry, and the record's URLs derived
+// from the zone and the entity.
 func TestCreateAgent(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "example.test")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
 	key := publicJWK(t)
 
-	resp := create(t, h, `{"managed":true,"name":"Alice's agent","public_key":`+string(key)+`,"capabilities_url":"https://alice.example.test/caps"}`)
+	resp := create(t, h, `{"display_name":"Alice's agent","public_key":`+string(key)+`,"capabilities_url":"https://alice.example.test/caps"}`)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
-	var created generated.CreatedAgent
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&created))
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	var created generated.RegisteredAgent
+	require.NoError(t, json.Unmarshal(raw, &created))
 
 	const fqdn = "abababababababab.agents.example.test"
-	assert.Equal(t, fqdn, created.Id)
-	assert.Equal(t, fqdn, created.Domain)
-	assert.Equal(t, fqdn, created.DomainDisplay)
-	assert.Equal(t, generated.RegistryStatusVERIFICATION, created.Status)
-	assert.Equal(t, "http://example.com/v2/agent/"+fqdn+"/status", created.StatusUrl, "the status URL is on the origin the caller used")
-	require.NotNil(t, created.Name)
-	assert.Equal(t, "Alice's agent", *created.Name)
-
-	pc := created.PublicationConfig
-	assert.Equal(t, dnsid.DefaultPublishProfile, pc.PublishProfile)
-	assert.Equal(t, "example.test", pc.GovernanceId)
-	assert.Equal(t, "https://"+fqdn+"/.well-known/jwks.json", pc.KuUrl)
-	assert.Equal(t, "https://example.test/.well-known/dnsid/entity.jwks", pc.EkUrl)
-	assert.Equal(t, "https://agents.example.test/.well-known/dnsid/status/"+fqdn, pc.StatusUrl)
-	assert.True(t, strings.HasPrefix(pc.LogRef, "c2sp-tlog:public:"+tlogPrefix+"#"), "lr names the agent's stream: %s", pc.LogRef)
-	require.NotNil(t, pc.CapabilitiesUrl)
-	assert.Equal(t, "https://alice.example.test/caps", *pc.CapabilitiesUrl)
-	assert.Nil(t, pc.MaxKeyAge)
-
 	agent, err := store.GetAgent(t.Context(), fqdn)
 	require.NoError(t, err)
+	assert.Equal(t, fqdn, created.Fqdn)
+	assert.Equal(t, fqdn, created.FqdnDisplay)
+	assert.Equal(t, agent.StreamID, created.StreamId)
+	assert.Equal(t, generated.AgentStatePROVISIONING, created.State)
+	assert.False(t, created.Cancelled)
+	assert.False(t, created.DnsPublished, "nothing is published before the ISSUANCE is submitted")
+	assert.Nil(t, created.ChainHead)
+	assert.Nil(t, created.ChainRecordStatus)
+	assert.Nil(t, created.RevocationReason)
+	require.NotNil(t, created.DisplayName)
+	assert.Equal(t, "Alice's agent", *created.DisplayName)
+
+	rec := created.Record
+	assert.Equal(t, "example.test", rec.Gi)
+	assert.Equal(t, "https://"+fqdn+"/.well-known/jwks.json", rec.Ku)
+	assert.Equal(t, "https://example.test/.well-known/dnsid/entity.jwks", rec.Ek)
+	assert.Equal(t, "https://agents.example.test/.well-known/dnsid/status/"+fqdn, rec.Su)
+	assert.Equal(t, "c2sp-tlog:public:"+tlogPrefix+"#"+agent.StreamID, rec.Lr, "lr names the agent's stream")
+	require.NotNil(t, rec.Cu)
+	assert.Equal(t, "https://alice.example.test/caps", *rec.Cu)
+
+	var members map[string]any
+	require.NoError(t, json.Unmarshal(raw, &members))
+	for _, gone := range []string{"id", "domain", "status", "status_url", "publication_config", "managed", "updated_at"} {
+		assert.NotContains(t, members, gone)
+	}
+
 	assert.Equal(t, dnsidlog.AgentStateProvisioning, agent.State)
 	storedKey, err := json.Marshal(agent.OperationalKey)
 	require.NoError(t, err)
 	assert.JSONEq(t, string(key), string(storedKey))
-	assert.Equal(t, "Alice's agent", agent.Name)
+	assert.Equal(t, "Alice's agent", agent.DisplayName)
 	assert.WithinDuration(t, t0, agent.CreatedAt, 0)
 	prepared, err := r.PreparedIssuance(t.Context(), fqdn)
 	require.NoError(t, err)
@@ -185,13 +195,13 @@ func TestCreateAgentSignerDown(t *testing.T) {
 	r := newRegistryWithSigner(t, "agents.example.test", "example.test", "", downSigner{EntitySigner: fileSigner(t, "ed25519-c-private"), down: down})
 	h := New(Deps{Authenticator: anonymous, Registry: r})
 	const fqdn = "alice.agents.example.test"
-	body := `{"domain":"` + fqdn + `","public_key":` + string(publicJWK(t)) + `}`
+	body := `{"fqdn":"` + fqdn + `","public_key":` + string(publicJWK(t)) + `}`
 
 	down.Store(true)
 	resp := create(t, h, body)
 	resp.Body.Close()
 	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
-	status := getStatus(t, h, fqdn)
+	status := getAgent(t, h, fqdn)
 	status.Body.Close()
 	assert.Equal(t, http.StatusNotFound, status.StatusCode, "nothing is stored")
 
@@ -208,7 +218,7 @@ func TestCreateAgentOversizedIssuance(t *testing.T) {
 	const fqdn = "alice.agents.example.test"
 	raw := strings.TrimSpace(string(publicJWK(t)))
 	key := strings.TrimSuffix(raw, "}") + `,"padding":"` + strings.Repeat("x", 1<<16) + `"}`
-	resp := create(t, h, `{"domain":"`+fqdn+`","public_key":`+key+`}`)
+	resp := create(t, h, `{"fqdn":"`+fqdn+`","public_key":`+key+`}`)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	body := decodeError(t, resp)
@@ -217,7 +227,7 @@ func TestCreateAgentOversizedIssuance(t *testing.T) {
 	_, err := r.Get(t.Context(), fqdn)
 	require.ErrorIs(t, err, registry.ErrAgentNotFound, "nothing is stored")
 
-	resp = create(t, h, `{"domain":"`+fqdn+`","public_key":`+raw+`}`)
+	resp = create(t, h, `{"fqdn":"`+fqdn+`","public_key":`+raw+`}`)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusCreated, resp.StatusCode, "the name is free after the refused registration")
 }
@@ -228,16 +238,16 @@ func TestCreateAgentJWKMember(t *testing.T) {
 	h := New(Deps{Authenticator: anonymous, Registry: r})
 	const fqdn = "alice.agents.example.test"
 	key := strings.TrimSuffix(strings.TrimSpace(string(publicJWK(t))), "}") + `,"foo":1.5}`
-	resp := create(t, h, `{"domain":"`+fqdn+`","public_key":`+key+`}`)
+	resp := create(t, h, `{"fqdn":"`+fqdn+`","public_key":`+key+`}`)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusCreated, resp.StatusCode)
-	status := getStatus(t, h, fqdn)
+	status := getAgent(t, h, fqdn)
 	status.Body.Close()
 	assert.Equal(t, http.StatusOK, status.StatusCode)
 }
 
-// TestCreateAgentPublicationWithExternalURL checks that publication_config
-// carries the registry's derivation when the entity and the external URL
+// TestCreateAgentPublicationWithExternalURL checks that record carries
+// the registry's derivation when the entity and the external URL
 // are names other than the zone: the agent, the entity and the API on
 // three different hosts.
 func TestCreateAgentPublicationWithExternalURL(t *testing.T) {
@@ -245,36 +255,36 @@ func TestCreateAgentPublicationWithExternalURL(t *testing.T) {
 	require.NoError(t, err)
 	r := newRegistryWithSigner(t, "agents.example.test", "example.test", "https://registry.example.test", signer)
 	h := New(Deps{Authenticator: anonymous, Registry: r})
-	resp := create(t, h, `{"managed":true,"domain":"alice.agents.example.test","public_key":`+string(publicJWK(t))+`}`)
+	resp := create(t, h, `{"fqdn":"alice.agents.example.test","public_key":`+string(publicJWK(t))+`}`)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
-	var created generated.CreatedAgent
+	var created generated.RegisteredAgent
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&created))
-	pc := created.PublicationConfig
-	assert.Equal(t, "example.test", pc.GovernanceId)
-	assert.Equal(t, "https://alice.agents.example.test/.well-known/jwks.json", pc.KuUrl)
-	assert.Equal(t, "https://example.test/.well-known/dnsid/entity.jwks", pc.EkUrl)
-	assert.Equal(t, "https://registry.example.test/.well-known/dnsid/status/alice.agents.example.test", pc.StatusUrl)
-	assert.True(t, strings.HasPrefix(pc.LogRef, "c2sp-tlog:public:"+tlogPrefix+"#"), "lr names the agent's stream: %s", pc.LogRef)
-	assert.Nil(t, pc.CapabilitiesUrl)
+	rec := created.Record
+	assert.Equal(t, "example.test", rec.Gi)
+	assert.Equal(t, "https://alice.agents.example.test/.well-known/jwks.json", rec.Ku)
+	assert.Equal(t, "https://example.test/.well-known/dnsid/entity.jwks", rec.Ek)
+	assert.Equal(t, "https://registry.example.test/.well-known/dnsid/status/alice.agents.example.test", rec.Su)
+	assert.True(t, strings.HasPrefix(rec.Lr, "c2sp-tlog:public:"+tlogPrefix+"#"), "lr names the agent's stream: %s", rec.Lr)
+	assert.Nil(t, rec.Cu)
 
-	detail, _ := decodeDetail(t, getStatus(t, h, "alice.agents.example.test"))
-	assert.Equal(t, pc, detail.PublicationConfig, "the status reports the same derivation")
+	got, _ := decodeAgent(t, getAgent(t, h, "alice.agents.example.test"))
+	assert.Equal(t, rec, got.Record, "the agent route reports the same derivation")
 }
 
-// TestCreateAgentMinimal sends what dnsid-go sends at the least: managed
-// and a key. The name is absent from the answer, not empty.
+// TestCreateAgentMinimal sends a key alone. The display name is absent
+// from the answer, not empty.
 func TestCreateAgentMinimal(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
-	resp := create(t, h, `{"managed":true,"public_key":`+string(publicJWK(t))+`}`)
+	resp := create(t, h, `{"public_key":`+string(publicJWK(t))+`}`)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	var raw map[string]any
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&raw))
-	assert.NotContains(t, raw, "name")
-	assert.Equal(t, "agents.example.test", raw["publication_config"].(map[string]any)["governance_id"], "the entity defaults to the zone")
-	assert.NotContains(t, raw["publication_config"], "capabilities_url")
+	assert.NotContains(t, raw, "display_name")
+	assert.Equal(t, "agents.example.test", raw["record"].(map[string]any)["gi"], "the entity defaults to the zone")
+	assert.NotContains(t, raw["record"], "cu")
 }
 
 func TestCreateAgentRefusals(t *testing.T) {
@@ -282,7 +292,7 @@ func TestCreateAgentRefusals(t *testing.T) {
 	h := New(Deps{Authenticator: anonymous, Registry: r})
 	key := string(publicJWK(t))
 	p256 := string(testkeys.JWK(t, "p256"))
-	taken := create(t, h, `{"domain":"taken.agents.example.test","public_key":`+key+`}`)
+	taken := create(t, h, `{"fqdn":"taken.agents.example.test","public_key":`+key+`}`)
 	taken.Body.Close()
 	require.Equal(t, http.StatusCreated, taken.StatusCode)
 
@@ -293,18 +303,16 @@ func TestCreateAgentRefusals(t *testing.T) {
 		wantCode    string
 		wantMessage string
 	}{
-		{"self-managed", `{"managed":false,"domain":"alice.example.test","public_key":` + key + `}`, http.StatusForbidden, "self_managed_disabled", "managed agents only"},
-		{"self-managed without a key", `{"managed":false,"domain":"alice.example.test"}`, http.StatusForbidden, "self_managed_disabled", "managed agents only"},
-		{"missing key", `{"managed":true}`, http.StatusBadRequest, "invalid_public_key", "public_key is required"},
+		{"missing key", `{"fqdn":"alice.agents.example.test"}`, http.StatusBadRequest, "invalid_public_key", "public_key is required"},
 		{"empty body", `{}`, http.StatusBadRequest, "invalid_public_key", "public_key is required"},
 		{"key is not a JWK", `{"public_key":{"hello":"world"}}`, http.StatusBadRequest, "invalid_public_key", "invalid operational key"},
 		{"key is ES256", `{"public_key":` + p256 + `}`, http.StatusBadRequest, "invalid_public_key", "not OKP"},
-		{"domain outside the zone", `{"domain":"alice.example.test","public_key":` + key + `}`, http.StatusBadRequest, "domain_outside_zone", "no zone this registry holds covers alice.example.test"},
-		{"domain is the zone, the entity and the API's host", `{"domain":"agents.example.test","public_key":` + key + `}`, http.StatusBadRequest, "domain_reserved", "agents.example.test is the entity"},
-		{"domain is not a name", `{"domain":"not a name.agents.example.test","public_key":` + key + `}`, http.StatusBadRequest, "invalid_domain", "invalid"},
+		{"fqdn outside the zone", `{"fqdn":"alice.example.test","public_key":` + key + `}`, http.StatusBadRequest, "domain_outside_zone", "no zone this registry holds covers alice.example.test"},
+		{"fqdn is the zone, the entity and the API's host", `{"fqdn":"agents.example.test","public_key":` + key + `}`, http.StatusBadRequest, "domain_reserved", "agents.example.test is the entity"},
+		{"fqdn is not a name", `{"fqdn":"not a name.agents.example.test","public_key":` + key + `}`, http.StatusBadRequest, "invalid_domain", "invalid"},
 		{"capabilities not https", `{"capabilities_url":"http://alice.example.test/caps","public_key":` + key + `}`, http.StatusBadRequest, "invalid_capabilities_url", "https"},
 		{"capabilities with fragment", `{"capabilities_url":"https://alice.example.test/caps#x","public_key":` + key + `}`, http.StatusBadRequest, "invalid_capabilities_url", "fragment"},
-		{"name taken", `{"domain":"Taken.agents.example.test","public_key":` + key + `}`, http.StatusConflict, "agent_exists", "already exists"},
+		{"name taken", `{"fqdn":"Taken.agents.example.test","public_key":` + key + `}`, http.StatusConflict, "agent_exists", "already exists"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -340,45 +348,18 @@ func TestCreateAgentRefusals(t *testing.T) {
 	})
 }
 
-// TestCreateAgentStatusURL checks the origin of status_url follows the
-// request: the Host header, TLS on the connection, and the ingress's
-// X-Forwarded-Proto.
-func TestCreateAgentStatusURL(t *testing.T) {
-	r, _ := newRegistry(t, "agents.example.test", "")
-	h := New(Deps{Authenticator: anonymous, Registry: r})
-	key := string(publicJWK(t))
-	statusURL := func(resp *http.Response) string {
-		t.Helper()
-		defer resp.Body.Close()
-		require.Equal(t, http.StatusCreated, resp.StatusCode)
-		var created generated.CreatedAgent
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&created))
-		return created.StatusUrl
-	}
-
-	resp := create(t, h, `{"domain":"a.agents.example.test","public_key":`+key+`}`, "Host", "registry.example.test:8443")
-	assert.Equal(t, "http://registry.example.test:8443/v2/agent/a.agents.example.test/status", statusURL(resp))
-
-	resp = create(t, h, `{"domain":"b.agents.example.test","public_key":`+key+`}`, "Host", "registry.example.test", "X-Forwarded-Proto", "https, http")
-	assert.Equal(t, "https://registry.example.test/v2/agent/b.agents.example.test/status", statusURL(resp))
-
-	req := httptest.NewRequest(http.MethodPost, "https://registry.example.test/v2/agent", strings.NewReader(`{"domain":"c.agents.example.test","public_key":`+key+`}`))
-	req.Header.Set("Content-Type", "application/json")
-	assert.Equal(t, "https://registry.example.test/v2/agent/c.agents.example.test/status", statusURL(serve(t, h, req)))
-}
-
 // TestCreateAgentDisplayName checks that an internationalised name comes
-// back in its Unicode form as domain_display and its ASCII form as domain.
+// back in its Unicode form as fqdn_display and its ASCII form as fqdn.
 func TestCreateAgentDisplayName(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
-	resp := create(t, h, `{"domain":"bücher.agents.example.test","public_key":`+string(publicJWK(t))+`}`)
+	resp := create(t, h, `{"fqdn":"bücher.agents.example.test","public_key":`+string(publicJWK(t))+`}`)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
-	var created generated.CreatedAgent
+	var created generated.RegisteredAgent
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&created))
-	assert.Equal(t, "xn--bcher-kva.agents.example.test", created.Domain)
-	assert.Equal(t, "bücher.agents.example.test", created.DomainDisplay)
+	assert.Equal(t, "xn--bcher-kva.agents.example.test", created.Fqdn)
+	assert.Equal(t, "bücher.agents.example.test", created.FqdnDisplay)
 }
 
 // skipSDK is why the tests that call the server through dnsid-go skip.
@@ -413,84 +394,70 @@ func TestCreateAgentWithSDK(t *testing.T) {
 	assert.Equal(t, "agent_exists", apiErr.Code)
 }
 
-func TestRegistryStatus(t *testing.T) {
-	want := map[dnsidlog.AgentState]generated.RegistryStatus{
-		dnsidlog.AgentStatePending:      generated.RegistryStatusPENDING,
-		dnsidlog.AgentStateProvisioning: generated.RegistryStatusVERIFICATION,
-		dnsidlog.AgentStateVerifying:    generated.RegistryStatusVERIFIED,
-		dnsidlog.AgentStateActive:       generated.RegistryStatusREADY,
-		dnsidlog.AgentStateRetired:      generated.RegistryStatusRETIRED,
-		dnsidlog.AgentStateRevoked:      generated.RegistryStatusREVOKED,
-	}
-	for state, status := range want {
-		assert.Equalf(t, status, registryStatus(state), "registryStatus(%s)", state)
-	}
-}
-
-// getStatus fetches the status route for fqdn, spelled as given, and
+// getAgent fetches the agent route for fqdn, spelled as given, and
 // returns the response.
-func getStatus(t *testing.T, h http.Handler, fqdn string) *http.Response {
+func getAgent(t *testing.T, h http.Handler, fqdn string) *http.Response {
 	t.Helper()
-	return serve(t, h, httptest.NewRequest(http.MethodGet, "/v2/agent/"+fqdn+"/status", nil))
+	return serve(t, h, httptest.NewRequest(http.MethodGet, "/v2/agent/"+fqdn, nil))
 }
 
-// decodeDetail decodes a 200 answer of the status route both as the
+// decodeAgent decodes a 200 answer of an agent route both as the
 // contract's type and as a map, for checks on which keys are present.
-func decodeDetail(t *testing.T, resp *http.Response) (generated.AgentDetail, map[string]any) {
+func decodeAgent(t *testing.T, resp *http.Response) (generated.Agent, map[string]any) {
 	t.Helper()
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
-	var detail generated.AgentDetail
+	var detail generated.Agent
 	require.NoError(t, json.Unmarshal(body, &detail))
 	var raw map[string]any
 	require.NoError(t, json.Unmarshal(body, &raw))
 	return detail, raw
 }
 
-// TestGetAgentStatus is the done-when check of step 2.3 on the server
-// side: a registered agent reads back in PROVISIONING, under the SDK's
-// status name and the spec state, with the times the registry recorded,
-// under any spelling of its name.
-func TestGetAgentStatus(t *testing.T) {
+// TestGetAgent is the done-when check of step 2.3 on the server side: a
+// registered agent reads back in PROVISIONING with the times the registry
+// recorded, under any spelling of its name, in the shape the registration
+// answered without its ISSUANCE entry.
+func TestGetAgent(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
-	created := create(t, h, `{"managed":true,"name":"Alice's agent","public_key":`+string(publicJWK(t))+`,"capabilities_url":"https://alice.example.test/caps"}`)
-	created.Body.Close()
+	created := create(t, h, `{"display_name":"Alice's agent","public_key":`+string(publicJWK(t))+`,"capabilities_url":"https://alice.example.test/caps"}`)
+	defer created.Body.Close()
 	require.Equal(t, http.StatusCreated, created.StatusCode)
+	var registered map[string]any
+	require.NoError(t, json.NewDecoder(created.Body).Decode(&registered))
 	const fqdn = "abababababababab.agents.example.test"
 
-	detail, raw := decodeDetail(t, getStatus(t, h, "ABABABABABABABAB.Agents.Example.Test"))
-	assert.Equal(t, fqdn, detail.Id)
-	assert.Equal(t, fqdn, detail.Domain)
-	assert.Equal(t, fqdn, detail.DomainDisplay)
-	require.NotNil(t, detail.Name)
-	assert.Equal(t, "Alice's agent", *detail.Name)
-	assert.Equal(t, generated.RegistryStatusVERIFICATION, detail.Status)
-	require.NotNil(t, detail.ProtocolStatus)
-	assert.Equal(t, generated.ProtocolStatusPROVISIONING, detail.ProtocolStatus.State)
-	assert.WithinDuration(t, t0, detail.ProtocolStatus.LastTransitionAt, 0)
-	assert.Nil(t, detail.ProtocolStatus.RevocationReason)
-	assert.Equal(t, "http://example.com/v2/agent/"+fqdn+"/status", detail.StatusUrl)
-	assert.Equal(t, generated.ManagedModeDnsid, detail.Managed)
+	detail, raw := decodeAgent(t, getAgent(t, h, "ABABABABABABABAB.Agents.Example.Test"))
+	assert.Equal(t, fqdn, detail.Fqdn)
+	assert.Equal(t, fqdn, detail.FqdnDisplay)
+	assert.NotEmpty(t, detail.StreamId)
+	require.NotNil(t, detail.DisplayName)
+	assert.Equal(t, "Alice's agent", *detail.DisplayName)
+	assert.Equal(t, generated.AgentStatePROVISIONING, detail.State)
+	assert.False(t, detail.Cancelled)
+	assert.WithinDuration(t, t0, detail.LastTransitionAt, 0)
+	assert.Nil(t, detail.RevocationReason)
 	assert.False(t, detail.DnsPublished, "nothing is published before the ISSUANCE is submitted")
 	assert.WithinDuration(t, t0, detail.CreatedAt, 0)
-	assert.WithinDuration(t, t0, detail.UpdatedAt, 0)
-	assert.Equal(t, "example.test", detail.PublicationConfig.GovernanceId)
-	assert.Equal(t, "https://"+fqdn+"/.well-known/jwks.json", detail.PublicationConfig.KuUrl)
-	require.NotNil(t, detail.PublicationConfig.CapabilitiesUrl)
-	assert.Equal(t, "https://alice.example.test/caps", *detail.PublicationConfig.CapabilitiesUrl)
+	assert.Equal(t, "example.test", detail.Record.Gi)
+	assert.Equal(t, "https://"+fqdn+"/.well-known/jwks.json", detail.Record.Ku)
+	require.NotNil(t, detail.Record.Cu)
+	assert.Equal(t, "https://alice.example.test/caps", *detail.Record.Cu)
 
-	for _, absent := range []string{"revocation_reason", "revoked_at", "challenge", "challenge_expires_at"} {
-		assert.NotContains(t, raw, absent, "a field this server does not have is absent, not empty")
+	delete(registered, "issuance_entry")
+	assert.Equal(t, registered, raw, "the registration answered the same agent")
+	for _, absent := range []string{"revocation_reason", "status", "protocolStatus", "status_url", "managed", "revoked_at", "updated_at"} {
+		assert.NotContains(t, raw, absent)
 	}
 }
 
-// TestGetAgentStatusChainHead: the status reports the agent's chain head
+// TestGetAgentChainHead: the status reports the agent's chain head
 // with the index and lr a resubmit would answer, and chain_record_status
 // named for the last entry still pending, or for the head once none is.
-func TestGetAgentStatusChainHead(t *testing.T) {
+func TestGetAgentChainHead(t *testing.T) {
 	h, r, _ := issuanceServer(t, openTLog(t))
 	prepared, lr := prepare(t, h)
 	detail := agentStatus(t, h)
@@ -498,7 +465,7 @@ func TestGetAgentStatusChainHead(t *testing.T) {
 	assert.Nil(t, detail.ChainRecordStatus, "prepared")
 	assert.False(t, detail.DnsPublished, "prepared")
 	entry := countersign(t, lr, prepared)
-	resp, _ := postEntry(t, h, issuanceFQDN, "tlog/events", entry)
+	resp, _ := postEntry(t, h, issuanceFQDN, "entries", entry)
 	require.Equal(t, http.StatusAccepted, resp.StatusCode)
 	detail = agentStatus(t, h)
 	assert.Nil(t, detail.ChainHead)
@@ -509,7 +476,7 @@ func TestGetAgentStatusChainHead(t *testing.T) {
 	detail = agentStatus(t, h)
 	assert.Equal(t, "active", record(detail))
 	assert.True(t, detail.DnsPublished)
-	resp, raw := postEntry(t, h, issuanceFQDN, "tlog/events", entry)
+	resp, raw := postEntry(t, h, issuanceFQDN, "entries", entry)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var accepted generated.SubmissionResult
 	require.NoError(t, json.Unmarshal(raw, &accepted))
@@ -520,16 +487,16 @@ func TestGetAgentStatusChainHead(t *testing.T) {
 	t.Run("revoked after the 202", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
 		prepared, lr := prepare(t, h)
-		resp, _ := postEntry(t, h, issuanceFQDN, "tlog/events", countersign(t, lr, prepared))
+		resp, _ := postEntry(t, h, issuanceFQDN, "entries", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode)
 		status, body := lifecycle(t, h, "cancel", "")
 		require.Equalf(t, http.StatusConflict, status, "body: %s", body)
 		assert.Contains(t, string(body), "issuance in progress")
 		status, body = lifecycle(t, h, "revoke", `{"reason":"keyCompromise"}`)
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
-		assert.Contains(t, string(body), `"status":"REVOKED"`)
+		assert.Contains(t, string(body), `"state":"REVOKED"`)
 		detail := agentStatus(t, h)
-		assert.Equal(t, generated.RegistryStatusREVOKED, detail.Status)
+		assert.Equal(t, generated.AgentStateREVOKED, detail.State)
 		require.NotNil(t, detail.ChainHead, "the revoke's walk appends both entries")
 		assert.Equal(t, generated.LogEventTypeREVOCATION, detail.ChainHead.Type)
 		assert.Equal(t, "revoked", record(detail))
@@ -538,7 +505,7 @@ func TestGetAgentStatusChainHead(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
 		h, _, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
-		resp, _ := postEntry(t, h, issuanceFQDN, "tlog/events", countersign(t, lr, prepared))
+		resp, _ := postEntry(t, h, issuanceFQDN, "entries", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode)
 		status, body := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
@@ -582,21 +549,21 @@ func (l *refusingLog) Append(ctx context.Context, entry []byte) (uint64, error) 
 	return l.Log.Append(ctx, entry)
 }
 
-// TestGetAgentStatusKeyRotationPending: while a KEY_ROTATION is journaled
+// TestGetAgentKeyRotationPending: while a KEY_ROTATION is journaled
 // and the log refuses it, the status says key_rotation_pending, keeps the
 // ISSUANCE as the head with its event ID, and ku serves the old key.
-func TestGetAgentStatusKeyRotationPending(t *testing.T) {
+func TestGetAgentKeyRotationPending(t *testing.T) {
 	l := &refusingLog{Log: openTLog(t)}
 	h, r, _ := issuanceServer(t, l)
 	activateAgent(t, h, r)
 	issued := agentStatus(t, h).ChainHead
 	l.refuse.Store(true)
 
-	resp, body := postEntry(t, h, issuanceFQDN, "tlog/events", signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", nil))
+	resp, body := postEntry(t, h, issuanceFQDN, "entries", signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", nil))
 	require.Equalf(t, http.StatusAccepted, resp.StatusCode, "body: %s", body)
 	detail := agentStatus(t, h)
 	assert.Equal(t, "key_rotation_pending", record(detail))
-	assert.Equal(t, generated.RegistryStatusREADY, detail.Status)
+	assert.Equal(t, generated.AgentStateACTIVE, detail.State)
 	require.NotNil(t, detail.ChainHead)
 	assert.Equal(t, *issued, *detail.ChainHead, "the ISSUANCE stays the head")
 	assert.NotEmpty(t, detail.ChainHead.EventId)
@@ -606,20 +573,20 @@ func TestGetAgentStatusKeyRotationPending(t *testing.T) {
 }
 
 // record is the status's chain_record_status, empty when absent.
-func record(detail generated.AgentDetail) string {
+func record(detail generated.Agent) string {
 	if detail.ChainRecordStatus == nil {
 		return ""
 	}
 	return string(*detail.ChainRecordStatus)
 }
 
-// TestGetAgentStatusAfterTransition drives the agent on through the store,
+// TestGetAgentAfterTransition drives the agent on through the store,
 // the way step 5.3 will through the registry, and checks the times follow
 // the transition. A revoked agent then carries its reason.
-func TestGetAgentStatusAfterTransition(t *testing.T) {
+func TestGetAgentAfterTransition(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
-	created := create(t, h, `{"domain":"alice.agents.example.test","public_key":`+string(publicJWK(t))+`}`)
+	created := create(t, h, `{"fqdn":"alice.agents.example.test","public_key":`+string(publicJWK(t))+`}`)
 	created.Body.Close()
 	require.Equal(t, http.StatusCreated, created.StatusCode)
 	const fqdn = "alice.agents.example.test"
@@ -632,15 +599,12 @@ func TestGetAgentStatusAfterTransition(t *testing.T) {
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 
 	t.Run("active", func(t *testing.T) {
-		detail, raw := decodeDetail(t, getStatus(t, h, fqdn))
-		assert.Equal(t, generated.RegistryStatusREADY, detail.Status)
-		require.NotNil(t, detail.ProtocolStatus)
-		assert.Equal(t, generated.ProtocolStatusACTIVE, detail.ProtocolStatus.State)
-		assert.WithinDuration(t, t1, detail.ProtocolStatus.LastTransitionAt, 0)
+		detail, raw := decodeAgent(t, getAgent(t, h, fqdn))
+		assert.Equal(t, generated.AgentStateACTIVE, detail.State)
+		assert.WithinDuration(t, t1, detail.LastTransitionAt, 0)
 		assert.WithinDuration(t, t0, detail.CreatedAt, 0, "created_at does not move")
-		assert.WithinDuration(t, t1, detail.UpdatedAt, 0, "updated_at follows the transition")
 		assert.True(t, detail.DnsPublished)
-		assert.NotContains(t, raw, "name", "no display name was given")
+		assert.NotContains(t, raw, "display_name", "no display name was given")
 	})
 
 	t2 := t1.Add(time.Minute)
@@ -648,22 +612,17 @@ func TestGetAgentStatusAfterTransition(t *testing.T) {
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 
 	t.Run("revoked", func(t *testing.T) {
-		detail, _ := decodeDetail(t, getStatus(t, h, fqdn))
-		assert.Equal(t, generated.RegistryStatusREVOKED, detail.Status)
-		require.NotNil(t, detail.ProtocolStatus)
-		assert.Equal(t, generated.ProtocolStatusREVOKED, detail.ProtocolStatus.State)
-		require.NotNil(t, detail.ProtocolStatus.RevocationReason)
-		assert.Equal(t, generated.ProtocolRevocationReasonKeyCompromise, *detail.ProtocolStatus.RevocationReason)
+		detail, _ := decodeAgent(t, getAgent(t, h, fqdn))
+		assert.Equal(t, generated.AgentStateREVOKED, detail.State)
+		assert.False(t, detail.Cancelled)
 		require.NotNil(t, detail.RevocationReason)
-		assert.Equal(t, "keyCompromise", *detail.RevocationReason)
-		require.NotNil(t, detail.RevokedAt)
-		assert.WithinDuration(t, t2, *detail.RevokedAt, 0)
-		assert.WithinDuration(t, t2, detail.UpdatedAt, 0)
+		assert.Equal(t, generated.RevocationReasonKeyCompromise, *detail.RevocationReason)
+		assert.WithinDuration(t, t2, detail.LastTransitionAt, 0)
 		assert.False(t, detail.DnsPublished, "a revoked agent's records are withdrawn")
 	})
 }
 
-func TestGetAgentStatusRefusals(t *testing.T) {
+func TestGetAgentRefusals(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
 
@@ -675,7 +634,7 @@ func TestGetAgentStatusRefusals(t *testing.T) {
 		"reserved for nothing": "no-such-agent.invalid",
 	} {
 		t.Run(name, func(t *testing.T) {
-			resp := getStatus(t, h, fqdn)
+			resp := getAgent(t, h, fqdn)
 			defer resp.Body.Close()
 			require.Equal(t, http.StatusNotFound, resp.StatusCode)
 			body := decodeError(t, resp)
@@ -684,22 +643,22 @@ func TestGetAgentStatusRefusals(t *testing.T) {
 		})
 	}
 	t.Run("no authenticator", func(t *testing.T) {
-		resp := getStatus(t, New(Deps{Registry: r}), "nobody.agents.example.test")
+		resp := getAgent(t, New(Deps{Registry: r}), "nobody.agents.example.test")
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	})
 	t.Run("no registry", func(t *testing.T) {
-		resp := getStatus(t, New(Deps{Authenticator: anonymous}), "nobody.agents.example.test")
+		resp := getAgent(t, New(Deps{Authenticator: anonymous}), "nobody.agents.example.test")
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 		assert.Equal(t, "internal", decodeError(t, resp).Error)
 	})
 }
 
-// TestGetAgentStatusWithSDK polls the status through dnsid-go's client, the
+// TestGetAgentWithSDK polls the status through dnsid-go's client, the
 // way an SDK user waits for verification, and sees the 404 as the SDK
 // reports it.
-func TestGetAgentStatusWithSDK(t *testing.T) {
+func TestGetAgentWithSDK(t *testing.T) {
 	t.Skip(skipSDK)
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
 	srv := httptest.NewServer(New(Deps{Authenticator: anonymous, Registry: r}))
@@ -744,14 +703,13 @@ func TestAnswerTimesAreWholeSeconds(t *testing.T) {
 	h := New(Deps{Authenticator: anonymous, Registry: r})
 
 	want := t0.UTC().Format(time.RFC3339)
-	_, raw := decodeDetail(t, getStatus(t, h, fqdn))
+	_, raw := decodeAgent(t, getAgent(t, h, fqdn))
 	assert.Equal(t, want, raw["created_at"])
-	assert.Equal(t, want, raw["updated_at"])
-	assert.Equal(t, want, raw["protocolStatus"].(map[string]any)["lastTransitionAt"])
+	assert.Equal(t, want, raw["last_transition_at"])
 
 	resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/v2/agent", nil))
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	assert.Contains(t, string(body), `"created_at":"`+want+`"`)
-	assert.Contains(t, string(body), `"updated_at":"`+want+`"`)
+	assert.Contains(t, string(body), `"last_transition_at":"`+want+`"`)
 }

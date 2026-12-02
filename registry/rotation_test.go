@@ -149,7 +149,7 @@ func TestPrepareKeyRotationBehindJournaledIssuance(t *testing.T) {
 	s := newRevoking(t, l, nil)
 	submitted, err := s.r.Submit(ctx, recordFQDN, s.entry)
 	require.NoError(t, err)
-	require.Equal(t, registry.SubmissionSubmitting, submitted.State)
+	require.Equal(t, registry.SubmissionQueued, submitted.State)
 	pending, err := registry.ResumeAcknowledged(ctx, s.r, recordFQDN)
 	require.NoError(t, err)
 	require.True(t, pending, "the ISSUANCE stays journaled")
@@ -228,12 +228,12 @@ func TestPrepareKeyRotationRefused(t *testing.T) {
 		{name: "never submitted", from: dnsidlog.AgentStateProvisioning},
 		{name: "revoked", setup: func(t *testing.T, s *revoking) {
 			s.activate(t)
-			_, _, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+			_, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
 			require.NoError(t, err)
 		}, from: dnsidlog.AgentStateRevoked},
 		{name: "retired", setup: func(t *testing.T, s *revoking) {
 			s.activate(t)
-			_, _, err := s.r.Retire(ctx, recordFQDN)
+			_, err := s.r.Retire(ctx, recordFQDN, "")
 			require.NoError(t, err)
 		}, from: dnsidlog.AgentStateRetired},
 		{name: "another previous key", previous: testkeys.Thumbprint(t, "ed25519-b"), want: registry.ErrStaleKey},
@@ -356,7 +356,7 @@ func TestSubmitKeyRotation(t *testing.T) {
 
 	result, err := s.r.Submit(ctx, recordFQDN, entry)
 	require.NoError(t, err)
-	assert.Equal(t, &registry.Submission{State: registry.SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, result)
+	assert.Equal(t, &registry.Submission{State: registry.SubmissionQueued, EntryHash: dnsidcrypto.EntryHash(entry)}, result)
 	assert.Equal(t, testkeys.Public(t, "ed25519-a"), s.agent(t).OperationalKey.Public(), "the old key until the log holds the entry")
 	status, err := s.r.Status(ctx, recordFQDN)
 	require.NoError(t, err)
@@ -365,7 +365,7 @@ func TestSubmitKeyRotation(t *testing.T) {
 
 	again, err := s.r.Submit(ctx, recordFQDN, entry)
 	require.NoError(t, err)
-	assert.Equal(t, registry.SubmissionSubmitting, again.State, "the same bytes while queued")
+	assert.Equal(t, registry.SubmissionQueued, again.State, "the same bytes while queued")
 
 	left, err := s.r.ResumePending(ctx)
 	require.NoError(t, err)
@@ -393,7 +393,7 @@ func TestSubmitKeyRotation(t *testing.T) {
 
 	accepted, err := s.r.Submit(ctx, recordFQDN, entry)
 	require.NoError(t, err)
-	assert.Equal(t, registry.SubmissionAccepted, accepted.State, "the same bytes at the head")
+	assert.Equal(t, registry.SubmissionLogged, accepted.State, "the same bytes at the head")
 	assert.Equal(t, uint64(1), accepted.Index)
 	assert.Equal(t, status.Head.LogRef, accepted.LogRef)
 	assert.Equal(t, stored.OperationalKey.KID(), accepted.KeyID, "the new key's kid")
@@ -423,7 +423,7 @@ func TestSubmitKeyRotationLogRefuses(t *testing.T) {
 
 	result, err := s.r.Submit(ctx, recordFQDN, entry)
 	require.NoError(t, err)
-	require.Equal(t, registry.SubmissionSubmitting, result.State)
+	require.Equal(t, registry.SubmissionQueued, result.State)
 	left, err := s.r.ResumePending(ctx)
 	require.NoError(t, err)
 	require.Len(t, left, 1)
@@ -459,7 +459,7 @@ func TestSubmitKeyRotationWaitsForTheClaim(t *testing.T) {
 	s := newRevoking(t, l, nil)
 	issued, err := s.r.Submit(ctx, recordFQDN, s.entry)
 	require.NoError(t, err)
-	require.Equal(t, registry.SubmissionSubmitting, issued.State)
+	require.Equal(t, registry.SubmissionQueued, issued.State)
 	entry := preparedRotation(t, s)
 
 	resumed := make(chan error, 1)
@@ -486,7 +486,7 @@ func TestSubmitKeyRotationWaitsForTheClaim(t *testing.T) {
 	require.NoError(t, <-resumed)
 	got := <-submitted
 	require.NoError(t, got.err)
-	assert.Equal(t, registry.SubmissionSubmitting, got.result.State)
+	assert.Equal(t, registry.SubmissionQueued, got.result.State)
 	status, err := s.r.Status(ctx, recordFQDN)
 	require.NoError(t, err)
 	assert.Equal(t, dnsidlog.LogEventKeyRotation, status.Pending, "journaled behind the ISSUANCE")
@@ -552,7 +552,7 @@ func TestSubmitKeyRotationRefused(t *testing.T) {
 			return signRotation(t, p, a(t), c(t), func(e *dnsidlog.LogEvent, _ *c2sptlog.Chain) { e.Domain = "efefefefefefefef.agents.example.test" })
 		}, want: registry.ErrPreparationMismatch},
 		{name: "revoked since it was prepared", setup: func(t *testing.T, s *revoking) {
-			_, _, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+			_, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
 			require.NoError(t, err)
 		}, from: dnsidlog.AgentStateRevoked},
 		{name: "a stale key", entry: func(t *testing.T, _ *revoking, p []byte) []byte {
@@ -624,7 +624,7 @@ func TestKeyRotationsInARow(t *testing.T) {
 		t.Helper()
 		result, err := s.r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		require.Equal(t, registry.SubmissionSubmitting, result.State)
+		require.Equal(t, registry.SubmissionQueued, result.State)
 	}
 	resume := func(t *testing.T, s *revoking) {
 		t.Helper()
@@ -681,7 +681,7 @@ func TestKeyRotationsInARow(t *testing.T) {
 		assert.ErrorIs(t, err, registry.ErrStaleChain, "the stream has moved past the first")
 		accepted, err := s.r.Submit(ctx, recordFQDN, next)
 		require.NoError(t, err)
-		assert.Equal(t, registry.SubmissionAccepted, accepted.State)
+		assert.Equal(t, registry.SubmissionLogged, accepted.State)
 		assert.Equal(t, uint64(2), accepted.Index)
 	})
 	t.Run("the same second", func(t *testing.T) {

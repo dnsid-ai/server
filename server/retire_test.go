@@ -16,7 +16,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -40,11 +39,10 @@ func TestRetireRoute(t *testing.T) {
 
 	status, got := lifecycle(t, h, "retire", "")
 	require.Equalf(t, http.StatusOK, status, "body: %s", got)
-	assert.JSONEq(t, `{"id":"`+issuanceFQDN+`","status":"RETIRED"}`, string(got))
 	detail := agentStatus(t, h)
-	assert.Equal(t, generated.RegistryStatusRETIRED, detail.Status)
-	assert.Equal(t, generated.ProtocolStatusRETIRED, detail.ProtocolStatus.State)
-	assert.Nil(t, detail.ProtocolStatus.RevocationReason)
+	assert.Equal(t, detail, lifecycleAgent(t, got), "the retire answers the agent as the agent route does")
+	assert.Equal(t, generated.AgentStateRETIRED, detail.State)
+	assert.Nil(t, detail.RevocationReason)
 	assert.False(t, detail.DnsPublished)
 	size, err := l.Size(ctx)
 	require.NoError(t, err)
@@ -106,7 +104,7 @@ func TestRetireRouteRefuses(t *testing.T) {
 		l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 2), release: make(chan struct{})}
 		h, r, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
-		resp, _ := postEntry(t, h, issuanceFQDN, "tlog/events", countersign(t, lr, prepared))
+		resp, _ := postEntry(t, h, issuanceFQDN, "entries", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode)
 		runRegistry(t, r)
 		<-l.started
@@ -123,25 +121,25 @@ func TestRetireRouteRefuses(t *testing.T) {
 		}()
 		close(l.release)
 		assert.Equal(t, http.StatusOK, <-waited, "a retire waits for the append and goes on")
-		assert.Equal(t, generated.RegistryStatusRETIRED, agentStatus(t, h).Status)
+		assert.Equal(t, generated.AgentStateRETIRED, agentStatus(t, h).State)
 	})
 	t.Run("pending ISSUANCE", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
 		h, _, _ := issuanceServer(t, l)
 		prepared, lr := prepare(t, h)
-		resp, _ := postEntry(t, h, issuanceFQDN, "tlog/events", countersign(t, lr, prepared))
+		resp, _ := postEntry(t, h, issuanceFQDN, "entries", countersign(t, lr, prepared))
 		require.Equal(t, http.StatusAccepted, resp.StatusCode, "journaled and never appended")
 		l.findErr = assert.AnError
 		status, body := lifecycle(t, h, "retire", "")
 		assert.Equal(t, http.StatusConflict, status)
 		assert.Equal(t, "wrong_state", errorCode(t, body))
-		assert.Equal(t, generated.RegistryStatusVERIFICATION, agentStatus(t, h).Status, "nothing changed")
+		assert.Equal(t, generated.AgentStatePROVISIONING, agentStatus(t, h).State, "nothing changed")
 	})
 }
 
 // TestRetirePending: when the RETIREMENT append fails the retire still
-// answers 200 with the pending note, the agent is RETIRED, and a replay
-// once the log answers clears the note.
+// answers 200 with the agent RETIRED and its head at the ISSUANCE, and a
+// replay once the log answers moves the head to the RETIREMENT.
 func TestRetirePending(t *testing.T) {
 	l := &flakyLog{Log: openTLog(t)}
 	h, r, _ := issuanceServer(t, l)
@@ -149,15 +147,16 @@ func TestRetirePending(t *testing.T) {
 	l.appendErr = assert.AnError
 	status, body := lifecycle(t, h, "retire", "")
 	require.Equalf(t, http.StatusOK, status, "body: %s", body)
-	var got generated.LifecycleResponse
-	require.NoError(t, json.Unmarshal(body, &got))
-	assert.Equal(t, generated.RegistryStatusRETIRED, got.Status)
-	require.NotNil(t, got.StatusNote)
-	assert.Equal(t, retirementPendingNote, *got.StatusNote)
-	assert.Equal(t, generated.RegistryStatusRETIRED, agentStatus(t, h).Status)
+	got := lifecycleAgent(t, body)
+	assert.Equal(t, generated.AgentStateRETIRED, got.State)
+	assert.Equal(t, "retirement_pending", record(got))
+	assert.Equal(t, generated.AgentStateRETIRED, agentStatus(t, h).State)
 
 	l.appendErr = nil
 	status, body = lifecycle(t, h, "retire", "")
 	require.Equal(t, http.StatusOK, status)
-	assert.JSONEq(t, `{"id":"`+issuanceFQDN+`","status":"RETIRED"}`, string(body))
+	got = lifecycleAgent(t, body)
+	require.NotNil(t, got.ChainHead)
+	assert.Equal(t, generated.LogEventTypeRETIREMENT, got.ChainHead.Type)
+	assert.Equal(t, "retired", record(got))
 }

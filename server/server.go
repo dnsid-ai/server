@@ -156,34 +156,12 @@ func New(deps Deps, opts ...Option) http.Handler {
 type requestKey struct{}
 
 // withRequest puts the request into the context the strict handler runs
-// with, which otherwise carries only the typed request object. A handler
-// that answers with a URL of this server reads the origin the caller used
-// from it through requestOrigin.
+// with, which otherwise carries only the typed request object, so a
+// handler can log a failure against it.
 func withRequest(next generated.StrictHandlerFunc, _ string) generated.StrictHandlerFunc {
 	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return next(context.WithValue(ctx, requestKey{}, r), w, r, request)
 	}
-}
-
-// requestOrigin returns the scheme and host the caller reached this
-// server by, as "https://registry.example.com", for a URL in a response
-// that points back here. The container never terminates TLS, so the
-// scheme is https when the ingress in front says so in X-Forwarded-Proto,
-// or when the connection itself is TLS, and http otherwise; the host is
-// the request's. Empty when ctx carries no request.
-func requestOrigin(ctx context.Context) string {
-	r, ok := ctx.Value(requestKey{}).(*http.Request)
-	if !ok || r.Host == "" {
-		return ""
-	}
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	if proto, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ","); proto != "" {
-		scheme = strings.TrimSpace(proto)
-	}
-	return scheme + "://" + r.Host
 }
 
 // routeMethods are the methods noRoute tries when it lists Allow.

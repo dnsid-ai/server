@@ -29,7 +29,7 @@ import (
 )
 
 // ChainHead is the last entry of the agent's stream the registry
-// finished: what the next entry chains from. The status route reports its
+// finished: what the next entry chains from. The agent route reports its
 // type and index as where to look in the log, never as evidence of
 // publication.
 type ChainHead struct {

@@ -20,10 +20,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"time"
 
-	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"golang.org/x/net/idna"
 
@@ -36,21 +34,16 @@ import (
 var errNoRegistry = errors.New("server: no registry configured")
 
 // CreateAgent answers POST /v2/agent: it registers a managed agent in
-// PROVISIONING and answers its ISSUANCE entry, which the agent
-// countersigns and submits to become ACTIVE (ADR 0001). A self-managed
-// registration is self_managed_disabled until slice 13.
+// PROVISIONING and answers it with its ISSUANCE entry, which the agent
+// countersigns and submits to become ACTIVE (ADR 0001).
 func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentRequestObject) (generated.CreateAgentResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
 	}
 	body := *req.Body
-	if body.Managed != nil && !*body.Managed {
-		return s.refuseCreate(http.StatusForbidden, keySelfManagedDisabled,
-			"this server registers managed agents only; send managed: true or leave it out"), nil
-	}
 	if body.PublicKey == nil {
 		return s.refuseCreate(http.StatusBadRequest, keyInvalidPublicKey,
-			"public_key is required for a managed agent: its operational public key as a JWK"), nil
+			"public_key is required: the agent's operational public key as a JWK"), nil
 	}
 	raw, err := json.Marshal(body.PublicKey)
 	if err != nil {
@@ -60,9 +53,9 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 	if err != nil {
 		return s.refuseCreate(http.StatusBadRequest, keyInvalidPublicKey, err.Error()), nil
 	}
-	agent, entry, err := s.deps.Registry.CreateAndPrepare(ctx, registry.CreateRequest{
-		Domain:          deref(body.Domain),
-		Name:            deref(body.Name),
+	status, entry, err := s.deps.Registry.CreateAndPrepare(ctx, registry.CreateRequest{
+		FQDN:            deref(body.Fqdn),
+		DisplayName:     deref(body.DisplayName),
 		CapabilitiesURL: deref(body.CapabilitiesUrl),
 		OperationalKey:  key,
 	})
@@ -74,7 +67,7 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 		return s.refuseCreate(http.StatusBadRequest, keyInvalidPublicKey, err.Error()), nil
 	case errors.Is(err, registry.ErrDomainOutsideZone):
 		return s.refuseCreate(http.StatusBadRequest, keyDomainOutsideZone,
-			fmt.Sprintf("no zone this registry holds covers %s", deref(body.Domain))), nil
+			fmt.Sprintf("no zone this registry holds covers %s", deref(body.Fqdn))), nil
 	case errors.Is(err, registry.ErrDomainReserved):
 		return s.refuseCreate(http.StatusBadRequest, keyDomainReserved, err.Error()), nil
 	case errors.Is(err, registry.ErrApexNeedsAddress):
@@ -86,28 +79,38 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 	default:
 		return nil, err
 	}
-
-	created := generated.CreateAgent201JSONResponse{
-		Id:                agent.FQDN,
-		Domain:            agent.FQDN,
-		DomainDisplay:     displayName(agent.FQDN),
-		Status:            registryStatus(agent.State),
-		StatusUrl:         requestOrigin(ctx) + statusPath(agent.FQDN),
-		PublicationConfig: s.publicationConfig(agent),
-		IssuanceEntry:     entry,
-	}
-	if agent.Name != "" {
-		created.Name = &agent.Name
-	}
-	return created, nil
+	return generated.CreateAgent201JSONResponse(registered(s.agent(status), entry)), nil
 }
 
-// GetAgentStatus answers GET /v2/agent/{fqdn}/status with the agent in
-// the contract's AgentDetail shape, with its chain head and
-// chain_record_status. A name the registry does not hold, or that is not a
-// name at all, is 404 not_found, since the route exists and the agent does
-// not.
-func (s *server) GetAgentStatus(ctx context.Context, req generated.GetAgentStatusRequestObject) (generated.GetAgentStatusResponseObject, error) {
+// registered is the agent a registration answers, with its ISSUANCE
+// entry.
+func registered(a generated.Agent, entry []byte) generated.RegisteredAgent {
+	created := generated.RegisteredAgent{
+		Fqdn:             a.Fqdn,
+		FqdnDisplay:      a.FqdnDisplay,
+		DisplayName:      a.DisplayName,
+		StreamId:         a.StreamId,
+		State:            a.State,
+		Cancelled:        a.Cancelled,
+		LastTransitionAt: a.LastTransitionAt,
+		RevocationReason: a.RevocationReason,
+		CreatedAt:        a.CreatedAt,
+		Record:           a.Record,
+		DnsPublished:     a.DnsPublished,
+		ChainHead:        a.ChainHead,
+		IssuanceEntry:    entry,
+	}
+	if a.ChainRecordStatus != nil {
+		record := generated.RegisteredAgentChainRecordStatus(*a.ChainRecordStatus)
+		created.ChainRecordStatus = &record
+	}
+	return created
+}
+
+// GetAgent answers GET /v2/agent/{fqdn} with the name's current agent. A
+// name the registry does not hold, or that is not a name at all, is 404
+// not_found, since the route exists and the agent does not.
+func (s *server) GetAgent(ctx context.Context, req generated.GetAgentRequestObject) (generated.GetAgentResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
 	}
@@ -115,11 +118,11 @@ func (s *server) GetAgentStatus(ctx context.Context, req generated.GetAgentStatu
 	switch {
 	case err == nil:
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
-		return generated.GetAgentStatus404JSONResponse{NotFoundJSONResponse: s.noAgent(req.Fqdn)}, nil
+		return generated.GetAgent404JSONResponse{NotFoundJSONResponse: s.noAgent(req.Fqdn)}, nil
 	default:
 		return nil, err
 	}
-	return generated.GetAgentStatus200JSONResponse(s.agentDetail(ctx, status)), nil
+	return generated.GetAgent200JSONResponse(s.agent(status)), nil
 }
 
 // noAgent is the 404 body of the agent routes: the route exists, the
@@ -128,50 +131,36 @@ func (s *server) noAgent(fqdn string) generated.NotFoundJSONResponse {
 	return generated.NotFoundJSONResponse(s.codes.body(keyNotFound, fmt.Sprintf("no agent is registered as %q", fqdn)))
 }
 
-// agentDetail is the agent in the SDK's AgentDetail shape, with the fields
-// this server has. status keeps the SDK's names and protocolStatus the
-// spec state with its transition time (the plan's "Status names" rule).
-// The revocation fields are present only when the agent is REVOKED.
-// updated_at is the last transition, since a transition is the only
-// thing that changes a stored agent today.
-// managed is dnsid until slice 13 admits a self-managed agent, and
-// dns_published is dnsPublished; the fields the contract marks absent
-// are left absent.
-func (s *server) agentDetail(ctx context.Context, status *registry.AgentStatus) generated.AgentDetail {
+// agent is the agent in the contract's Agent shape, which every agent
+// route answers. revocation_reason is present only when the agent is
+// REVOKED.
+func (s *server) agent(status *registry.AgentStatus) generated.Agent {
 	agent := status.Agent
-	created, transition := wireTime(agent.CreatedAt), wireTime(agent.LastTransitionAt)
-	detail := generated.AgentDetail{
-		Id:            agent.FQDN,
-		Domain:        agent.FQDN,
-		DomainDisplay: displayName(agent.FQDN),
-		Status:        agentRegistryStatus(status),
-		ProtocolStatus: &generated.AgentProtocolStatus{
-			State:            generated.ProtocolStatus(agent.State),
-			LastTransitionAt: transition,
-		},
-		StatusUrl:         requestOrigin(ctx) + statusPath(agent.FQDN),
-		Managed:           generated.ManagedModeDnsid,
-		DnsPublished:      dnsPublished(status),
-		PublicationConfig: s.publicationConfig(agent),
-		CreatedAt:         created,
-		UpdatedAt:         transition,
+	a := generated.Agent{
+		Fqdn:             agent.FQDN,
+		FqdnDisplay:      displayName(agent.FQDN),
+		StreamId:         agent.StreamID,
+		State:            generated.AgentState(agent.State),
+		Cancelled:        agent.Cancelled,
+		LastTransitionAt: wireTime(agent.LastTransitionAt),
+		CreatedAt:        wireTime(agent.CreatedAt),
+		Record:           s.record(agent),
+		DnsPublished:     dnsPublished(status),
 	}
-	if agent.Name != "" {
-		detail.Name = &agent.Name
+	if agent.DisplayName != "" {
+		a.DisplayName = &agent.DisplayName
 	}
 	if h := status.Head; h != nil {
-		detail.ChainHead = &generated.ChainHead{Type: generated.LogEventType(h.Type), Index: h.Index, EventId: h.EventID, Lr: h.LogRef}
+		a.ChainHead = &generated.ChainHead{Type: generated.LogEventType(h.Type), Index: h.Index, EventId: h.EventID, Lr: h.LogRef}
 	}
 	if record, ok := chainRecordStatus(status); ok {
-		detail.ChainRecordStatus = &record
+		a.ChainRecordStatus = &record
 	}
 	if agent.State == dnsidlog.AgentStateRevoked {
-		reason := generated.ProtocolRevocationReason(agent.RevocationReason)
-		detail.ProtocolStatus.RevocationReason = &reason
-		detail.RevocationReason = &agent.RevocationReason
-		detail.RevokedAt = &transition
+		reason := generated.RevocationReason(agent.RevocationReason)
+		a.RevocationReason = &reason
 	}
-	return detail
+	return a
 }
 
 // dnsPublished reports whether the agent's state and queue call for its
@@ -195,8 +184,6 @@ func (s *server) refuseCreate(status int, key errorKey, message string) generate
 	switch status {
 	case http.StatusBadRequest:
 		return generated.CreateAgent400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(body)}
-	case http.StatusForbidden:
-		return generated.CreateAgent403JSONResponse{ForbiddenJSONResponse: generated.ForbiddenJSONResponse(body)}
 	case http.StatusConflict:
 		return generated.CreateAgent409JSONResponse(body)
 	default:
@@ -204,12 +191,7 @@ func (s *server) refuseCreate(status int, key errorKey, message string) generate
 	}
 }
 
-// statusPath is the reference API's status route for an agent.
-func statusPath(fqdn string) string {
-	return "/v2/agent/" + url.PathEscape(fqdn) + "/status"
-}
-
-// displayName is the Unicode form of an FQDN, for domain_display. A name
+// displayName is the Unicode form of an FQDN, for fqdn_display. A name
 // the IDNA tables cannot map is shown as it is.
 func displayName(fqdn string) string {
 	display, err := idna.Lookup.ToUnicode(fqdn)
@@ -222,23 +204,23 @@ func displayName(fqdn string) string {
 // pendingRecord and settledRecord name chain_record_status after the last
 // queued entry, or after the head when nothing is queued.
 var (
-	pendingRecord = map[dnsidlog.LogEventType]generated.AgentDetailChainRecordStatus{
-		dnsidlog.LogEventIssuance:    generated.AgentDetailChainRecordStatusIssuancePending,
-		dnsidlog.LogEventKeyRotation: generated.AgentDetailChainRecordStatusKeyRotationPending,
-		dnsidlog.LogEventRevocation:  generated.AgentDetailChainRecordStatusRevocationPending,
-		dnsidlog.LogEventRetirement:  generated.AgentDetailChainRecordStatusRetirementPending,
+	pendingRecord = map[dnsidlog.LogEventType]generated.AgentChainRecordStatus{
+		dnsidlog.LogEventIssuance:    generated.AgentChainRecordStatusIssuancePending,
+		dnsidlog.LogEventKeyRotation: generated.AgentChainRecordStatusKeyRotationPending,
+		dnsidlog.LogEventRevocation:  generated.AgentChainRecordStatusRevocationPending,
+		dnsidlog.LogEventRetirement:  generated.AgentChainRecordStatusRetirementPending,
 	}
-	settledRecord = map[dnsidlog.LogEventType]generated.AgentDetailChainRecordStatus{
-		dnsidlog.LogEventIssuance:    generated.AgentDetailChainRecordStatusActive,
-		dnsidlog.LogEventKeyRotation: generated.AgentDetailChainRecordStatusActive,
-		dnsidlog.LogEventRevocation:  generated.AgentDetailChainRecordStatusRevoked,
-		dnsidlog.LogEventRetirement:  generated.AgentDetailChainRecordStatusRetired,
+	settledRecord = map[dnsidlog.LogEventType]generated.AgentChainRecordStatus{
+		dnsidlog.LogEventIssuance:    generated.AgentChainRecordStatusActive,
+		dnsidlog.LogEventKeyRotation: generated.AgentChainRecordStatusActive,
+		dnsidlog.LogEventRevocation:  generated.AgentChainRecordStatusRevoked,
+		dnsidlog.LogEventRetirement:  generated.AgentChainRecordStatusRetired,
 	}
 )
 
 // chainRecordStatus is where the agent's log entries stand, and false
 // while it has none.
-func chainRecordStatus(status *registry.AgentStatus) (generated.AgentDetailChainRecordStatus, bool) {
+func chainRecordStatus(status *registry.AgentStatus) (generated.AgentChainRecordStatus, bool) {
 	switch {
 	case status.Pending != "":
 		record, ok := pendingRecord[status.Pending]
@@ -250,52 +232,22 @@ func chainRecordStatus(status *registry.AgentStatus) (generated.AgentDetailChain
 	return "", false
 }
 
-// agentRegistryStatus is the agent's status in the reference API's names:
-// registryStatus of its state, except that a cancelled agent is CANCELLED.
-func agentRegistryStatus(status *registry.AgentStatus) generated.RegistryStatus {
-	if status.Agent.Cancelled {
-		return generated.RegistryStatusCANCELLED
-	}
-	return registryStatus(status.Agent.State)
-}
-
-// registryStatus maps a spec state to the status name the reference API
-// reports, which keeps the SDK's names (the plan's "Status names" rule):
-// VERIFICATION for PROVISIONING, VERIFIED for VERIFYING, which this
-// registry never enters, READY for ACTIVE, and the spec's own name
-// otherwise.
-func registryStatus(state dnsidlog.AgentState) generated.RegistryStatus {
-	switch state {
-	case dnsidlog.AgentStateProvisioning:
-		return generated.RegistryStatusVERIFICATION
-	case dnsidlog.AgentStateVerifying:
-		return generated.RegistryStatusVERIFIED
-	case dnsidlog.AgentStateActive:
-		return generated.RegistryStatusREADY
-	default:
-		return generated.RegistryStatus(state)
-	}
-}
-
-// publicationConfig is what the record will carry for the agent, in the
-// SDK's shape: the registry's derivation of the hosts, all over HTTPS
-// because the draft requires it and the operator's ingress terminates
-// TLS. Slice 7 adds the log's scope and the agent's stream to the log
-// reference once a log exists.
-func (s *server) publicationConfig(agent *registry.Agent) generated.PublicationConfig {
+// record is what the agent's record carries, keyed by its tags: the
+// registry's derivation of the hosts, all over HTTPS because the draft
+// requires it and the operator's ingress terminates TLS.
+func (s *server) record(agent *registry.Agent) generated.Record {
 	pub := s.deps.Registry.Publication(agent)
-	cfg := generated.PublicationConfig{
-		PublishProfile: dnsid.DefaultPublishProfile,
-		GovernanceId:   pub.GovernanceID,
-		KuUrl:          pub.OperationalKeyURL,
-		EkUrl:          pub.EntityKeyURL,
-		StatusUrl:      pub.StatusURL,
-		LogRef:         pub.LogRef,
+	record := generated.Record{
+		Ku: pub.OperationalKeyURL,
+		Ek: pub.EntityKeyURL,
+		Su: pub.StatusURL,
+		Lr: pub.LogRef,
+		Gi: pub.GovernanceID,
 	}
 	if pub.CapabilitiesURL != "" {
-		cfg.CapabilitiesUrl = &pub.CapabilitiesURL
+		record.Cu = &pub.CapabilitiesURL
 	}
-	return cfg
+	return record
 }
 
 // deref returns the string p points to, or "" for nil.

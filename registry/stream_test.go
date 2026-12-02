@@ -86,7 +86,7 @@ func TestLogRefForms(t *testing.T) {
 	t.Run("two agents have two streams", func(t *testing.T) {
 		r, _, _, first := logRegistry(t, openLog(t))
 		key, _ := publicJWK(t)
-		second, err := r.Create(context.Background(), registry.CreateRequest{Domain: "other.agents.example.test", OperationalKey: key})
+		second, err := r.Create(context.Background(), registry.CreateRequest{FQDN: "other.agents.example.test", OperationalKey: key})
 		require.NoError(t, err)
 		assert.NotEqual(t, first.StreamID, second.StreamID)
 	})

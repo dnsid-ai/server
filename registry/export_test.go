@@ -49,6 +49,12 @@ func ResumeNext(ctx context.Context, r *Registry) (pending bool, err error) {
 	return r.resumeAcknowledged(ctx, <-r.acknowledged)
 }
 
+// Journaled reports whether r's journal holds rows for fqdn.
+func Journaled(ctx context.Context, r *Registry, fqdn string) (bool, error) {
+	queue, err := r.journal.Pending(ctx, fqdn)
+	return len(queue) > 0, err
+}
+
 // IssuanceHead is the chain head an ISSUANCE read back from the log
 // leaves: sequence zero, its event ID and hash, and the ACTIVE state's hash
 // over the keys it names.

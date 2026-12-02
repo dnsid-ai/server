@@ -99,7 +99,7 @@ func TestCheckCountersigned(t *testing.T) {
 		assert.NoError(t, r.checkCountersigned(ctx, agent, entry))
 		result, err := r.Submit(ctx, fqdn, entry)
 		require.NoError(t, err)
-		assert.Equal(t, SubmissionSubmitting, result.State)
+		assert.Equal(t, SubmissionQueued, result.State)
 		assert.Equal(t, dnsidcrypto.EntryHash(entry), result.EntryHash)
 	})
 	t.Run("after the registry's clock", func(t *testing.T) {

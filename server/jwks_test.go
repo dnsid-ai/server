@@ -74,7 +74,7 @@ func TestOperationalKeyDocument(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
 	sent := publicJWK(t)
-	resp := create(t, h, `{"managed":true,"public_key":`+string(sent)+`}`)
+	resp := create(t, h, `{"public_key":`+string(sent)+`}`)
 	resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	const fqdn = "abababababababab.agents.example.test"
@@ -127,7 +127,7 @@ func TestOperationalKeyDocumentCompletesKey(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
 	bare := testkeys.JWK(t, "ed25519-bare")
-	resp := create(t, h, `{"managed":true,"domain":"bare.agents.example.test","public_key":`+string(bare)+`}`)
+	resp := create(t, h, `{"fqdn":"bare.agents.example.test","public_key":`+string(bare)+`}`)
 	resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	thumbprint := testkeys.Thumbprint(t, "ed25519-bare")
@@ -150,7 +150,7 @@ func TestOperationalKeyDocumentCompletesKey(t *testing.T) {
 func TestOperationalKeyDocumentByState(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
-	resp := create(t, h, `{"managed":true,"domain":"alice.agents.example.test","public_key":`+string(publicJWK(t))+`}`)
+	resp := create(t, h, `{"fqdn":"alice.agents.example.test","public_key":`+string(publicJWK(t))+`}`)
 	resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	const fqdn = "alice.agents.example.test"

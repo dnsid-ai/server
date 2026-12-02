@@ -247,7 +247,7 @@ func (t agents) create(ctx context.Context, a *registry.Agent) error {
 	}
 	res, err := t.q.ExecContext(ctx,
 		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.FQDN, a.Zone, a.CreatedAt.UnixNano(), string(a.State), a.LastTransitionAt.UnixNano(), a.RevocationReason, a.Cancelled, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, head)
+		a.FQDN, a.Zone, a.CreatedAt.UnixNano(), string(a.State), a.LastTransitionAt.UnixNano(), a.RevocationReason, a.Cancelled, a.DisplayName, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, head)
 	if err != nil {
 		return fmt.Errorf("sqlite: create agent: %w", err)
 	}
@@ -273,7 +273,7 @@ func (t agents) update(ctx context.Context, a *registry.Agent) error {
 	}
 	res, err := t.q.ExecContext(ctx,
 		`UPDATE agents SET zone = ?, state = ?, last_transition_at = ?, revocation_reason = ?, cancelled = ?, name = ?, capabilities_url = ?, operational_key = ?, chain_head = ? WHERE fqdn = ? AND stream_id = ?`,
-		a.Zone, string(a.State), a.LastTransitionAt.UnixNano(), a.RevocationReason, a.Cancelled, a.Name, a.CapabilitiesURL, keyText(a.OperationalKey), head, a.FQDN, a.StreamID)
+		a.Zone, string(a.State), a.LastTransitionAt.UnixNano(), a.RevocationReason, a.Cancelled, a.DisplayName, a.CapabilitiesURL, keyText(a.OperationalKey), head, a.FQDN, a.StreamID)
 	if err != nil {
 		return fmt.Errorf("sqlite: update agent: %w", err)
 	}
@@ -337,7 +337,7 @@ func scanAgent(s scanner) (*registry.Agent, error) {
 		key     string
 		head    sql.NullString
 	)
-	if err := s.Scan(&a.FQDN, &a.Zone, &created, &state, &at, &a.RevocationReason, &a.Cancelled, &a.Name, &a.CapabilitiesURL, &key, &a.StreamID, &head); err != nil {
+	if err := s.Scan(&a.FQDN, &a.Zone, &created, &state, &at, &a.RevocationReason, &a.Cancelled, &a.DisplayName, &a.CapabilitiesURL, &key, &a.StreamID, &head); err != nil {
 		return nil, err
 	}
 	a.State = dnsidlog.AgentState(state)

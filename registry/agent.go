@@ -90,12 +90,12 @@ type Agent struct {
 	RevocationReason string
 
 	// Cancelled is set when the agent is revoked before anything of it was
-	// journaled. The reference API reports such an agent as CANCELLED.
+	// journaled. The reference API reports it as cancelled.
 	Cancelled bool
 
-	// Name is the display name the caller gave at registration, if any.
-	// It is metadata: nothing is published under it.
-	Name string
+	// DisplayName is the display name the caller gave at registration, if
+	// any. It is metadata: nothing is published under it.
+	DisplayName string
 
 	// CapabilitiesURL is the HTTPS URL of the agent's capabilities
 	// document, if the caller gave one. The record carries it as its cu

@@ -43,7 +43,7 @@ func serveOn(t *testing.T, handler http.Handler, host, path string) *http.Respon
 // its name.
 func registerAgent(t *testing.T, h http.Handler) string {
 	t.Helper()
-	resp := create(t, h, `{"managed":true,"public_key":`+string(publicJWK(t))+`}`)
+	resp := create(t, h, `{"public_key":`+string(publicJWK(t))+`}`)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	return "abababababababab.agents.example.test"
@@ -120,7 +120,7 @@ func TestHostRoutingAPIHosts(t *testing.T) {
 			defer resp.Body.Close()
 			assert.Equalf(t, http.StatusOK, resp.StatusCode, "/health on %q", host)
 
-			resp = serveOn(t, h, host, "/v2/agent/x.agents.example.test/status")
+			resp = serveOn(t, h, host, "/v2/agent/x.agents.example.test")
 			defer resp.Body.Close()
 			assert.Equalf(t, http.StatusUnauthorized, resp.StatusCode, "the API's guard on %q", host)
 		})

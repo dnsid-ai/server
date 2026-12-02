@@ -24,18 +24,18 @@ import (
 // RetireAgent answers POST /v2/agent/{fqdn}/retire: an ACTIVE agent
 // is RETIRED, its records withdrawn and its operational key still served,
 // and a RETIREMENT entry appended to the log after the state. It answers
-// 200 with the agent's status, and a status_note while the entry is
-// pending; retiring again answers the same. An agent that is not ACTIVE
-// is 409 wrong_state; the other refusals are as on the revoke route.
+// 200 with the agent; retiring again answers the same. An agent that is
+// not ACTIVE is 409 wrong_state; the other refusals are as on the revoke
+// route.
 func (s *server) RetireAgent(ctx context.Context, req generated.RetireAgentRequestObject) (generated.RetireAgentResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
 	}
-	agent, pending, err := s.deps.Registry.Retire(ctx, req.Fqdn)
+	status, err := s.deps.Registry.Retire(ctx, req.Fqdn, deref(req.Params.StreamId))
 	if err != nil {
 		return s.refuseRetire(err, req.Fqdn)
 	}
-	return generated.RetireAgent200JSONResponse(lifecycleResponse(agent, pending)), nil
+	return generated.RetireAgent200JSONResponse(s.agent(status)), nil
 }
 
 // refuseRetire answers a refused retire as refuseLifecycle maps it.
