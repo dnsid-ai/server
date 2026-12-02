@@ -46,7 +46,7 @@ func rotationBody(t *testing.T, previous, key string) []byte {
 // contract.
 func postRotation(t *testing.T, h http.Handler, fqdn string, body []byte) (*http.Response, []byte) {
 	t.Helper()
-	return postEntry(t, h, fqdn, "prepare/key-rotation", body)
+	return postEntry(t, h, fqdn, "key-rotation", body)
 }
 
 // TestPrepareKeyRotationRoute: an ACTIVE agent gets 200 with the
@@ -74,7 +74,7 @@ func TestPrepareKeyRotationRoute(t *testing.T) {
 	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), event.PreviousOperationalThumbprint)
 	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), event.NewOperationalThumbprint)
 	assert.Equal(t, before, agentStatus(t, h), "the status is unchanged")
-	req := httptest.NewRequest(http.MethodGet, "/v2/agent/"+issuanceFQDN+"/prepare/key-rotation", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v2/agent/"+issuanceFQDN+"/key-rotation", nil)
 	req.Host = "registry.example.test"
 	got := serve(t, h, req)
 	defer got.Body.Close()

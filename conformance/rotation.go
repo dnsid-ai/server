@@ -45,7 +45,7 @@ import (
 var refusedKeys embed.FS
 
 func keyRotationPreparePath(fqdn string) string {
-	return "/v2/agent/" + url.PathEscape(fqdn) + "/prepare/key-rotation"
+	return "/v2/agent/" + url.PathEscape(fqdn) + "/key-rotation"
 }
 
 // holdNewKey generates the key the agent rotates to.

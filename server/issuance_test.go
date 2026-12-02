@@ -130,7 +130,7 @@ func postEntry(t *testing.T, h http.Handler, fqdn, route string, body []byte) (*
 // with its body read, checked against the contract.
 func getPrepared(t *testing.T, h http.Handler, fqdn string) (*http.Response, []byte) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/v2/agent/"+fqdn+"/prepare/issuance", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v2/agent/"+fqdn+"/issuance", nil)
 	req.Host = "registry.example.test"
 	resp := serve(t, h, req)
 	defer resp.Body.Close()
@@ -256,7 +256,7 @@ func TestIssuanceRoutes(t *testing.T) {
 		resp, again := getPrepared(t, h, issuanceFQDN)
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 		assert.Equal(t, prepared, again)
-		resp, body := postEntry(t, h, issuanceFQDN, "prepare/issuance", nil)
+		resp, body := postEntry(t, h, issuanceFQDN, "issuance", nil)
 		assert.Equalf(t, http.StatusMethodNotAllowed, resp.StatusCode, "body: %s", body)
 	})
 

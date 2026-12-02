@@ -7,8 +7,8 @@ info:
     registration and lifecycle under `/v2`, and the health, version and
     contract routes. An agent is registered at `POST /v2/agent`, read at
     `GET /v2/agent/{fqdn}`, ended at its `revoke`, `cancel` and `retire`
-    routes, and its log entries are prepared under `prepare/` and
-    submitted at `POST /v2/agent/{fqdn}/entries`. The contract uses the
+    routes, and its log entries are prepared at its `issuance` and
+    `key-rotation` routes and submitted at `POST /v2/agent/{fqdn}/entries`. The contract uses the
     specification's names for states, reasons and record tags (ADR 0009). A second implementation of the
     registry role may adopt it for compatibility; the DNSid specification
     does not require it.
@@ -316,7 +316,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /v2/agent/{fqdn}/prepare/issuance:
+  /v2/agent/{fqdn}/issuance:
     get:
       operationId: prepareIssuance
       summary: Read the prepared ISSUANCE log entry
@@ -352,7 +352,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
-  /v2/agent/{fqdn}/prepare/key-rotation:
+  /v2/agent/{fqdn}/key-rotation:
     post:
       operationId: prepareKeyRotation
       summary: Prepare a KEY_ROTATION log entry

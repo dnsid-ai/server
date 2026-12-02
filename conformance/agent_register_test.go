@@ -917,7 +917,7 @@ func (s *stubRegistrar) withHead(a answer) answer {
 func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write func(http.ResponseWriter, answer)) {
 	t.Helper()
 	lr := s.preparedLogRef()
-	api.HandleFunc("GET /v2/agent/{fqdn}/prepare/issuance", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("GET /v2/agent/{fqdn}/issuance", func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.PathValue("fqdn") != stubFQDN:
 			write(w, s.unknown)
