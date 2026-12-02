@@ -162,9 +162,9 @@ type Agent struct {
 	// was cancelled. `pending` while the registry holds an entry for the
 	// agent, since it writes DNS to match before it finishes the entry;
 	// it also stays while a write failed, until a later run succeeds.
-	// `published` once the agent is PROVISIONING or ACTIVE with nothing
-	// pending, and `withdrawn` once it is REVOKED or RETIRED with nothing
-	// pending. A client can query DNS itself.
+	// With nothing pending, `published` once the agent's ISSUANCE is in
+	// the log and it is ACTIVE, and `withdrawn` once it is REVOKED or
+	// RETIRED. A client can query DNS itself.
 	Dns  DNSState `json:"dns"`
 	Fqdn string   `json:"fqdn"`
 
@@ -258,9 +258,9 @@ type CreateAgentRequest struct {
 // was cancelled. `pending` while the registry holds an entry for the
 // agent, since it writes DNS to match before it finishes the entry;
 // it also stays while a write failed, until a later run succeeds.
-// `published` once the agent is PROVISIONING or ACTIVE with nothing
-// pending, and `withdrawn` once it is REVOKED or RETIRED with nothing
-// pending. A client can query DNS itself.
+// With nothing pending, `published` once the agent's ISSUANCE is in
+// the log and it is ACTIVE, and `withdrawn` once it is REVOKED or
+// RETIRED. A client can query DNS itself.
 type DNSState string
 
 // ErrorResponse defines model for ErrorResponse.
@@ -361,9 +361,9 @@ type RegisteredAgent struct {
 	// was cancelled. `pending` while the registry holds an entry for the
 	// agent, since it writes DNS to match before it finishes the entry;
 	// it also stays while a write failed, until a later run succeeds.
-	// `published` once the agent is PROVISIONING or ACTIVE with nothing
-	// pending, and `withdrawn` once it is REVOKED or RETIRED with nothing
-	// pending. A client can query DNS itself.
+	// With nothing pending, `published` once the agent's ISSUANCE is in
+	// the log and it is ACTIVE, and `withdrawn` once it is REVOKED or
+	// RETIRED. A client can query DNS itself.
 	Dns  DNSState `json:"dns"`
 	Fqdn string   `json:"fqdn"`
 
