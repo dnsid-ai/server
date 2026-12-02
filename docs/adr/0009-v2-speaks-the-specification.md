@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # The /v2 contract uses the specification's words, not dnsid-go's
