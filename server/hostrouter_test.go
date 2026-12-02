@@ -43,7 +43,7 @@ func serveOn(t *testing.T, handler http.Handler, host, path string) *http.Respon
 // its name.
 func registerAgent(t *testing.T, h http.Handler) string {
 	t.Helper()
-	resp := create(t, h, `{"managed":true,"public_key":`+string(publicJWK(t))+`}`)
+	resp := create(t, h, `{"public_key":`+string(publicJWK(t))+`}`)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	return "abababababababab.agents.example.test"

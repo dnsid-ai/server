@@ -199,7 +199,7 @@ func TestSpecFails(t *testing.T) {
 		"record of another agent": {ns: &stubNameserver{txt: []string{otherAgent.signedTXT(t, entityPrivate)}},
 			detail: "does not validate for " + stubFQDN + ": dnsid: ku host \"other." + stubZone + "\" must equal identity FQDN", passed: 3},
 		"ek outside gi": {ns: &stubNameserver{txt: []string{outsideEntity.signedTXT(t, entityPrivate)}},
-			detail: `is on host "other.test", want the governance_id "example.test" or a name under it`, passed: 5},
+			detail: `is on host "other.test", want the gi "example.test" or a name under it`, passed: 5},
 		"old profile":           {ns: &stubNameserver{txt: []string{oldProfile.signedTXT(t, entityPrivate)}}, detail: `has v "DNSid1", want "dnsid-draft-01"`, passed: 6},
 		"signed by another key": {ns: &stubNameserver{txt: []string{rec.signedTXT(t, fixturePrivate(t, "rfc8037-private"))}}, detail: "carries a signature that does not verify against the entity key", passed: 6},
 		"padded signature": {ns: &stubNameserver{txt: []string{rec.withSignature(t, base64.URLEncoding.EncodeToString(ed25519.Sign(entityPrivate, rec.rec.CanonicalContent())))}},

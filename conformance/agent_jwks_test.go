@@ -73,13 +73,13 @@ func TestAgentJWKSFails(t *testing.T) {
 		stub   stubRegistrar
 		detail string
 	}{
-		"status not found":    {stubRegistrar{status: answer{http.StatusNotFound, notFound}}, "HTTP 404 not_found: no agent at this name, want 200"},
-		"status not json":     {stubRegistrar{status: answer{http.StatusOK, `agent`}}, "not the expected JSON"},
-		"no ku_url":           {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `"ku_url":"`+jwksURL+`",`, ``)}}, "no publication_config.ku_url"},
-		"empty ku_url":        {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, jwksURL, ``)}}, "no publication_config.ku_url"},
-		"relative ku_url":     {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, jwksURL, jwksPath)}}, `"` + jwksPath + `" is not a URL the runner can fetch`},
-		"ku_url without path": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, jwksURL, "https://"+stubFQDN)}}, "GET https://" + stubFQDN + " returned HTTP 404"},
-		"ku_url on another host": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, jwksURL, "https://other."+stubZone+jwksPath)}},
+		"status not found": {stubRegistrar{status: answer{http.StatusNotFound, notFound}}, "HTTP 404 not_found: no agent at this name, want 200"},
+		"status not json":  {stubRegistrar{status: answer{http.StatusOK, `agent`}}, "not the expected JSON"},
+		"no ku":            {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `"ku":"`+jwksURL+`",`, ``)}}, "no record.ku"},
+		"empty ku":         {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, jwksURL, ``)}}, "no record.ku"},
+		"relative ku":      {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, jwksURL, jwksPath)}}, `"` + jwksPath + `" is not a URL the runner can fetch`},
+		"ku without path":  {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, jwksURL, "https://"+stubFQDN)}}, "GET https://" + stubFQDN + " returned HTTP 404"},
+		"ku on another host": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, jwksURL, "https://other."+stubZone+jwksPath)}},
 			"GET https://other." + stubZone + jwksPath + " returned HTTP 404 with no error code in the body, want 200"},
 		"document missing":         {stubRegistrar{jwks: answer{http.StatusNotFound, noDocument}}, "returned HTTP 404 not_found: no such document on this host, want 200"},
 		"wrong content type":       {stubRegistrar{jwksContentType: "text/plain"}, `Content-Type "text/plain", want application/json`},

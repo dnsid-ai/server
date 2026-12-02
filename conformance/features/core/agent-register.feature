@@ -3,7 +3,7 @@ Feature: agent-register
   names it under its zone. The registration answers the agent's ISSUANCE
   entry, and the agent stays provisioning until the entry, countersigned,
   makes it active. The status route shows which.
-  The entity the status names as the governance_id answers for every
+  The entity the record names as gi answers for every
   agent and serves the entity key document on its own host, so its name
   is never an agent's. A zone's own name is an agent's when the registry
   holds the zone and can give it an address record; the runner cannot
@@ -26,9 +26,8 @@ Feature: agent-register
   stored. The payloads are files under conformance/testdata/requests,
   posted as they are. The registration route is this server's reference
   contract, so the statuses are its choices: 400 for a body it cannot
-  use, 403 for a self-managed agent, which it does not register. The
-  error code and message are not checked, since a second implementation
-  might word them differently.
+  use. The error code and message are not checked, since a second
+  implementation might word them differently.
 
   Background:
     Given the runner holds a fresh operational key
@@ -37,21 +36,25 @@ Feature: agent-register
   Scenario: registering with a key and no domain creates a managed agent
     When it registers a managed agent with that key and no domain
     Then the registry answers 201 with:
-      | id             | <non-empty>  |
-      | domain         | <normalised> |
-      | status         | VERIFICATION |
-      | status_url     | <non-empty>  |
+      | fqdn           | <normalised> |
+      | stream_id      | <non-empty>  |
+      | state          | PROVISIONING |
+      | cancelled      | false        |
+      | record.v       | <non-empty>  |
+      | record.ku      | <non-empty>  |
       | issuance_entry | <non-empty>  |
+      | status         | <absent>     |
+      | status_url     | <absent>     |
 
   @status-provisioning
   Scenario: a registered agent is provisioning
     Given it has registered a managed agent with that key
     When it reads the status of that agent
     Then the registry answers 200 with:
-      | id                   | <as registered> |
-      | domain               | <as registered> |
-      | status               | VERIFICATION    |
-      | protocolStatus.state | PROVISIONING    |
+      | fqdn      | <as registered> |
+      | stream_id | <as registered> |
+      | state     | PROVISIONING    |
+      | cancelled | false           |
 
   @status-unknown
   Scenario: an agent the registry does not hold has no status
@@ -61,7 +64,7 @@ Feature: agent-register
   @register-entity
   Scenario: the entity's name is not an agent
     Given it has registered a managed agent with that key
-    When it registers the governance_id its status names as the domain
+    When it registers the gi its record names as the fqdn
     Then the registry refuses with 400
 
   @apex
@@ -69,20 +72,19 @@ Feature: agent-register
     Given the runner was told a zone the registry holds
     When it registers a managed agent with that key named as that zone
     Then the registry answers 201 with:
-      | id         | <non-empty>  |
-      | domain     | <that zone>  |
-      | status     | VERIFICATION |
-      | status_url | <non-empty>  |
+      | fqdn      | <that zone>  |
+      | stream_id | <non-empty>  |
+      | state     | PROVISIONING |
     When it reads the status of that agent
     Then the registry answers 200 with:
-      | domain        | <that zone> |
+      | fqdn          | <that zone> |
       | dns_published | false       |
     Given it holds the ISSUANCE entry its registration carried
     When it countersigns the entry and submits it
-    Then the registry answers 202 with the entry submitting
+    Then the registry answers 202 with the entry queued
     When it reads the status of that agent until its chain head is the ISSUANCE
     Then the registry answers 200 with:
-      | domain        | <that zone> |
+      | fqdn          | <that zone> |
       | dns_published | true        |
     When it fetches the operational key document its status names
     Then the registry answers 200 with a JWKS holding exactly the key it registered
@@ -102,13 +104,14 @@ Feature: agent-register
     And it has cancelled that agent
     When it registers that agent's domain again with a fresh key
     Then the registry answers 201 with:
-      | domain | <as registered> |
-      | status | VERIFICATION    |
+      | fqdn  | <as registered> |
+      | state | PROVISIONING    |
     And it names a stream other than the previous registration's
     When it reads the status of that agent
     Then the registry answers 200 with:
-      | protocolStatus.state | PROVISIONING |
-      | chain_head           | <absent>     |
+      | state      | PROVISIONING |
+      | cancelled  | false        |
+      | chain_head | <absent>     |
 
   @reregister-revoked
   Scenario: a revoked name registers again once its REVOCATION is in the log
@@ -118,14 +121,14 @@ Feature: agent-register
     When it reads the status of that agent until its chain head is the REVOCATION
     And it registers that agent's domain again with a fresh key, waiting for the name to free
     Then the registry answers 201 with:
-      | domain | <as registered> |
-      | status | VERIFICATION    |
+      | fqdn  | <as registered> |
+      | state | PROVISIONING    |
     And it names a stream other than the previous registration's
     Given it has activated that agent through its ISSUANCE entry
     When it reads the status of that agent
     Then the registry answers 200 with:
-      | protocolStatus.state | ACTIVE |
-      | dns_published        | true   |
+      | state         | ACTIVE |
+      | dns_published | true   |
     When it fetches the operational key document its status names
     Then the registry answers 200 with a JWKS holding exactly the key it registered
 
@@ -145,7 +148,6 @@ Feature: agent-register
       | a key without x                    | register-no-x.json                  | 400    |
       | a key for encryption               | register-use-enc.json               | 400    |
       | no key                             | register-no-key.json                | 400    |
-      | a self-managed agent               | register-self-managed.json          | 403    |
       | a domain outside the zone          | register-outside-zone.json          | 400    |
       | a domain that is not a name        | register-invalid-domain.json        | 400    |
       | a capabilities URL with a fragment | register-capabilities-fragment.json | 400    |

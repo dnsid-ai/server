@@ -159,6 +159,9 @@ func TestNoRoute(t *testing.T) {
 		{http.MethodPost, "/v2/agent/a.example.test/nope", http.StatusNotFound, "not_found", ""},
 		{http.MethodDelete, "/v2/agent", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD, POST"},
 		{http.MethodPost, "/v2/agent/a.example.test/status", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD"},
+		{http.MethodGet, "/v2/agent/a.example.test", http.StatusNotFound, "not_found", ""},
+		{http.MethodPost, "/v2/agent/a.example.test/tlog/events", http.StatusNotFound, "not_found", ""},
+		{http.MethodPost, "/v2/agent/a.example.test/entries", http.StatusNotFound, "not_found", ""},
 		{http.MethodGet, revokePath, http.StatusMethodNotAllowed, "method_not_allowed", "POST"},
 	}
 	for _, tt := range tests {

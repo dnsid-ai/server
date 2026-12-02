@@ -33,14 +33,14 @@ func TestGet(t *testing.T) {
 	store := memoryStore(t)
 	r := newRegistry(t, store, registry.Options{})
 	key, _ := publicJWK(t)
-	created, err := r.Create(context.Background(), registry.CreateRequest{Domain: "alice.agents.example.test", Name: "Alice", OperationalKey: key})
+	created, err := r.Create(context.Background(), registry.CreateRequest{FQDN: "alice.agents.example.test", DisplayName: "Alice", OperationalKey: key})
 	require.NoError(t, err)
 
 	agent, err := r.Get(context.Background(), "Alice.Agents.Example.Test.")
 	require.NoError(t, err)
 	assert.Equal(t, created.FQDN, agent.FQDN, "the name is normalised before the lookup")
 	assert.Equal(t, dnsidlog.AgentStateProvisioning, agent.State)
-	assert.Equal(t, "Alice", agent.Name)
+	assert.Equal(t, "Alice", agent.DisplayName)
 	assert.WithinDuration(t, t0, agent.CreatedAt, 0)
 
 	// Move the agent on by hand, as step 5.3's activation will.
@@ -80,7 +80,8 @@ func TestStatusAndListRevokedWithIssuanceQueued(t *testing.T) {
 	r, _, _, entry := recovering(t, l, registry.NewMemoryJournal())
 	_, err := r.Submit(ctx, recordFQDN, entry)
 	require.NoError(t, err)
-	_, pending, err := r.Revoke(ctx, recordFQDN, "keyCompromise")
+	answer, err := r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+	_, pending := answered(t, r, answer)
 	require.NoError(t, err)
 	require.True(t, pending, "the log is down, so both entries wait")
 
@@ -140,7 +141,7 @@ func TestStatusAndListStraddleAReregistration(t *testing.T) {
 		t.Run(name+" as the new agent journals its ISSUANCE", func(t *testing.T) {
 			j := &straddlingJournal{Journal: registry.NewMemoryJournal()}
 			s := newRevoking(t, openLog(t), j)
-			_, _, err := s.r.Cancel(ctx, recordFQDN)
+			_, err := s.r.Cancel(ctx, recordFQDN, "")
 			require.NoError(t, err)
 			var agent *registry.Agent
 			reregistered := func() {
@@ -163,7 +164,8 @@ func TestStatusAndListStraddleAReregistration(t *testing.T) {
 			s := newRevoking(t, l, j)
 			s.activate(t)
 			l.appendErr = errors.New("the log refuses the entry")
-			_, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+			answer, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+			_, pending := answered(t, s.r, answer)
 			require.NoError(t, err)
 			require.True(t, pending)
 			var agent *registry.Agent

@@ -28,9 +28,17 @@ func retirePath(fqdn string) string { return "/v2/agent/" + url.PathEscape(fqdn)
 
 // retire posts the retire route with no body.
 func (w *world) retire(ctx context.Context) error {
-	path := retirePath(w.agent.domain)
-	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, nil)
-	return w.sent("POST "+path, status, header, raw, err)
+	return w.postLifecycle(ctx, retirePath(w.agent.fqdn), "", nil)
+}
+
+// retirePreviousStream retires the agent's name naming the stream_id of
+// the registration it replaced.
+func (w *world) retirePreviousStream(ctx context.Context) error {
+	stream, err := w.previousStream()
+	if err != nil {
+		return err
+	}
+	return w.postLifecycle(ctx, retirePath(w.agent.fqdn), stream, nil)
 }
 
 // hasRetired is the Given that retires the agent and keeps the answer.

@@ -29,7 +29,7 @@ import (
 // 409 is retried for as long as readStatusUntilHead waits, since a closed
 // agent's name frees once its closing entry is written.
 func (w *world) registerAgain(ctx context.Context, wait string) error {
-	if w.agent == nil || w.agent.domain == "" {
+	if w.agent == nil || w.agent.fqdn == "" {
 		return errors.New("no agent is registered yet to register its domain again")
 	}
 	next := newAgent()
@@ -38,12 +38,12 @@ func (w *world) registerAgain(ctx context.Context, wait string) error {
 	if err != nil {
 		return err
 	}
-	body["domain"] = w.agent.domain
+	body["fqdn"] = w.agent.fqdn
 	data, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("encoding the registration: %w", err)
 	}
-	what := "POST " + registerPath + " with domain " + w.agent.domain
+	what := "POST " + registerPath + " with fqdn " + w.agent.fqdn
 	deadline := time.Now().Add(headWithin)
 	for {
 		status, header, raw, err := TargetFrom(ctx).Post(ctx, registerPath, data)
@@ -72,16 +72,17 @@ func (w *world) registerAgain(ctx context.Context, wait string) error {
 }
 
 // namesAnotherStream checks that the registration that replaced the
-// previous agent answered a log_ref, and not the previous one's.
+// previous agent answered a stream_id and a record.lr, and not the
+// previous one's.
 func (w *world) namesAnotherStream() error {
 	if w.previous == nil {
 		return errors.New("no registration replaced an agent: the scenario registers its domain again first")
 	}
-	if w.agent.logRef == "" {
-		return fmt.Errorf("%s returned no publication_config.log_ref", w.what)
+	if w.agent.logRef == "" || w.agent.streamID == "" {
+		return fmt.Errorf("%s returned no record.lr or no stream_id", w.what)
 	}
-	if w.agent.logRef == w.previous.logRef {
-		return fmt.Errorf("%s returned publication_config.log_ref %q, the previous registration's stream", w.what, w.agent.logRef)
+	if w.agent.logRef == w.previous.logRef || w.agent.streamID == w.previous.streamID {
+		return fmt.Errorf("%s returned stream_id %q and record.lr %q, the previous registration's stream", w.what, w.agent.streamID, w.agent.logRef)
 	}
 	return nil
 }

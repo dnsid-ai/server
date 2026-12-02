@@ -77,7 +77,7 @@ func TestEventsEmittedAfterCommit(t *testing.T) {
 	key, err := ParseOperationalKey([]byte(`{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}`))
 	require.NoError(t, err)
 
-	_, err = r.Create(t.Context(), CreateRequest{Domain: fqdn, OperationalKey: key})
+	_, err = r.Create(t.Context(), CreateRequest{FQDN: fqdn, OperationalKey: key})
 	require.NoError(t, err)
 	require.Len(t, sink.events, 1)
 	assert.Equal(t, Event{FQDN: fqdn, From: dnsidlog.AgentStatePending, To: dnsidlog.AgentStateProvisioning, At: t0}, sink.events[0])
@@ -86,7 +86,7 @@ func TestEventsEmittedAfterCommit(t *testing.T) {
 	moveErr := errors.New("the move is refused")
 	_, err = r.transition(t.Context(), fqdn, func(*Agent) error { return moveErr })
 	require.ErrorIs(t, err, moveErr)
-	_, err = r.Create(t.Context(), CreateRequest{Domain: fqdn, OperationalKey: key})
+	_, err = r.Create(t.Context(), CreateRequest{FQDN: fqdn, OperationalKey: key})
 	require.ErrorIs(t, err, ErrAgentExists)
 	assert.Len(t, sink.events, 1, "a rolled-back transition or registration emits nothing")
 

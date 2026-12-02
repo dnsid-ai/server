@@ -60,7 +60,7 @@ func decodePage(t *testing.T, resp *http.Response) (generated.AgentListResponse,
 func pageNames(page generated.AgentListResponse) []string {
 	var names []string
 	for _, a := range page.Agents {
-		names = append(names, a.Id)
+		names = append(names, a.Fqdn)
 	}
 	return names
 }
@@ -97,7 +97,7 @@ func TestListAgentsPages(t *testing.T) {
 	assert.Equal(t, []string{"xn--bcher-kva.agents.example.test"}, pageNames(second))
 	assert.Nil(t, second.NextCursor, "the last page has no cursor")
 	assert.NotContains(t, raw, "next_cursor")
-	assert.Equal(t, "bücher.agents.example.test", second.Agents[0].DomainDisplay)
+	assert.Equal(t, "bücher.agents.example.test", second.Agents[0].FqdnDisplay)
 
 	t.Run("a page of exactly the rest has no cursor", func(t *testing.T) {
 		page, _ := decodePage(t, list(t, h, url.Values{"limit": {"3"}}))
@@ -117,13 +117,13 @@ func TestListAgentsPages(t *testing.T) {
 }
 
 // TestListAgentsItem registers an agent through the route and checks its
-// entry: the SDK's fields, with status VERIFICATION for PROVISIONING and
-// the times the registry recorded.
+// entry: the agent as the status route answers it, with the times the
+// registry recorded.
 func TestListAgentsItem(t *testing.T) {
 	now := t0
 	r, store := newRegistryWithClock(t, "agents.example.test", "example.test", func() time.Time { return now })
 	h := New(Deps{Authenticator: anonymous, Registry: r})
-	created := create(t, h, `{"managed":true,"name":"Alice's agent","public_key":`+string(publicJWK(t))+`}`)
+	created := create(t, h, `{"display_name":"Alice's agent","public_key":`+string(publicJWK(t))+`}`)
 	created.Body.Close()
 	require.Equal(t, http.StatusCreated, created.StatusCode)
 	const fqdn = "abababababababab.agents.example.test"
@@ -131,21 +131,16 @@ func TestListAgentsItem(t *testing.T) {
 	page, raw := decodePage(t, list(t, h, nil))
 	require.Len(t, page.Agents, 1)
 	item := page.Agents[0]
-	assert.Equal(t, fqdn, item.Id)
-	assert.Equal(t, fqdn, item.Domain)
-	assert.Equal(t, fqdn, item.DomainDisplay)
-	assert.Equal(t, generated.RegistryStatusVERIFICATION, item.Status)
+	assert.Equal(t, fqdn, item.Fqdn)
+	assert.Equal(t, generated.AgentStatePROVISIONING, item.State)
 	assert.WithinDuration(t, t0, item.CreatedAt, 0)
-	assert.WithinDuration(t, t0, item.UpdatedAt, 0)
+	assert.WithinDuration(t, t0, item.LastTransitionAt, 0)
 	agents, _ := raw["agents"].([]any)
 	require.Len(t, agents, 1)
-	entry, _ := agents[0].(map[string]any)
-	for _, field := range []string{"id", "domain", "domain_display", "status", "created_at", "updated_at"} {
-		assert.Contains(t, entry, field)
-	}
-	assert.Len(t, entry, 6, "the entry carries the Agent schema's fields and nothing else")
+	_, detail := decodeAgent(t, getAgent(t, h, fqdn))
+	assert.Equal(t, detail, agents[0], "the entry is the agent as the status route answers it")
 
-	// updated_at follows a transition, created_at does not.
+	// last_transition_at follows a transition, created_at does not.
 	t1 := t0.Add(time.Minute)
 	agent, err := store.GetAgent(t.Context(), fqdn)
 	require.NoError(t, err)
@@ -154,9 +149,10 @@ func TestListAgentsItem(t *testing.T) {
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 	page, _ = decodePage(t, list(t, h, nil))
 	require.Len(t, page.Agents, 1)
-	assert.Equal(t, generated.RegistryStatusCANCELLED, page.Agents[0].Status, "cancelled before its ISSUANCE was submitted")
+	assert.True(t, page.Agents[0].Cancelled, "cancelled before its ISSUANCE was submitted")
+	assert.Equal(t, generated.AgentStateREVOKED, page.Agents[0].State)
 	assert.WithinDuration(t, t0, page.Agents[0].CreatedAt, 0)
-	assert.WithinDuration(t, t1, page.Agents[0].UpdatedAt, 0)
+	assert.WithinDuration(t, t1, page.Agents[0].LastTransitionAt, 0)
 }
 
 func TestListAgentsRefusals(t *testing.T) {

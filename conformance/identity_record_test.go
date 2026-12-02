@@ -45,12 +45,12 @@ func TestEntityKeyFails(t *testing.T) {
 		stub   stubRegistrar
 		detail string
 	}{
-		"no ek_url":        {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `"ek_url":"`+entityKeyURL+`",`, ``)}}, "no publication_config.ek_url"},
-		"no governance_id": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `,"governance_id":"`+stubEntity+`"`, ``)}}, "no publication_config.governance_id"},
-		"ek_url outside the entity": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, entityKeyURL, "https://other.test"+entityKeyPath)}},
-			`is on host "other.test", want the governance_id "example.test" or a name under it`},
-		"ek_url on the entity's parent": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, entityKeyURL, "https://test"+entityKeyPath)}},
-			`is on host "test", want the governance_id "example.test" or a name under it`},
+		"no ek": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `"ek":"`+entityKeyURL+`",`, ``)}}, "no record.ek"},
+		"no gi": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `,"gi":"`+stubEntity+`"`, ``)}}, "no record.gi"},
+		"ek outside the entity": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, entityKeyURL, "https://other.test"+entityKeyPath)}},
+			`is on host "other.test", want the gi "example.test" or a name under it`},
+		"ek on the entity's parent": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, entityKeyURL, "https://test"+entityKeyPath)}},
+			`is on host "test", want the gi "example.test" or a name under it`},
 		"document missing":                      {stubRegistrar{entityJWKS: answer{http.StatusNotFound, notFound}}, "returned HTTP 404 not_found: no agent at this name, want 200"},
 		"not served on the entity's host":       {stubRegistrar{entityHosts: []string{"registry.test"}}, "GET " + entityKeyURL + " returned HTTP 404 with no error code in the body, want 200"},
 		"no keys":                               {stubRegistrar{entityJWKS: answer{http.StatusOK, `{"keys":[]}`}}, "0 signing keys, want exactly one"},

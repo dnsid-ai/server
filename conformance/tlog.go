@@ -331,9 +331,9 @@ func (w *world) oneIssuanceEntry(client *c2sptlog.Client) (c2sptlog.ProvenEntry,
 // as log-issuance-entry reads it, so a second submit that appended again
 // fails.
 func (w *world) streamHoldsOneIssuance(ctx context.Context) error {
-	lr, _ := w.publication["log_ref"].(string)
+	lr, _ := w.publication["lr"].(string)
 	if lr == "" {
-		return errors.New("the status published no publication_config.log_ref to read the stream from")
+		return errors.New("the status route reported no record.lr to read the stream from")
 	}
 	if err := w.fetchPolicyAndCheckpointFor(ctx, lr); err != nil {
 		return err
@@ -342,7 +342,7 @@ func (w *world) streamHoldsOneIssuance(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	w.fqdn = w.agent.domain
+	w.fqdn = w.agent.fqdn
 	history, err := source.RebuildCompleteHistory(ctx, w.tlog, w.fqdn)
 	var fetchErr *c2sptlog.ResourceFetchError
 	switch {
@@ -354,7 +354,7 @@ func (w *world) streamHoldsOneIssuance(ctx context.Context) error {
 	w.history = history.Entries
 	client, err := c2sptlog.New(w.tlog.String())
 	if err != nil {
-		return fmt.Errorf("the status's log_ref %q: %w", lr, err)
+		return fmt.Errorf("the record.lr %q: %w", lr, err)
 	}
 	_, _, err = w.oneIssuanceEntry(client)
 	return err
@@ -376,10 +376,10 @@ func (w *world) tilesReproduceRoot() error {
 	return nil
 }
 
-// tlogPath sends method to path under the log prefix the agent's status
-// names in publication_config.log_ref, as a published URL is reached.
+// tlogPath sends method to path under the log prefix the status route
+// names in record.lr, as a published URL is reached.
 func (w *world) tlogPath(ctx context.Context, method, path string) error {
-	lr, err := w.publishedURL(ctx, "publication_config.log_ref")
+	lr, err := w.publishedURL(ctx, "record.lr")
 	if err != nil {
 		return err
 	}

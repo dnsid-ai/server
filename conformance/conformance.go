@@ -111,7 +111,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^the runner reads (/\S+) with the admin token$`, w.readWithAdminToken)
 	sc.When(`^it registers a managed agent with that key and no domain$`, w.register)
 	sc.When(`^it registers with the payload "([^"]+)"$`, w.registerPayload)
-	sc.When(`^it registers the governance_id its status names as the domain$`, w.registerEntity)
+	sc.When(`^it registers the gi its record names as the fqdn$`, w.registerEntity)
 	sc.When(`^it registers that agent's domain again with a fresh key(, waiting for the name to free)?$`, w.registerAgain)
 	sc.When(`^it registers a managed agent with that key named as that zone$`, w.registerApex)
 	sc.When(`^it reads the status of that agent$`, w.readOwnStatus)
@@ -139,6 +139,10 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it reads the agent list with the cursor "([^"]+)"$`, w.readListWithCursor)
 	sc.When(`^it reads the next page of the agent list$`, w.readNextListPage)
 	sc.When(`^it revokes that agent with the reason "([^"]+)"$`, w.revoke)
+	sc.When(`^it revokes that agent's stream with the reason "([^"]+)"$`, w.revokeOwnStream)
+	sc.When(`^it revokes the previous registration's stream with the reason "([^"]+)"$`, w.revokePreviousStream)
+	sc.When(`^it cancels the previous registration's stream$`, w.cancelPreviousStream)
+	sc.When(`^it retires the previous registration's stream$`, w.retirePreviousStream)
 	sc.When(`^it cancels that agent$`, w.cancel)
 	sc.When(`^it retires that agent$`, w.retire)
 	sc.When(`^the runner reads the stream its status names$`, w.readStream)
@@ -175,11 +179,11 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^the answer asks for a Bearer credential$`, w.asksForBearer)
 	sc.Then(`^it holds an ISSUANCE entry for the agent whose keys are the ones the record's ku and ek documents serve, with an inclusion proof the policy accepts$`, w.holdsIssuanceEntry)
 	sc.Then(`^the registry answers (\d+) with the same prepared entry$`, w.answersSamePreparedEntry)
-	sc.Then(`^the registry answers (\d+) with the entry submitting$`, w.answersSubmitting)
+	sc.Then(`^the registry answers (\d+) with the entry queued$`, w.answersQueued)
 	sc.Then(`^the registry answers (\d+) with the same result as before$`, w.answersSameResult)
 	sc.Then(`^the stream its status names holds exactly one ISSUANCE entry for that agent$`, w.streamHoldsOneIssuance)
 	sc.Then(`^its chain head is the last entry the stream holds for it$`, w.headIsLastEntry)
-	sc.Then(`^that agent is listed with status (\S+)$`, w.listedWith)
+	sc.Then(`^that agent is listed with state (\S+)$`, w.listedWith)
 	sc.Then(`^the registry answers (\d+) with (\d+) agents? and a next_cursor$`, w.answersPage)
 	sc.Then(`^the registry answers (\d+) with agents other than the previous page's$`, w.answersOtherAgents)
 	sc.Then(`^the registry answers (\d+) with the same lifecycle answer as before$`, w.answersSameLifecycle)
@@ -216,7 +220,7 @@ func RegisterAgent(ctx context.Context, t *Target) (string, error) {
 		return "", err
 	}
 	if err := w.activated(ctx); err != nil {
-		return "", fmt.Errorf("activating %s: %w", w.agent.domain, err)
+		return "", fmt.Errorf("activating %s: %w", w.agent.fqdn, err)
 	}
-	return w.agent.domain, nil
+	return w.agent.fqdn, nil
 }

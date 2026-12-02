@@ -236,7 +236,7 @@ func (c *countingSource) Snapshot(_ context.Context, agent string) Snapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.agents = append(c.agents, agent)
-	return Snapshot{Taken: time.Now(), Agent: agent, Status: fmt.Sprintf("S%d", len(c.agents))}
+	return Snapshot{Taken: time.Now(), Agent: agent, State: fmt.Sprintf("S%d", len(c.agents))}
 }
 
 func TestStepperReadsTheStateAfterEachStepWhetherOrNotItPaused(t *testing.T) {
@@ -256,7 +256,7 @@ func TestStepperReadsTheStateAfterEachStepWhetherOrNotItPaused(t *testing.T) {
 		if fin, ok := ev.(StepFinished); ok {
 			require.NotNil(t, fin.Snapshot, "every finished step carries the state it left")
 			assert.Empty(t, fin.Snapshot.Agent, "no registration in these scenarios")
-			snaps = append(snaps, fin.Snapshot.Status)
+			snaps = append(snaps, fin.Snapshot.State)
 		}
 		if sc, ok := ev.(ScenarioFinished); ok && sc.Scenario.Tags[0].Name == "@version" {
 			break

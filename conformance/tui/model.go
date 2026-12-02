@@ -396,7 +396,7 @@ func (m *model) statusBefore(st *stepRow) (agent, status string, ok bool) {
 	if prev == nil {
 		return "", "", false
 	}
-	return prev.snapshot.Agent, prev.snapshot.Status, true
+	return prev.snapshot.Agent, prev.snapshot.State, true
 }
 
 // record files an exchange under its step and notices a registration

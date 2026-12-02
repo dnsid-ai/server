@@ -111,7 +111,7 @@ func equal(a, b *registry.Agent) bool {
 		a.LastTransitionAt.Equal(b.LastTransitionAt) &&
 		a.RevocationReason == b.RevocationReason &&
 		a.Cancelled == b.Cancelled &&
-		a.Name == b.Name &&
+		a.DisplayName == b.DisplayName &&
 		a.CapabilitiesURL == b.CapabilitiesURL &&
 		a.OperationalKey.Equal(b.OperationalKey) &&
 		a.Zone == b.Zone &&
@@ -429,7 +429,7 @@ func operationalKey(t *testing.T, name string) registry.OperationalKey {
 
 func testAgentFields(t *testing.T, s registry.Store) {
 	want := agent("a.example.test")
-	want.Name = "Alice's agent"
+	want.DisplayName = "Alice's agent"
 	want.CapabilitiesURL = "https://alice.example.test/capabilities"
 	want.OperationalKey = operationalKey(t, "ed25519-a")
 	require.NoError(t, s.CreateAgent(context.Background(), want))
@@ -440,7 +440,7 @@ func testAgentFields(t *testing.T, s registry.Store) {
 
 	// Update replaces every field, the key with a rotated one.
 	changed := mustGet(t, s, want.FQDN)
-	changed.Name = "renamed"
+	changed.DisplayName = "renamed"
 	changed.CapabilitiesURL = ""
 	changed.OperationalKey = operationalKey(t, "ed25519-b")
 	require.False(t, changed.OperationalKey.Equal(want.OperationalKey), "the rotated key differs")
@@ -599,7 +599,7 @@ func testAgentStream(t *testing.T, s registry.Store) {
 
 	other := mustGet(t, s, want.FQDN)
 	other.StreamID = "c3RyZWFtLXR3bw"
-	other.Name = "renamed"
+	other.DisplayName = "renamed"
 	require.ErrorIs(t, s.UpdateAgent(context.Background(), other), registry.ErrAgentNotFound, "UpdateAgent of another stream")
 	wantEqual(t, mustGet(t, s, want.FQDN), want)
 
@@ -699,7 +699,7 @@ func testUpdateEnded(t *testing.T, s registry.Store) {
 	next := registration(t, "a.example.test", "new", t1)
 	require.NoError(t, s.CreateAgent(context.Background(), next))
 
-	old.Name = "renamed"
+	old.DisplayName = "renamed"
 	require.NoError(t, s.UpdateAgent(context.Background(), old))
 	wantEqual(t, mustGet(t, s, "a.example.test"), next)
 

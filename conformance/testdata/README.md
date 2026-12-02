@@ -8,7 +8,7 @@ To add a request, put the file here, describe it in the table, and give it a row
 
 | File | What it sends |
 |---|---|
-| `register-private-key.json` | A managed registration with `keys/ed25519-a-private.json`: the private half of the key, which the registry must not accept or store. |
+| `register-private-key.json` | A registration with `keys/ed25519-a-private.json`: the private half of the key, which the registry must not accept or store. |
 | `register-x25519.json` | `keys/x25519.json`: an OKP key on the wrong curve. |
 | `register-p256.json` | `keys/p256.json`: an EC key, the wrong key type. |
 | `register-noncanonical.json` | `keys/ed25519-noncanonical.json`: a point whose encoding is not canonical. |
@@ -16,10 +16,9 @@ To add a request, put the file here, describe it in the table, and give it a row
 | `register-bad-base64.json` | An Ed25519 key whose `x` is not base64url. |
 | `register-no-x.json` | An Ed25519 key with `kty` and `crv` but no `x`. |
 | `register-use-enc.json` | `keys/ed25519-a.json` with `use` set to `enc`: a key declared for something other than signing. |
-| `register-no-key.json` | `managed: true` and nothing else. |
-| `register-self-managed.json` | `managed: false` with a domain and `keys/ed25519-a.json`: a self-managed agent, which this server does not register. |
-| `register-outside-zone.json` | `keys/ed25519-a.json` with a domain under `example.invalid`, which no registry's zone contains. |
-| `register-invalid-domain.json` | `keys/ed25519-a.json` with a domain that is not a DNS name. |
+| `register-no-key.json` | An empty object: no key. |
+| `register-outside-zone.json` | `keys/ed25519-a.json` with an `fqdn` under `example.invalid`, which no registry's zone contains. |
+| `register-invalid-domain.json` | `keys/ed25519-a.json` with an `fqdn` that is not a DNS name. |
 | `register-capabilities-fragment.json` | `keys/ed25519-a.json` with a capabilities URL that carries a fragment. |
 | `register-capabilities-http.json` | `keys/ed25519-a.json` with a capabilities URL over http rather than https. |
 | `register-empty.txt` | An empty body. |

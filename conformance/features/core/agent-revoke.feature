@@ -13,9 +13,14 @@ Feature: agent-revoke
   chained to the ISSUANCE, so the log says the identity ended. The entry
   follows the state: the agent is REVOKED before the entry is appended.
   An agent with nothing submitted has no stream to end, so its revoke
-  appends nothing and its status reads CANCELLED; a cancel is that
+  appends nothing and the agent reads cancelled; a cancel is that
   revoke. Once the ISSUANCE is submitted it counts as written, so the
   agent is revoked or retired instead of cancelled.
+
+  A name can be registered again once its agent ends, so a revoke or a
+  cancel may name the registration it means by its stream_id. One whose
+  stream is no longer the name's current one is refused with 409
+  wrong_state and leaves the newer registration as it was.
 
   A stream holds one REVOCATION, so revoking again with the same reason,
   or cancelling again, answers the same and changes nothing, and another
@@ -31,9 +36,13 @@ Feature: agent-revoke
     Given it has activated that agent through its ISSUANCE entry
     When it revokes that agent with the reason "cessationOfOperation"
     Then the registry answers 200 with:
-      | id          | <as registered> |
-      | status      | REVOKED         |
-      | status_note | <absent>        |
+      | fqdn              | <as registered>      |
+      | stream_id         | <as registered>      |
+      | state             | REVOKED              |
+      | cancelled         | false                |
+      | revocation_reason | cessationOfOperation |
+      | status            | <absent>             |
+      | status_note       | <absent>             |
 
   @wait-revoked
   Scenario: the status of a revoked agent says so
@@ -41,11 +50,11 @@ Feature: agent-revoke
     And it has revoked that agent with the reason "cessationOfOperation"
     When it reads the status of that agent
     Then the registry answers 200 with:
-      | status                          | REVOKED              |
-      | protocolStatus.state            | REVOKED              |
-      | protocolStatus.revocationReason | cessationOfOperation |
-      | dns_published                   | false                |
-      | revoked_at                      | <non-empty>          |
+      | state              | REVOKED              |
+      | revocation_reason  | cessationOfOperation |
+      | dns_published      | false                |
+      | last_transition_at | <non-empty>          |
+      | revoked_at         | <absent>             |
 
   @revoke-log
   Scenario: the REVOCATION entry follows the ISSUANCE in the agent's stream
@@ -62,15 +71,16 @@ Feature: agent-revoke
   Scenario: an agent revoked before its ISSUANCE is cancelled
     When it revokes that agent with the reason "cessationOfOperation"
     Then the registry answers 200 with:
-      | id     | <as registered> |
-      | status | CANCELLED       |
+      | fqdn      | <as registered> |
+      | state     | REVOKED         |
+      | cancelled | true            |
     When it reads the status of that agent
     Then the registry answers 200 with:
-      | status                          | CANCELLED            |
-      | protocolStatus.state            | REVOKED              |
-      | protocolStatus.revocationReason | cessationOfOperation |
-      | chain_head                      | <absent>             |
-      | chain_record_status             | <absent>             |
+      | state               | REVOKED              |
+      | cancelled           | true                 |
+      | revocation_reason   | <absent>             |
+      | chain_head          | <absent>             |
+      | chain_record_status | <absent>             |
     And the stream its status names holds no entry for that agent
 
   @jwks-tombstone
@@ -104,13 +114,15 @@ Feature: agent-revoke
   Scenario: a registration in progress is cancelled
     When it cancels that agent
     Then the registry answers 200 with:
-      | id     | <as registered> |
-      | status | CANCELLED       |
+      | fqdn      | <as registered> |
+      | stream_id | <as registered> |
+      | state     | REVOKED         |
+      | cancelled | true            |
     When it reads the status of that agent
     Then the registry answers 200 with:
-      | status                          | CANCELLED            |
-      | protocolStatus.state            | REVOKED              |
-      | protocolStatus.revocationReason | cessationOfOperation |
+      | state             | REVOKED              |
+      | cancelled         | true                 |
+      | revocation_reason | <absent>             |
 
   @cancel-replay
   Scenario: cancelling again answers the same
@@ -125,7 +137,8 @@ Feature: agent-revoke
     Then the registry refuses with 409 "wrong_state"
     When it reads the status of that agent
     Then the registry answers 200 with:
-      | status | READY |
+      | state     | ACTIVE |
+      | cancelled | false  |
 
   @cancel-after-submit
   Scenario: a registration whose ISSUANCE is submitted cannot be cancelled
@@ -135,4 +148,40 @@ Feature: agent-revoke
     Then the registry refuses with 409 "wrong_state" and a message naming "issuance in progress" or "the identity is issued"
     When it reads the status of that agent until its chain head is the ISSUANCE
     Then the registry answers 200 with:
-      | status | READY |
+      | state | ACTIVE |
+
+  @revoke-stream-current
+  Scenario: a revoke naming the agent's own stream revokes it
+    Given it has activated that agent through its ISSUANCE entry
+    When it revokes that agent's stream with the reason "cessationOfOperation"
+    Then the registry answers 200 with:
+      | stream_id | <as registered> |
+      | state     | REVOKED         |
+
+  @revoke-stream-moved
+  Scenario: a revoke naming an earlier registration's stream leaves the newer one as it was
+    Given it has cancelled that agent
+    When it registers that agent's domain again with a fresh key
+    Then the registry answers 201 with:
+      | state | PROVISIONING |
+    When it revokes the previous registration's stream with the reason "keyCompromise"
+    Then the registry refuses with 409 "wrong_state"
+    When it reads the status of that agent
+    Then the registry answers 200 with:
+      | stream_id | <as registered> |
+      | state     | PROVISIONING    |
+      | cancelled | false           |
+
+  @cancel-stream-moved
+  Scenario: a cancel naming an earlier registration's stream leaves the newer one as it was
+    Given it has cancelled that agent
+    When it registers that agent's domain again with a fresh key
+    Then the registry answers 201 with:
+      | state | PROVISIONING |
+    When it cancels the previous registration's stream
+    Then the registry refuses with 409 "wrong_state"
+    When it reads the status of that agent
+    Then the registry answers 200 with:
+      | stream_id | <as registered> |
+      | state     | PROVISIONING    |
+      | cancelled | false           |

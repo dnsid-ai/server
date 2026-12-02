@@ -60,18 +60,18 @@ func TestCreateAgentAtApex(t *testing.T) {
 	key := string(publicJWK(t))
 	h := New(Deps{Authenticator: anonymous, Registry: apexRegistry(t, "https://192.0.2.10")})
 
-	resp := create(t, h, `{"domain":"Other.Example.Test.","public_key":`+key+`}`)
+	resp := create(t, h, `{"fqdn":"Other.Example.Test.","public_key":`+key+`}`)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
-	var created generated.CreatedAgent
+	var created generated.RegisteredAgent
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&created))
-	assert.Equal(t, "other.example.test", created.Domain)
-	assert.Equal(t, "https://other.example.test"+registry.OperationalKeyPath, created.PublicationConfig.KuUrl)
+	assert.Equal(t, "other.example.test", created.Fqdn)
+	assert.Equal(t, "https://other.example.test"+registry.OperationalKeyPath, created.Record.Ku)
 
-	status := getStatus(t, h, "other.example.test")
+	status := getAgent(t, h, "other.example.test")
 	defer status.Body.Close()
 	require.Equal(t, http.StatusOK, status.StatusCode)
-	var detail generated.AgentDetail
+	var detail generated.Agent
 	require.NoError(t, json.NewDecoder(status.Body).Decode(&detail))
 	assert.False(t, detail.DnsPublished)
 
@@ -88,19 +88,19 @@ func TestCreateAgentAtApex(t *testing.T) {
 		{"the API's host", "registry.example.test", "domain_reserved", "is the host of the external URL"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			resp := create(t, refused, `{"domain":"`+tt.domain+`","public_key":`+key+`}`)
+			resp := create(t, refused, `{"fqdn":"`+tt.domain+`","public_key":`+key+`}`)
 			defer resp.Body.Close()
 			require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 			body := decodeError(t, resp)
 			assert.Equal(t, tt.code, body.Error)
 			assert.Contains(t, body.Message, tt.message)
-			status := getStatus(t, refused, tt.domain)
+			status := getAgent(t, refused, tt.domain)
 			status.Body.Close()
 			assert.Equal(t, http.StatusNotFound, status.StatusCode, "nothing was stored")
 		})
 	}
 	t.Run("a name under the apex", func(t *testing.T) {
-		resp := create(t, refused, `{"domain":"bob.other.example.test","public_key":`+key+`}`)
+		resp := create(t, refused, `{"fqdn":"bob.other.example.test","public_key":`+key+`}`)
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusCreated, resp.StatusCode)
 	})

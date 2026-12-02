@@ -55,12 +55,12 @@ var ErrInvalidCapabilitiesURL = errors.New("registry: invalid capabilities URL")
 
 // CreateRequest is what a caller gives to register a managed agent.
 type CreateRequest struct {
-	// Domain is the name the caller asks for, which must be at or under a
+	// FQDN is the name the caller asks for, which must be at or under a
 	// zone the DNS provider holds. Empty means the registry assigns one
 	// under the default zone.
-	Domain string
-	// Name is an optional display name. Metadata only.
-	Name string
+	FQDN string
+	// DisplayName is an optional display name. Metadata only.
+	DisplayName string
 	// CapabilitiesURL is an optional HTTPS URL to the agent's capabilities
 	// document, published in the record's cu tag.
 	CapabilitiesURL string
@@ -103,12 +103,13 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error
 }
 
 // CreateAndPrepare registers a managed agent as Create does and returns
-// it with its ISSUANCE entry, the bytes PreparedIssuance answers. The
+// its status, with nothing queued, and its ISSUANCE entry, the bytes
+// PreparedIssuance answers. The
 // entry is built before the agent is stored, so a registration that
 // fails stores nothing. It returns Create's errors,
 // ErrInvalidOperationalKey if the key cannot be included in a valid entry
 // (for example, its metadata makes the entry too large), or the signer's error.
-func (r *Registry) CreateAndPrepare(ctx context.Context, req CreateRequest) (*Agent, []byte, error) {
+func (r *Registry) CreateAndPrepare(ctx context.Context, req CreateRequest) (*AgentStatus, []byte, error) {
 	agent, err := r.newAgent(ctx, req)
 	if err != nil {
 		return nil, nil, err
@@ -120,13 +121,13 @@ func (r *Registry) CreateAndPrepare(ctx context.Context, req CreateRequest) (*Ag
 	if err := r.register(ctx, agent); err != nil {
 		return nil, nil, err
 	}
-	return agent, entry, nil
+	return r.agentStatus(agent, nil), entry, nil
 }
 
 // newAgent validates req and returns the agent it registers, in
 // PROVISIONING with a fresh stream, without storing it.
 func (r *Registry) newAgent(ctx context.Context, req CreateRequest) (*Agent, error) {
-	fqdn, zone, err := r.domain(ctx, req.Domain)
+	fqdn, zone, err := r.domain(ctx, req.FQDN)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +147,7 @@ func (r *Registry) newAgent(ctx context.Context, req CreateRequest) (*Agent, err
 	if agent.StreamID, err = c2sptlog.GenerateStreamID(); err != nil {
 		return nil, fmt.Errorf("registry: %w", err)
 	}
-	agent.Name = req.Name
+	agent.DisplayName = req.DisplayName
 	agent.CapabilitiesURL = req.CapabilitiesURL
 	agent.OperationalKey = req.OperationalKey
 	// PENDING to PROVISIONING is the table's first move; the agent is

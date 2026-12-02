@@ -75,7 +75,7 @@ func (w *world) VerifyLocalPublication(ctx context.Context) (*dnsid.VerifiedDoma
 	if err != nil {
 		return nil, err
 	}
-	return manager.RefreshDomain(ctx, w.agent.domain, dnsid.VerifyDomainOpts{})
+	return manager.RefreshDomain(ctx, w.agent.fqdn, dnsid.VerifyDomainOpts{})
 }
 
 // keepRotation is the in-memory store dnsid-go persists the rotation to.
@@ -96,7 +96,7 @@ func (w *world) rotateWithSDK(ctx context.Context) error {
 	if skipSDK {
 		return fmt.Errorf("%w: dnsid-go v0.49.0 calls /api/v1; unskip when it has a /v2 client (#171)", godog.ErrSkip)
 	}
-	lr, err := w.publishedURL(ctx, "publication_config.log_ref")
+	lr, err := w.publishedURL(ctx, "record.lr")
 	if err != nil {
 		return err
 	}
@@ -109,24 +109,24 @@ func (w *world) rotateWithSDK(ctx context.Context) error {
 	}
 	client, err := c2sptlog.New(w.tlog.String(), c2sptlog.WithSource(source), c2sptlog.WithPolicy(w.verifyingPolicy()))
 	if err != nil {
-		return fmt.Errorf("the status's log_ref %q: %w", lr, err)
+		return fmt.Errorf("the record.lr %q: %w", lr, err)
 	}
 	registry, err := sdkRegistry(ctx)
 	if err != nil {
 		return err
 	}
 	_, err = c2sptlog.RotateManagedOperationalKey(ctx, c2sptlog.ManagedKeyRotationOptions{
-		Domain:             w.agent.domain,
+		Domain:             w.agent.fqdn,
 		Client:             client,
 		KeyProvider:        w.agent.keys,
 		RegistryClient:     registry,
-		IdempotencyKey:     "conformance-key-rotation-" + w.agent.domain,
+		IdempotencyKey:     "conformance-key-rotation-" + w.agent.fqdn,
 		Publication:        w,
 		Store:              c2sptlog.ManagedKeyRotationStoreFunc(w.keepRotation),
 		ApplicationSigning: c2sptlog.ApplicationSigningControllerFunc(signingPaused),
 	})
 	if err != nil {
-		return fmt.Errorf("dnsid-go could not rotate the key of %s: %w", w.agent.domain, err)
+		return fmt.Errorf("dnsid-go could not rotate the key of %s: %w", w.agent.fqdn, err)
 	}
 	return nil
 }
@@ -143,7 +143,7 @@ func (w *world) resumeWithSDK(ctx context.Context) error {
 	}
 	wait, cancel := context.WithTimeout(ctx, headWithin)
 	defer cancel()
-	if rec := TargetFrom(ctx).ResolveRecord(wait, w.agent.domain); rec.Err != nil {
+	if rec := TargetFrom(ctx).ResolveRecord(wait, w.agent.fqdn); rec.Err != nil {
 		return rec.Err
 	}
 	_, err = c2sptlog.ResumeManagedOperationalKeyRotation(ctx, c2sptlog.ResumeManagedKeyRotationOptions{
@@ -155,7 +155,7 @@ func (w *world) resumeWithSDK(ctx context.Context) error {
 		ApplicationSigning: c2sptlog.ApplicationSigningControllerFunc(signingPaused),
 	})
 	if err != nil {
-		return fmt.Errorf("dnsid-go could not resume the rotation of %s: %w", w.agent.domain, err)
+		return fmt.Errorf("dnsid-go could not resume the rotation of %s: %w", w.agent.fqdn, err)
 	}
 	return nil
 }

@@ -208,7 +208,7 @@ var errStillPending = errors.New("the entry is still pending")
 // same bytes again: a synchronous activation, for tests that start from it.
 func activate(ctx context.Context, r *registry.Registry, fqdn string, entry []byte) (*registry.Submission, error) {
 	result, err := r.Submit(ctx, fqdn, entry)
-	if err != nil || result.State != registry.SubmissionSubmitting {
+	if err != nil || result.State != registry.SubmissionQueued {
 		return result, err
 	}
 	pending, err := registry.ResumeAcknowledged(ctx, r, fqdn)
@@ -222,7 +222,7 @@ func activate(ctx context.Context, r *registry.Registry, fqdn string, entry []by
 }
 
 // TestSubmitIssuance is the done-when check on the registry side: the submit
-// is acknowledged as submitting with the agent still PROVISIONING and its
+// is acknowledged as queued with the agent still PROVISIONING and its
 // name handed to Run; resuming it publishes the agent's records and
 // appends the entry to a real log, the agent moves to ACTIVE, and the
 // same bytes then answer the accepted entry, read back from the log,
@@ -238,7 +238,7 @@ func TestSubmitIssuance(t *testing.T) {
 
 	submitting, err := r.Submit(ctx, recordFQDN, entry)
 	require.NoError(t, err)
-	assert.Equal(t, registry.SubmissionSubmitting, submitting.State)
+	assert.Equal(t, registry.SubmissionQueued, submitting.State)
 	assert.Equal(t, dnsidcrypto.EntryHash(entry), submitting.EntryHash)
 	stored, err := store.GetAgent(ctx, recordFQDN)
 	require.NoError(t, err)
@@ -259,7 +259,7 @@ func TestSubmitIssuance(t *testing.T) {
 	require.False(t, pending)
 	result, err := r.Submit(ctx, recordFQDN, entry)
 	require.NoError(t, err)
-	assert.Equal(t, registry.SubmissionAccepted, result.State)
+	assert.Equal(t, registry.SubmissionLogged, result.State)
 	assert.Equal(t, dnsidcrypto.EntryHash(entry), result.EntryHash)
 	assert.Equal(t, uint64(0), result.Index)
 	assert.Equal(t, lr+"@0", result.LogRef)
@@ -298,7 +298,7 @@ func TestSubmitIssuance(t *testing.T) {
 		assert.ErrorIs(t, err, registry.ErrPreparationMismatch)
 	})
 	t.Run("after a revoke", func(t *testing.T) {
-		_, _, err := r.Revoke(ctx, recordFQDN, "keyCompromise")
+		_, err := r.Revoke(ctx, recordFQDN, "", "keyCompromise")
 		require.NoError(t, err)
 		logged, err := l.Find(ctx, recordFQDN, 0, 0)
 		require.NoError(t, err)

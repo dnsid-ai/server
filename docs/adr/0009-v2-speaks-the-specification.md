@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # The /v2 contract uses the specification's words, not dnsid-go's
@@ -24,7 +24,10 @@ From `/v2`, the reference contract uses the specification's words and says each 
   - An agent is identified by `fqdn`. Registration may leave it out, and the registry then assigns a name under the default zone, which every answer carries as `fqdn`. `id` and `domain` go, `name` becomes `display_name`, and `domain_display` becomes `fqdn_display`.
   - A name can be registered again after its agent ends, so every agent shape carries `stream_id`, the registration's stream.
   - Revoke, cancel and retire take an optional `stream_id` query parameter. A request whose stream is no longer the name's current one is refused with 409, so a retry cannot end a newer registration of the same name.
-- **The record.** `publication_config` becomes `record`, keyed by the record's tags: `ku`, `ek`, `su`, `lr`, `gi` and `cu`. `max_key_age`, which is never set, and `publish_profile`, a constant, go. `managed` goes from the request and the answers until self-managed agents exist.
+- **The record.**
+  - `publication_config` becomes `record`, keyed by the record's tags: `v`, `ku`, `ek`, `su`, `lr`, `gi` and `cu`. `publish_profile` becomes `v`, the record's publish profile, which every record carries. `max_key_age`, which is never set, goes. `managed` goes from the request and the answers until self-managed agents exist.
+  - `record` holds every tag of the `_dnsid` record the registry publishes except the signature `sg`, with the value the published record carries, and is built from that record. A member goes only when the published record stops carrying its tag. A value that is the same for every agent is still the record's, so it stays.
+  - A draft of this ADR dropped `publish_profile` as a constant before anyone checked it against the specification's tags, and the contract briefly had no `v`.
 - **DNS.** `dns_published` is replaced by a DNS state the registry observes from its journal: `pending` while a DNS write is outstanding, then `published` or `withdrawn`.
 - **Log entries.**
   - `chain_head` names the last entry the registry finished: `type`, `seq`, `event_id`, `entry_hash`, `index` and `event_ref` (the final event reference, `<lr>@<index>`, which is not an `lr`).
@@ -32,8 +35,8 @@ From `/v2`, the reference contract uses the specification's words and says each 
   - The list leaves out journal rows kept only for DNS, which the DNS state reports, and rows of an earlier registration of the name. It includes a closing entry the registry is still finishing.
   - An empty list means every entry is in the log.
   - A client matches its submission's `entry_hash` against the head or a pending entry. When a later entry has become the head, the client confirms its own entry by reading the stream in the log.
-- **Answers.** Revoke, cancel and retire answer the agent in the same shape as the agent route. The submit's states are `queued` (202) and `logged` (200).
-- **Routes.** The agent is read at `GET /v2/agent/{fqdn}`, which replaces `.../status`, a name that collides with the specification's status service. Entries are submitted at `POST /v2/agent/{fqdn}/entries`, beside the `prepare/` routes.
+- **Answers.** Revoke, cancel and retire answer the agent in the same shape as the status route. The submit's states are `queued` (202) and `logged` (200).
+- **Routes.** The agent is read at `GET /v2/agent/{fqdn}/status` and entries are submitted at `POST /v2/agent/{fqdn}/events`, beside the `prepare/` routes. The status route keeps its name although it answers the whole agent and the specification's status service (`su`) is another document.
 - **Origins.** The top-level `status_url`, built from the request's `Host` and `X-Forwarded-Proto`, goes. Every URL the contract answers then comes from configuration.
 - **Refusals.** Every error answer is `{error, message}`, and one code may cover several cases that `message` tells apart. A request the server cannot take yet because another write holds the agent answers 503 with `Retry-After`, not 409, so a generic client retries it. The `legacy` error code profile goes, since the dnsid-go version it served cannot reach `/v2`.
 - **Strict requests, open answers.** Request bodies refuse unknown fields with 400. Answers may gain fields and enum values, and a client ignores what it does not know.

@@ -56,15 +56,15 @@ var ErrIssuanceLogged = errors.New("registry: the agent's ISSUANCE is in the log
 type SubmissionState string
 
 const (
-	// SubmissionSubmitting is an entry journaled and not yet in the log.
-	SubmissionSubmitting SubmissionState = "submitting"
-	// SubmissionAccepted is an entry in the log.
-	SubmissionAccepted SubmissionState = "accepted"
+	// SubmissionQueued is an entry journaled and not yet in the log.
+	SubmissionQueued SubmissionState = "queued"
+	// SubmissionLogged is an entry in the log.
+	SubmissionLogged SubmissionState = "logged"
 )
 
 // Submission is Submit's answer: the entry's hash, and once it is in the
 // log its index and final event reference, <lr>@<index>. KeyID is the
-// new key's kid for an accepted KEY_ROTATION, and "" otherwise.
+// new key's kid for a logged KEY_ROTATION, and "" otherwise.
 type Submission struct {
 	State     SubmissionState
 	EntryHash string
@@ -132,8 +132,8 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent, at time.Ti
 // ACTIVE once it is in the log, and a KEY_ROTATION signed with the
 // agent's current key and its new one makes the new key current then.
 // Any entry that is not a KEY_ROTATION is checked as an ISSUANCE. Submit
-// returns SubmissionSubmitting with the entry's hash until the entry is
-// in the log, then SubmissionAccepted with its index and final reference;
+// returns SubmissionQueued with the entry's hash until the entry is
+// in the log, then SubmissionLogged with its index and final reference;
 // the same bytes sent again answer whichever holds, until a later entry
 // is the agent's head.
 //
@@ -177,7 +177,7 @@ func (r *Registry) activate(ctx context.Context, name string, entry []byte) (*Su
 		return result, err
 	}
 	r.release(name)
-	if err == nil && result.State == SubmissionSubmitting {
+	if err == nil && result.State == SubmissionQueued {
 		select {
 		case r.acknowledged <- name:
 		default:
@@ -215,7 +215,7 @@ func (r *Registry) activateEntry(ctx context.Context, name string, entry []byte,
 	if err := r.journalEntry(ctx, name, 0, dnsidlog.LogEventIssuance, entry, r.logSize.Load()); err != nil {
 		return nil, err
 	}
-	return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, nil
+	return &Submission{State: SubmissionQueued, EntryHash: dnsidcrypto.EntryHash(entry)}, nil
 }
 
 // submitted answers entry when the agent's ISSUANCE was submitted
@@ -230,7 +230,7 @@ func (r *Registry) submitted(ctx context.Context, agent *Agent, queue []*Pending
 			return nil, true, err
 		}
 		ref := string(r.streamReference(agent).FinalEventRef(index))
-		return &Submission{State: SubmissionAccepted, EntryHash: dnsidcrypto.EntryHash(entry), Index: index, LogRef: ref}, true, nil
+		return &Submission{State: SubmissionLogged, EntryHash: dnsidcrypto.EntryHash(entry), Index: index, LogRef: ref}, true, nil
 	}
 	for _, e := range queue {
 		if e.Type != dnsidlog.LogEventIssuance {
@@ -239,7 +239,7 @@ func (r *Registry) submitted(ctx context.Context, agent *Agent, queue []*Pending
 		if !bytes.Equal(e.Entry, entry) {
 			return nil, true, fmt.Errorf("%w: the entry submitted for %s has another hash", ErrPreparationMismatch, agent.FQDN)
 		}
-		return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, true, nil
+		return &Submission{State: SubmissionQueued, EntryHash: dnsidcrypto.EntryHash(entry)}, true, nil
 	}
 	return nil, false, nil
 }

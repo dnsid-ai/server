@@ -63,7 +63,7 @@ func TestPrepareKeyRotationRoute(t *testing.T) {
 	assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
 	assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
 	lr := entryLR(t, body)
-	assert.Equal(t, before.PublicationConfig.LogRef, lr)
+	assert.Equal(t, before.Record.Lr, lr)
 	client, err := c2sptlog.New(lr)
 	require.NoError(t, err)
 	prepared, err := client.ParsePreparedEvent(body)

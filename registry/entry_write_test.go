@@ -285,7 +285,7 @@ func agentState(t *testing.T, store registry.Store) (dnsidlog.AgentState, bool) 
 }
 
 // TestActivateRecovers: a submit writes nothing to the store, so it is
-// acknowledged once journaled; the same bytes answer submitting from the
+// acknowledged once journaled; the same bytes answer queued from the
 // queue until the entry is finished, a background resume that fails
 // leaves the row for the pass, and busy answers only a submit not yet
 // journaled.
@@ -295,13 +295,13 @@ func TestActivateRecovers(t *testing.T) {
 		t.Helper()
 		again, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		assert.Equal(t, registry.SubmissionSubmitting, again.State, "the same bytes before the pass")
+		assert.Equal(t, registry.SubmissionQueued, again.State, "the same bytes before the pass")
 		left, err := r.ResumePending(ctx)
 		require.NoError(t, err)
 		assert.Empty(t, left, "the pass finishes the entry")
 		result, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		assert.Equal(t, registry.SubmissionAccepted, result.State)
+		assert.Equal(t, registry.SubmissionLogged, result.State)
 		assert.Equal(t, uint64(0), result.Index)
 	}
 
@@ -312,7 +312,7 @@ func TestActivateRecovers(t *testing.T) {
 		store.fails.Store(1 << 30)
 		result, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		assert.Equal(t, registry.SubmissionSubmitting, result.State)
+		assert.Equal(t, registry.SubmissionQueued, result.State)
 		assert.Equal(t, dnsidcrypto.EntryHash(entry), result.EntryHash)
 		state, issued := agentState(t, store)
 		assert.Equal(t, dnsidlog.AgentStateProvisioning, state)
@@ -325,7 +325,7 @@ func TestActivateRecovers(t *testing.T) {
 		require.NoError(t, err)
 		again, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		assert.Equal(t, registry.SubmissionSubmitting, again.State, "answered from the queue")
+		assert.Equal(t, registry.SubmissionQueued, again.State, "answered from the queue")
 		assert.Equal(t, dnsidcrypto.EntryHash(entry), again.EntryHash)
 		_, err = r.Submit(ctx, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrPreparationMismatch)
@@ -437,7 +437,7 @@ func TestActivateRecovers(t *testing.T) {
 		r, _, _, entry := recovering(t, l, nil)
 		result, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		require.Equal(t, registry.SubmissionSubmitting, result.State)
+		require.Equal(t, registry.SubmissionQueued, result.State)
 		done := make(chan error)
 		go func() {
 			_, err := registry.ResumeNext(ctx, r)
@@ -446,7 +446,7 @@ func TestActivateRecovers(t *testing.T) {
 		<-l.started
 		again, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err, "a duplicate during the append is not busy")
-		assert.Equal(t, registry.SubmissionSubmitting, again.State)
+		assert.Equal(t, registry.SubmissionQueued, again.State)
 		_, err = r.Submit(ctx, recordFQDN, []byte(`{}`))
 		assert.ErrorIs(t, err, registry.ErrPreparationMismatch, "other bytes meanwhile")
 		waitCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
@@ -479,7 +479,7 @@ func TestActivateRecovers(t *testing.T) {
 		{"a duplicate as the entry finishes", func(t *testing.T, r *registry.Registry, entry []byte) {
 			result, err := r.Submit(ctx, recordFQDN, entry)
 			require.NoError(t, err, "not busy")
-			assert.Equal(t, registry.SubmissionAccepted, result.State)
+			assert.Equal(t, registry.SubmissionLogged, result.State)
 		}},
 		{"a status read as the entry finishes", func(t *testing.T, r *registry.Registry, _ []byte) {
 			status, err := r.Status(ctx, recordFQDN)
@@ -531,7 +531,7 @@ func TestActivateRecovers(t *testing.T) {
 		registry.DropAcknowledged(r)
 		result, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		require.Equal(t, registry.SubmissionSubmitting, result.State)
+		require.Equal(t, registry.SubmissionQueued, result.State)
 		finishedByPass(t, r, entry)
 		assertLogSize(t, l, 1)
 	})
@@ -682,7 +682,7 @@ func TestRun(t *testing.T) {
 
 	result, err := r.Submit(ctx, recordFQDN, entry)
 	require.NoError(t, err)
-	require.Equal(t, registry.SubmissionSubmitting, result.State)
+	require.Equal(t, registry.SubmissionQueued, result.State)
 	assert.Eventually(t, func() bool {
 		state, _ := agentState(t, store)
 		return state == dnsidlog.AgentStateActive
@@ -735,7 +735,7 @@ func TestRunLogsAttemptFailed(t *testing.T) {
 		}()
 		result, err := r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		require.Equal(t, registry.SubmissionSubmitting, result.State)
+		require.Equal(t, registry.SubmissionQueued, result.State)
 		want := `level=WARN msg="a failure occurred while attempting a log entry" fqdn=` + recordFQDN + ` seq=0 type=ISSUANCE error="the log refuses the entry"` + "\n"
 		assert.Eventually(t, func() bool { return strings.Contains(logs.String(), want) }, 5*time.Second, 10*time.Millisecond)
 		stop()
@@ -798,7 +798,7 @@ func TestRunCountsAttemptFailed(t *testing.T) {
 	reg := registerMetrics(t, r)
 	result, err := r.Submit(ctx, recordFQDN, entry)
 	require.NoError(t, err)
-	require.Equal(t, registry.SubmissionSubmitting, result.State)
+	require.Equal(t, registry.SubmissionQueued, result.State)
 
 	now = now.Add(time.Minute)
 	left, err := r.ResumePending(ctx)
@@ -1013,7 +1013,8 @@ func TestResumeIsBounded(t *testing.T) {
 		s.activate(t)
 		registry.SetResumeTimeout(s.r, 20*time.Millisecond)
 		s.provider.removeDelay = 100 * time.Millisecond
-		agent, _, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		answer, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+		agent, _ := answered(t, s.r, answer)
 		require.NoError(t, err, "a slow withdrawal finishes")
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
 		assert.Equal(t, 1, s.provider.removes)
@@ -1027,7 +1028,8 @@ func TestResumeIsBounded(t *testing.T) {
 		l.wedged = true
 		reqCtx, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
-		agent, pending, err := s.r.Revoke(reqCtx, recordFQDN, "keyCompromise")
+		answer, err := s.r.Revoke(reqCtx, recordFQDN, "", "keyCompromise")
+		agent, pending := answered(t, s.r, answer)
 		require.NoError(t, err)
 		assert.True(t, pending)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
@@ -1086,7 +1088,7 @@ func TestRevokeRecovers(t *testing.T) {
 		s := newRevokingOn(t, store, l, j)
 		s.activate(t)
 		store.fails.Store(1)
-		_, _, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		_, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
 		require.ErrorIs(t, err, errStoreDown)
 		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j), "the row stays")
@@ -1098,7 +1100,8 @@ func TestRevokeRecovers(t *testing.T) {
 	}
 	t.Run("cancel", func(t *testing.T) {
 		s := newRevoking(t, openLog(t), registry.NewMemoryJournal())
-		agent, pending, err := s.r.Cancel(ctx, recordFQDN)
+		answer, err := s.r.Cancel(ctx, recordFQDN, "")
+		agent, pending := answered(t, s.r, answer)
 		require.NoError(t, err)
 		assert.False(t, pending)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
@@ -1123,7 +1126,8 @@ func TestRevokeRecovers(t *testing.T) {
 	})
 	t.Run("the move fails, then the revoke again", func(t *testing.T) {
 		_, s, l, j := moveFails(t)
-		agent, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		answer, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+		agent, pending := answered(t, s.r, answer)
 		require.NoError(t, err)
 		assert.False(t, pending)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
@@ -1137,7 +1141,8 @@ func TestRevokeRecovers(t *testing.T) {
 		s.activate(t)
 		s.provider.refuse = errors.New("provider down")
 		for range 2 {
-			agent, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+			answer, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+			agent, pending := answered(t, s.r, answer)
 			require.NoError(t, err)
 			assert.True(t, pending)
 			assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
@@ -1162,7 +1167,8 @@ func TestRevokeRecovers(t *testing.T) {
 		s.activate(t)
 		store.passes.Store(1)
 		store.fails.Store(1)
-		agent, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		answer, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+		agent, pending := answered(t, s.r, answer)
 		require.NoError(t, err)
 		require.NotNil(t, agent, "the agent as moved")
 		assert.True(t, pending)
@@ -1182,9 +1188,10 @@ func TestRevokeRecovers(t *testing.T) {
 		s := newRevoking(t, l, j)
 		result, err := s.r.Submit(ctx, recordFQDN, s.entry)
 		require.NoError(t, err)
-		require.Equal(t, registry.SubmissionSubmitting, result.State)
+		require.Equal(t, registry.SubmissionQueued, result.State)
 		s.provider.refuse = errors.New("provider down")
-		agent, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		answer, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+		agent, pending := answered(t, s.r, answer)
 		require.NoError(t, err)
 		assert.True(t, pending)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
@@ -1216,9 +1223,10 @@ func TestRevokeRecovers(t *testing.T) {
 		l.broken = nil
 		result, err := s.r.Submit(ctx, recordFQDN, s.entry)
 		require.NoError(t, err)
-		require.Equal(t, registry.SubmissionSubmitting, result.State)
+		require.Equal(t, registry.SubmissionQueued, result.State)
 		l.broken = broken
-		agent, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		answer, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+		agent, pending := answered(t, s.r, answer)
 		require.NoError(t, err, "a revoke never waits on the log")
 		assert.True(t, pending)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
@@ -1278,12 +1286,13 @@ func TestRevokeRecovers(t *testing.T) {
 	t.Run("revoke again while both are pending", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), broken: assert.AnError}
 		s, j := afterSubmit(t, l)
-		agent, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		answer, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+		agent, pending := answered(t, s.r, answer)
 		require.NoError(t, err)
 		assert.True(t, pending)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
 		assert.Len(t, queueOf(t, j), 2, "nothing new is queued")
-		_, _, err = s.r.Revoke(ctx, recordFQDN, "cessationOfOperation")
+		_, err = s.r.Revoke(ctx, recordFQDN, "", "cessationOfOperation")
 		assert.ErrorIs(t, err, registry.ErrRevokedForAnotherReason)
 	})
 	t.Run("crash between the ISSUANCE's finish and its complete", func(t *testing.T) {
@@ -1299,7 +1308,8 @@ func TestRevokeRecovers(t *testing.T) {
 		require.NotNil(t, s.agent(t).Head, "the head is the ISSUANCE")
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance}, queueTypes(t, j), "its row is still queued")
 
-		_, pending, err = s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		answer, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+		_, pending = answered(t, s.r, answer)
 		require.NoError(t, err)
 		assert.True(t, pending)
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance, dnsidlog.LogEventRevocation}, queueTypes(t, j))
@@ -1317,7 +1327,7 @@ func TestRevokeRecovers(t *testing.T) {
 		s := newRevoking(t, l, j)
 		_, err := s.r.Submit(ctx, recordFQDN, s.entry)
 		require.NoError(t, err)
-		_, _, err = s.r.Cancel(ctx, recordFQDN)
+		_, err = s.r.Cancel(ctx, recordFQDN, "")
 		var refused *registry.TransitionError
 		require.ErrorAs(t, err, &refused)
 		assert.ErrorIs(t, err, registry.ErrIssuanceInProgress)
@@ -1338,7 +1348,8 @@ func TestRevokeRecovers(t *testing.T) {
 		} else {
 			l.appendErr = assert.AnError
 		}
-		agent, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		answer, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+		agent, pending := answered(t, s.r, answer)
 		require.NoError(t, err, "the revoke stands")
 		assert.True(t, pending)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
@@ -1364,7 +1375,7 @@ func TestRevokeRecovers(t *testing.T) {
 	}
 	t.Run("cancel while the REVOCATION is pending", func(t *testing.T) {
 		_, s, j := pendingRevocation(t, false)
-		_, _, err := s.r.Cancel(ctx, recordFQDN)
+		_, err := s.r.Cancel(ctx, recordFQDN, "")
 		var refused *registry.TransitionError
 		require.ErrorAs(t, err, &refused)
 		assert.NotErrorIs(t, err, registry.ErrIssuanceInProgress, "the ISSUANCE is in the log")
@@ -1372,7 +1383,8 @@ func TestRevokeRecovers(t *testing.T) {
 	})
 	t.Run("replay while the REVOCATION is pending", func(t *testing.T) {
 		l, s, j := pendingRevocation(t, false)
-		_, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		answer, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+		_, pending := answered(t, s.r, answer)
 		require.NoError(t, err)
 		assert.False(t, pending, "the replay appended it")
 		assert.Empty(t, queueOf(t, j))
@@ -1399,7 +1411,8 @@ func TestResumeRevocationOnStart(t *testing.T) {
 	s := newRevoking(t, faulty, firstJournal)
 	s.activate(t)
 	faulty.appendErr = assert.AnError
-	_, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+	answer, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+	_, pending := answered(t, s.r, answer)
 	require.NoError(t, err)
 	require.True(t, pending)
 	require.NoError(t, first.Close(ctx))
@@ -1422,9 +1435,9 @@ func TestResumeRevocationOnStart(t *testing.T) {
 func TestClosingEntryKeptAcrossEnds(t *testing.T) {
 	ctx := context.Background()
 	for typ, end := range map[dnsidlog.LogEventType]func(*registry.Registry) error{
-		dnsidlog.LogEventRevocation: func(r *registry.Registry) error { _, _, err := r.Retire(ctx, recordFQDN); return err },
+		dnsidlog.LogEventRevocation: func(r *registry.Registry) error { _, err := r.Retire(ctx, recordFQDN, ""); return err },
 		dnsidlog.LogEventRetirement: func(r *registry.Registry) error {
-			_, _, err := r.Revoke(ctx, recordFQDN, "keyCompromise")
+			_, err := r.Revoke(ctx, recordFQDN, "", "keyCompromise")
 			return err
 		},
 	} {
@@ -1435,11 +1448,14 @@ func TestClosingEntryKeptAcrossEnds(t *testing.T) {
 			s.activate(t)
 			l.lookupErr = assert.AnError
 			var pending bool
+			var answer *registry.AgentStatus
 			var err error
 			if typ == dnsidlog.LogEventRevocation {
-				_, pending, err = s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+				answer, err = s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+				_, pending = answered(t, s.r, answer)
 			} else {
-				_, pending, err = s.r.Retire(ctx, recordFQDN)
+				answer, err = s.r.Retire(ctx, recordFQDN, "")
+				_, pending = answered(t, s.r, answer)
 			}
 			require.NoError(t, err)
 			require.True(t, pending)
@@ -1473,7 +1489,7 @@ func TestRetireRecovers(t *testing.T) {
 		s := newRevokingOn(t, store, l, j)
 		s.activate(t)
 		store.fails.Store(1)
-		_, _, err := s.r.Retire(ctx, recordFQDN)
+		_, err := s.r.Retire(ctx, recordFQDN, "")
 		require.ErrorIs(t, err, errStoreDown)
 		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRetirement}, queueTypes(t, j), "the row stays")
@@ -1485,7 +1501,8 @@ func TestRetireRecovers(t *testing.T) {
 		s.activate(t)
 		s.provider.refuse = errors.New("provider down")
 		for range 2 {
-			agent, pending, err := s.r.Retire(ctx, recordFQDN)
+			answer, err := s.r.Retire(ctx, recordFQDN, "")
+			agent, pending := answered(t, s.r, answer)
 			require.NoError(t, err)
 			assert.True(t, pending)
 			assert.Equal(t, dnsidlog.AgentStateRetired, agent.State)
@@ -1513,7 +1530,8 @@ func TestRetireRecovers(t *testing.T) {
 	})
 	t.Run("the move fails, then the retire again", func(t *testing.T) {
 		s, l, j := moveFails(t)
-		agent, pending, err := s.r.Retire(ctx, recordFQDN)
+		answer, err := s.r.Retire(ctx, recordFQDN, "")
+		agent, pending := answered(t, s.r, answer)
 		require.NoError(t, err)
 		assert.False(t, pending)
 		assert.Equal(t, dnsidlog.AgentStateRetired, agent.State)
@@ -1533,7 +1551,8 @@ func TestRetireRecovers(t *testing.T) {
 		} else {
 			l.appendErr = assert.AnError
 		}
-		agent, pending, err := s.r.Retire(ctx, recordFQDN)
+		answer, err := s.r.Retire(ctx, recordFQDN, "")
+		agent, pending := answered(t, s.r, answer)
 		require.NoError(t, err, "the retire stands")
 		assert.True(t, pending)
 		assert.Equal(t, dnsidlog.AgentStateRetired, agent.State)
@@ -1563,7 +1582,7 @@ func TestRetireRecovers(t *testing.T) {
 		s := newRevoking(t, l, j)
 		_, err := activate(ctx, s.r, recordFQDN, s.entry)
 		require.ErrorIs(t, err, errStillPending)
-		_, _, err = s.r.Retire(ctx, recordFQDN)
+		_, err = s.r.Retire(ctx, recordFQDN, "")
 		var refused *registry.TransitionError
 		require.ErrorAs(t, err, &refused)
 		assert.Equal(t, dnsidlog.AgentStateProvisioning, refused.From)
@@ -1575,7 +1594,8 @@ func TestRetireRecovers(t *testing.T) {
 	})
 	t.Run("replay while the RETIREMENT is pending", func(t *testing.T) {
 		l, s, j := pendingRetirement(t, false)
-		_, pending, err := s.r.Retire(ctx, recordFQDN)
+		answer, err := s.r.Retire(ctx, recordFQDN, "")
+		_, pending := answered(t, s.r, answer)
 		require.NoError(t, err)
 		assert.False(t, pending, "the replay appended it")
 		assert.Empty(t, queueOf(t, j))
@@ -1602,7 +1622,8 @@ func TestResumeRetirementOnStart(t *testing.T) {
 	s := newRevoking(t, faulty, firstJournal)
 	s.activate(t)
 	faulty.appendErr = assert.AnError
-	_, pending, err := s.r.Retire(ctx, recordFQDN)
+	answer, err := s.r.Retire(ctx, recordFQDN, "")
+	_, pending := answered(t, s.r, answer)
 	require.NoError(t, err)
 	require.True(t, pending)
 	require.NoError(t, first.Close(ctx))
@@ -1652,7 +1673,7 @@ func TestRotationRecovers(t *testing.T) {
 		t.Helper()
 		result, err := s.r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		require.Equal(t, registry.SubmissionSubmitting, result.State)
+		require.Equal(t, registry.SubmissionQueued, result.State)
 	}
 	assertRotated := func(t *testing.T, s *revoking) {
 		t.Helper()
@@ -1698,7 +1719,7 @@ func TestRotationRecovers(t *testing.T) {
 		assertRotated(t, s)
 		again, err := s.r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		assert.Equal(t, registry.SubmissionSubmitting, again.State, "the queue is read before the head")
+		assert.Equal(t, registry.SubmissionQueued, again.State, "the queue is read before the head")
 
 		left, err = s.r.ResumePending(ctx)
 		require.NoError(t, err)
@@ -1713,7 +1734,8 @@ func TestRotationRecovers(t *testing.T) {
 		s, l, entry := rotating(t, j)
 		l.broken = errors.New("the log is down")
 		submitted(t, s, entry)
-		_, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		answer, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+		_, pending := answered(t, s.r, answer)
 		require.NoError(t, err)
 		assert.True(t, pending)
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventKeyRotation, dnsidlog.LogEventRevocation}, queueTypes(t, j))
@@ -1750,14 +1772,15 @@ func TestRotationRecovers(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, left)
 		l.broken = errors.New("the log is down")
-		_, pending, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		answer, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+		_, pending := answered(t, s.r, answer)
 		require.NoError(t, err)
 		require.True(t, pending)
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j))
 
 		result, err := s.r.Submit(ctx, recordFQDN, entry)
 		require.NoError(t, err)
-		assert.Equal(t, registry.SubmissionAccepted, result.State, "the head answers before the queue behind it")
+		assert.Equal(t, registry.SubmissionLogged, result.State, "the head answers before the queue behind it")
 		assert.Equal(t, uint64(1), result.Index)
 	})
 }
@@ -1784,7 +1807,7 @@ func TestResumeKeyRotationOnStart(t *testing.T) {
 	faulty.afterErr = assert.AnError
 	result, err := s.r.Submit(ctx, recordFQDN, entry)
 	require.NoError(t, err)
-	require.Equal(t, registry.SubmissionSubmitting, result.State)
+	require.Equal(t, registry.SubmissionQueued, result.State)
 	left, err := s.r.ResumePending(ctx)
 	require.NoError(t, err)
 	require.Len(t, left, 1, "the append landed and reported an error")
@@ -1873,7 +1896,7 @@ func TestRunWarnsHungRun(t *testing.T) {
 
 	result, err := r.Submit(ctx, recordFQDN, entry)
 	require.NoError(t, err)
-	require.Equal(t, registry.SubmissionSubmitting, result.State)
+	require.Equal(t, registry.SubmissionQueued, result.State)
 	assert.Eventually(t, func() bool {
 		state, _ := agentState(t, store)
 		return state == dnsidlog.AgentStateActive

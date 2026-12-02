@@ -83,23 +83,29 @@ func entryStream(entry []byte) (string, bool) {
 // and settles the queue through resume, which makes the move the entry
 // implies from the row. A failed move answers its error and keeps the row
 // for a retry or the resume pending process.
-func (r *Registry) appendEntry(ctx context.Context, agent *Agent, queue []*PendingEntry, event dnsidlog.LogEvent) (*Agent, bool, error) {
+func (r *Registry) appendEntry(ctx context.Context, agent *Agent, queue []*PendingEntry, event dnsidlog.LogEvent) (*Agent, error) {
 	name := agent.FQDN
 	tail, bound, err := r.queueTail(agent, queue)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	entry, err := r.signSuccessor(agent, tail, event)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	// The entry cannot be below a size the log has shown either, so the
 	// lookup starts at the higher of the two without a call.
 	from := max(bound, r.logSize.Load())
 	if err := r.journalEntry(ctx, name, tail.Sequence+1, event.Type, entry, from); err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	return r.resume(ctx, name)
+	return r.settle(ctx, name)
+}
+
+// settle is resume for a caller that reads the queue itself afterwards.
+func (r *Registry) settle(ctx context.Context, fqdn string) (*Agent, error) {
+	agent, _, err := r.resume(ctx, fqdn)
+	return agent, err
 }
 
 // queueTail is what the agent's next entry chains from: the head after the

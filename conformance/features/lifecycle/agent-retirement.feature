@@ -17,7 +17,8 @@ Feature: agent-retirement
   A stream holds one RETIREMENT, so retiring again answers the same and
   changes nothing. The route is this server's reference contract, so
   the statuses and codes are its choices: 409 wrong_state for an agent
-  that cannot retire.
+  that cannot retire, or for a retire naming a stream that is no longer
+  the name's current one.
 
   Background:
     Given the runner holds a fresh operational key
@@ -28,15 +29,16 @@ Feature: agent-retirement
     Given it has activated that agent through its ISSUANCE entry
     When it retires that agent
     Then the registry answers 200 with:
-      | id          | <as registered> |
-      | status      | RETIRED         |
+      | fqdn        | <as registered> |
+      | stream_id   | <as registered> |
+      | state       | RETIRED         |
+      | status      | <absent>        |
       | status_note | <absent>        |
     When it reads the status of that agent
     Then the registry answers 200 with:
-      | status                          | RETIRED  |
-      | protocolStatus.state            | RETIRED  |
-      | protocolStatus.revocationReason | <absent> |
-      | dns_published                   | false    |
+      | state             | RETIRED  |
+      | revocation_reason | <absent> |
+      | dns_published     | false    |
 
   @retire-idempotent
   Scenario: retiring again answers the same
@@ -91,16 +93,22 @@ Feature: agent-retirement
     When it retires that agent
     Then the registry refuses with 409 "wrong_state"
 
-  @reregister-retired
+  @reregister-retired @retire-stream-moved
   Scenario: a retired name registers again once its RETIREMENT is in the log
     Given it has activated that agent through its ISSUANCE entry
     And it has retired that agent
     When it reads the status of that agent until its chain head is the RETIREMENT
     And it registers that agent's domain again with a fresh key, waiting for the name to free
     Then the registry answers 201 with:
-      | domain | <as registered> |
-      | status | VERIFICATION    |
+      | fqdn  | <as registered> |
+      | state | PROVISIONING    |
     And it names a stream other than the previous registration's
     Given it has activated that agent through its ISSUANCE entry
     When it fetches the operational key document its status names
     Then the registry answers 200 with a JWKS holding exactly the key it registered
+    When it retires the previous registration's stream
+    Then the registry refuses with 409 "wrong_state"
+    When it reads the status of that agent
+    Then the registry answers 200 with:
+      | stream_id | <as registered> |
+      | state     | ACTIVE          |

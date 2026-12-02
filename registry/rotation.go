@@ -130,7 +130,7 @@ func (r *Registry) rotate(ctx context.Context, name string, entry []byte) (*Subm
 	}
 	result, err := r.rotateClaimed(ctx, name, entry)
 	r.release(name)
-	if err == nil && result.State == SubmissionSubmitting {
+	if err == nil && result.State == SubmissionQueued {
 		select {
 		case r.acknowledged <- name:
 		default:
@@ -156,7 +156,7 @@ func (r *Registry) rotateClaimed(ctx context.Context, name string, entry []byte)
 	queue = ownRows(stored, queue)
 	for _, e := range queue {
 		if bytes.Equal(e.Entry, entry) {
-			return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, nil
+			return &Submission{State: SubmissionQueued, EntryHash: dnsidcrypto.EntryHash(entry)}, nil
 		}
 	}
 	if result, ok, err := r.acceptedHead(stored, entry); ok || err != nil {
@@ -183,10 +183,10 @@ func (r *Registry) rotateClaimed(ctx context.Context, name string, entry []byte)
 	if err := r.journalEntry(ctx, name, tail.Sequence+1, dnsidlog.LogEventKeyRotation, entry, from); err != nil {
 		return nil, err
 	}
-	return &Submission{State: SubmissionSubmitting, EntryHash: dnsidcrypto.EntryHash(entry)}, nil
+	return &Submission{State: SubmissionQueued, EntryHash: dnsidcrypto.EntryHash(entry)}, nil
 }
 
-// acceptedHead answers entry as accepted, naming its new key, with ok true,
+// acceptedHead answers entry as logged, naming its new key, with ok true,
 // when its exact bytes are the head's: the same rotation sent again after
 // its finish. A copy signed otherwise shares the head's event ID but not
 // its hash, and goes on to validation (log method Section 11.1).
@@ -200,7 +200,7 @@ func (r *Registry) acceptedHead(agent *Agent, entry []byte) (*Submission, bool, 
 		return nil, false, err
 	}
 	ref := string(r.streamReference(agent).FinalEventRef(agent.Head.Index))
-	return &Submission{State: SubmissionAccepted, EntryHash: hash, Index: agent.Head.Index, LogRef: ref, KeyID: key.KID()}, true, nil
+	return &Submission{State: SubmissionLogged, EntryHash: hash, Index: agent.Head.Index, LogRef: ref, KeyID: key.KID()}, true, nil
 }
 
 // validateRotation validates a submitted KEY_ROTATION against agent, projected

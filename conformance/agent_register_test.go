@@ -48,8 +48,7 @@ import (
 
 // createRequest is the registration body as the stub sees it.
 type createRequest struct {
-	Managed   *bool          `json:"managed"`
-	Domain    string         `json:"domain"`
+	FQDN      string         `json:"fqdn"`
 	PublicKey map[string]any `json:"public_key"`
 }
 
@@ -62,32 +61,30 @@ type answer struct {
 // The name the stub registers every agent under, its zone, the path of
 // its operational key document, and the passing answers.
 const (
-	stubZone      = "agents.test"
-	stubEntity    = "example.test"
-	stubFQDN      = "a1b2." + stubZone
-	jwksPath      = "/.well-known/jwks.json"
-	jwksURL       = "https://" + stubFQDN + jwksPath
-	entityKeyPath = "/.well-known/dnsid/entity.jwks"
-	entityKeyURL  = "https://" + stubEntity + entityKeyPath
-	statusDir     = "/.well-known/dnsid/status/"
-	document      = `{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"}`
-	created       = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","domain_display":"` + stubFQDN + `","status":"VERIFICATION","status_url":"http://registry.test/v2/agent/` + stubFQDN + `/status","publication_config":{}}`
-	notFound      = `{"error":"not_found","message":"no agent at this name"}`
-	noDocument    = `{"error":"not_found","message":"no such document on this host"}`
-	statusURL     = "https://registry.test/.well-known/dnsid/status/" + stubFQDN
-	stubStream    = "c3R1Yi1zdHJlYW0tMQ"
-	logRef        = "c2sp-tlog:public:" + stubTLogPrefix + "#" + stubStream
-	provisioning  = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"VERIFICATION","protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},"dns_published":false,` +
-		`"publication_config":{"publish_profile":"dnsid-draft-01","ku_url":"` + jwksURL + `","ek_url":"` + entityKeyURL + `","governance_id":"` + stubEntity + `","status_url":"` + statusURL + `","log_ref":"` + logRef + `"},` +
-		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
-	ready = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","status":"READY","protocolStatus":{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"},"dns_published":true,` +
-		`"publication_config":{"publish_profile":"dnsid-draft-01","ku_url":"` + jwksURL + `","ek_url":"` + entityKeyURL + `","governance_id":"` + stubEntity + `","status_url":"` + statusURL + `","log_ref":"` + logRef + `"},` +
-		`"created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:01:00Z"}`
+	stubZone       = "agents.test"
+	stubEntity     = "example.test"
+	stubFQDN       = "a1b2." + stubZone
+	jwksPath       = "/.well-known/jwks.json"
+	jwksURL        = "https://" + stubFQDN + jwksPath
+	entityKeyPath  = "/.well-known/dnsid/entity.jwks"
+	entityKeyURL   = "https://" + stubEntity + entityKeyPath
+	statusDir      = "/.well-known/dnsid/status/"
+	document       = `{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"}`
+	notFound       = `{"error":"not_found","message":"no agent at this name"}`
+	noDocument     = `{"error":"not_found","message":"no such document on this host"}`
+	statusURL      = "https://registry.test/.well-known/dnsid/status/" + stubFQDN
+	stubStream     = "c3R1Yi1zdHJlYW0tMQ"
+	logRef         = "c2sp-tlog:public:" + stubTLogPrefix + "#" + stubStream
+	agentName      = `"fqdn":"` + stubFQDN + `","fqdn_display":"` + stubFQDN + `","stream_id":"` + stubStream + `"`
+	agentRecord    = `"record":{"v":"dnsid-draft-01","ku":"` + jwksURL + `","ek":"` + entityKeyURL + `","su":"` + statusURL + `","lr":"` + logRef + `","gi":"` + stubEntity + `"}`
+	provisioning   = `{` + agentName + `,"state":"PROVISIONING","cancelled":false,"last_transition_at":"2026-10-14T12:00:00Z","created_at":"2026-10-14T12:00:00Z",` + agentRecord + `,"dns_published":false}`
+	created        = provisioning
+	ready          = `{` + agentName + `,"state":"ACTIVE","cancelled":false,"last_transition_at":"2026-10-14T12:01:00Z","created_at":"2026-10-14T12:00:00Z",` + agentRecord + `,"dns_published":true}`
 	activeDocument = `{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"}`
 	badRequest     = `{"error":"bad_request","message":"the body is not the request shape"}`
 	invalidCursor  = `{"error":"invalid_cursor","message":"not a cursor this registry issued"}`
-	listEntry      = `{"id":"` + stubFQDN + `","domain":"` + stubFQDN + `","domain_display":"` + stubFQDN + `","status":"VERIFICATION","created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
-	otherEntry     = `{"id":"other.agents.test","domain":"other.agents.test","domain_display":"other.agents.test","status":"VERIFICATION","created_at":"2026-10-14T12:00:00Z","updated_at":"2026-10-14T12:00:00Z"}`
+	listEntry      = provisioning
+	otherEntry     = `{"fqdn":"other.agents.test","fqdn_display":"other.agents.test","stream_id":"b3RoZXI","state":"PROVISIONING","cancelled":false,"last_transition_at":"2026-10-14T12:00:00Z","created_at":"2026-10-14T12:00:00Z","record":{},"dns_published":false}`
 )
 
 // stubRegistrar answers the routes agent-register, agent-jwks,
@@ -148,24 +145,20 @@ type stubRegistrar struct {
 
 // registrationStatus judges a registration body the way the registry
 // does and returns 0 to create the agent, 400 for a body it cannot use
-// and 403 for a self-managed agent. The key must be a public Ed25519 JWK
-// for signing whose point is canonical and not of small order, a domain
-// a name under the zone, and a capabilities URL https with no fragment.
+// The key must be a public Ed25519 JWK for signing whose point is
+// canonical and not of small order, an fqdn a name under the zone, and
+// a capabilities URL https with no fragment.
 func registrationStatus(raw []byte) int {
 	var req struct {
-		Managed         *bool           `json:"managed"`
-		Domain          string          `json:"domain"`
+		FQDN            string          `json:"fqdn"`
 		CapabilitiesURL string          `json:"capabilities_url"`
 		PublicKey       json.RawMessage `json:"public_key"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return http.StatusBadRequest
 	}
-	if req.Managed != nil && !*req.Managed {
-		return http.StatusForbidden
-	}
-	if req.Domain != "" {
-		if name, err := dnsid.NormalizeFQDN(req.Domain); err != nil || !strings.HasSuffix(name, "."+stubZone) {
+	if req.FQDN != "" {
+		if name, err := dnsid.NormalizeFQDN(req.FQDN); err != nil || !strings.HasSuffix(name, "."+stubZone) {
 			return http.StatusBadRequest
 		}
 	}
@@ -446,7 +439,7 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 const registerTags = "@register,@status-provisioning,@status-unknown"
 
 // TestAgentRegisterPasses checks the passing shape and that the runner
-// played the agent: it asked for a managed agent, let the registry pick
+// played the agent: it let the registry pick
 // the name, sent an Ed25519 public JWK, and read the status back under
 // the name it was given.
 func TestAgentRegisterPasses(t *testing.T) {
@@ -457,9 +450,7 @@ func TestAgentRegisterPasses(t *testing.T) {
 	assert.Contains(t, out, "the runner holds a fresh operational key", "the Background should run")
 
 	req := stub.got
-	require.NotNil(t, req.Managed, "the request does not say managed")
-	assert.True(t, *req.Managed)
-	assert.Empty(t, req.Domain, "the runner should let the registry assign the name")
+	assert.Empty(t, req.FQDN, "the runner should let the registry assign the name")
 	assert.Equal(t, "OKP", req.PublicKey["kty"])
 	assert.Equal(t, "Ed25519", req.PublicKey["crv"])
 	assert.NotEmpty(t, req.PublicKey["x"])
@@ -480,21 +471,21 @@ func TestAgentRegisterFails(t *testing.T) {
 		"refused":          {stubRegistrar{create: answer{http.StatusBadRequest, `{"error":"invalid_public_key","message":"no"}`}}, "invalid_public_key", 1},
 		"refused, no body": {stubRegistrar{create: answer{http.StatusInternalServerError, ``}}, "no error code", 1},
 		"not json":         {stubRegistrar{create: answer{http.StatusCreated, `created`}}, "not the expected JSON", 1},
-		"no id":            {stubRegistrar{create: answer{http.StatusCreated, `{"domain":"a.agents.test","status":"VERIFICATION","status_url":"u"}`}}, "no id", 1},
-		"no domain":        {stubRegistrar{create: answer{http.StatusCreated, `{"id":"x","status":"VERIFICATION","status_url":"u"}`}}, "no domain", 1},
-		"wrong status":     {stubRegistrar{create: answer{http.StatusCreated, `{"id":"x","domain":"a.agents.test","status":"READY","status_url":"u"}`}}, `status "READY"`, 1},
-		"no status_url":    {stubRegistrar{create: answer{http.StatusCreated, `{"id":"x","domain":"a.agents.test","status":"VERIFICATION"}`}}, "no status_url", 1},
-		"domain not normalized": {stubRegistrar{create: answer{http.StatusCreated,
-			`{"id":"x","domain":"A.agents.test.","status":"VERIFICATION","status_url":"u"}`}}, "normalized", 1},
-		"domain not a name": {stubRegistrar{create: answer{http.StatusCreated,
-			`{"id":"x","domain":"not a name","status":"VERIFICATION","status_url":"u"}`}}, "not a valid name", 1},
+		"no fqdn":          {stubRegistrar{create: answer{http.StatusCreated, replace(created, `"fqdn":"`+stubFQDN+`",`, ``)}}, "no fqdn", 1},
+		"no stream_id":     {stubRegistrar{create: answer{http.StatusCreated, replace(created, `,"stream_id":"`+stubStream+`"`, ``)}}, "no stream_id", 1},
+		"wrong state":      {stubRegistrar{create: answer{http.StatusCreated, replace(created, `"state":"PROVISIONING"`, `"state":"ACTIVE"`)}}, `state "ACTIVE"`, 2},
+		"has status_url":   {stubRegistrar{create: answer{http.StatusCreated, replace(created, `"cancelled":false`, `"cancelled":false,"status_url":"u"`)}}, "returned status_url u, want none", 2},
+		"fqdn not normalized": {stubRegistrar{create: answer{http.StatusCreated,
+			replace(created, `"fqdn":"`+stubFQDN+`"`, `"fqdn":"A.agents.test."`)}}, "normalized", 1},
+		"fqdn not a name": {stubRegistrar{create: answer{http.StatusCreated,
+			replace(created, `"fqdn":"`+stubFQDN+`"`, `"fqdn":"not a name"`)}}, "not a valid name", 1},
 
 		"status not found":    {stubRegistrar{status: answer{http.StatusNotFound, notFound}}, "HTTP 404 not_found", 2},
 		"status not json":     {stubRegistrar{status: answer{http.StatusOK, `agent`}}, "not the expected JSON", 2},
-		"status other id":     {stubRegistrar{status: answer{http.StatusOK, replace(base, `"id":"`+stubFQDN+`"`, `"id":"other"`)}}, `id "other"`, 2},
-		"status other domain": {stubRegistrar{status: answer{http.StatusOK, replace(base, `"domain":"`+stubFQDN+`"`, `"domain":"other.agents.test"`)}}, `domain "other.agents.test"`, 2},
-		"status wrong status": {stubRegistrar{status: answer{http.StatusOK, replace(base, `"status":"VERIFICATION"`, `"status":"READY"`)}}, `status "READY"`, 2},
-		"status no protocol":  {stubRegistrar{status: answer{http.StatusOK, replace(base, `"protocolStatus":{"state":"PROVISIONING","lastTransitionAt":"2026-10-14T12:00:00Z"},`, ``)}}, "no protocolStatus", 2},
+		"status other stream": {stubRegistrar{status: answer{http.StatusOK, replace(base, `"stream_id":"`+stubStream+`"`, `"stream_id":"other"`)}}, `stream_id "other"`, 2},
+		"status other fqdn":   {stubRegistrar{status: answer{http.StatusOK, replace(base, `"fqdn":"`+stubFQDN+`"`, `"fqdn":"other.agents.test"`)}}, `fqdn "other.agents.test"`, 2},
+		"status cancelled":    {stubRegistrar{status: answer{http.StatusOK, replace(base, `"cancelled":false`, `"cancelled":true`)}}, `cancelled "true"`, 2},
+		"status no state":     {stubRegistrar{status: answer{http.StatusOK, replace(base, `"state":"PROVISIONING",`, ``)}}, "no state", 2},
 		"status wrong state":  {stubRegistrar{status: answer{http.StatusOK, replace(base, `"state":"PROVISIONING"`, `"state":"ACTIVE"`)}}, `state "ACTIVE"`, 2},
 		"unknown found":       {stubRegistrar{unknown: answer{http.StatusOK, provisioning}}, "HTTP 200", 2},
 		"unknown other code":  {stubRegistrar{unknown: answer{http.StatusNotFound, `{"error":"gone","message":"no"}`}}, `code "gone"`, 2},
@@ -510,9 +501,9 @@ func TestAgentRegisterFails(t *testing.T) {
 	}
 }
 
-// TestRegisterEntity: the runner reads the governance_id from the status
-// and asks for an agent of that name; a registry that creates it fails,
-// as does a status that names no governance_id.
+// TestRegisterEntity: the runner reads the record's gi from the agent
+// route and asks for an agent of that name; a registry that creates it
+// fails, as does a record that names no gi.
 func TestRegisterEntity(t *testing.T) {
 	stub := &stubRegistrar{}
 	status, out := runCore(t, stub.target(t), "@register-entity")
@@ -521,15 +512,15 @@ func TestRegisterEntity(t *testing.T) {
 	require.Len(t, stub.bodies, 2, "the registration and then the entity's name")
 	var second createRequest
 	require.NoError(t, json.Unmarshal(stub.bodies[1], &second))
-	assert.Equal(t, stubEntity, second.Domain, "the second registration asks for the governance_id")
+	assert.Equal(t, stubEntity, second.FQDN, "the second registration asks for the gi")
 
 	cases := map[string]struct {
 		stub   stubRegistrar
 		detail string
 	}{
-		"created":          {stubRegistrar{lenient: true}, "HTTP 201, want 400"},
-		"no governance_id": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `,"governance_id":"`+stubEntity+`"`, ``)}}, "no publication_config.governance_id to register"},
-		"no status":        {stubRegistrar{status: answer{http.StatusNotFound, `{"error":"not_found","message":"no"}`}}, "HTTP 404 not_found: no, want 200"},
+		"created":   {stubRegistrar{lenient: true}, "HTTP 201, want 400"},
+		"no gi":     {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `,"gi":"`+stubEntity+`"`, ``)}}, "no record.gi to register"},
+		"no status": {stubRegistrar{status: answer{http.StatusNotFound, `{"error":"not_found","message":"no"}`}}, "HTTP 404 not_found: no, want 200"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -556,7 +547,7 @@ func TestRegisterApex(t *testing.T) {
 	require.Len(t, stub.bodies, 1, "the apex is registered once")
 	var req createRequest
 	require.NoError(t, json.Unmarshal(stub.bodies[0], &req))
-	assert.Equal(t, stubFQDN, req.Domain, "the zone is asked for in its normalised form")
+	assert.Equal(t, stubFQDN, req.FQDN, "the zone is asked for in its normalised form")
 	assert.Contains(t, stub.hosts, stubFQDN, "the key document is fetched on the apex host")
 
 	t.Run("skipped without the flag", func(t *testing.T) {
@@ -572,7 +563,7 @@ func TestRegisterApex(t *testing.T) {
 		detail string
 	}{
 		"refused":         {stubRegistrar{apexZone: "other.test"}, "HTTP 400"},
-		"another name":    {stubRegistrar{apexZone: "x." + stubZone}, `domain "` + stubFQDN + `", want "x.` + stubZone + `" as --apex-zone names it`},
+		"another name":    {stubRegistrar{apexZone: "x." + stubZone}, `fqdn "` + stubFQDN + `", want "x.` + stubZone + `" as --apex-zone names it`},
 		"not published":   {stubRegistrar{apexZone: stubFQDN, active: answer{http.StatusOK, replace(ready, `"dns_published":true`, `"dns_published":false`)}}, `dns_published "false", want "true"`},
 		"published early": {stubRegistrar{apexZone: stubFQDN, status: answer{http.StatusOK, replace(provisioning, `"dns_published":false`, `"dns_published":true`)}}, `dns_published "true", want "false"`},
 		"not a DNS name":  {stubRegistrar{apexZone: "not a zone"}, "is not a DNS name"},
@@ -612,8 +603,8 @@ func TestStatusServiceFails(t *testing.T) {
 		passed int
 	}{
 		"status not found": {stubRegistrar{status: answer{http.StatusNotFound, notFound}}, "HTTP 404 not_found", 0},
-		"no status_url":    {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `,"status_url":"`+statusURL+`"`, ``)}}, "no publication_config.status_url", 0},
-		"relative status_url": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, statusURL, statusDir+stubFQDN)}},
+		"no su":            {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, `"su":"`+statusURL+`",`, ``)}}, "no record.su", 0},
+		"relative su": {stubRegistrar{status: answer{http.StatusOK, replace(provisioning, statusURL, statusDir+stubFQDN)}},
 			`"` + statusDir + stubFQDN + `" is not a URL the runner can fetch`, 0},
 		"document missing":   {stubRegistrar{document: answer{http.StatusNotFound, notFound}}, "returned HTTP 404 not_found: no agent at this name, want 200", 1},
 		"wrong content type": {stubRegistrar{documentType: "text/html"}, `Content-Type "text/html", want application/json`, 1},
@@ -708,21 +699,19 @@ func TestAgentListFails(t *testing.T) {
 		"no agents":           {answer{http.StatusOK, `{"items":[]}`}, "returned no agents list"},
 		"agents not a list":   {answer{http.StatusOK, `{"agents":{}}`}, "returned agents that is not a list"},
 		"entry not an object": {answer{http.StatusOK, `{"agents":["` + stubFQDN + `"]}`}, "returned agents[0] that is not an object"},
-		"entry without id":    {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"id":"`+stubFQDN+`",`, ``) + `]}`}, "returned agents[0] with no id"},
-		"entry without status": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"status":"VERIFICATION",`, ``) + `]}`},
-			"returned agents[0] with no status"},
-		"created_at not a time": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"created_at":"2026-10-14T12:00:00Z"`, `"created_at":"yesterday"`) + `]}`},
-			"returned a page dnsid-go cannot read"},
+		"entry without fqdn":  {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"fqdn":"`+stubFQDN+`",`, ``) + `]}`}, "returned agents[0] with no fqdn"},
+		"entry without state": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"state":"PROVISIONING",`, ``) + `]}`},
+			"returned agents[0] with no state"},
 		"cursor not a string":  {answer{http.StatusOK, `{"agents":[` + otherEntry + `],"next_cursor":5}`}, "returned a next_cursor that is not a non-empty string"},
 		"agent on no page":     {answer{http.StatusOK, `{"agents":[]}`}, "the agent " + stubFQDN + " is on none of the 1 pages of /v2/agent"},
 		"walk that never ends": {answer{http.StatusOK, `{"agents":[` + otherEntry + `],"next_cursor":"` + cursor + `"}`}, "still had a next_cursor after 200 pages"},
 		"limit ignored":        {answer{http.StatusOK, `{"agents":[` + otherEntry + `,` + otherEntry + `],"next_cursor":"` + cursor + `"}`}, "GET /v2/agent?limit=1 returned 2 agents, want 1"},
 		"no cursor on a first page that is not the last": {answer{http.StatusOK, `{"agents":[` + otherEntry + `]}`},
 			"GET /v2/agent?limit=1 returned no next_cursor, want one since more agents exist"},
-		"entry with another status": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"status":"VERIFICATION"`, `"status":"READY"`) + `]}`},
-			`the list entry for ` + stubFQDN + ` has status "READY", want "VERIFICATION"`},
-		"entry with another domain": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"domain":"`+stubFQDN+`"`, `"domain":"other.agents.test"`) + `]}`},
-			`the list entry for ` + stubFQDN + ` has domain "other.agents.test", want "` + stubFQDN + `" as registered`},
+		"entry with another state": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"state":"PROVISIONING"`, `"state":"ACTIVE"`) + `]}`},
+			`the list entry for ` + stubFQDN + ` has state "ACTIVE", want "PROVISIONING"`},
+		"entry with another stream": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"stream_id":"`+stubStream+`"`, `"stream_id":"other"`) + `]}`},
+			`the list entry for ` + stubFQDN + ` has stream_id "other", want "` + stubStream + `" as registered`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -909,10 +898,10 @@ func issuanceEntry(t *testing.T, lr, domain, governance string, at time.Time, op
 }
 
 // withHead adds the ISSUANCE as chain_head, and chain_record_status
-// active, to a READY status, as a registry reports them once the entry
+// active, to an ACTIVE agent, as a registry reports them once the entry
 // is in the log.
 func (s *stubRegistrar) withHead(a answer) answer {
-	if s.issuance == nil || s.issuance.entry == nil || !strings.Contains(a.body, `"status":"READY"`) {
+	if s.issuance == nil || s.issuance.entry == nil || !strings.Contains(a.body, `"state":"ACTIVE"`) {
 		return a
 	}
 	index := strconv.FormatUint(s.issuance.index, 10)
@@ -923,8 +912,8 @@ func (s *stubRegistrar) withHead(a answer) answer {
 // registerIssuance mounts the log write routes on the API mux: prepare
 // answers the entry the registration prepared, and events checks a
 // submission against the preparation as a registry does, appends it to
-// the stub's log, flips the agent to active and answers 202 submitting,
-// then 200 accepted to the same bytes. The fields pick the failing shapes.
+// the stub's log, flips the agent to active and answers 202 queued,
+// then 200 logged to the same bytes. The fields pick the failing shapes.
 func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write func(http.ResponseWriter, answer)) {
 	t.Helper()
 	lr := s.preparedLogRef()
@@ -940,7 +929,7 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 			write(w, answer{http.StatusOK, string(s.issuance.prepared)})
 		}
 	})
-	api.HandleFunc("POST /v2/agent/{fqdn}/tlog/events", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("POST /v2/agent/{fqdn}/events", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != stubFQDN {
 			write(w, s.unknown)
 			return
@@ -955,10 +944,10 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 			return
 		}
 		result := func(status int, index uint64) {
-			write(w, answer{status, `{"state":"accepted","entry_hash":"` + dnsidcrypto.EntryHash(entry) + `","index":` + strconv.FormatUint(index, 10) + `,"lr":"` + lr + `@` + strconv.FormatUint(index, 10) + `"}`})
+			write(w, answer{status, `{"state":"logged","entry_hash":"` + dnsidcrypto.EntryHash(entry) + `","index":` + strconv.FormatUint(index, 10) + `,"lr":"` + lr + `@` + strconv.FormatUint(index, 10) + `"}`})
 		}
-		submitting := func() {
-			write(w, answer{http.StatusAccepted, `{"state":"submitting","entry_hash":"` + dnsidcrypto.EntryHash(entry) + `"}`})
+		queued := func() {
+			write(w, answer{http.StatusAccepted, `{"state":"queued","entry_hash":"` + dnsidcrypto.EntryHash(entry) + `"}`})
 		}
 		if s.issuance == nil {
 			write(w, answer{http.StatusNotFound, preparationNotFound})
@@ -995,6 +984,6 @@ func (s *stubRegistrar) registerIssuance(t *testing.T, api *http.ServeMux, write
 		}
 		s.issuance.entry, s.issuance.index, s.activated = entry, uint64(len(s.tlog.entries)), true
 		s.tlog.entries = append(s.tlog.entries, entry)
-		submitting()
+		queued()
 	})
 }

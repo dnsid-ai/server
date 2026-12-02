@@ -47,9 +47,9 @@ type world struct {
 	// key: the key the runner holds, or the one the ku document served
 	// when it holds none, which the entity key must differ from.
 	operational string
-	// entity is the governance_id the agent's status reported, the host
-	// the entity key document must be on or under, and publication the
-	// whole publication_config, which the record's tags must match.
+	// entity is the record.gi the status route reported, the host the
+	// entity key document must be on or under, and publication the whole
+	// record, which the published record's tags must match.
 	entity      string
 	publication map[string]any
 	// apexZone is the zone the runner was told with --apex-zone,
@@ -91,7 +91,7 @@ type world struct {
 	secondRotation []byte
 	// managed is the rotation dnsid-go last persisted.
 	managed *c2sptlog.ManagedKeyRotationState
-	// listed is the list entry found for the agent, pageIDs the ids of
+	// listed is the list entry found for the agent, pageIDs the names of
 	// the last page checked, cursor its next_cursor and limit the page
 	// size the list is being read with.
 	listed  map[string]any
@@ -174,9 +174,9 @@ func (w *world) register(ctx context.Context) error {
 // keepRegistration takes the agent's name, its stream and its ISSUANCE
 // entry from a 201 to the registration.
 func (w *world) keepRegistration() {
-	w.agent.id, _ = w.body["id"].(string)
-	w.agent.domain, _ = w.body["domain"].(string)
-	logRef, _ := w.field("publication_config.log_ref")
+	w.agent.fqdn, _ = w.body["fqdn"].(string)
+	w.agent.streamID, _ = w.body["stream_id"].(string)
+	logRef, _ := w.field("record.lr")
 	w.agent.logRef, _ = logRef.(string)
 	w.carried, w.carriedErr = carriedEntry(w.body)
 }
@@ -200,9 +200,7 @@ func carriedEntry(body map[string]any) ([]byte, error) {
 
 // registerPayload posts the file of that name under testdata/requests as
 // it is, so a body the runner could not build itself reaches the registry
-// unchanged. The request is named by the file, so the skip that answers
-// grants a self_managed_disabled registration does not apply: the outline
-// says what each payload must get.
+// unchanged. The outline says what each payload must get.
 func (w *world) registerPayload(ctx context.Context, name string) error {
 	body, err := corpus.ReadFile("testdata/requests/" + name)
 	if err != nil {
@@ -212,9 +210,9 @@ func (w *world) registerPayload(ctx context.Context, name string) error {
 	return w.sent("POST "+registerPath+" with "+name, status, header, raw, err)
 }
 
-// registerEntity reads the agent's status and asks for a second agent
-// named as the governance_id it reports, with the same key. A status
-// that does not answer or names no governance_id ends the step here.
+// registerEntity reads the agent and asks for a second agent named as
+// the record.gi it reports, with the same key. A status route that does
+// not answer or names no gi ends the step here.
 func (w *world) registerEntity(ctx context.Context) error {
 	if err := w.readOwnStatus(ctx); err != nil {
 		return err
@@ -222,22 +220,22 @@ func (w *world) registerEntity(ctx context.Context) error {
 	if err := w.answers(http.StatusOK); err != nil {
 		return err
 	}
-	entity, _ := w.field("publication_config.governance_id")
+	entity, _ := w.field("record.gi")
 	name, _ := entity.(string)
 	if name == "" {
-		return fmt.Errorf("%s reported no publication_config.governance_id to register", w.what)
+		return fmt.Errorf("%s reported no record.gi to register", w.what)
 	}
 	body, err := w.agent.registerBody()
 	if err != nil {
 		return err
 	}
-	body["domain"] = name
+	body["fqdn"] = name
 	data, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("encoding the registration: %w", err)
 	}
 	status, header, raw, err := TargetFrom(ctx).Post(ctx, registerPath, data)
-	return w.sent("POST "+registerPath+" with domain "+name, status, header, raw, err)
+	return w.sent("POST "+registerPath+" with fqdn "+name, status, header, raw, err)
 }
 
 // toldApexZone is the Given of the apex scenario: the runner was told,
@@ -267,13 +265,13 @@ func (w *world) registerApex(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	body["domain"] = zone
+	body["fqdn"] = zone
 	data, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("encoding the registration: %w", err)
 	}
 	status, header, raw, err := TargetFrom(ctx).Post(ctx, registerPath, data)
-	if err := w.sent("POST "+registerPath+" with domain "+zone, status, header, raw, err); err != nil {
+	if err := w.sent("POST "+registerPath+" with fqdn "+zone, status, header, raw, err); err != nil {
 		return err
 	}
 	if status == http.StatusCreated {
@@ -292,23 +290,23 @@ func (w *world) registered(ctx context.Context) error {
 	if err := w.answers(http.StatusCreated); err != nil {
 		return err
 	}
-	if w.agent.domain == "" {
-		return fmt.Errorf("%s returned no domain to read the status under", w.what)
+	if w.agent.fqdn == "" {
+		return fmt.Errorf("%s returned no fqdn to read the agent under", w.what)
 	}
 	return nil
 }
 
 func (w *world) readOwnStatus(ctx context.Context) error {
-	return w.readStatus(ctx, w.agent.domain)
+	return w.readStatus(ctx, w.agent.fqdn)
 }
 
 func (w *world) readStatus(ctx context.Context, fqdn string) error {
-	status, header, raw, err := TargetFrom(ctx).Get(ctx, statusPath(fqdn))
-	return w.sent("GET "+statusPath(fqdn), status, header, raw, err)
+	status, header, raw, err := TargetFrom(ctx).Get(ctx, agentPath(fqdn))
+	return w.sent("GET "+agentPath(fqdn), status, header, raw, err)
 }
 
 // fetchOperationalKey reads the agent's status and fetches the operational
-// key document by the URL it reports under publication_config.ku_url. A
+// key document by the URL it reports under record.ku. A
 // status that does not answer or names no URL ends the step here.
 func (w *world) fetchOperationalKey(ctx context.Context) error {
 	rawURL, err := w.operationalKeyURL(ctx)
@@ -319,16 +317,16 @@ func (w *world) fetchOperationalKey(ctx context.Context) error {
 }
 
 // fetchEntityKey reads the agent's status and fetches the entity key
-// document by the URL it reports under publication_config.ek_url, keeping
-// the governance_id beside it for the check on the document's host.
+// document by the URL it reports under record.ek, keeping the record.gi
+// beside it for the check on the document's host.
 func (w *world) fetchEntityKey(ctx context.Context) error {
-	rawURL, err := w.publishedURL(ctx, "publication_config.ek_url")
+	rawURL, err := w.publishedURL(ctx, "record.ek")
 	if err != nil {
 		return err
 	}
-	entity, _ := w.field("publication_config.governance_id")
+	entity, _ := w.field("record.gi")
 	if w.entity, _ = entity.(string); w.entity == "" {
-		return fmt.Errorf("%s returned no publication_config.governance_id", w.what)
+		return fmt.Errorf("%s returned no record.gi", w.what)
 	}
 	return w.fetch(ctx, rawURL)
 }
@@ -366,15 +364,15 @@ func spellHost(spelling, name string) (string, error) {
 }
 
 // operationalKeyURL reads the agent's status and returns the URL it
-// reports under publication_config.ku_url.
+// reports under record.ku.
 func (w *world) operationalKeyURL(ctx context.Context) (string, error) {
-	return w.publishedURL(ctx, "publication_config.ku_url")
+	return w.publishedURL(ctx, "record.ku")
 }
 
 // fetchStatusDocument reads the agent's status and fetches the status
-// document by the URL it reports under publication_config.status_url.
+// document by the URL it reports under record.su.
 func (w *world) fetchStatusDocument(ctx context.Context) error {
-	rawURL, err := w.publishedURL(ctx, "publication_config.status_url")
+	rawURL, err := w.publishedURL(ctx, "record.su")
 	if err != nil {
 		return err
 	}
@@ -385,7 +383,7 @@ func (w *world) fetchStatusDocument(ctx context.Context) error {
 // where the agent's own is served: the reported URL with its last path
 // segment, the agent's name, swapped for fqdn.
 func (w *world) fetchStatusDocumentFor(ctx context.Context, fqdn string) error {
-	rawURL, err := w.publishedURL(ctx, "publication_config.status_url")
+	rawURL, err := w.publishedURL(ctx, "record.su")
 	if err != nil {
 		return err
 	}
@@ -399,9 +397,9 @@ func (w *world) fetchStatusDocumentFor(ctx context.Context, fqdn string) error {
 }
 
 // publishedURL reads the agent's status and returns the URL it reports
-// under the given field, such as publication_config.ku_url. The status
-// stays as the last answer, so a caller can read its other fields, and
-// its publication_config is kept for the record's tags.
+// under the given field, such as record.ku. The agent stays as the last
+// answer, so a caller can read its other fields, and its record is kept
+// for the published record's tags.
 func (w *world) publishedURL(ctx context.Context, field string) (string, error) {
 	if err := w.readOwnStatus(ctx); err != nil {
 		return "", err
@@ -417,7 +415,7 @@ func (w *world) publishedURL(ctx context.Context, field string) (string, error) 
 	if !ok || s == "" {
 		return "", fmt.Errorf("%s returned no %s", w.what, field)
 	}
-	w.publication, _ = w.body["publication_config"].(map[string]any)
+	w.publication, _ = w.body["record"].(map[string]any)
 	return s, nil
 }
 
@@ -456,7 +454,7 @@ func (w *world) answersEntityJWKS(want int) error {
 
 // entityJWKS checks the entity key document and returns its key: a JWKS
 // with one signing key, as answersSingleKeyJWKS reads it, on the
-// governance_id host or a name under it, as the draft requires of ek,
+// gi host or a name under it, as the draft requires of ek,
 // and a key other than the agent's operational key, since the draft
 // keeps the two apart.
 func (w *world) entityJWKS(want int) (*dnsid.JWK, error) {
@@ -470,7 +468,7 @@ func (w *world) entityJWKS(want int) (*dnsid.JWK, error) {
 	}
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	if host != w.entity && !strings.HasSuffix(host, "."+w.entity) {
-		return nil, fmt.Errorf("%s is on host %q, want the governance_id %q or a name under it", w.what, host, w.entity)
+		return nil, fmt.Errorf("%s is on host %q, want the gi %q or a name under it", w.what, host, w.entity)
 	}
 	if w.operational == "" {
 		return nil, errors.New("the runner holds no operational key to tell the entity key from")
@@ -596,9 +594,9 @@ func (w *world) listsMetric(name string) error {
 }
 
 // answersWith checks the status, then each row of the table against the
-// body: a field path such as protocolStatus.state and a literal value, or
-// one of the markers <non-empty>, <absent>, <normalised>, <as registered>
-// and <that zone>.
+// body: a field path such as record.ku and a literal value, or one of the
+// markers <non-empty>, <absent>, <normalised>, <as registered> and <that
+// zone>.
 func (w *world) answersWith(want int, table *godog.Table) error {
 	if err := w.answers(want); err != nil {
 		return err
@@ -649,7 +647,7 @@ func (w *world) refusesNaming(want int, code, one, other string) error {
 	return nil
 }
 
-// field walks a dotted path such as protocolStatus.state through the body.
+// field walks a dotted path such as record.ku through the body.
 func (w *world) field(path string) (any, bool) {
 	var cur any = w.body
 	for _, k := range strings.Split(path, ".") {
@@ -694,17 +692,17 @@ func (w *world) expect(path, want string) error {
 		return nil
 	case "<as registered>":
 		switch path {
-		case "id":
-			want = w.agent.id
-		case "domain":
-			want = w.agent.domain
+		case "fqdn":
+			want = w.agent.fqdn
+		case "stream_id":
+			want = w.agent.streamID
 		default:
-			return fmt.Errorf("<as registered> applies to id and domain, not %s", path)
+			return fmt.Errorf("<as registered> applies to fqdn and stream_id, not %s", path)
 		}
 		note = " as registered"
 	case "<that zone>":
-		if path != "domain" {
-			return fmt.Errorf("<that zone> applies to domain, not %s", path)
+		if path != "fqdn" {
+			return fmt.Errorf("<that zone> applies to fqdn, not %s", path)
 		}
 		want = w.apexZone
 		note = " as --apex-zone names it"

@@ -153,7 +153,7 @@ func TestSubmitPublishes(t *testing.T) {
 	}, records, "Records is what was published, with absolute names")
 
 	t.Run("under a second held zone", func(t *testing.T) {
-		agent, err := r.Create(context.Background(), registry.CreateRequest{Domain: "bob.other.example.test", OperationalKey: key})
+		agent, err := r.Create(context.Background(), registry.CreateRequest{FQDN: "bob.other.example.test", OperationalKey: key})
 		require.NoError(t, err)
 		assert.Equal(t, "other.example.test", agent.Zone)
 		issue(t, r, agent.FQDN)
@@ -180,7 +180,7 @@ func TestCreateApex(t *testing.T) {
 	} {
 		t.Run(externalURL, func(t *testing.T) {
 			r, provider, store := publishingRegistry(t, externalURL)
-			agent, err := r.Create(context.Background(), registry.CreateRequest{Domain: "Other.Example.Test.", OperationalKey: key})
+			agent, err := r.Create(context.Background(), registry.CreateRequest{FQDN: "Other.Example.Test.", OperationalKey: key})
 			require.NoError(t, err)
 			assert.Equal(t, "other.example.test", agent.FQDN)
 			assert.Equal(t, agent.FQDN, agent.Zone, "an apex agent's zone is its own name")
@@ -203,7 +203,7 @@ func TestCreateApex(t *testing.T) {
 
 	t.Run("a name as the host", func(t *testing.T) {
 		r, provider, store := publishingRegistry(t, "https://ingress.example.test")
-		_, err := r.Create(context.Background(), registry.CreateRequest{Domain: "other.example.test", OperationalKey: key})
+		_, err := r.Create(context.Background(), registry.CreateRequest{FQDN: "other.example.test", OperationalKey: key})
 		assert.ErrorIs(t, err, registry.ErrApexNeedsAddress)
 		assert.ErrorContains(t, err, "ingress.example.test.")
 		assert.Empty(t, provider.Lookup("_dnsid.other.example.test"))
@@ -212,7 +212,7 @@ func TestCreateApex(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, all, "nothing was stored")
 
-		agent, err := r.Create(context.Background(), registry.CreateRequest{Domain: "bob.other.example.test", OperationalKey: key})
+		agent, err := r.Create(context.Background(), registry.CreateRequest{FQDN: "bob.other.example.test", OperationalKey: key})
 		require.NoError(t, err, "a name under the apex still takes the CNAME")
 		issue(t, r, agent.FQDN)
 		assert.Equal(t, "CNAME", provider.Lookup(agent.FQDN)[0].Type)

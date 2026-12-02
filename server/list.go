@@ -21,7 +21,6 @@ import (
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 
-	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
 )
 
@@ -57,27 +56,13 @@ func (s *server) ListAgents(ctx context.Context, req generated.ListAgentsRequest
 	}
 	page := generated.AgentListResponse{Agents: make([]generated.Agent, 0, min(len(agents), limit))}
 	for _, agent := range agents[:min(len(agents), limit)] {
-		page.Agents = append(page.Agents, listItem(agent))
+		page.Agents = append(page.Agents, s.agent(agent))
 	}
 	if len(agents) > limit {
 		cursor := encodeCursor(agents[limit-1].Agent.FQDN)
 		page.NextCursor = &cursor
 	}
 	return generated.ListAgents200JSONResponse(page), nil
-}
-
-// listItem is the agent in the contract's Agent shape, a subset of the
-// fields the status route reports.
-func listItem(status *registry.AgentStatus) generated.Agent {
-	agent := status.Agent
-	return generated.Agent{
-		Id:            agent.FQDN,
-		Domain:        agent.FQDN,
-		DomainDisplay: displayName(agent.FQDN),
-		Status:        agentRegistryStatus(status),
-		CreatedAt:     wireTime(agent.CreatedAt),
-		UpdatedAt:     wireTime(agent.LastTransitionAt),
-	}
 }
 
 // encodeCursor is the cursor for the page after the agent named fqdn:

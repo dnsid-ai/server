@@ -62,10 +62,10 @@ func TestTombstone(t *testing.T) {
 // TestSameLifecycle checks that a repeated revoke must answer the body
 // the first one did.
 func TestSameLifecycle(t *testing.T) {
-	w := answered(t, http.StatusOK, nil, `{"id":"a.agents.test","status":"REVOKED"}`)
+	w := answered(t, http.StatusOK, nil, `{"fqdn":"a.agents.test","state":"REVOKED"}`)
 	require.NoError(t, w.keepLifecycle())
 	require.NoError(t, w.answersSameLifecycle(http.StatusOK))
-	require.NoError(t, w.sent("POST /revoke", http.StatusOK, http.Header{}, []byte(`{"id":"a.agents.test","status":"REVOKED","status_note":"pending"}`), nil))
+	require.NoError(t, w.sent("POST /revoke", http.StatusOK, http.Header{}, []byte(`{"fqdn":"a.agents.test","state":"REVOKED","chain_record_status":"pending"}`), nil))
 	err := w.answersSameLifecycle(http.StatusOK)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "want the earlier answer")
@@ -88,9 +88,9 @@ func TestCacheableFor(t *testing.T) {
 
 // TestAbsentMarker checks the <absent> marker of an answer's table.
 func TestAbsentMarker(t *testing.T) {
-	w := answered(t, http.StatusOK, nil, `{"id":"a","status_note":"pending"}`)
-	assert.NoError(t, w.expect("note", "<absent>"))
-	assert.ErrorContains(t, w.expect("status_note", "<absent>"), "returned status_note pending, want none")
+	w := answered(t, http.StatusOK, nil, `{"fqdn":"a","status_url":"u"}`)
+	assert.NoError(t, w.expect("status", "<absent>"))
+	assert.ErrorContains(t, w.expect("status_url", "<absent>"), "returned status_url u, want none")
 }
 
 // TestRevocationHistory checks the Then of revoke-log against the

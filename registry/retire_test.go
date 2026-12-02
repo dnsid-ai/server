@@ -44,7 +44,8 @@ func TestRetire(t *testing.T) {
 	issued := s.agent(t).Head
 	require.NotNil(t, issued)
 
-	agent, pending, err := s.r.Retire(ctx, recordFQDN)
+	answer, err := s.r.Retire(ctx, recordFQDN, "")
+	agent, pending := answered(t, s.r, answer)
 	require.NoError(t, err)
 	assert.False(t, pending)
 	assert.Equal(t, dnsidlog.AgentStateRetired, agent.State)
@@ -82,7 +83,8 @@ func TestRetire(t *testing.T) {
 	assert.NotEqual(t, issued.StateHash, stored.Head.StateHash, "the state after is RETIRED")
 
 	t.Run("again", func(t *testing.T) {
-		again, pending, err := s.r.Retire(ctx, recordFQDN)
+		answer, err := s.r.Retire(ctx, recordFQDN, "")
+		again, pending := answered(t, s.r, answer)
 		require.NoError(t, err)
 		assert.False(t, pending)
 		assert.Equal(t, dnsidlog.AgentStateRetired, again.State)
@@ -91,14 +93,14 @@ func TestRetire(t *testing.T) {
 		assertLogSize(t, l, 2)
 	})
 	t.Run("revoke after retire", func(t *testing.T) {
-		_, _, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		_, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
 		var refused *registry.TransitionError
 		require.ErrorAs(t, err, &refused)
 		assert.Equal(t, dnsidlog.AgentStateRetired, refused.From)
 		assertLogSize(t, l, 2)
 	})
 	t.Run("cancel after retire", func(t *testing.T) {
-		_, _, err := s.r.Cancel(ctx, recordFQDN)
+		_, err := s.r.Cancel(ctx, recordFQDN, "")
 		var refused *registry.TransitionError
 		require.ErrorAs(t, err, &refused)
 		assert.Equal(t, dnsidlog.AgentStateRetired, refused.From)
@@ -114,7 +116,7 @@ func TestRetireRefuses(t *testing.T) {
 	t.Run("provisioning", func(t *testing.T) {
 		l := openLog(t)
 		s := newRevoking(t, l, nil)
-		_, _, err := s.r.Retire(ctx, recordFQDN)
+		_, err := s.r.Retire(ctx, recordFQDN, "")
 		var refused *registry.TransitionError
 		require.ErrorAs(t, err, &refused)
 		assert.Equal(t, dnsidlog.AgentStateProvisioning, refused.From)
@@ -125,9 +127,9 @@ func TestRetireRefuses(t *testing.T) {
 		l := openLog(t)
 		s := newRevoking(t, l, nil)
 		s.activate(t)
-		_, _, err := s.r.Revoke(ctx, recordFQDN, "keyCompromise")
+		_, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
 		require.NoError(t, err)
-		_, _, err = s.r.Retire(ctx, recordFQDN)
+		_, err = s.r.Retire(ctx, recordFQDN, "")
 		var refused *registry.TransitionError
 		require.ErrorAs(t, err, &refused)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, refused.From)
@@ -135,12 +137,12 @@ func TestRetireRefuses(t *testing.T) {
 	})
 	t.Run("invalid name", func(t *testing.T) {
 		s := newRevoking(t, openLog(t), nil)
-		_, _, err := s.r.Retire(ctx, "not a name")
+		_, err := s.r.Retire(ctx, "not a name", "")
 		assert.ErrorIs(t, err, registry.ErrInvalidDomain)
 	})
 	t.Run("unknown agent", func(t *testing.T) {
 		s := newRevoking(t, openLog(t), nil)
-		_, _, err := s.r.Retire(ctx, "other.agents.example.test")
+		_, err := s.r.Retire(ctx, "other.agents.example.test", "")
 		assert.ErrorIs(t, err, registry.ErrAgentNotFound)
 	})
 	t.Run("provider refuses the withdrawal", func(t *testing.T) {
@@ -149,7 +151,8 @@ func TestRetireRefuses(t *testing.T) {
 		s := newRevoking(t, l, j)
 		s.activate(t)
 		s.provider.refuse = errors.New("provider down")
-		agent, pending, err := s.r.Retire(ctx, recordFQDN)
+		answer, err := s.r.Retire(ctx, recordFQDN, "")
+		agent, pending := answered(t, s.r, answer)
 		require.NoError(t, err, "a withdrawal the provider refuses is not an error")
 		assert.True(t, pending, "the row waits for DNS")
 		assert.Equal(t, dnsidlog.AgentStateRetired, agent.State)
@@ -179,12 +182,12 @@ func TestRetireRefuses(t *testing.T) {
 		l.started = nil
 		cancelled, cancel := context.WithCancel(ctx)
 		cancel()
-		_, _, err := s.r.Retire(cancelled, recordFQDN)
+		_, err := s.r.Retire(cancelled, recordFQDN, "")
 		assert.ErrorIs(t, err, registry.ErrEntryBusy, "a call whose context ends while it waits")
 
 		ended := make(chan error)
 		go func() {
-			_, _, err := s.r.Retire(ctx, recordFQDN)
+			_, err := s.r.Retire(ctx, recordFQDN, "")
 			ended <- err
 		}()
 		close(l.release)
@@ -192,5 +195,38 @@ func TestRetireRefuses(t *testing.T) {
 		require.NoError(t, <-ended, "the call waited for the append and went on")
 		assert.Equal(t, dnsidlog.AgentStateRetired, s.agent(t).State)
 		assertLogSize(t, l, 2)
+	})
+}
+
+// TestRetireStreamID: a retire naming the agent's own stream retires it;
+// one naming an earlier registration's stream is ErrStreamMoved and
+// leaves the current agent and the journal as they were.
+func TestRetireStreamID(t *testing.T) {
+	ctx := context.Background()
+	t.Run("the agent's own stream", func(t *testing.T) {
+		s := newRevoking(t, openLog(t), nil)
+		s.activate(t)
+		status, err := s.r.Retire(ctx, recordFQDN, s.agent(t).StreamID)
+		require.NoError(t, err)
+		assert.Equal(t, dnsidlog.AgentStateRetired, status.Agent.State)
+	})
+	t.Run("an earlier registration's stream", func(t *testing.T) {
+		j := registry.NewMemoryJournal()
+		s := newRevoking(t, openLog(t), j)
+		s.activate(t)
+		status, err := s.r.Retire(ctx, recordFQDN, "")
+		require.NoError(t, err)
+		old := status.Agent.StreamID
+		current, entry, err := s.reregister(t)
+		require.NoError(t, err)
+		_, err = activate(ctx, s.r, recordFQDN, entry)
+		require.NoError(t, err)
+
+		_, err = s.r.Retire(ctx, recordFQDN, old)
+		require.ErrorIs(t, err, registry.ErrStreamMoved)
+		got := s.agent(t)
+		assert.Equal(t, current.StreamID, got.StreamID)
+		assert.Equal(t, dnsidlog.AgentStateActive, got.State, "the current agent is untouched")
+		assert.Empty(t, queueTypes(t, j), "nothing is journaled")
 	})
 }

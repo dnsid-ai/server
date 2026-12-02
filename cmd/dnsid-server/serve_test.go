@@ -291,31 +291,31 @@ func TestServeStopsOnContextCancel(t *testing.T) {
 
 // createAgent registers a managed agent with a fresh key through the
 // running server and returns the status and the decoded answer.
-func createAgent(t *testing.T, addr string) (int, generated.CreatedAgent) {
+func createAgent(t *testing.T, addr string) (int, generated.RegisteredAgent) {
 	t.Helper()
 	key, err := json.Marshal(dnsid.GenerateEd25519KeyProvider().JWK())
 	require.NoError(t, err)
 	resp, err := httpClient.Post("http://"+addr+"/v2/agent", "application/json",
-		strings.NewReader(`{"managed":true,"public_key":`+string(key)+`}`))
+		strings.NewReader(`{"public_key":`+string(key)+`}`))
 	require.NoError(t, err)
 	defer resp.Body.Close()
-	var created generated.CreatedAgent
+	var created generated.RegisteredAgent
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&created))
 	return resp.StatusCode, created
 }
 
-// getStatus fetches the status of the agent at fqdn through the running
-// server and returns the status code and the decoded answer.
-func getStatus(t *testing.T, addr, fqdn string) (int, generated.AgentDetail) {
+// getAgent fetches the agent at fqdn through the running server and
+// returns the status code and the decoded answer.
+func getAgent(t *testing.T, addr, fqdn string) (int, generated.Agent) {
 	t.Helper()
 	resp, err := httpClient.Get("http://" + addr + "/v2/agent/" + url.PathEscape(fqdn) + "/status")
 	require.NoError(t, err)
 	defer resp.Body.Close()
-	var detail generated.AgentDetail
+	var detail generated.Agent
 	// An assert, not a require: the caller stops the server before it
 	// checks anything, like the other helpers here. Without this check an
 	// error body decodes into an empty detail and nothing says so.
-	if !assert.Equal(t, http.StatusOK, resp.StatusCode, "GET status of %s", fqdn) {
+	if !assert.Equal(t, http.StatusOK, resp.StatusCode, "GET agent %s", fqdn) {
 		return resp.StatusCode, detail
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&detail))
@@ -338,7 +338,7 @@ func TestServeWithoutFile(t *testing.T) {
 	waitHealthy(t, addr)
 	status, body := getAPI(t, addr, "/v2/agent")
 	createStatus, created := createAgent(t, addr)
-	detailStatus, detail := getStatus(t, addr, created.Domain)
+	detailStatus, detail := getAgent(t, addr, created.Fqdn)
 	metricsStatus, metrics := getText(t, addr, "/metrics")
 	cancel()
 	require.NoError(t, <-done)
@@ -349,16 +349,13 @@ func TestServeWithoutFile(t *testing.T) {
 	assert.Contains(t, metrics, "\nprocess_resident_memory_bytes ")
 	assert.Contains(t, metrics, `http_requests_total{method="GET",route="/v2/agent",status_code="200"} 1`)
 	assert.Contains(t, metrics, "\ndnsid_pending_log_entries 0\n")
-	assert.NotContains(t, metrics, created.Domain)
+	assert.NotContains(t, metrics, created.Fqdn)
 	assert.Equal(t, http.StatusCreated, createStatus)
-	assert.True(t, strings.HasSuffix(created.Domain, "."+localZone), "domain %q is not under the local zone", created.Domain)
-	assert.Equal(t, generated.RegistryStatusVERIFICATION, created.Status)
-	assert.Equal(t, "http://"+addr+"/v2/agent/"+created.Domain+"/status", created.StatusUrl)
+	assert.True(t, strings.HasSuffix(created.Fqdn, "."+localZone), "domain %q is not under the local zone", created.Fqdn)
+	assert.Equal(t, generated.AgentStatePROVISIONING, created.State)
 	assert.Equal(t, http.StatusOK, detailStatus)
-	assert.Equal(t, created.Id, detail.Id)
-	assert.Equal(t, generated.RegistryStatusVERIFICATION, detail.Status)
-	require.NotNil(t, detail.ProtocolStatus)
-	assert.Equal(t, generated.ProtocolStatusPROVISIONING, detail.ProtocolStatus.State)
+	assert.Equal(t, created.StreamId, detail.StreamId)
+	assert.Equal(t, generated.AgentStatePROVISIONING, detail.State)
 	assert.Equal(t, "WARN", logLine(t, logs, "auth is anonymous")["level"])
 	assert.Equal(t, "WARN", logLine(t, logs, "signer is memory")["level"])
 	assert.Subset(t, startLine(t, logs), map[string]any{
@@ -366,7 +363,7 @@ func TestServeWithoutFile(t *testing.T) {
 		"signer": "memory", "dns": "memory", "tlog": "tessera", "tlog_origin": "test/tlog", "tlog_scope": "public",
 		"resume_interval": float64(time.Minute), "events": "log", "error_codes": "default",
 	})
-	assert.Subset(t, logLine(t, logs, "event CREATED"), map[string]any{"agent": created.Domain, "from": "PENDING", "to": "PROVISIONING"}, "the log plugin writes the registration's event")
+	assert.Subset(t, logLine(t, logs, "event CREATED"), map[string]any{"agent": created.Fqdn, "from": "PENDING", "to": "PROVISIONING"}, "the log plugin writes the registration's event")
 	dir := logDirFromLogs(t, logs)
 	assert.NoDirExists(t, dir, "the local profile's log is removed at exit")
 }
@@ -433,8 +430,8 @@ func TestEntityKeySurvivesRestart(t *testing.T) {
 	serveOnce(t, addr, path, func() {
 		first = entityKeyKID(t, addr, "example.test")
 		_, created := createAgent(t, addr)
-		assert.Equal(t, "https://example.test/.well-known/dnsid/entity.jwks", created.PublicationConfig.EkUrl)
-		assert.Equal(t, "https://registry.example.test/.well-known/dnsid/status/"+created.Domain, created.PublicationConfig.StatusUrl)
+		assert.Equal(t, "https://example.test/.well-known/dnsid/entity.jwks", created.Record.Ek)
+		assert.Equal(t, "https://registry.example.test/.well-known/dnsid/status/"+created.Fqdn, created.Record.Su)
 	})
 	info, err := os.Stat(filepath.Join(data, entityKeyFile))
 	require.NoError(t, err)
@@ -527,8 +524,8 @@ func TestServeWithAnonymousFile(t *testing.T) {
 	assert.Equal(t, http.StatusOK, status)
 	assert.Empty(t, body.Error)
 	assert.Equal(t, http.StatusCreated, createStatus)
-	assert.True(t, strings.HasSuffix(created.Domain, ".agents.example.test"), "domain %q is not under the file's zone", created.Domain)
-	assert.Equal(t, "example.test", created.PublicationConfig.GovernanceId)
+	assert.True(t, strings.HasSuffix(created.Fqdn, ".agents.example.test"), "domain %q is not under the file's zone", created.Fqdn)
+	assert.Equal(t, "example.test", created.Record.Gi)
 	assert.Contains(t, logs.String(), `level=WARN msg="auth is anonymous`)
 	assert.Contains(t, logs.String(), "zone=agents.example.test entity=example.test")
 }
@@ -660,15 +657,15 @@ func serveFile(t *testing.T, path string, check func(logs *syncBuffer)) *syncBuf
 
 // createAgentNamed registers a managed agent under the requested domain
 // and returns the status and the decoded answer.
-func createAgentNamed(t *testing.T, addr, domain string) (int, generated.CreatedAgent) {
+func createAgentNamed(t *testing.T, addr, domain string) (int, generated.RegisteredAgent) {
 	t.Helper()
 	key, err := json.Marshal(dnsid.GenerateEd25519KeyProvider().JWK())
 	require.NoError(t, err)
 	resp, err := httpClient.Post("http://"+addr+"/v2/agent", "application/json",
-		strings.NewReader(`{"managed":true,"domain":"`+domain+`","public_key":`+string(key)+`}`))
+		strings.NewReader(`{"fqdn":"`+domain+`","public_key":`+string(key)+`}`))
 	require.NoError(t, err)
 	defer resp.Body.Close()
-	var created generated.CreatedAgent
+	var created generated.RegisteredAgent
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&created))
 	return resp.StatusCode, created
 }
@@ -691,20 +688,20 @@ dns:
 `)
 	var (
 		createStatus, outsideStatus, detailStatus int
-		created                                   generated.CreatedAgent
-		detail                                    generated.AgentDetail
+		created                                   generated.RegisteredAgent
+		detail                                    generated.Agent
 		outside                                   generated.ErrorResponse
 	)
 	logs := serveFile(t, path, func(*syncBuffer) {
 		waitHealthy(t, addr)
 		createStatus, created = createAgentNamed(t, addr, "agent.other.example.test")
-		detailStatus, detail = getStatus(t, addr, "agent.other.example.test")
+		detailStatus, detail = getAgent(t, addr, "agent.other.example.test")
 		outsideStatus, outside = postAPI(t, addr, "agent.example.test")
 	})
 	assert.Equal(t, http.StatusCreated, createStatus)
-	assert.Equal(t, "agent.other.example.test", created.Domain)
+	assert.Equal(t, "agent.other.example.test", created.Fqdn)
 	assert.Equal(t, http.StatusOK, detailStatus)
-	assert.Equal(t, "agent.other.example.test", detail.Domain)
+	assert.Equal(t, "agent.other.example.test", detail.Fqdn)
 	assert.Equal(t, http.StatusBadRequest, outsideStatus)
 	assert.Equal(t, "domain_outside_zone", outside.Error)
 	assert.Contains(t, outside.Message, "agent.example.test")
@@ -719,7 +716,7 @@ func postAPI(t *testing.T, addr, domain string) (int, generated.ErrorResponse) {
 	key, err := json.Marshal(dnsid.GenerateEd25519KeyProvider().JWK())
 	require.NoError(t, err)
 	resp, err := httpClient.Post("http://"+addr+"/v2/agent", "application/json",
-		strings.NewReader(`{"managed":true,"domain":"`+domain+`","public_key":`+string(key)+`}`))
+		strings.NewReader(`{"fqdn":"`+domain+`","public_key":`+string(key)+`}`))
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	var body generated.ErrorResponse
@@ -746,14 +743,14 @@ dns:
 `)
 	var (
 		createStatus int
-		created      generated.CreatedAgent
+		created      generated.RegisteredAgent
 	)
 	logs := serveFile(t, path, func(*syncBuffer) {
 		waitHealthy(t, addr)
 		createStatus, created = createAgentNamed(t, addr, "agent.other.example.test")
 	})
 	assert.Equal(t, http.StatusCreated, createStatus)
-	assert.Equal(t, "agent.other.example.test", created.Domain)
+	assert.Equal(t, "agent.other.example.test", created.Fqdn)
 	assert.Equal(t, "zonefile", startLine(t, logs)["dns"])
 	assert.NotContains(t, logs.String(), "dns is memory")
 	for _, zone := range []string{"agents.example.test", "other.example.test"} {
@@ -805,14 +802,14 @@ func issueAgent(t *testing.T, addr, domain string) {
 		require.NoError(t, err)
 		return resp.StatusCode, raw
 	}
-	status, raw := post("/v2/agent", []byte(`{"managed":true,"domain":"`+domain+`","public_key":`+string(testkeys.JWK(t, "ed25519-a"))+`}`))
+	status, raw := post("/v2/agent", []byte(`{"fqdn":"`+domain+`","public_key":`+string(testkeys.JWK(t, "ed25519-a"))+`}`))
 	require.Equalf(t, http.StatusCreated, status, "register: %s", raw)
-	var created generated.CreatedAgent
+	var created generated.RegisteredAgent
 	require.NoError(t, json.Unmarshal(raw, &created))
-	status, raw = post("/v2/agent/"+domain+"/tlog/events", countersigned(t, created.IssuanceEntry))
+	status, raw = post("/v2/agent/"+domain+"/events", countersigned(t, created.IssuanceEntry))
 	require.Equalf(t, http.StatusAccepted, status, "submit: %s", raw)
 	require.Eventually(t, func() bool {
-		_, detail := getStatus(t, addr, domain)
+		_, detail := getAgent(t, addr, domain)
 		return detail.ChainHead != nil && detail.ChainHead.Type == generated.LogEventTypeISSUANCE
 	}, 5*time.Second, 10*time.Millisecond, "the ISSUANCE is accepted")
 }
@@ -835,12 +832,12 @@ func TestServeAddressRecord(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			data := t.TempDir()
 			path := writeConfig(t, "listen: "+addr+"\ndata: "+data+"\nzone: agents.example.test\n"+tc.externalURL+"auth:\n  name: anonymous\ndns:\n  name: zonefile\n")
-			var before generated.AgentDetail
+			var before generated.Agent
 			serveFile(t, path, func(*syncBuffer) {
 				waitHealthy(t, addr)
 				createStatus, _ := createAgentNamed(t, addr, "other.agents.example.test")
 				require.Equal(t, http.StatusCreated, createStatus)
-				_, before = getStatus(t, addr, "other.agents.example.test")
+				_, before = getAgent(t, addr, "other.agents.example.test")
 				issueAgent(t, addr, fqdn)
 			})
 			assert.False(t, before.DnsPublished, "nothing is published at registration")
@@ -945,15 +942,15 @@ dns:
 `)
 	var (
 		detailStatus int
-		detail       generated.AgentDetail
+		detail       generated.Agent
 	)
 	serveFile(t, path, func(*syncBuffer) {
 		waitHealthy(t, addr)
 		issueAgent(t, addr, "apex.example.test")
-		detailStatus, detail = getStatus(t, addr, "apex.example.test")
+		detailStatus, detail = getAgent(t, addr, "apex.example.test")
 	})
 	assert.Equal(t, http.StatusOK, detailStatus)
-	assert.Equal(t, "apex.example.test", detail.Domain)
+	assert.Equal(t, "apex.example.test", detail.Fqdn)
 	assert.True(t, detail.DnsPublished)
 	body, err := os.ReadFile(filepath.Join(data, zonesDir, "db.apex.example.test"))
 	require.NoError(t, err)
@@ -1238,7 +1235,7 @@ func TestShutdownWaitsForBackgroundAppend(t *testing.T) {
 	}()
 	result, err := reg.Submit(ctx, agent.FQDN, countersigned(t, prepared))
 	require.NoError(t, err)
-	require.Equal(t, registry.SubmissionSubmitting, result.State)
+	require.Equal(t, registry.SubmissionQueued, result.State)
 	<-l.started
 
 	require.NoError(t, run.shutdown())

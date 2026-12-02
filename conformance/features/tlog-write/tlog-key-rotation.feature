@@ -3,7 +3,7 @@ Feature: tlog-key-rotation
   KEY_ROTATION entry the registry prepared, signed with the key it holds
   now (prev_op) and the new key (new_op), at the same events route as its
   ISSUANCE. The registry checks the entry, journals it and answers 202
-  submitting; it appends the entry on its own. Once the entry is in the
+  queued; it appends the entry on its own. Once the entry is in the
   log the new key is the one key the operational key document serves,
   the status names the KEY_ROTATION as the chain head and the agent stays
   ACTIVE. Until then the old key stays current, since a relying party
@@ -31,10 +31,10 @@ Feature: tlog-key-rotation
     Given it has activated that agent through its ISSUANCE entry
     And it has prepared a rotation to the new key
     When it signs the prepared rotation with both keys and submits it
-    Then the registry answers 202 with the entry submitting
+    Then the registry answers 202 with the entry queued
     When it reads the status of that agent until its chain head is the KEY_ROTATION
     Then the registry answers 200 with:
-      | protocolStatus.state | ACTIVE |
+      | state                | ACTIVE |
       | chain_record_status  | active |
     And its chain head names the event ID of the rotation it submitted
     And its chain head is the last entry the stream holds for it
@@ -47,7 +47,7 @@ Feature: tlog-key-rotation
     Given it has activated that agent through its ISSUANCE entry
     And it has prepared a rotation to the new key
     When it signs the prepared rotation with both keys and submits it
-    Then the registry answers 202 with the entry submitting
+    Then the registry answers 202 with the entry queued
     When it reads the status of that agent until its chain head is the KEY_ROTATION
     Then its chain head is the last entry the stream holds for it
     When it submits the same entry again
@@ -102,7 +102,7 @@ Feature: tlog-key-rotation
     And it has prepared a rotation to the new key
     And it has prepared a second rotation to a third key
     When it signs the prepared rotation with both keys and submits it
-    Then the registry answers 202 with the entry submitting
+    Then the registry answers 202 with the entry queued
     When it reads the status of that agent until its chain head is the KEY_ROTATION
     And it signs the second prepared rotation with both keys and submits it
     Then the registry refuses with 409 "wrong_state"
@@ -112,7 +112,7 @@ Feature: tlog-key-rotation
     Given it has activated that agent through its ISSUANCE entry
     And it has prepared a rotation to the new key
     When it signs the prepared rotation with both keys and submits it
-    Then the registry answers 202 with the entry submitting
+    Then the registry answers 202 with the entry queued
     When it reads the status of that agent until its chain head is the KEY_ROTATION
     And it revokes that agent with the reason "cessationOfOperation"
     And it reads the status of that agent until its chain head is the REVOCATION

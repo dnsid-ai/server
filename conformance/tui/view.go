@@ -233,16 +233,16 @@ func (m *model) stepsView() string {
 // right-hand column, and whether it differs from the step before. The
 // agent is named when it is not the one the step before was read for.
 func (m *model) statusColumn(st *stepRow) (text string, changed bool) {
-	if st == nil || st.snapshot == nil || st.snapshot.Status == "" {
+	if st == nil || st.snapshot == nil || st.snapshot.State == "" {
 		return "", false
 	}
 	snap := st.snapshot
 	agent, status, _ := m.statusBefore(st)
-	text = snap.Status
+	text = snap.State
 	if agent != snap.Agent {
 		text = snap.Agent + " " + text
 	}
-	return text, status != snap.Status || agent != snap.Agent
+	return text, status != snap.State || agent != snap.Agent
 }
 
 // columns lays right at the right edge of width, cutting left to fit
@@ -402,8 +402,8 @@ func (m *model) stateView() string {
 		agent = styleMuted.Render("none registered yet")
 	}
 	fmt.Fprintf(&b, "%s %s", styleMuted.Render("agent"), agent)
-	if snap.Status != "" {
-		fmt.Fprintf(&b, "   %s %s", styleMuted.Render("status"), styleKey.Render(snap.Status))
+	if snap.State != "" {
+		fmt.Fprintf(&b, "   %s %s", styleMuted.Render("state"), styleKey.Render(snap.State))
 	}
 	fmt.Fprintf(&b, "   %s %s", styleMuted.Render("read at"), snap.Taken.Format("15:04:05"))
 	if m.refreshing && snap == m.snapshot {
