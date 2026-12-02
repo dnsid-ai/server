@@ -8,33 +8,63 @@ import (
 	"time"
 )
 
-// Defines values for AgentDetailChainRecordStatus.
+// Defines values for AgentChainRecordStatus.
 const (
-	AgentDetailChainRecordStatusActive             AgentDetailChainRecordStatus = "active"
-	AgentDetailChainRecordStatusIssuancePending    AgentDetailChainRecordStatus = "issuance_pending"
-	AgentDetailChainRecordStatusKeyRotationPending AgentDetailChainRecordStatus = "key_rotation_pending"
-	AgentDetailChainRecordStatusRetired            AgentDetailChainRecordStatus = "retired"
-	AgentDetailChainRecordStatusRetirementPending  AgentDetailChainRecordStatus = "retirement_pending"
-	AgentDetailChainRecordStatusRevocationPending  AgentDetailChainRecordStatus = "revocation_pending"
-	AgentDetailChainRecordStatusRevoked            AgentDetailChainRecordStatus = "revoked"
+	AgentChainRecordStatusActive             AgentChainRecordStatus = "active"
+	AgentChainRecordStatusIssuancePending    AgentChainRecordStatus = "issuance_pending"
+	AgentChainRecordStatusKeyRotationPending AgentChainRecordStatus = "key_rotation_pending"
+	AgentChainRecordStatusRetired            AgentChainRecordStatus = "retired"
+	AgentChainRecordStatusRetirementPending  AgentChainRecordStatus = "retirement_pending"
+	AgentChainRecordStatusRevocationPending  AgentChainRecordStatus = "revocation_pending"
+	AgentChainRecordStatusRevoked            AgentChainRecordStatus = "revoked"
 )
 
-// Valid indicates whether the value is a known member of the AgentDetailChainRecordStatus enum.
-func (e AgentDetailChainRecordStatus) Valid() bool {
+// Valid indicates whether the value is a known member of the AgentChainRecordStatus enum.
+func (e AgentChainRecordStatus) Valid() bool {
 	switch e {
-	case AgentDetailChainRecordStatusActive:
+	case AgentChainRecordStatusActive:
 		return true
-	case AgentDetailChainRecordStatusIssuancePending:
+	case AgentChainRecordStatusIssuancePending:
 		return true
-	case AgentDetailChainRecordStatusKeyRotationPending:
+	case AgentChainRecordStatusKeyRotationPending:
 		return true
-	case AgentDetailChainRecordStatusRetired:
+	case AgentChainRecordStatusRetired:
 		return true
-	case AgentDetailChainRecordStatusRetirementPending:
+	case AgentChainRecordStatusRetirementPending:
 		return true
-	case AgentDetailChainRecordStatusRevocationPending:
+	case AgentChainRecordStatusRevocationPending:
 		return true
-	case AgentDetailChainRecordStatusRevoked:
+	case AgentChainRecordStatusRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentState.
+const (
+	AgentStateACTIVE       AgentState = "ACTIVE"
+	AgentStatePENDING      AgentState = "PENDING"
+	AgentStatePROVISIONING AgentState = "PROVISIONING"
+	AgentStateRETIRED      AgentState = "RETIRED"
+	AgentStateREVOKED      AgentState = "REVOKED"
+	AgentStateVERIFYING    AgentState = "VERIFYING"
+)
+
+// Valid indicates whether the value is a known member of the AgentState enum.
+func (e AgentState) Valid() bool {
+	switch e {
+	case AgentStateACTIVE:
+		return true
+	case AgentStatePENDING:
+		return true
+	case AgentStatePROVISIONING:
+		return true
+	case AgentStateRETIRED:
+		return true
+	case AgentStateREVOKED:
+		return true
+	case AgentStateVERIFYING:
 		return true
 	default:
 		return false
@@ -80,114 +110,57 @@ func (e LogEventType) Valid() bool {
 	}
 }
 
-// Defines values for ManagedMode.
+// Defines values for RegisteredAgentChainRecordStatus.
 const (
-	ManagedModeDnsid ManagedMode = "dnsid"
-	ManagedModeSelf  ManagedMode = "self"
+	RegisteredAgentChainRecordStatusActive             RegisteredAgentChainRecordStatus = "active"
+	RegisteredAgentChainRecordStatusIssuancePending    RegisteredAgentChainRecordStatus = "issuance_pending"
+	RegisteredAgentChainRecordStatusKeyRotationPending RegisteredAgentChainRecordStatus = "key_rotation_pending"
+	RegisteredAgentChainRecordStatusRetired            RegisteredAgentChainRecordStatus = "retired"
+	RegisteredAgentChainRecordStatusRetirementPending  RegisteredAgentChainRecordStatus = "retirement_pending"
+	RegisteredAgentChainRecordStatusRevocationPending  RegisteredAgentChainRecordStatus = "revocation_pending"
+	RegisteredAgentChainRecordStatusRevoked            RegisteredAgentChainRecordStatus = "revoked"
 )
 
-// Valid indicates whether the value is a known member of the ManagedMode enum.
-func (e ManagedMode) Valid() bool {
+// Valid indicates whether the value is a known member of the RegisteredAgentChainRecordStatus enum.
+func (e RegisteredAgentChainRecordStatus) Valid() bool {
 	switch e {
-	case ManagedModeDnsid:
+	case RegisteredAgentChainRecordStatusActive:
 		return true
-	case ManagedModeSelf:
+	case RegisteredAgentChainRecordStatusIssuancePending:
+		return true
+	case RegisteredAgentChainRecordStatusKeyRotationPending:
+		return true
+	case RegisteredAgentChainRecordStatusRetired:
+		return true
+	case RegisteredAgentChainRecordStatusRetirementPending:
+		return true
+	case RegisteredAgentChainRecordStatusRevocationPending:
+		return true
+	case RegisteredAgentChainRecordStatusRevoked:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for ProtocolRevocationReason.
+// Defines values for RevocationReason.
 const (
-	ProtocolRevocationReasonCessationOfOperation ProtocolRevocationReason = "cessationOfOperation"
-	ProtocolRevocationReasonKeyCompromise        ProtocolRevocationReason = "keyCompromise"
-	ProtocolRevocationReasonPolicyViolation      ProtocolRevocationReason = "policyViolation"
-	ProtocolRevocationReasonSuperseded           ProtocolRevocationReason = "superseded"
+	RevocationReasonCessationOfOperation RevocationReason = "cessationOfOperation"
+	RevocationReasonKeyCompromise        RevocationReason = "keyCompromise"
+	RevocationReasonPolicyViolation      RevocationReason = "policyViolation"
+	RevocationReasonSuperseded           RevocationReason = "superseded"
 )
 
-// Valid indicates whether the value is a known member of the ProtocolRevocationReason enum.
-func (e ProtocolRevocationReason) Valid() bool {
+// Valid indicates whether the value is a known member of the RevocationReason enum.
+func (e RevocationReason) Valid() bool {
 	switch e {
-	case ProtocolRevocationReasonCessationOfOperation:
+	case RevocationReasonCessationOfOperation:
 		return true
-	case ProtocolRevocationReasonKeyCompromise:
+	case RevocationReasonKeyCompromise:
 		return true
-	case ProtocolRevocationReasonPolicyViolation:
+	case RevocationReasonPolicyViolation:
 		return true
-	case ProtocolRevocationReasonSuperseded:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for ProtocolStatus.
-const (
-	ProtocolStatusACTIVE       ProtocolStatus = "ACTIVE"
-	ProtocolStatusPENDING      ProtocolStatus = "PENDING"
-	ProtocolStatusPROVISIONING ProtocolStatus = "PROVISIONING"
-	ProtocolStatusRETIRED      ProtocolStatus = "RETIRED"
-	ProtocolStatusREVOKED      ProtocolStatus = "REVOKED"
-	ProtocolStatusVERIFYING    ProtocolStatus = "VERIFYING"
-)
-
-// Valid indicates whether the value is a known member of the ProtocolStatus enum.
-func (e ProtocolStatus) Valid() bool {
-	switch e {
-	case ProtocolStatusACTIVE:
-		return true
-	case ProtocolStatusPENDING:
-		return true
-	case ProtocolStatusPROVISIONING:
-		return true
-	case ProtocolStatusRETIRED:
-		return true
-	case ProtocolStatusREVOKED:
-		return true
-	case ProtocolStatusVERIFYING:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for RegistryStatus.
-const (
-	RegistryStatusCANCELLED    RegistryStatus = "CANCELLED"
-	RegistryStatusERROR        RegistryStatus = "ERROR"
-	RegistryStatusPENDING      RegistryStatus = "PENDING"
-	RegistryStatusPROVISIONING RegistryStatus = "PROVISIONING"
-	RegistryStatusREADY        RegistryStatus = "READY"
-	RegistryStatusREJECTED     RegistryStatus = "REJECTED"
-	RegistryStatusRETIRED      RegistryStatus = "RETIRED"
-	RegistryStatusREVOKED      RegistryStatus = "REVOKED"
-	RegistryStatusVERIFICATION RegistryStatus = "VERIFICATION"
-	RegistryStatusVERIFIED     RegistryStatus = "VERIFIED"
-)
-
-// Valid indicates whether the value is a known member of the RegistryStatus enum.
-func (e RegistryStatus) Valid() bool {
-	switch e {
-	case RegistryStatusCANCELLED:
-		return true
-	case RegistryStatusERROR:
-		return true
-	case RegistryStatusPENDING:
-		return true
-	case RegistryStatusPROVISIONING:
-		return true
-	case RegistryStatusREADY:
-		return true
-	case RegistryStatusREJECTED:
-		return true
-	case RegistryStatusRETIRED:
-		return true
-	case RegistryStatusREVOKED:
-		return true
-	case RegistryStatusVERIFICATION:
-		return true
-	case RegistryStatusVERIFIED:
+	case RevocationReasonSuperseded:
 		return true
 	default:
 		return false
@@ -196,39 +169,31 @@ func (e RegistryStatus) Valid() bool {
 
 // Defines values for SubmissionState.
 const (
-	SubmissionStateAccepted   SubmissionState = "accepted"
-	SubmissionStateSubmitting SubmissionState = "submitting"
+	SubmissionStateLogged SubmissionState = "logged"
+	SubmissionStateQueued SubmissionState = "queued"
 )
 
 // Valid indicates whether the value is a known member of the SubmissionState enum.
 func (e SubmissionState) Valid() bool {
 	switch e {
-	case SubmissionStateAccepted:
+	case SubmissionStateLogged:
 		return true
-	case SubmissionStateSubmitting:
+	case SubmissionStateQueued:
 		return true
 	default:
 		return false
 	}
 }
 
-// Agent One agent as the list route returns it.
+// Agent A registration of a name: what every agent route answers. A name
+// registered again after its agent ended is a new agent with a new
+// `stream_id`.
 type Agent struct {
-	CreatedAt     time.Time `json:"created_at"`
-	Domain        string    `json:"domain"`
-	DomainDisplay string    `json:"domain_display"`
-	Id            string    `json:"id"`
+	// Cancelled True when the registration ended before its ISSUANCE was
+	// submitted. The log holds nothing for a cancelled agent; it is
+	// REVOKED with `cessationOfOperation`.
+	Cancelled bool `json:"cancelled"`
 
-	// Status The agent's status in the registry's own names, which the SDK keeps
-	// as its registry status: READY is the specification's ACTIVE and
-	// VERIFICATION its PROVISIONING. `protocolStatus` carries the
-	// specification's state.
-	Status    RegistryStatus `json:"status"`
-	UpdatedAt time.Time      `json:"updated_at"`
-}
-
-// AgentDetail defines model for AgentDetail.
-type AgentDetail struct {
 	// ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
 	ChainHead *ChainHead `json:"chain_head,omitempty"`
 
@@ -241,39 +206,33 @@ type AgentDetail struct {
 	// has no entry, before its ISSUANCE is submitted or after a
 	// cancel. A client can poll this field instead of resubmitting the
 	// entry.
-	ChainRecordStatus *AgentDetailChainRecordStatus `json:"chain_record_status,omitempty"`
-	CreatedAt         time.Time                     `json:"created_at"`
+	ChainRecordStatus *AgentChainRecordStatus `json:"chain_record_status,omitempty"`
+	CreatedAt         time.Time               `json:"created_at"`
+	DisplayName       *string                 `json:"display_name,omitempty"`
 
-	// DnsPublished Whether the registry has published the agent's record and JWKS
-	// into the managed zone. False for a self-managed agent.
-	DnsPublished  bool   `json:"dns_published"`
-	Domain        string `json:"domain"`
-	DomainDisplay string `json:"domain_display"`
-	Id            string `json:"id"`
+	// DnsPublished Whether the agent's state calls for its record in DNS: true
+	// when ACTIVE, and when PROVISIONING with its ISSUANCE submitted.
+	DnsPublished bool   `json:"dns_published"`
+	Fqdn         string `json:"fqdn"`
 
-	// Managed `dnsid` when the registry hosts the agent's documents and publishes
-	// its record; `self` when the domain owner does.
-	Managed ManagedMode `json:"managed"`
-	Name    *string     `json:"name,omitempty"`
+	// FqdnDisplay The Unicode form of `fqdn`.
+	FqdnDisplay      string    `json:"fqdn_display"`
+	LastTransitionAt time.Time `json:"last_transition_at"`
 
-	// ProtocolStatus The specification's state together with its transition metadata.
-	ProtocolStatus *AgentProtocolStatus `json:"protocolStatus,omitempty"`
+	// Record The values of the agent's `_dnsid` record, keyed by the tag each fills.
+	Record Record `json:"record"`
 
-	// PublicationConfig The values the registry uses when it builds the agent's `_dnsid` record.
-	PublicationConfig PublicationConfig `json:"publication_config"`
-	RevocationReason  *string           `json:"revocation_reason,omitempty"`
-	RevokedAt         *time.Time        `json:"revoked_at,omitempty"`
+	// RevocationReason The specification's revocation reason codes.
+	RevocationReason *RevocationReason `json:"revocation_reason,omitempty"`
 
-	// Status The agent's status in the registry's own names, which the SDK keeps
-	// as its registry status: READY is the specification's ACTIVE and
-	// VERIFICATION its PROVISIONING. `protocolStatus` carries the
-	// specification's state.
-	Status    RegistryStatus `json:"status"`
-	StatusUrl string         `json:"status_url"`
-	UpdatedAt time.Time      `json:"updated_at"`
+	// State The specification's lifecycle state.
+	State AgentState `json:"state"`
+
+	// StreamId The agent's stream in the log, the part of `record.lr` after `#`.
+	StreamId string `json:"stream_id"`
 }
 
-// AgentDetailChainRecordStatus Where the agent's log entries stand: `issuance_pending`,
+// AgentChainRecordStatus Where the agent's log entries stand: `issuance_pending`,
 // `key_rotation_pending`, `revocation_pending` or
 // `retirement_pending` while the registry
 // holds that entry and has not finished it, named for the last one
@@ -282,7 +241,7 @@ type AgentDetail struct {
 // has no entry, before its ISSUANCE is submitted or after a
 // cancel. A client can poll this field instead of resubmitting the
 // entry.
-type AgentDetailChainRecordStatus string
+type AgentChainRecordStatus string
 
 // AgentListResponse defines model for AgentListResponse.
 type AgentListResponse struct {
@@ -292,16 +251,8 @@ type AgentListResponse struct {
 	NextCursor *string `json:"next_cursor,omitempty"`
 }
 
-// AgentProtocolStatus The specification's state together with its transition metadata.
-type AgentProtocolStatus struct {
-	LastTransitionAt time.Time `json:"lastTransitionAt"`
-
-	// RevocationReason The specification's revocation reason codes.
-	RevocationReason *ProtocolRevocationReason `json:"revocationReason,omitempty"`
-
-	// State The specification's lifecycle state.
-	State ProtocolStatus `json:"state"`
-}
+// AgentState The specification's lifecycle state.
+type AgentState string
 
 // ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
 type ChainHead struct {
@@ -320,7 +271,7 @@ type ChainHead struct {
 	Type LogEventType `json:"type"`
 }
 
-// CreateAgentRequest The SDK's registration request.
+// CreateAgentRequest defines model for CreateAgentRequest.
 type CreateAgentRequest struct {
 	// CapabilitiesUrl An optional HTTPS URL to the agent's capabilities document,
 	// published in the record's `cu` tag. It must be absolute, with no
@@ -328,20 +279,15 @@ type CreateAgentRequest struct {
 	// stored as sent and never fetched.
 	CapabilitiesUrl *string `json:"capabilities_url,omitempty"`
 
-	// Domain Required for a self-managed agent. Optional for a managed agent,
-	// which otherwise receives a name under the managed zone; when
-	// given, it must be under the managed zone.
-	Domain *string `json:"domain,omitempty"`
+	// DisplayName An optional display name. Metadata only; it is not published.
+	DisplayName *string `json:"display_name,omitempty"`
 
-	// Managed True for a managed agent (the default), false for self-managed.
-	Managed *bool `json:"managed,omitempty"`
+	// Fqdn The name to register, at or under a zone the registry holds.
+	// Without it the registry assigns a name under its default zone.
+	Fqdn *string `json:"fqdn,omitempty"`
 
-	// Name An optional display name. Metadata only; it is not published.
-	Name *string `json:"name,omitempty"`
-
-	// PublicKey The operational public key as a JWK. Required for a managed agent;
-	// optional for a self-managed agent, whose key is fetched from its
-	// JWKS during verification.
+	// PublicKey The operational public key as a JWK. A request without one is
+	// 400 `invalid_public_key`.
 	//
 	// This server accepts a public Ed25519 key (`kty` OKP, `crv`
 	// Ed25519) whose point is canonical and not of small order. The
@@ -352,35 +298,9 @@ type CreateAgentRequest struct {
 	PublicKey *map[string]interface{} `json:"public_key,omitempty"`
 }
 
-// CreatedAgent defines model for CreatedAgent.
-type CreatedAgent struct {
-	Domain string `json:"domain"`
-
-	// DomainDisplay The Unicode form of the domain.
-	DomainDisplay string `json:"domain_display"`
-	Id            string `json:"id"`
-
-	// IssuanceEntry The agent's prepared ISSUANCE entry in standard base64: the same
-	// `PreparedEntry` bytes the prepare route answers, which the agent
-	// decodes, countersigns without re-encoding and submits to the
-	// events route.
-	IssuanceEntry []byte  `json:"issuance_entry"`
-	Name          *string `json:"name,omitempty"`
-
-	// PublicationConfig The values the registry uses when it builds the agent's `_dnsid` record.
-	PublicationConfig PublicationConfig `json:"publication_config"`
-
-	// Status The agent's status in the registry's own names, which the SDK keeps
-	// as its registry status: READY is the specification's ACTIVE and
-	// VERIFICATION its PROVISIONING. `protocolStatus` carries the
-	// specification's state.
-	Status    RegistryStatus `json:"status"`
-	StatusUrl string         `json:"status_url"`
-}
-
 // ErrorResponse defines model for ErrorResponse.
 type ErrorResponse struct {
-	// Error A stable code, such as `self_managed_disabled`.
+	// Error A stable code, such as `wrong_state`.
 	Error string `json:"error"`
 
 	// Message Human-readable detail.
@@ -395,24 +315,8 @@ type HealthResponse struct {
 // HealthResponseStatus defines model for HealthResponse.Status.
 type HealthResponseStatus string
 
-// LifecycleResponse defines model for LifecycleResponse.
-type LifecycleResponse struct {
-	Id string `json:"id"`
-
-	// Status The agent's status in the registry's own names, which the SDK keeps
-	// as its registry status: READY is the specification's ACTIVE and
-	// VERIFICATION its PROVISIONING. `protocolStatus` carries the
-	// specification's state.
-	Status     RegistryStatus `json:"status"`
-	StatusNote *string        `json:"status_note,omitempty"`
-}
-
 // LogEventType defines model for LogEventType.
 type LogEventType string
-
-// ManagedMode `dnsid` when the registry hosts the agent's documents and publishes
-// its record; `self` when the domain owner does.
-type ManagedMode string
 
 // PrepareKeyRotationRequest defines model for PrepareKeyRotationRequest.
 type PrepareKeyRotationRequest struct {
@@ -432,42 +336,96 @@ type PrepareKeyRotationRequest struct {
 // contract.
 type PreparedEntry = json.RawMessage
 
-// ProtocolRevocationReason The specification's revocation reason codes.
-type ProtocolRevocationReason string
+// Record The values of the agent's `_dnsid` record, keyed by the tag each fills.
+type Record struct {
+	// Cu The capabilities document's URL, present when the registration gave one.
+	Cu *string `json:"cu,omitempty"`
 
-// ProtocolStatus The specification's lifecycle state.
-type ProtocolStatus string
+	// Ek The entity key document's URL.
+	Ek string `json:"ek"`
 
-// PublicationConfig The values the registry uses when it builds the agent's `_dnsid` record.
-type PublicationConfig struct {
-	CapabilitiesUrl *string `json:"capabilities_url,omitempty"`
+	// Gi The governance identifier, the entity that answers for the agent.
+	Gi string `json:"gi"`
 
-	// EkUrl The entity key JWKS URL (`ek`).
-	EkUrl        string `json:"ek_url"`
-	GovernanceId string `json:"governance_id"`
+	// Ku The operational key document's URL.
+	Ku string `json:"ku"`
 
-	// KuUrl The operational key JWKS URL (`ku`).
-	KuUrl string `json:"ku_url"`
+	// Lr The log reference of the agent's stream.
+	Lr string `json:"lr"`
 
-	// LogRef The log reference (`lr`).
-	LogRef         string  `json:"log_ref"`
-	MaxKeyAge      *string `json:"max_key_age,omitempty"`
-	PublishProfile string  `json:"publish_profile"`
-
-	// StatusUrl The status service URL (`su`).
-	StatusUrl string `json:"status_url"`
+	// Su The status document's URL.
+	Su string `json:"su"`
 }
 
-// RegistryStatus The agent's status in the registry's own names, which the SDK keeps
-// as its registry status: READY is the specification's ACTIVE and
-// VERIFICATION its PROVISIONING. `protocolStatus` carries the
-// specification's state.
-type RegistryStatus string
+// RegisteredAgent The agent a registration created, with its prepared ISSUANCE entry.
+type RegisteredAgent struct {
+	// Cancelled True when the registration ended before its ISSUANCE was
+	// submitted. The log holds nothing for a cancelled agent; it is
+	// REVOKED with `cessationOfOperation`.
+	Cancelled bool `json:"cancelled"`
+
+	// ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
+	ChainHead *ChainHead `json:"chain_head,omitempty"`
+
+	// ChainRecordStatus Where the agent's log entries stand: `issuance_pending`,
+	// `key_rotation_pending`, `revocation_pending` or
+	// `retirement_pending` while the registry
+	// holds that entry and has not finished it, named for the last one
+	// when several wait; `active`, `revoked` or `retired` once
+	// `chain_head` is the agent's last entry; absent while the agent
+	// has no entry, before its ISSUANCE is submitted or after a
+	// cancel. A client can poll this field instead of resubmitting the
+	// entry.
+	ChainRecordStatus *RegisteredAgentChainRecordStatus `json:"chain_record_status,omitempty"`
+	CreatedAt         time.Time                         `json:"created_at"`
+	DisplayName       *string                           `json:"display_name,omitempty"`
+
+	// DnsPublished Whether the agent's state calls for its record in DNS: true
+	// when ACTIVE, and when PROVISIONING with its ISSUANCE submitted.
+	DnsPublished bool   `json:"dns_published"`
+	Fqdn         string `json:"fqdn"`
+
+	// FqdnDisplay The Unicode form of `fqdn`.
+	FqdnDisplay string `json:"fqdn_display"`
+
+	// IssuanceEntry The agent's prepared ISSUANCE entry in standard base64: the same
+	// `PreparedEntry` bytes the prepare route answers, which the agent
+	// decodes, countersigns without re-encoding and submits to the
+	// entries route.
+	IssuanceEntry    []byte    `json:"issuance_entry"`
+	LastTransitionAt time.Time `json:"last_transition_at"`
+
+	// Record The values of the agent's `_dnsid` record, keyed by the tag each fills.
+	Record Record `json:"record"`
+
+	// RevocationReason The specification's revocation reason codes.
+	RevocationReason *RevocationReason `json:"revocation_reason,omitempty"`
+
+	// State The specification's lifecycle state.
+	State AgentState `json:"state"`
+
+	// StreamId The agent's stream in the log, the part of `record.lr` after `#`.
+	StreamId string `json:"stream_id"`
+}
+
+// RegisteredAgentChainRecordStatus Where the agent's log entries stand: `issuance_pending`,
+// `key_rotation_pending`, `revocation_pending` or
+// `retirement_pending` while the registry
+// holds that entry and has not finished it, named for the last one
+// when several wait; `active`, `revoked` or `retired` once
+// `chain_head` is the agent's last entry; absent while the agent
+// has no entry, before its ISSUANCE is submitted or after a
+// cancel. A client can poll this field instead of resubmitting the
+// entry.
+type RegisteredAgentChainRecordStatus string
+
+// RevocationReason The specification's revocation reason codes.
+type RevocationReason string
 
 // RevokeRequest defines model for RevokeRequest.
 type RevokeRequest struct {
 	// Reason The specification's revocation reason codes.
-	Reason ProtocolRevocationReason `json:"reason"`
+	Reason RevocationReason `json:"reason"`
 }
 
 // SubmissionResult defines model for SubmissionResult.
@@ -475,13 +433,13 @@ type SubmissionResult struct {
 	// EntryHash The lowercase hex SHA-256 of the exact bytes submitted.
 	EntryHash string `json:"entry_hash"`
 
-	// Index The entry's index in the log; present when `state` is `accepted`.
+	// Index The entry's index in the log; present when `state` is `logged`.
 	Index *uint64 `json:"index,omitempty"`
 
-	// KeyId The new key's `kid`; present when an accepted entry is a KEY_ROTATION.
+	// KeyId The new key's `kid`; present when a logged entry is a KEY_ROTATION.
 	KeyId *string `json:"key_id,omitempty"`
 
-	// Lr The entry's final event reference; present when `state` is `accepted`.
+	// Lr The entry's final event reference; present when `state` is `logged`.
 	Lr    *string         `json:"lr,omitempty"`
 	State SubmissionState `json:"state"`
 }
@@ -498,6 +456,9 @@ type VersionResponse struct {
 // Fqdn defines model for fqdn.
 type Fqdn = string
 
+// StreamId defines model for stream_id.
+type StreamId = string
+
 // BadRequest defines model for BadRequest.
 type BadRequest = ErrorResponse
 
@@ -506,6 +467,9 @@ type Error = ErrorResponse
 
 // Forbidden defines model for Forbidden.
 type Forbidden = ErrorResponse
+
+// LifecycleConflict defines model for LifecycleConflict.
+type LifecycleConflict = ErrorResponse
 
 // NotFound defines model for NotFound.
 type NotFound = ErrorResponse
@@ -525,14 +489,41 @@ type ListAgentsParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// CancelAgentParams defines parameters for CancelAgent.
+type CancelAgentParams struct {
+	// StreamId The registration the request means. When given and not the
+	// name's current agent's `stream_id`, the request is refused with
+	// 409 `wrong_state` and changes nothing, so a retry cannot end a
+	// newer registration of the same name.
+	StreamId *StreamId `form:"stream_id,omitempty" json:"stream_id,omitempty"`
+}
+
+// RetireAgentParams defines parameters for RetireAgent.
+type RetireAgentParams struct {
+	// StreamId The registration the request means. When given and not the
+	// name's current agent's `stream_id`, the request is refused with
+	// 409 `wrong_state` and changes nothing, so a retry cannot end a
+	// newer registration of the same name.
+	StreamId *StreamId `form:"stream_id,omitempty" json:"stream_id,omitempty"`
+}
+
+// RevokeAgentParams defines parameters for RevokeAgent.
+type RevokeAgentParams struct {
+	// StreamId The registration the request means. When given and not the
+	// name's current agent's `stream_id`, the request is refused with
+	// 409 `wrong_state` and changes nothing, so a retry cannot end a
+	// newer registration of the same name.
+	StreamId *StreamId `form:"stream_id,omitempty" json:"stream_id,omitempty"`
+}
+
 // CreateAgentJSONRequestBody defines body for CreateAgent for application/json ContentType.
 type CreateAgentJSONRequestBody = CreateAgentRequest
+
+// SubmitEntryJSONRequestBody defines body for SubmitEntry for application/json ContentType.
+type SubmitEntryJSONRequestBody = PreparedEntry
 
 // PrepareKeyRotationJSONRequestBody defines body for PrepareKeyRotation for application/json ContentType.
 type PrepareKeyRotationJSONRequestBody = PrepareKeyRotationRequest
 
 // RevokeAgentJSONRequestBody defines body for RevokeAgent for application/json ContentType.
 type RevokeAgentJSONRequestBody = RevokeRequest
-
-// SubmitPreparedEventJSONRequestBody defines body for SubmitPreparedEvent for application/json ContentType.
-type SubmitPreparedEventJSONRequestBody = PreparedEntry
