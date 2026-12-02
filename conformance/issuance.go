@@ -41,12 +41,19 @@ func issuancePreparePath(fqdn string) string {
 	return "/v2/agent/" + url.PathEscape(fqdn) + "/prepare/issuance"
 }
 
-func eventsPath(fqdn string) string {
-	return "/v2/agent/" + url.PathEscape(fqdn) + "/tlog/events"
+func entriesPath(fqdn string) string {
+	return "/v2/agent/" + url.PathEscape(fqdn) + "/entries"
 }
 
-// registeredAt reads the agent's status, keeps its publication_config
-// and returns its created_at in UTC.
+// The entries route's submission states. dnsid-go's client names them
+// for the earlier contract, so the runner names them here.
+const (
+	submissionQueued dnsid.SubmissionState = "queued"
+	submissionLogged dnsid.SubmissionState = "logged"
+)
+
+// registeredAt reads the agent, keeps its record and returns its
+// created_at in UTC.
 func (w *world) registeredAt(ctx context.Context) (time.Time, error) {
 	if err := w.readOwnStatus(ctx); err != nil {
 		return time.Time{}, err
@@ -54,7 +61,7 @@ func (w *world) registeredAt(ctx context.Context) (time.Time, error) {
 	if err := w.answers(http.StatusOK); err != nil {
 		return time.Time{}, err
 	}
-	w.publication, _ = w.body["publication_config"].(map[string]any)
+	w.publication, _ = w.body["record"].(map[string]any)
 	raw, _ := w.body["created_at"].(string)
 	createdAt, err := time.Parse(time.RFC3339Nano, raw)
 	if err != nil {
@@ -93,7 +100,7 @@ func (w *world) holdsCarriedEntry(ctx context.Context) error {
 // readPrepared reads the prepare route, which answers the entry kept
 // since the registration.
 func (w *world) readPrepared(ctx context.Context) error {
-	path := issuancePreparePath(w.agent.domain)
+	path := issuancePreparePath(w.agent.fqdn)
 	status, header, raw, err := TargetFrom(ctx).Get(ctx, path)
 	return w.sent("GET "+path, status, header, raw, err)
 }
@@ -138,8 +145,8 @@ func (w *world) checkPrepared(what string, raw []byte) (dnsidlog.LogEvent, strin
 	if _, err := c2sptlog.ParseReference(lr); err != nil {
 		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry naming lr %q, which is not a c2sp-tlog reference: %w", what, lr, err)
 	}
-	if published, _ := w.publication["log_ref"].(string); published != "" && published != lr {
-		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry naming lr %q, want the published publication_config.log_ref %q", what, lr, published)
+	if published, _ := w.publication["lr"].(string); published != "" && published != lr {
+		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry naming lr %q, want the record.lr %q", what, lr, published)
 	}
 	client, err := c2sptlog.New(lr)
 	if err != nil {
@@ -156,13 +163,13 @@ func (w *world) checkPrepared(what string, raw []byte) (dnsidlog.LogEvent, strin
 	if event.Type != dnsidlog.LogEventIssuance {
 		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned a %s entry, want ISSUANCE", what, event.Type)
 	}
-	if event.Domain != w.agent.domain {
-		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry for %q, want the agent %q", what, event.Domain, w.agent.domain)
+	if event.Domain != w.agent.fqdn {
+		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry for %q, want the agent %q", what, event.Domain, w.agent.fqdn)
 	}
 	if event.GovernanceID == "" {
 		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry that names no governanceId", what)
 	}
-	if entity, _ := w.publication["governance_id"].(string); entity != "" && event.GovernanceID != entity {
+	if entity, _ := w.publication["gi"].(string); entity != "" && event.GovernanceID != entity {
 		return dnsidlog.LogEvent{}, "", fmt.Errorf("%s returned an entry naming governanceId %q, want the published %q", what, event.GovernanceID, entity)
 	}
 	registered, err := w.agent.thumbprint()
@@ -208,9 +215,9 @@ func (w *world) countersign(ctx context.Context) ([]byte, error) {
 	return entry, nil
 }
 
-// submit posts entry to the events route.
+// submit posts entry to the entries route.
 func (w *world) submit(ctx context.Context, entry []byte) error {
-	path := eventsPath(w.agent.domain)
+	path := entriesPath(w.agent.fqdn)
 	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, entry)
 	return w.sent("POST "+path, status, header, raw, err)
 }
@@ -280,17 +287,17 @@ func (w *world) submitSelfPrepared(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	lr, _ := w.publication["log_ref"].(string)
+	lr, _ := w.publication["lr"].(string)
 	if lr == "" {
-		return errors.New("the status published no publication_config.log_ref to prepare an entry for")
+		return errors.New("the agent route reported no record.lr to prepare an entry for")
 	}
 	client, err := c2sptlog.New(lr)
 	if err != nil {
-		return fmt.Errorf("the published log_ref %q: %w", lr, err)
+		return fmt.Errorf("the record.lr %q: %w", lr, err)
 	}
 	prepared, err := client.PrepareEvent(dnsidlog.LogEvent{
 		Type:                        dnsidlog.LogEventIssuance,
-		Domain:                      w.agent.domain,
+		Domain:                      w.agent.fqdn,
 		Timestamp:                   createdAt.Truncate(time.Second),
 		GovernanceID:                w.entity,
 		InitialOperationalPublicKey: w.agent.keys.JWK(),
@@ -310,9 +317,8 @@ func (w *world) submitSelfPrepared(ctx context.Context) error {
 	return w.submit(ctx, entry)
 }
 
-// answersAccepted checks the events route's answer the way dnsid-go's
-// client reads it: the status is want, the body is a submission result
-// in state accepted whose entry_hash is the SHA-256 of the bytes
+// answersAccepted checks the entries route's answer: the status is want,
+// the body is a submission result in state logged whose entry_hash is the SHA-256 of the bytes
 // submitted, with an index and a final event reference into the stream
 // the preparation was bound to at that index. It keeps the result.
 func (w *world) answersAccepted(want int) error {
@@ -326,8 +332,8 @@ func (w *world) answersAccepted(want int) error {
 	if err := json.Unmarshal(w.raw, &result); err != nil {
 		return fmt.Errorf("%s returned a body that is not a submission result: %w", w.what, err)
 	}
-	if result.State != dnsid.SubmissionStateAccepted {
-		return fmt.Errorf("%s returned state %q, want %q", w.what, result.State, dnsid.SubmissionStateAccepted)
+	if result.State != submissionLogged {
+		return fmt.Errorf("%s returned state %q, want %q", w.what, result.State, submissionLogged)
 	}
 	if hash := dnsidcrypto.EntryHash(w.entry); result.EntryHash != hash {
 		return fmt.Errorf("%s returned entry_hash %q, want %s, the SHA-256 of the entry submitted", w.what, result.EntryHash, hash)
@@ -362,11 +368,11 @@ func finalRef(what, field, lr string, stream c2sptlog.Reference, index uint64) e
 	return nil
 }
 
-// answersSubmitting checks the events route's acknowledgement the way
-// dnsid-go's client reads it: the status is want, the body is a
-// submission result in state submitting whose entry_hash is the SHA-256
-// of the bytes submitted, with no index and no lr yet.
-func (w *world) answersSubmitting(want int) error {
+// answersQueued checks the entries route's acknowledgement: the status
+// is want, the body is a submission result in state queued whose
+// entry_hash is the SHA-256 of the bytes submitted, with no index and no
+// lr yet.
+func (w *world) answersQueued(want int) error {
 	if err := w.answers(want); err != nil {
 		return err
 	}
@@ -377,14 +383,14 @@ func (w *world) answersSubmitting(want int) error {
 	if err := json.Unmarshal(w.raw, &result); err != nil {
 		return fmt.Errorf("%s returned a body that is not a submission result: %w", w.what, err)
 	}
-	if result.State != dnsid.SubmissionStateSubmitting {
-		return fmt.Errorf("%s returned state %q, want %q", w.what, result.State, dnsid.SubmissionStateSubmitting)
+	if result.State != submissionQueued {
+		return fmt.Errorf("%s returned state %q, want %q", w.what, result.State, submissionQueued)
 	}
 	if hash := dnsidcrypto.EntryHash(w.entry); result.EntryHash != hash {
 		return fmt.Errorf("%s returned entry_hash %q, want %s, the SHA-256 of the entry submitted", w.what, result.EntryHash, hash)
 	}
 	if result.Index != nil || result.LogRef != "" {
-		return fmt.Errorf("%s returned an index or an lr with state submitting", w.what)
+		return fmt.Errorf("%s returned an index or an lr with state queued", w.what)
 	}
 	return nil
 }
@@ -466,7 +472,7 @@ func (w *world) headIsLastEntry(ctx context.Context) error {
 	if !bytes.Equal(last.Entry, w.entry) {
 		return fmt.Errorf("the %s at index %d under %s is not the entry the runner submitted", head.Type, last.Index, w.tlog.LogPrefix)
 	}
-	w.submission = &dnsid.SubmissionResult{State: dnsid.SubmissionStateAccepted, EntryHash: dnsidcrypto.EntryHash(w.entry), Index: head.Index, LogRef: head.LR}
+	w.submission = &dnsid.SubmissionResult{State: submissionLogged, EntryHash: dnsidcrypto.EntryHash(w.entry), Index: head.Index, LogRef: head.LR}
 	return nil
 }
 
@@ -508,7 +514,7 @@ func (w *world) activated(ctx context.Context) error {
 	if err := w.countersignAndSubmit(ctx); err != nil {
 		return err
 	}
-	if err := w.answersSubmitting(http.StatusAccepted); err != nil {
+	if err := w.answersQueued(http.StatusAccepted); err != nil {
 		return err
 	}
 	if err := w.readStatusUntilHead(ctx, string(dnsidlog.LogEventIssuance)); err != nil {

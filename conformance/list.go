@@ -16,15 +16,12 @@ package conformance
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
-
-	dnsid "github.com/dnsid-ai/dnsid-go"
 )
 
 // listPath is the reference API's list route: the registration route, read.
@@ -35,15 +32,15 @@ const listPath = registerPath
 // fails the scenario rather than running it forever.
 const maxListPages = 200
 
-// listItemFields are the members of the contract's Agent schema, which
-// every entry of a page must carry.
-var listItemFields = []string{"id", "domain", "domain_display", "status", "created_at", "updated_at"}
+// listItemFields are the required members of the contract's Agent
+// schema, which every entry of a page must carry.
+var listItemFields = []string{"fqdn", "fqdn_display", "stream_id", "state", "cancelled", "last_transition_at", "created_at", "record"}
 
 // registeredSecond registers another managed agent with a fresh key, so
 // the registry holds at least two, and keeps the first as the agent the
 // scenario plays.
 func (w *world) registeredSecond(ctx context.Context) error {
-	if w.agent == nil || w.agent.domain == "" {
+	if w.agent == nil || w.agent.fqdn == "" {
 		return errors.New("no agent is registered yet to register a second beside")
 	}
 	first := w.agent
@@ -111,13 +108,13 @@ func (w *world) readListUntilFound(ctx context.Context) error {
 			return err
 		}
 		for _, item := range items {
-			if id, _ := item["id"].(string); id == w.agent.id {
+			if fqdn, _ := item["fqdn"].(string); fqdn == w.agent.fqdn {
 				w.listed = item
 				return nil
 			}
 		}
 		if next == "" {
-			return fmt.Errorf("the agent %s is on none of the %d pages of %s", w.agent.id, page, listPath)
+			return fmt.Errorf("the agent %s is on none of the %d pages of %s", w.agent.fqdn, page, listPath)
 		}
 		cursor = next
 	}
@@ -125,22 +122,22 @@ func (w *world) readListUntilFound(ctx context.Context) error {
 }
 
 // listedWith checks the entry readListUntilFound found: the agent's
-// domain as registered and the given status.
-func (w *world) listedWith(status string) error {
+// stream as registered and the given state.
+func (w *world) listedWith(state string) error {
 	if w.listed == nil {
 		return errors.New("no entry for the agent has been found: the list must be read first")
 	}
-	if domain, _ := w.listed["domain"].(string); domain != w.agent.domain {
-		return fmt.Errorf("the list entry for %s has domain %q, want %q as registered", w.agent.id, domain, w.agent.domain)
+	if stream, _ := w.listed["stream_id"].(string); stream != w.agent.streamID {
+		return fmt.Errorf("the list entry for %s has stream_id %q, want %q as registered", w.agent.fqdn, stream, w.agent.streamID)
 	}
-	if got := fmt.Sprint(w.listed["status"]); got != status {
-		return fmt.Errorf("the list entry for %s has status %q, want %q", w.agent.id, got, status)
+	if got := fmt.Sprint(w.listed["state"]); got != state {
+		return fmt.Errorf("the list entry for %s has state %q, want %q", w.agent.fqdn, got, state)
 	}
 	return nil
 }
 
 // answersPage checks a page that is not the last: the status, n agents
-// and a next_cursor, which it keeps with the agents' ids for the next
+// and a next_cursor, which it keeps with the agents' names for the next
 // page.
 func (w *world) answersPage(want, n int) error {
 	items, cursor, err := w.listPage(want)
@@ -156,8 +153,8 @@ func (w *world) answersPage(want, n int) error {
 	w.cursor = cursor
 	w.pageIDs = w.pageIDs[:0]
 	for _, item := range items {
-		id, _ := item["id"].(string)
-		w.pageIDs = append(w.pageIDs, id)
+		fqdn, _ := item["fqdn"].(string)
+		w.pageIDs = append(w.pageIDs, fqdn)
 	}
 	return nil
 }
@@ -173,8 +170,8 @@ func (w *world) answersOtherAgents(want int) error {
 		return fmt.Errorf("%s returned no agents, want the page the cursor led to", w.what)
 	}
 	for _, item := range items {
-		if id, _ := item["id"].(string); slices.Contains(w.pageIDs, id) {
-			return fmt.Errorf("%s returned agent %q again, which the previous page listed", w.what, id)
+		if fqdn, _ := item["fqdn"].(string); slices.Contains(w.pageIDs, fqdn) {
+			return fmt.Errorf("%s returned agent %q again, which the previous page listed", w.what, fqdn)
 		}
 	}
 	return nil
@@ -218,10 +215,6 @@ func (w *world) listPage(want int) ([]map[string]any, string, error) {
 		if cursor, ok = v.(string); !ok || cursor == "" {
 			return nil, "", fmt.Errorf("%s returned a next_cursor that is not a non-empty string", w.what)
 		}
-	}
-	var page dnsid.AgentListResponse
-	if err := json.Unmarshal(w.raw, &page); err != nil {
-		return nil, "", fmt.Errorf("%s returned a page dnsid-go cannot read: %w", w.what, err)
 	}
 	return items, cursor, nil
 }

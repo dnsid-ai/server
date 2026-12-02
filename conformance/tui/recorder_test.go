@@ -94,11 +94,11 @@ func TestRecorderNoticesTheRegisteredAgent(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v2/agent" {
 			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":"a.test","domain":"a.test"}`))
+			_, _ = w.Write([]byte(`{"fqdn":"a.test"}`))
 			return
 		}
 		w.WriteHeader(http.StatusConflict)
-		_, _ = w.Write([]byte(`{"domain":"b.test"}`))
+		_, _ = w.Write([]byte(`{"fqdn":"b.test"}`))
 	}))
 	t.Cleanup(srv.Close)
 	rec := &Recorder{}

@@ -62,11 +62,11 @@ func refusal(status int, body map[string]any) *apiError {
 // With noKID set, the key is sent without its kid, the way a client that
 // does not name its keys would send it; the registry then names it.
 type agent struct {
-	keys   *dnsid.LocalKeyProvider
-	noKID  bool
-	id     string
-	domain string
-	// logRef is the publication_config.log_ref its registration answered.
+	keys     *dnsid.LocalKeyProvider
+	noKID    bool
+	fqdn     string
+	streamID string
+	// logRef is the record.lr its registration answered.
 	logRef string
 }
 
@@ -119,21 +119,21 @@ func jwkThumbprint(kp *dnsid.LocalKeyProvider) (string, error) {
 // thumbprint is the RFC 7638 thumbprint of the agent's operational key.
 func (a *agent) thumbprint() (string, error) { return jwkThumbprint(a.keys) }
 
-// registerBody is the registration request the way dnsid-go sends it:
-// managed, with the operational public key, and no domain, so the
-// registry assigns a name under its zone.
+// registerBody is the registration request: the operational public key
+// and a display name, and no fqdn, so the registry assigns a name under
+// its zone.
 func (a *agent) registerBody() (map[string]any, error) {
 	key, err := a.publicJWK()
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"managed": true, "public_key": key, "name": "conformance"}, nil
+	return map[string]any{"public_key": key, "display_name": "conformance"}, nil
 }
 
 // registerPath is the reference API's registration route.
 const registerPath = "/v2/agent"
 
-// statusPath is the reference API's status route for an agent.
-func statusPath(fqdn string) string {
-	return "/v2/agent/" + url.PathEscape(fqdn) + "/status"
+// agentPath is the reference API's agent route.
+func agentPath(fqdn string) string {
+	return "/v2/agent/" + url.PathEscape(fqdn)
 }

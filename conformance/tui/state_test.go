@@ -92,12 +92,12 @@ func stubRegistry(t *testing.T) *httptest.Server {
 	mux.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"version":"test"}`))
 	})
-	mux.HandleFunc("GET /v2/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v2/agent/{fqdn}", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != stubAgent {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"id":%q,"status":"VERIFIED","publication_config":{"ku_url":"https://a.test/.well-known/jwks.json","ek_url":"https://registry.test/.well-known/dnsid/entity.jwks","status_url":"https://test/.well-known/dnsid/status/a.test","log_ref":"c2sp-tlog:public:https://test/tlog#c3RyZWFt","governance_id":"registry.test"}}`, stubAgent)
+		_, _ = fmt.Fprintf(w, `{"fqdn":%q,"state":"PROVISIONING","cancelled":true,"record":{"ku":"https://a.test/.well-known/jwks.json","ek":"https://registry.test/.well-known/dnsid/entity.jwks","su":"https://test/.well-known/dnsid/status/a.test","lr":"c2sp-tlog:public:https://test/tlog#c3RyZWFt","gi":"registry.test"}}`, stubAgent)
 	})
 	mux.HandleFunc("GET /.well-known/dnsid/entity.jwks", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -128,7 +128,7 @@ func TestHTTPSourceReadsTheRoutesWithoutAnAgent(t *testing.T) {
 	assert.Equal(t, "health", snap.Endpoints[0].Name)
 	assert.Equal(t, http.StatusOK, snap.Endpoints[0].Status)
 	assert.Equal(t, "version", snap.Endpoints[1].Name)
-	assert.Empty(t, snap.Status)
+	assert.Empty(t, snap.State)
 	assert.False(t, snap.Taken.IsZero())
 }
 
@@ -142,9 +142,9 @@ func TestHTTPSourceFollowsTheAgentsDocuments(t *testing.T) {
 		byName[ep.Name] = ep
 		names = append(names, ep.Name)
 	}
-	assert.Equal(t, []string{"health", "version", "status", "ku", "ek", "su", "lr"}, names)
-	assert.Equal(t, http.StatusOK, byName["status"].Status)
-	assert.Equal(t, "VERIFIED", snap.Status)
+	assert.Equal(t, []string{"health", "version", "agent", "ku", "ek", "su", "lr"}, names)
+	assert.Equal(t, http.StatusOK, byName["agent"].Status)
+	assert.Equal(t, "PROVISIONING (cancelled)", snap.State)
 	assert.Equal(t, "https://a.test/.well-known/jwks.json", byName["ku"].URL)
 	assert.Equal(t, "a.test", byName["ku"].Host)
 	assert.Equal(t, http.StatusOK, byName["ku"].Status, "fetched on the agent's host")
@@ -154,11 +154,11 @@ func TestHTTPSourceFollowsTheAgentsDocuments(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, byName["lr"].Status)
 }
 
-func TestHTTPSourceReportsAStatusRouteThatDoesNotAnswer200(t *testing.T) {
+func TestHTTPSourceReportsAnAgentRouteThatDoesNotAnswer200(t *testing.T) {
 	srv := stubRegistry(t)
 	source := &HTTPSource{Target: &conformance.Target{BaseURL: srv.URL}}
 	snap := source.Snapshot(context.Background(), "b.test")
-	assert.Equal(t, "HTTP 404", snap.Status)
+	assert.Equal(t, "HTTP 404", snap.State)
 }
 
 func TestHTTPSourceNamesAnUnreachableTarget(t *testing.T) {
@@ -169,7 +169,7 @@ func TestHTTPSourceNamesAnUnreachableTarget(t *testing.T) {
 	snap := source.Snapshot(context.Background(), "")
 	require.Len(t, snap.Endpoints, 2)
 	assert.ErrorContains(t, snap.Endpoints[0].Err, "target_unreachable")
-	assert.Equal(t, "unreachable", source.Snapshot(context.Background(), stubAgent).Status)
+	assert.Equal(t, "unreachable", source.Snapshot(context.Background(), stubAgent).State)
 }
 
 // The runner's resolver is what the DNS reads go through by default.

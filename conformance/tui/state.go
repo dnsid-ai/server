@@ -40,10 +40,10 @@ type Snapshot struct {
 	// been registered yet, in which case only the routes that take no
 	// agent are read.
 	Agent string
-	// Status is the agent's status as the status route reports it, or
-	// "HTTP n" when the route answered anything but 200; "" without an
-	// agent.
-	Status    string
+	// State is the agent's state as the agent route reports it, with
+	// "(cancelled)" after a cancelled agent's, or "HTTP n" when the route
+	// answered anything but 200; "" without an agent.
+	State     string
 	Endpoints []Endpoint
 	// DNS is what the resolver serves for the agent, nil without a
 	// resolver or an agent.
@@ -106,9 +106,9 @@ type StateSource interface {
 }
 
 // HTTPSource reads the state through the registry's own HTTP surface, as
-// the steps do: the health and version routes, the agent's status, the
-// documents the status names under publication_config. Its Target is separate from the steps', so
-// these requests are not recorded as a step's.
+// the steps do: the health and version routes, the agent route, and the
+// documents it names under record. Its Target is separate from the
+// steps', so these requests are not recorded as a step's.
 type HTTPSource struct {
 	Target *conformance.Target
 	// Resolver answers the DNS reads. Nil means the Target's, and no DNS
@@ -135,25 +135,30 @@ func (s *HTTPSource) Snapshot(ctx context.Context, agent string) Snapshot {
 	if agent == "" {
 		return snap
 	}
-	status := snap.get(ctx, "status", agentsPath+url.PathEscape(agent)+"/status", s.Target.Get)
+	read := snap.get(ctx, "agent", agentsPath+url.PathEscape(agent), s.Target.Get)
 	var detail struct {
-		Status      string `json:"status"`
-		Publication struct {
-			KU     string `json:"ku_url"`
-			EK     string `json:"ek_url"`
-			SU     string `json:"status_url"`
-			LogRef string `json:"log_ref"`
-		} `json:"publication_config"`
+		State     string `json:"state"`
+		Cancelled bool   `json:"cancelled"`
+		Record    struct {
+			KU string `json:"ku"`
+			EK string `json:"ek"`
+			SU string `json:"su"`
+			LR string `json:"lr"`
+		} `json:"record"`
 	}
-	if status.Status == http.StatusOK {
-		_ = json.Unmarshal(status.Body, &detail)
-		snap.Status = detail.Status
-	} else if status.Err == nil {
-		snap.Status = "HTTP " + strconv.Itoa(status.Status)
-	} else {
-		snap.Status = "unreachable"
+	switch {
+	case read.Status == http.StatusOK:
+		_ = json.Unmarshal(read.Body, &detail)
+		snap.State = detail.State
+		if detail.Cancelled {
+			snap.State += " (cancelled)"
+		}
+	case read.Err == nil:
+		snap.State = "HTTP " + strconv.Itoa(read.Status)
+	default:
+		snap.State = "unreachable"
 	}
-	pub := detail.Publication
+	pub := detail.Record
 	if pub.KU != "" {
 		snap.get(ctx, "ku", pub.KU, s.Target.Fetch)
 	}
@@ -163,7 +168,7 @@ func (s *HTTPSource) Snapshot(ctx context.Context, agent string) Snapshot {
 	if pub.SU != "" {
 		snap.get(ctx, "su", pub.SU, s.Target.Fetch)
 	}
-	if ref, err := c2sptlog.ParseReference(pub.LogRef); err == nil {
+	if ref, err := c2sptlog.ParseReference(pub.LR); err == nil {
 		snap.get(ctx, "lr", ref.LogPrefix+"/checkpoint", s.Target.Fetch)
 	}
 	if r := s.resolver(); r != nil {

@@ -147,8 +147,8 @@ func registeredAgent(ex Exchange) string {
 		return ""
 	}
 	var body struct {
-		Domain string `json:"domain"`
+		FQDN string `json:"fqdn"`
 	}
 	_ = json.Unmarshal(ex.ResponseBody, &body)
-	return body.Domain
+	return body.FQDN
 }

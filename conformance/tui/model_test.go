@@ -156,25 +156,25 @@ func TestModelKeepsEachStepsSnapshotAndMarksAStatusChange(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	health, version := pickles[0], pickles[1]
 	at := func(h, min, sec int) time.Time { return time.Date(2026, 10, 23, h, min, sec, 0, time.UTC) }
-	m.Update(Exchange{Seq: 1, StepID: rows[0].steps[0].id, Method: http.MethodPost, URL: "http://registry.test/v2/agent", Status: 201, ResponseBody: []byte(`{"domain":"a.test"}`)})
+	m.Update(Exchange{Seq: 1, StepID: rows[0].steps[0].id, Method: http.MethodPost, URL: "http://registry.test/v2/agent", Status: 201, ResponseBody: []byte(`{"fqdn":"a.test"}`)})
 
 	m.Update(ScenarioStarted{Scenario: health})
 	m.Update(StepStarted{Scenario: health, Step: health.Steps[0]})
 	_, cmd := m.Update(Paused{Scenario: health, Step: health.Steps[0]})
 	require.NotNil(t, cmd, "the first pause reads the state, since no step has")
 	first := cmd()
-	m.Update(StepFinished{Scenario: health, Step: health.Steps[0], Status: godog.StepPassed, Snapshot: &Snapshot{Taken: at(9, 0, 1), Agent: "a.test", Status: "PENDING"}})
+	m.Update(StepFinished{Scenario: health, Step: health.Steps[0], Status: godog.StepPassed, Snapshot: &Snapshot{Taken: at(9, 0, 1), Agent: "a.test", State: "PENDING"}})
 	m.Update(first)
-	assert.Equal(t, "PENDING", rows[0].steps[0].snapshot.Status, "a read from before the step landing late does not replace the step's own")
-	assert.Equal(t, "PENDING", m.snapshot.Status)
+	assert.Equal(t, "PENDING", rows[0].steps[0].snapshot.State, "a read from before the step landing late does not replace the step's own")
+	assert.Equal(t, "PENDING", m.snapshot.State)
 	m.Update(StepStarted{Scenario: health, Step: health.Steps[1]})
 	_, cmd = m.Update(Paused{Scenario: health, Step: health.Steps[1]})
 	assert.Nil(t, cmd, "later pauses show the last step's snapshot")
-	m.Update(StepFinished{Scenario: health, Step: health.Steps[1], Status: godog.StepPassed, Snapshot: &Snapshot{Taken: at(9, 0, 2), Agent: "a.test", Status: "VERIFIED"}})
+	m.Update(StepFinished{Scenario: health, Step: health.Steps[1], Status: godog.StepPassed, Snapshot: &Snapshot{Taken: at(9, 0, 2), Agent: "a.test", State: "VERIFIED"}})
 	m.Update(ScenarioFinished{Scenario: health})
 	m.Update(ScenarioStarted{Scenario: version})
 	m.Update(StepStarted{Scenario: version, Step: version.Steps[0]})
-	m.Update(StepFinished{Scenario: version, Step: version.Steps[0], Status: godog.StepPassed, Snapshot: &Snapshot{Taken: at(9, 0, 3), Agent: "a.test", Status: "VERIFIED"}})
+	m.Update(StepFinished{Scenario: version, Step: version.Steps[0], Status: godog.StepPassed, Snapshot: &Snapshot{Taken: at(9, 0, 3), Agent: "a.test", State: "VERIFIED"}})
 	m.Update(StepStarted{Scenario: version, Step: version.Steps[1]})
 	m.Update(Paused{Scenario: version, Step: version.Steps[1]})
 
@@ -200,7 +200,7 @@ func TestModelKeepsEachStepsSnapshotAndMarksAStatusChange(t *testing.T) {
 		}
 	}
 	assert.Contains(t, view, "after When the runner reads /version", "following the run, the pane shows the state after the last finished step")
-	assert.Contains(t, view, "status VERIFIED")
+	assert.Contains(t, view, "state VERIFIED")
 	assert.Contains(t, view, "read at 09:00:03")
 
 	assert.Equal(t, paneSteps, m.focus, "switching tabs leaves the focus on the step pane")
@@ -221,7 +221,7 @@ func TestModelKeepsEachStepsSnapshotAndMarksAStatusChange(t *testing.T) {
 	require.NotNil(t, cmd)
 	m.Update(cmd())
 	assert.Same(t, m.snapshot, m.last.snapshot, "R re-reads the state the last step left")
-	assert.Equal(t, "VERIFIED", m.last.snapshot.Status)
+	assert.Equal(t, "PROVISIONING (cancelled)", m.last.snapshot.State)
 	assert.Contains(t, plain(m.View()), "after When the runner reads /version")
 }
 
@@ -232,7 +232,7 @@ func TestModelNoticesTheRegisteredAgentAndShowsTheState(t *testing.T) {
 	m := newModel(s, source, "http://registry.test", "", rows)
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 
-	m.Update(Exchange{Seq: 1, StepID: rows[0].steps[0].id, Method: http.MethodPost, URL: "http://registry.test/v2/agent", Status: 201, ResponseBody: []byte(`{"id":"a.test","domain":"a.test"}`)})
+	m.Update(Exchange{Seq: 1, StepID: rows[0].steps[0].id, Method: http.MethodPost, URL: "http://registry.test/v2/agent", Status: 201, ResponseBody: []byte(`{"fqdn":"a.test"}`)})
 	assert.Equal(t, stubAgent, m.agent)
 
 	m.Update(key("right"))
@@ -350,7 +350,7 @@ func TestModelShowsTheDNSRecords(t *testing.T) {
 	m.Update(cmd())
 	assert.Contains(t, plain(m.View()), "no agent registered yet: nothing to look up")
 
-	m.Update(Exchange{Seq: 1, StepID: rows[0].steps[0].id, Method: http.MethodPost, URL: "http://registry.test/v2/agent", Status: 201, ResponseBody: []byte(`{"id":"a.test","domain":"a.test"}`)})
+	m.Update(Exchange{Seq: 1, StepID: rows[0].steps[0].id, Method: http.MethodPost, URL: "http://registry.test/v2/agent", Status: 201, ResponseBody: []byte(`{"fqdn":"a.test"}`)})
 	_, cmd = m.Update(key("R"))
 	require.NotNil(t, cmd)
 	m.Update(cmd())

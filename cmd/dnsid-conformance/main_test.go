@@ -65,22 +65,18 @@ const (
 )
 
 // refuseRegistration judges a registration body the way the registry
-// does: 0 to create the agent, 400 for a body it cannot use and 403 for
-// a self-managed agent, so the malformed-registration outline passes.
+// does: 0 to create the agent and 400 for a body it cannot use, so the
+// malformed-registration outline passes.
 func refuseRegistration(raw []byte) int {
 	var req struct {
-		Managed         *bool           `json:"managed"`
-		Domain          string          `json:"domain"`
+		FQDN            string          `json:"fqdn"`
 		CapabilitiesURL string          `json:"capabilities_url"`
 		PublicKey       json.RawMessage `json:"public_key"`
 	}
 	if json.Unmarshal(raw, &req) != nil {
 		return http.StatusBadRequest
 	}
-	if req.Managed != nil && !*req.Managed {
-		return http.StatusForbidden
-	}
-	if name, err := dnsid.NormalizeFQDN(req.Domain); req.Domain != "" && (err != nil || !strings.HasSuffix(name, "."+zone)) {
+	if name, err := dnsid.NormalizeFQDN(req.FQDN); req.FQDN != "" && (err != nil || !strings.HasSuffix(name, "."+zone)) {
 		return http.StatusBadRequest
 	}
 	if u, err := url.Parse(req.CapabilitiesURL); req.CapabilitiesURL != "" && (err != nil || u.Scheme != "https" || u.Fragment != "") {
@@ -321,11 +317,58 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		}
 		return signed.Bytes()
 	}
-	// revoke records the revocation and answers 200 with the agent's
-	// status: REVOKED with a REVOCATION in the log once it was issued,
-	// CANCELLED with none before.
+	// agent is the agent route's answer for the one agent as it stands.
+	agent := func() map[string]any {
+		rec := stubRecord()
+		state, transition := "PROVISIONING", "2026-10-14T12:00:00Z"
+		if activated {
+			state, transition = "ACTIVE", "2026-10-14T12:01:00Z"
+		}
+		body := map[string]any{"fqdn": fqdn, "fqdn_display": fqdn, "stream_id": ref[strings.LastIndex(ref, "#")+1:], "cancelled": false,
+			"created_at": createdAt.Format(time.RFC3339), "dns_published": activated,
+			"record": map[string]any{"ku": rec.KeyURI, "ek": rec.EntityKeyURI, "su": rec.StatusURI, "lr": ref, "gi": rec.GovernanceID}}
+		if revoked != "" {
+			state, transition, body["revocation_reason"] = "REVOKED", "2026-10-14T12:02:00Z", revoked
+			body["cancelled"], body["dns_published"] = !activated, false
+		}
+		if retired {
+			state, transition, body["dns_published"] = "RETIRED", "2026-10-14T12:02:00Z", false
+		}
+		body["state"], body["last_transition_at"] = state, transition
+		if entries := log.snapshot(); activated && len(entries) > 0 {
+			head, record, index := "ISSUANCE", "active", len(entries)-1
+			switch {
+			case retired:
+				head, record = "RETIREMENT", "retired"
+			case revoked != "":
+				head, record = "REVOCATION", "revoked"
+			case rotated != nil:
+				head = "KEY_ROTATION"
+			}
+			body["chain_head"] = map[string]any{"type": head, "index": index, "event_id": eventID(entries[index]), "lr": ref + "@" + strconv.Itoa(index)}
+			body["chain_record_status"] = record
+		}
+		return body
+	}
+	// moved refuses a lifecycle request whose stream_id is not the
+	// current stream's, reporting whether it did.
+	moved := func(w http.ResponseWriter, r *http.Request) bool {
+		named := r.URL.Query().Get("stream_id")
+		if named == "" || strings.HasSuffix(ref, "#"+named) {
+			return false
+		}
+		refuse(w, http.StatusConflict, "wrong_state")
+		return true
+	}
+	// answerLifecycle keeps the agent as the lifecycle answer and sends it.
+	answerLifecycle := func(w http.ResponseWriter) {
+		lifecycle, _ = json.Marshal(agent())
+		_, _ = w.Write(lifecycle)
+	}
+	// revoke records the revocation and answers 200 with the agent:
+	// revoked with a REVOCATION in the log once it was issued, cancelled
+	// with none before.
 	revoke := func(w http.ResponseWriter, reason string) {
-		status := "CANCELLED"
 		if activated {
 			entry, err := closing(dnsidlog.LogEventRevocation, reason)
 			if !assert.NoError(t, err) {
@@ -333,10 +376,9 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 				return
 			}
 			log.append(entry)
-			status = "REVOKED"
 		}
-		revoked, lifecycle = reason, []byte(`{"id":"`+fqdn+`","status":"`+status+`"}`)
-		_, _ = w.Write(lifecycle)
+		revoked = reason
+		answerLifecycle(w)
 	}
 	mux, docs := http.NewServeMux(), http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
@@ -369,14 +411,14 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 			return
 		}
 		var req struct {
-			Domain    string         `json:"domain"`
+			FQDN      string         `json:"fqdn"`
 			PublicKey map[string]any `json:"public_key"`
 		}
 		if !assert.NoError(t, json.Unmarshal(raw, &req)) {
 			refuse(w, http.StatusBadRequest, "bad_request")
 			return
 		}
-		if req.Domain != "" {
+		if req.FQDN != "" {
 			if held && revoked == "" && !retired {
 				refuse(w, http.StatusConflict, "agent_exists")
 				return
@@ -397,9 +439,10 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 			refuse(w, http.StatusInternalServerError, "internal")
 			return
 		}
+		body := agent()
+		body["issuance_entry"] = base64.StdEncoding.EncodeToString(prepared)
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":"` + fqdn + `","domain":"` + fqdn + `","status":"VERIFICATION","status_url":"u","publication_config":{"log_ref":"` + ref + `"},"issuance_entry":"` +
-			base64.StdEncoding.EncodeToString(prepared) + `"}`))
+		_ = json.NewEncoder(w).Encode(body)
 	})
 	mux.HandleFunc("GET /v2/agent", func(w http.ResponseWriter, r *http.Request) {
 		names := []string{fqdn, "b." + zone}
@@ -428,49 +471,22 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		}
 		entries := make([]map[string]any, 0, len(names))
 		for _, name := range names {
-			entries = append(entries, map[string]any{"id": name, "domain": name, "domain_display": name, "status": "VERIFICATION",
-				"created_at": "2026-10-14T12:00:00Z", "updated_at": "2026-10-14T12:00:00Z"})
+			item := agent()
+			if name != fqdn {
+				item = map[string]any{"fqdn": name, "fqdn_display": name, "stream_id": "b3RoZXI", "state": "PROVISIONING", "cancelled": false,
+					"last_transition_at": "2026-10-14T12:00:00Z", "created_at": "2026-10-14T12:00:00Z", "record": map[string]any{}, "dns_published": false}
+			}
+			entries = append(entries, item)
 		}
 		page["agents"] = entries
 		_ = json.NewEncoder(w).Encode(page)
 	})
-	mux.HandleFunc("GET /v2/agent/{fqdn}/status", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v2/agent/{fqdn}", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != fqdn {
 			refuse(w, http.StatusNotFound, "not_found")
 			return
 		}
-		rec := stubRecord()
-		status, protocol := "VERIFICATION", map[string]any{"state": "PROVISIONING"}
-		if activated {
-			status, protocol["state"] = "READY", "ACTIVE"
-		}
-		body := map[string]any{"id": fqdn, "domain": fqdn, "dns_published": activated, "created_at": createdAt.Format(time.RFC3339), "publication_config": map[string]any{"publish_profile": rec.Version,
-			"ku_url": rec.KeyURI, "ek_url": rec.EntityKeyURI, "governance_id": rec.GovernanceID, "status_url": rec.StatusURI, "log_ref": ref}}
-		if revoked != "" {
-			status, protocol["state"], protocol["revocationReason"] = "CANCELLED", "REVOKED", revoked
-			if activated {
-				status = "REVOKED"
-			}
-			body["dns_published"], body["revoked_at"] = false, "2026-10-14T12:02:00Z"
-		}
-		if retired {
-			status, protocol["state"], body["dns_published"] = "RETIRED", "RETIRED", false
-		}
-		if entries := log.snapshot(); activated && len(entries) > 0 {
-			head, record, index := "ISSUANCE", "active", len(entries)-1
-			switch {
-			case retired:
-				head, record = "RETIREMENT", "retired"
-			case revoked != "":
-				head, record = "REVOCATION", "revoked"
-			case rotated != nil:
-				head = "KEY_ROTATION"
-			}
-			body["chain_head"] = map[string]any{"type": head, "index": index, "event_id": eventID(entries[index]), "lr": ref + "@" + strconv.Itoa(index)}
-			body["chain_record_status"] = record
-		}
-		body["status"], body["protocolStatus"] = status, protocol
-		_ = json.NewEncoder(w).Encode(body)
+		_ = json.NewEncoder(w).Encode(agent())
 	})
 	mux.HandleFunc("GET /v2/agent/{fqdn}/prepare/issuance", func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -484,7 +500,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 			_, _ = w.Write(prepared)
 		}
 	})
-	mux.HandleFunc("POST /v2/agent/{fqdn}/tlog/events", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v2/agent/{fqdn}/entries", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("fqdn") != fqdn {
 			refuse(w, http.StatusNotFound, "not_found")
 			return
@@ -498,7 +514,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 			refuse(w, http.StatusNotFound, "preparation_not_found")
 			return
 		}
-		// result answers accepted, naming the new key as key_id for a
+		// result answers logged, naming the new key as key_id for a
 		// KEY_ROTATION.
 		result := func(status int, keyID string) {
 			w.WriteHeader(status)
@@ -506,7 +522,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 			if keyID != "" {
 				named = fmt.Sprintf(`,"key_id":%q`, keyID)
 			}
-			_, _ = fmt.Fprintf(w, `{"state":"accepted","entry_hash":%q,"index":%d,"lr":%q%s}`, dnsidcrypto.EntryHash(entry), index, ref+"@"+strconv.FormatUint(index, 10), named)
+			_, _ = fmt.Fprintf(w, `{"state":"logged","entry_hash":%q,"index":%d,"lr":%q%s}`, dnsidcrypto.EntryHash(entry), index, ref+"@"+strconv.FormatUint(index, 10), named)
 		}
 		var typed struct {
 			Type dnsidlog.LogEventType `json:"type"`
@@ -531,7 +547,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 			default:
 				key, rotated, rotatedAt = next, entry, log.append(entry)
 				w.WriteHeader(http.StatusAccepted)
-				_, _ = fmt.Fprintf(w, `{"state":"submitting","entry_hash":%q}`, dnsidcrypto.EntryHash(entry))
+				_, _ = fmt.Fprintf(w, `{"state":"queued","entry_hash":%q}`, dnsidcrypto.EntryHash(entry))
 			}
 			return
 		}
@@ -559,7 +575,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		}
 		accepted, index, activated = entry, log.append(entry), true
 		w.WriteHeader(http.StatusAccepted)
-		_, _ = fmt.Fprintf(w, `{"state":"submitting","entry_hash":%q}`, dnsidcrypto.EntryHash(entry))
+		_, _ = fmt.Fprintf(w, `{"state":"queued","entry_hash":%q}`, dnsidcrypto.EntryHash(entry))
 	})
 	mux.HandleFunc("POST /v2/agent/{fqdn}/prepare/key-rotation", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -617,6 +633,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		switch {
 		case r.PathValue("fqdn") != fqdn:
 			refuse(w, http.StatusNotFound, "not_found")
+		case moved(w, r):
 		case !ok:
 			refuse(w, http.StatusBadRequest, "bad_request")
 		case retired:
@@ -633,6 +650,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		switch {
 		case r.PathValue("fqdn") != fqdn:
 			refuse(w, http.StatusNotFound, "not_found")
+		case moved(w, r):
 		case activated:
 			w.WriteHeader(http.StatusConflict)
 			_, _ = w.Write([]byte(`{"error":"wrong_state","message":"issuance in progress"}`))
@@ -646,6 +664,7 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 		switch {
 		case r.PathValue("fqdn") != fqdn:
 			refuse(w, http.StatusNotFound, "not_found")
+		case moved(w, r):
 		case retired:
 			_, _ = w.Write(lifecycle)
 		case !activated || revoked != "":
@@ -657,8 +676,8 @@ func stub(t *testing.T, healthy bool) (string, func() string) {
 				return
 			}
 			log.append(entry)
-			retired, lifecycle = true, []byte(`{"id":"`+fqdn+`","status":"RETIRED"}`)
-			_, _ = w.Write(lifecycle)
+			retired = true
+			answerLifecycle(w)
 		}
 	})
 	log.mount(t, mux)
@@ -1026,13 +1045,13 @@ func TestReport(t *testing.T) {
 		assert.Contains(t, stdout, "    register-malformed: a private key                       PASS\n")
 		assert.Contains(t, stdout, "  server-health\n    health                                                  PASS\n    version                                                 PASS\n    contract                                                PASS\n    metrics                                                 PASS\n  status-service\n    status-service                                          PASS\n    status-service-unknown                                  PASS\n    status-service-active                                   PASS\n")
 		assert.Contains(t, stdout, "\ntlog-write\n  tlog-issuance\n    tlog-issuance                                           PASS\n    tlog-issuance-acknowledged                              PASS\n    tlog-issuance-prepare                                   PASS\n    tlog-issuance-prepare-logged                            PASS\n    tlog-issuance-replay                                    PASS\n    tlog-issuance-tampered                                  PASS\n    tlog-issuance-not-an-entry                              PASS\n    tlog-issuance-not-prepared                              PASS\n")
-		assert.Contains(t, stdout, "\n101 passed, 0 failed, 6 skipped\n")
+		assert.Contains(t, stdout, "\n103 passed, 0 failed, 6 skipped\n")
 	})
 
 	t.Run("the apex scenario is skipped without --apex-zone", func(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", url)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "100 passed, 0 failed, 7 skipped")
+		assert.Contains(t, stdout, "102 passed, 0 failed, 7 skipped")
 	})
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
@@ -1073,11 +1092,11 @@ func TestReport(t *testing.T) {
 		assert.Equal(t, "agent-list", features[1].Name)
 		assert.Len(t, features[1].Elements, 4, "the walk, the page and the two refusals")
 		assert.Equal(t, "agent-register", features[2].Name)
-		assert.Len(t, features[2].Elements, 24, "eight scenarios and the sixteen rows of the malformed outline")
+		assert.Len(t, features[2].Elements, 23, "eight scenarios and the fifteen rows of the malformed outline")
 		assert.Equal(t, "agent-retirement", features[3].Name)
 		assert.Len(t, features[3].Elements, 9, "five retire scenarios, three refusals and the name registered again")
 		assert.Equal(t, "agent-revoke", features[4].Name)
-		assert.Len(t, features[4].Elements, 12, "eight revoke and four cancel scenarios")
+		assert.Len(t, features[4].Elements, 15, "ten revoke and five cancel scenarios")
 		assert.Equal(t, "auth-token", features[5].Name)
 		assert.Len(t, features[5].Elements, 5, "the five token scenarios, skipped without --token")
 		assert.Equal(t, "identity-record", features[6].Name)
@@ -1100,10 +1119,10 @@ func TestReport(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "report.md")
 		code, stdout, _ := runArgs(t, "--base-url", url, "--apex-zone", fqdn, "--format", "dnsid-pretty,dnsid-markdown:"+path)
 		require.Equal(t, 0, code)
-		assert.Contains(t, stdout, "101 passed, 0 failed, 6 skipped")
+		assert.Contains(t, stdout, "103 passed, 0 failed, 6 skipped")
 		md, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Contains(t, string(md), "107 scenarios: 101 passed, 0 failed, 6 skipped")
+		assert.Contains(t, string(md), "109 scenarios: 103 passed, 0 failed, 6 skipped")
 		assert.Contains(t, string(md), "| agent-register | registering with a key and no domain creates a managed agent | PASS | - | - |")
 		assert.Contains(t, string(md), "| agent-register | a malformed registration is refused: a private key | PASS | - | - |")
 	})
@@ -1146,7 +1165,7 @@ func TestTokenSuite(t *testing.T) {
 	code, stdout, stderr := runArgs(t, "--base-url", base, "--apex-zone", fqdn, "--token", stubToken, "--admin-token", stubAdminToken)
 	require.Equalf(t, 0, code, "stderr: %s\nstdout:\n%s", stderr, stdout)
 	assert.Contains(t, stdout, "auth\n  auth-token\n    token-required                                          PASS\n    token-wrong                                             PASS\n    token-metrics                                           PASS\n    token-user                                              PASS\n    token-admin                                             PASS\n")
-	assert.Contains(t, stdout, "\n106 passed, 0 failed, 1 skipped\n")
+	assert.Contains(t, stdout, "\n108 passed, 0 failed, 1 skipped\n")
 
 	code, stdout, _ = runArgs(t, "--base-url", base, "--token", stubToken, "auth")
 	require.Equal(t, 0, code)
@@ -1169,7 +1188,7 @@ func TestSpecSuite(t *testing.T) {
 		code, stdout, stderr := runArgs(t, "--base-url", base, "--resolver", resolver)
 		require.Equalf(t, 0, code, "stderr: %s\nstdout:\n%s", stderr, stdout)
 		assert.Contains(t, stdout, specReport)
-		assert.Contains(t, stdout, "\nscenarios that did not pass\n  token-required                                          SKIPPED\n  token-wrong                                             SKIPPED\n  token-metrics                                           SKIPPED\n  token-user                                              SKIPPED\n  token-admin                                             SKIPPED\n  apex                                                    SKIPPED\n  key-rotation                                            SKIPPED\n\n107 passed, 0 failed, 7 skipped\n")
+		assert.Contains(t, stdout, "\nscenarios that did not pass\n  token-required                                          SKIPPED\n  token-wrong                                             SKIPPED\n  token-metrics                                           SKIPPED\n  token-user                                              SKIPPED\n  token-admin                                             SKIPPED\n  apex                                                    SKIPPED\n  key-rotation                                            SKIPPED\n\n109 passed, 0 failed, 7 skipped\n")
 	})
 
 	t.Run("without a resolver the spec suite is left out", func(t *testing.T) {
@@ -1177,7 +1196,7 @@ func TestSpecSuite(t *testing.T) {
 		code, stdout, _ := runArgs(t, "--base-url", base)
 		require.Equal(t, 0, code)
 		assert.NotContains(t, stdout, "spec\n")
-		assert.Contains(t, stdout, "\n100 passed, 0 failed, 7 skipped\n")
+		assert.Contains(t, stdout, "\n102 passed, 0 failed, 7 skipped\n")
 	})
 
 	t.Run("the hand-over registers one agent and activates it", func(t *testing.T) {
@@ -1235,7 +1254,7 @@ func stubCounting(t *testing.T, registrations, submissions *int) (string, func()
 		if r.Method == http.MethodPost && r.URL.Path == "/v2/agent" {
 			*registrations++
 		}
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/tlog/events") {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/entries") {
 			*submissions++
 		}
 		proxy, err := http.NewRequestWithContext(r.Context(), r.Method, url+r.URL.RequestURI(), r.Body)

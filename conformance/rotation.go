@@ -85,7 +85,7 @@ func (w *world) prepareRotationTo(ctx context.Context, key json.RawMessage) erro
 	if err != nil {
 		return err
 	}
-	return w.postRotation(ctx, w.agent.domain, previous, key)
+	return w.postRotation(ctx, w.agent.fqdn, previous, key)
 }
 
 func (w *world) prepareRotation(ctx context.Context) error {
@@ -106,7 +106,7 @@ func (w *world) prepareRotationNamingNew(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return w.postRotation(ctx, w.agent.domain, previous, key)
+	return w.postRotation(ctx, w.agent.fqdn, previous, key)
 }
 
 func (w *world) prepareRotationToCurrent(ctx context.Context) error {
@@ -210,8 +210,8 @@ func (w *world) answersRotation(want int) error {
 	switch {
 	case event.Type != dnsidlog.LogEventKeyRotation:
 		return fmt.Errorf("%s returned a %s entry, want KEY_ROTATION", w.what, event.Type)
-	case event.Domain != w.agent.domain:
-		return fmt.Errorf("%s returned an entry for %q, want the agent %q", w.what, event.Domain, w.agent.domain)
+	case event.Domain != w.agent.fqdn:
+		return fmt.Errorf("%s returned an entry for %q, want the agent %q", w.what, event.Domain, w.agent.fqdn)
 	case event.Timestamp.Before(issued.Timestamp):
 		return fmt.Errorf("%s returned an entry timestamped before the ISSUANCE it follows", w.what)
 	case event.PreviousOperationalThumbprint != current:
@@ -233,7 +233,7 @@ func (w *world) answersRotation(want int) error {
 	if id := c2sptlog.EventID(issuance.SignedBytes()); envelope.Prev != id {
 		return fmt.Errorf("%s returned prev_event_id %q, want the ISSUANCE's event ID %q", w.what, envelope.Prev, id)
 	}
-	if hash := dnsidcrypto.StateHash(w.agent.domain, string(dnsidlog.AgentStateActive), issued.InitialEntityThumbprint, current); envelope.Hash != hash {
+	if hash := dnsidcrypto.StateHash(w.agent.fqdn, string(dnsidlog.AgentStateActive), issued.InitialEntityThumbprint, current); envelope.Hash != hash {
 		return fmt.Errorf("%s returned prev_state_hash %q, want the hash of the ACTIVE state the ISSUANCE leaves, %q", w.what, envelope.Hash, hash)
 	}
 	if envelope.Sigs != nil {
@@ -320,13 +320,13 @@ func (w *world) submitRotation(ctx context.Context, fqdn string, previous, next 
 		return err
 	}
 	w.entry = entry
-	path := eventsPath(fqdn)
+	path := entriesPath(fqdn)
 	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, entry)
 	return w.sent("POST "+path, status, header, raw, err)
 }
 
 func (w *world) signRotationAndSubmit(ctx context.Context) error {
-	return w.submitRotation(ctx, w.agent.domain, w.agent.keys, w.newKeys, nil)
+	return w.submitRotation(ctx, w.agent.fqdn, w.agent.keys, w.newKeys, nil)
 }
 
 func (w *world) signRotationAndSubmitFor(ctx context.Context, fqdn string) error {
@@ -334,13 +334,13 @@ func (w *world) signRotationAndSubmitFor(ctx context.Context, fqdn string) error
 }
 
 func (w *world) signRotationPreviousAlone(ctx context.Context) error {
-	return w.submitRotation(ctx, w.agent.domain, w.agent.keys, nil, nil)
+	return w.submitRotation(ctx, w.agent.fqdn, w.agent.keys, nil, nil)
 }
 
 // signRotationThirdPrevious makes prev_op with a fresh key that is
 // neither the agent's nor the new one.
 func (w *world) signRotationThirdPrevious(ctx context.Context) error {
-	return w.submitRotation(ctx, w.agent.domain, dnsid.GenerateEd25519KeyProvider(), w.newKeys, nil)
+	return w.submitRotation(ctx, w.agent.fqdn, dnsid.GenerateEd25519KeyProvider(), w.newKeys, nil)
 }
 
 // signRotationBeforeIssuance moves ts a second before the ISSUANCE's.
@@ -352,13 +352,13 @@ func (w *world) signRotationBeforeIssuance(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return w.submitRotation(ctx, w.agent.domain, w.agent.keys, w.newKeys, func(e *dnsidlog.LogEvent) {
+	return w.submitRotation(ctx, w.agent.fqdn, w.agent.keys, w.newKeys, func(e *dnsidlog.LogEvent) {
 		e.Timestamp = event.Timestamp.Add(-time.Second)
 	})
 }
 
 func (w *world) signRotationInFuture(ctx context.Context) error {
-	return w.submitRotation(ctx, w.agent.domain, w.agent.keys, w.newKeys, func(e *dnsidlog.LogEvent) {
+	return w.submitRotation(ctx, w.agent.fqdn, w.agent.keys, w.newKeys, func(e *dnsidlog.LogEvent) {
 		e.Timestamp = time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	})
 }

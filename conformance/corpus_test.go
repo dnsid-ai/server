@@ -62,7 +62,6 @@ func TestCorpusRequestsCarryTheirKeys(t *testing.T) {
 		{"register-noncanonical.json", "ed25519-noncanonical", nil},
 		{"register-identity.json", "ed25519-identity", nil},
 		{"register-use-enc.json", "ed25519-a", map[string]any{"use": "enc"}},
-		{"register-self-managed.json", "ed25519-a", nil},
 		{"register-outside-zone.json", "ed25519-a", nil},
 		{"register-invalid-domain.json", "ed25519-a", nil},
 		{"register-capabilities-fragment.json", "ed25519-a", nil},
@@ -113,15 +112,14 @@ func TestAgentRegisterCorpusPasses(t *testing.T) {
 
 // TestAgentRegisterCorpusFails gives the registry one wrong behaviour at
 // a time and checks every row fails with a detail naming the fault and
-// the payload. Each shape fails the self-managed row too: it gets 201,
-// the wrong status, or a refusal that is not the error shape.
+// the payload.
 func TestAgentRegisterCorpusFails(t *testing.T) {
 	cases := map[string]struct {
 		stub   stubRegistrar
 		detail string
 	}{
 		"accepts everything":   {stubRegistrar{lenient: true}, "POST /v2/agent with register-private-key.json returned HTTP 201, want 400"},
-		"wrong status":         {stubRegistrar{refuse: answer{http.StatusUnprocessableEntity, badRequest}}, "with register-self-managed.json returned HTTP 422, want 403"},
+		"wrong status":         {stubRegistrar{refuse: answer{http.StatusUnprocessableEntity, badRequest}}, "with register-private-key.json returned HTTP 422, want 400"},
 		"refuses without JSON": {stubRegistrar{refuse: answer{http.StatusBadRequest, "bad request\n"}}, "with register-not-json.txt body is not the expected JSON"},
 		"refuses without code": {stubRegistrar{refuse: answer{http.StatusBadRequest, `{"message":"no"}`}}, "with register-empty.txt returned no error code"},
 	}
@@ -130,7 +128,7 @@ func TestAgentRegisterCorpusFails(t *testing.T) {
 			status, out := runCore(t, tc.stub.target(t), "@register-malformed")
 			assert.Equalf(t, 1, status, "report:\n%s", out)
 			assert.Contains(t, out, tc.detail)
-			assert.Contains(t, out, "16 scenarios (16 failed)")
+			assert.Contains(t, out, "15 scenarios (15 failed)")
 		})
 	}
 }

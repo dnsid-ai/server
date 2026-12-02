@@ -40,19 +40,64 @@ func cancelPath(fqdn string) string { return "/v2/agent/" + url.PathEscape(fqdn)
 
 // revoke posts the revoke route with the reason.
 func (w *world) revoke(ctx context.Context, reason string) error {
+	return w.revokeStream(ctx, reason, "")
+}
+
+// revokeOwnStream revokes the agent naming its own stream_id.
+func (w *world) revokeOwnStream(ctx context.Context, reason string) error {
+	return w.revokeStream(ctx, reason, w.agent.streamID)
+}
+
+// revokePreviousStream revokes the agent's name naming the stream_id of
+// the registration it replaced.
+func (w *world) revokePreviousStream(ctx context.Context, reason string) error {
+	stream, err := w.previousStream()
+	if err != nil {
+		return err
+	}
+	return w.revokeStream(ctx, reason, stream)
+}
+
+// cancelPreviousStream cancels the agent's name naming the stream_id of
+// the registration it replaced.
+func (w *world) cancelPreviousStream(ctx context.Context) error {
+	stream, err := w.previousStream()
+	if err != nil {
+		return err
+	}
+	return w.postLifecycle(ctx, cancelPath(w.agent.fqdn), stream, nil)
+}
+
+// previousStream is the stream_id of the registration the agent replaced.
+func (w *world) previousStream() (string, error) {
+	if w.previous == nil || w.previous.streamID == "" {
+		return "", errors.New("no registration replaced an agent: the scenario registers its domain again first")
+	}
+	return w.previous.streamID, nil
+}
+
+// revokeStream posts the revoke route with the reason, and with stream as
+// stream_id when it is not empty.
+func (w *world) revokeStream(ctx context.Context, reason, stream string) error {
 	data, err := json.Marshal(map[string]string{"reason": reason})
 	if err != nil {
 		return fmt.Errorf("encoding the revoke: %w", err)
 	}
-	path := revokePath(w.agent.domain)
-	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, data)
-	return w.sent("POST "+path, status, header, raw, err)
+	return w.postLifecycle(ctx, revokePath(w.agent.fqdn), stream, data)
 }
 
 // cancel posts the cancel route with no body.
 func (w *world) cancel(ctx context.Context) error {
-	path := cancelPath(w.agent.domain)
-	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, nil)
+	return w.postLifecycle(ctx, cancelPath(w.agent.fqdn), "", nil)
+}
+
+// postLifecycle posts a lifecycle route with body, adding stream as
+// stream_id when it is not empty.
+func (w *world) postLifecycle(ctx context.Context, path, stream string, body []byte) error {
+	if stream != "" {
+		path += "?" + url.Values{"stream_id": {stream}}.Encode()
+	}
+	status, header, raw, err := TargetFrom(ctx).Post(ctx, path, body)
 	return w.sent("POST "+path, status, header, raw, err)
 }
 
@@ -165,7 +210,7 @@ func (w *world) cacheableFor(seconds int) error {
 // signatures and chain. A tile that cannot be fetched ends the step; a
 // history that does not verify is kept for the Then.
 func (w *world) readStream(ctx context.Context) error {
-	lr, err := w.publishedURL(ctx, "publication_config.log_ref")
+	lr, err := w.publishedURL(ctx, "record.lr")
 	if err != nil {
 		return err
 	}
@@ -176,7 +221,7 @@ func (w *world) readStream(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	w.fqdn = w.agent.domain
+	w.fqdn = w.agent.fqdn
 	proven, err := source.RebuildHistory(ctx, w.tlog, w.fqdn)
 	var fetchErr *c2sptlog.ResourceFetchError
 	switch {
@@ -194,7 +239,7 @@ func (w *world) readStream(ctx context.Context) error {
 	}
 	client, err := c2sptlog.New(w.tlog.String(), c2sptlog.WithSource(source), c2sptlog.WithPolicy(w.verifyingPolicy()))
 	if err != nil {
-		return fmt.Errorf("the status's log_ref %q: %w", lr, err)
+		return fmt.Errorf("the record.lr %q: %w", lr, err)
 	}
 	w.events, w.scanErr = client.RebuildHistory(ctx, w.fqdn)
 	return nil
