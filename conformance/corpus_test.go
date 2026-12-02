@@ -66,6 +66,7 @@ func TestCorpusRequestsCarryTheirKeys(t *testing.T) {
 		{"register-invalid-domain.json", "ed25519-a", nil},
 		{"register-capabilities-fragment.json", "ed25519-a", nil},
 		{"register-capabilities-http.json", "ed25519-a", nil},
+		{"register-unknown-member.json", "ed25519-a", nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.file, func(t *testing.T) {

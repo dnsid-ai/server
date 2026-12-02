@@ -12,7 +12,7 @@ Feature: identity-record
   the draft requires, on the entity's own host or a name under it.
 
   A managed agent's records are published once its ISSUANCE entry is
-  submitted, so its status reports dns_published false until then.
+  submitted, so its status reports dns none until then.
   Beside the TXT record a registry may publish the agent's address
   record, an A, AAAA or CNAME at the agent's own name pointing at the
   operator's ingress, so the name resolves with no step by the operator;

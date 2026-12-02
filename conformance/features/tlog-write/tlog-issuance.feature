@@ -23,9 +23,12 @@ Feature: tlog-issuance
   entry names. Submitting the same entry again answers the same result,
   and the log takes the entry once. The submit does not wait for the log: the registry answers
   202 with the entry queued, its hash and no index, and appends the
-  entry on its own. The agent polls its status until its chain head is
-  the ISSUANCE and chain_record_status is active: the head carries the
-  entry's index and final event reference, so the agent never needs to
+  entry on its own. Until then the status lists the entry in
+  pending_entries with the hash the 202 named; the runner accepts the
+  entry at the chain head instead, since the append may be done by the
+  time it reads. The agent polls its status until its chain head is the
+  ISSUANCE and nothing is pending: the head carries the entry's seq,
+  hash, index and final event reference, so the agent never needs to
   send the bytes again. Sending them again answers 200 with the same
   index and reference. The routes are this server's reference contract,
   so the statuses and codes are its choices: 202 queued and 200
@@ -47,11 +50,15 @@ Feature: tlog-issuance
     Given it holds the ISSUANCE entry its registration carried
     When it countersigns the entry and submits it
     Then the registry answers 202 with the entry queued
+    When it reads the status of that agent
+    Then it lists the ISSUANCE it submitted as pending, or as its chain head
     When it reads the status of that agent until its chain head is the ISSUANCE
     Then the registry answers 200 with:
-      | state                | ACTIVE   |
-      | dns_published        | true     |
-      | chain_record_status  | active   |
+      | state           | ACTIVE    |
+      | dns             | published |
+      | pending_entries | <empty>   |
+      | chain_head.seq  | 0         |
+    And its chain head names the hash of the entry it submitted
     And its chain head is the last entry the stream holds for it
 
   @tlog-issuance-acknowledged

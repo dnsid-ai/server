@@ -23,6 +23,7 @@ To add a request, put the file here, describe it in the table, and give it a row
 | `register-capabilities-http.json` | `keys/ed25519-a.json` with a capabilities URL over http rather than https. |
 | `register-empty.txt` | An empty body. |
 | `register-not-json.txt` | A body that is not JSON. |
+| `register-unknown-member.json` | `keys/ed25519-a.json` with `managed`, a member the contract does not define. |
 
 ## keys/
 
