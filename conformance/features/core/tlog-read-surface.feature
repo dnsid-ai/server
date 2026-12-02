@@ -1,7 +1,6 @@
 Feature: tlog-read-surface
-  A registry serves its transparency log under the prefix the agent's
-  status names in publication_config.log_ref. The spec suite checks
-  that the checkpoint and the tiles verify; this feature checks how the
+  A registry serves its transparency log under the prefix the agent
+  route names in record.lr. The spec suite checks that the checkpoint and the tiles verify; this feature checks how the
   read surface refuses what it does not serve. A tile or entry bundle
   the log has not written, and a path that is not a tile's, is 404 in
   the error shape. The log is read-only, so every other method is 405

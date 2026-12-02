@@ -22,14 +22,14 @@ Feature: tlog-issuance
   wrong_state, because a later rotation would change the key the rebuilt
   entry names. Submitting the same entry again answers the same result,
   and the log takes the entry once. The submit does not wait for the log: the registry answers
-  202 with the entry submitting, its hash and no index, and appends the
+  202 with the entry queued, its hash and no index, and appends the
   entry on its own. The agent polls its status until its chain head is
   the ISSUANCE and chain_record_status is active: the head carries the
   entry's index and final event reference, so the agent never needs to
   send the bytes again. Sending them again answers 200 with the same
   index and reference. The routes are this server's reference contract,
-  so the statuses and codes are its choices: 202 submitting and 200
-  accepted; 422 signature_invalid for an entry whose signatures do not
+  so the statuses and codes are its choices: 202 queued and 200
+  logged; 422 signature_invalid for an entry whose signatures do not
   verify, such as one whose timestamp changed after the entity signed
   it, or one the agent built itself, which lacks the entity's signature;
   422 preparation_mismatch for an entry whose fields name another agent
@@ -46,11 +46,10 @@ Feature: tlog-issuance
   Scenario: the agent countersigns its ISSUANCE entry and becomes active
     Given it holds the ISSUANCE entry its registration carried
     When it countersigns the entry and submits it
-    Then the registry answers 202 with the entry submitting
+    Then the registry answers 202 with the entry queued
     When it reads the status of that agent until its chain head is the ISSUANCE
     Then the registry answers 200 with:
-      | status               | READY    |
-      | protocolStatus.state | ACTIVE   |
+      | state                | ACTIVE   |
       | dns_published        | true     |
       | chain_record_status  | active   |
     And its chain head is the last entry the stream holds for it
@@ -59,7 +58,7 @@ Feature: tlog-issuance
   Scenario: the submit is acknowledged before its index, which the status reports later
     Given it holds the ISSUANCE entry its registration carried
     When it countersigns the entry and submits it
-    Then the registry answers 202 with the entry submitting
+    Then the registry answers 202 with the entry queued
     When it reads the status of that agent until its chain head is the ISSUANCE
     Then its chain head is the last entry the stream holds for it
     When it submits the same entry again
@@ -74,7 +73,7 @@ Feature: tlog-issuance
     When it reads its prepared ISSUANCE entry
     Then the registry answers 200 with the same prepared entry
     When it countersigns the entry and submits it
-    Then the registry answers 202 with the entry submitting
+    Then the registry answers 202 with the entry queued
 
   @tlog-issuance-prepare-logged
   Scenario: the prepare route refuses once the ISSUANCE is in the log
@@ -83,7 +82,7 @@ Feature: tlog-issuance
     Then the registry refuses with 409 "wrong_state"
 
   @tlog-issuance-replay
-  Scenario: submitting the accepted entry again answers the same result
+  Scenario: submitting the logged entry again answers the same result
     Given it has activated that agent through its ISSUANCE entry
     When it submits the same entry again
     Then the registry answers 200 with the same result as before

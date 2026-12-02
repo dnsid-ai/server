@@ -7,9 +7,8 @@ Feature: identity-record
   is under, and it is not the agent's operational key: the draft keeps
   the two apart.
 
-  The agent's status reports the entity under publication_config.governance_id
-  and the entity key URL under publication_config.ek_url. The document
-  there is a JWKS with exactly one current key, carrying kid and alg as
+  The agent route reports the entity under record.gi and the entity key
+  URL under record.ek. The document there is a JWKS with exactly one current key, carrying kid and alg as
   the draft requires, on the entity's own host or a name under it.
 
   A managed agent's records are published once its ISSUANCE entry is

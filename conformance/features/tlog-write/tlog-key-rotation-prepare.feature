@@ -39,7 +39,7 @@ Feature: tlog-key-rotation-prepare
     And it has prepared a rotation to the new key
     When it reads the status of that agent
     Then the registry answers 200 with:
-      | protocolStatus.state | ACTIVE   |
+      | state                | ACTIVE   |
       | chain_head.type      | ISSUANCE |
       | chain_record_status  | active   |
     When it fetches the operational key document its status names
