@@ -476,7 +476,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
-          description: "`tlog_unavailable`: the accepted ISSUANCE could not be read back; or `submission_busy`: the request ended while another held the agent. Retry with the exact bytes, after `Retry-After` seconds when the answer gives it. Initial acceptance waits for journaling, not contact with the log."
+          description: "`tlog_unavailable`: the accepted ISSUANCE could not be read back; or `submission_busy`: the request ended while another call held the agent. The server sets no deadline on that wait, so a client that waits gets another answer and `submission_busy` reaches only one that gave up. Retry with the exact bytes, after `Retry-After` seconds when the answer gives it. Initial acceptance waits for journaling, not contact with the log."
           headers:
             Retry-After:
               $ref: "#/components/headers/Retry-After"
@@ -562,7 +562,7 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     Busy:
-      description: "`submission_busy`: the request ended while another call held the agent. The client retries after `Retry-After` seconds."
+      description: "`submission_busy`: the request ended while another call held the agent. The route waits for that call with no deadline of the server's, so a client that waits gets the route's own answer; this one reaches only a client whose request ended first, which retries after `Retry-After` seconds."
       headers:
         Retry-After:
           $ref: "#/components/headers/Retry-After"
