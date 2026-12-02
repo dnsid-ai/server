@@ -76,6 +76,16 @@ func (w *world) previousStream() (string, error) {
 	return w.previous.streamID, nil
 }
 
+// revokeUnknownMember revokes the agent with a body that also carries a
+// member the contract does not define.
+func (w *world) revokeUnknownMember(ctx context.Context, reason string) error {
+	data, err := json.Marshal(map[string]string{"reason": reason, "comment": "not in the contract"})
+	if err != nil {
+		return fmt.Errorf("encoding the revoke: %w", err)
+	}
+	return w.postLifecycle(ctx, revokePath(w.agent.fqdn), "", data)
+}
+
 // revokeStream posts the revoke route with the reason, and with stream as
 // stream_id when it is not empty.
 func (w *world) revokeStream(ctx context.Context, reason, stream string) error {

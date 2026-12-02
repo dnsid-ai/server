@@ -129,7 +129,7 @@ func TestAgentRegisterCorpusFails(t *testing.T) {
 			status, out := runCore(t, tc.stub.target(t), "@register-malformed")
 			assert.Equalf(t, 1, status, "report:\n%s", out)
 			assert.Contains(t, out, tc.detail)
-			assert.Contains(t, out, "15 scenarios (15 failed)")
+			assert.Contains(t, out, "16 scenarios (16 failed)")
 		})
 	}
 }

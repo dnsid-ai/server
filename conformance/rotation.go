@@ -69,7 +69,12 @@ func (w *world) newPublicJWK() (json.RawMessage, error) {
 // postRotation posts the prepare route for fqdn with previous as
 // previous_key_id and key as public_key.
 func (w *world) postRotation(ctx context.Context, fqdn, previous string, key json.RawMessage) error {
-	data, err := json.Marshal(map[string]any{"previous_key_id": previous, "public_key": key})
+	return w.postRotationBody(ctx, fqdn, map[string]any{"previous_key_id": previous, "public_key": key})
+}
+
+// postRotationBody posts the prepare route for fqdn with body as JSON.
+func (w *world) postRotationBody(ctx context.Context, fqdn string, body map[string]any) error {
+	data, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("encoding the rotation: %w", err)
 	}
@@ -94,6 +99,20 @@ func (w *world) prepareRotation(ctx context.Context) error {
 		return err
 	}
 	return w.prepareRotationTo(ctx, key)
+}
+
+// prepareRotationUnknownMember prepares the rotation with a body that also
+// carries a member the contract does not define.
+func (w *world) prepareRotationUnknownMember(ctx context.Context) error {
+	key, err := w.newPublicJWK()
+	if err != nil {
+		return err
+	}
+	previous, err := w.agent.thumbprint()
+	if err != nil {
+		return err
+	}
+	return w.postRotationBody(ctx, w.agent.fqdn, map[string]any{"previous_key_id": previous, "public_key": key, "comment": "not in the contract"})
 }
 
 // prepareRotationNamingNew names the new key as the one being replaced.

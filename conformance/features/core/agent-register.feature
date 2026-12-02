@@ -146,20 +146,20 @@ Feature: agent-register
     Then the registry refuses with <status>
 
     Examples:
-      | case                                  | payload                             | status |
-      | a private key                         | register-private-key.json           | 400    |
-      | a key on the wrong curve              | register-x25519.json                | 400    |
-      | a key of the wrong type               | register-p256.json                  | 400    |
-      | a non-canonical point                 | register-noncanonical.json          | 400    |
-      | the identity point                    | register-identity.json              | 400    |
-      | an x that is not base64url            | register-bad-base64.json            | 400    |
-      | a key without x                       | register-no-x.json                  | 400    |
-      | a key for encryption                  | register-use-enc.json               | 400    |
-      | no key                                | register-no-key.json                | 400    |
-      | a domain outside the zone             | register-outside-zone.json          | 400    |
-      | a domain that is not a name           | register-invalid-domain.json        | 400    |
-      | a capabilities URL with a fragment    | register-capabilities-fragment.json | 400    |
-      | a capabilities URL over http          | register-capabilities-http.json     | 400    |
-      | an empty body                         | register-empty.txt                  | 400    |
-      | a body that is not JSON               | register-not-json.txt               | 400    |
-      | a member the contract does not define | register-unknown-member.json        | 400    |
+      | case                               | payload                             | status |
+      | a private key                      | register-private-key.json           | 400    |
+      | a key on the wrong curve           | register-x25519.json                | 400    |
+      | a key of the wrong type            | register-p256.json                  | 400    |
+      | a non-canonical point              | register-noncanonical.json          | 400    |
+      | the identity point                 | register-identity.json              | 400    |
+      | an x that is not base64url         | register-bad-base64.json            | 400    |
+      | a key without x                    | register-no-x.json                  | 400    |
+      | a key for encryption               | register-use-enc.json               | 400    |
+      | no key                             | register-no-key.json                | 400    |
+      | a domain outside the zone          | register-outside-zone.json          | 400    |
+      | a domain that is not a name        | register-invalid-domain.json        | 400    |
+      | a capabilities URL with a fragment | register-capabilities-fragment.json | 400    |
+      | a capabilities URL over http       | register-capabilities-http.json     | 400    |
+      | an empty body                      | register-empty.txt                  | 400    |
+      | a body that is not JSON            | register-not-json.txt               | 400    |
+      | a member outside the contract      | register-unknown-member.json        | 400    |
