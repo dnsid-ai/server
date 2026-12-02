@@ -477,7 +477,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
-          description: "`tlog_unavailable`: the accepted ISSUANCE could not be read back; retry with the exact bytes. Or `submission_busy`, as on every write route (see the `Busy` response). Initial acceptance waits for journaling, not contact with the log."
+          description: "`tlog_unavailable`: the accepted ISSUANCE could not be read back; retry with the exact bytes. `submission_busy` is as on every write route (see the `Busy` response). Initial acceptance waits for journaling, not contact with the log."
           content:
             application/json:
               schema:
@@ -554,7 +554,7 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     Busy:
-      description: "`submission_busy`: the handler's answer when the request ends while it waits for another call holding the agent. The route waits with no deadline of the server's, so this answer usually reaches no one. A client that waits gets the route's own answer within the server's write timeout (30 s in the reference server); past it the connection drops with no answer, the write may still be applied, and the client reads the status, or for a registration that named no `fqdn`, lists the agents."
+      description: "`submission_busy`: the handler's answer when the request ends while it waits for another call holding the agent. The route waits with no deadline of the server's, so this answer usually reaches no one. A client that waits gets the route's own answer within the server's write timeout (30 s in the reference server). Past it, the connection drops with no answer and the write might still be applied, so the client reads the agent's status, or lists the agents if its registration named no `fqdn`."
       content:
         application/json:
           schema:
@@ -727,8 +727,9 @@ components:
             first; empty when there are none. A client polls this list and
             `chain_head` instead of resubmitting an entry. A read racing a
             revoke or retire can miss its entry, with `dns` `pending`, or,
-            when the entry also reached the head between the read's two
-            steps while its DNS write failed, with `dns` settled; a later
+            when the entry also reached the head between the journal read
+            and the agent read while its DNS write failed, with `dns`
+            settled; a later
             read shows the entry here or at the head.
           items:
             $ref: "#/components/schemas/PendingEntry"

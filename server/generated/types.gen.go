@@ -178,8 +178,9 @@ type Agent struct {
 	// first; empty when there are none. A client polls this list and
 	// `chain_head` instead of resubmitting an entry. A read racing a
 	// revoke or retire can miss its entry, with `dns` `pending`, or,
-	// when the entry also reached the head between the read's two
-	// steps while its DNS write failed, with `dns` settled; a later
+	// when the entry also reached the head between the journal read
+	// and the agent read while its DNS write failed, with `dns`
+	// settled; a later
 	// read shows the entry here or at the head.
 	PendingEntries []PendingEntry `json:"pending_entries"`
 
@@ -388,8 +389,9 @@ type RegisteredAgent struct {
 	// first; empty when there are none. A client polls this list and
 	// `chain_head` instead of resubmitting an entry. A read racing a
 	// revoke or retire can miss its entry, with `dns` `pending`, or,
-	// when the entry also reached the head between the read's two
-	// steps while its DNS write failed, with `dns` settled; a later
+	// when the entry also reached the head between the journal read
+	// and the agent read while its DNS write failed, with `dns`
+	// settled; a later
 	// read shows the entry here or at the head.
 	PendingEntries []PendingEntry `json:"pending_entries"`
 
