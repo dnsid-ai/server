@@ -676,7 +676,7 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     Busy:
-      description: "`submission_busy`: the handler's answer when the request ends while it waits for another call holding the agent. The route waits with no deadline of the server's, so this answer usually reaches no one. A client that waits gets the route's own answer within the server's write timeout (30 s in the reference server). Past it, the connection drops with no answer and the write might still be applied, so the client reads the agent's status, or lists the agents if its registration named no `fqdn`."
+      description: "`submission_busy`: the handler's answer when the request ends while it waits for another call holding the agent. The route waits with no deadline of the server's, so this answer usually reaches no one. A client that waits gets the route's own answer within the server's write timeout (30 s in the reference server). Past it, the connection drops with no answer and the write might still be applied, so the client reads the agent's status, or sends the same registration again, which answers 200 with the first answer until its ISSUANCE is submitted."
       content:
         application/json:
           schema:

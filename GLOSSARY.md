@@ -68,7 +68,7 @@ An agent whose owner is the only holder of its entity key, the key that makes th
 
 ## Managed zone
 
-A DNS zone the registry publishes into and serves documents for. The DNS provider says which zones it holds; the operator configures one as the default for an agent that requested no name.
+A DNS zone the registry publishes into and serves documents for. The DNS provider says which zones it holds; the operator configures one, which the provider must hold and which is the default for the entity and the external URL. A registration names its agent at or under a held zone.
 
 ## Entity key
 

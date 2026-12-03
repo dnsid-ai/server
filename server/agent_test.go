@@ -440,17 +440,16 @@ func TestCreateAgentWithSDK(t *testing.T) {
 	require.NoError(t, err)
 
 	keys := dnsid.GenerateEd25519KeyProvider()
-	created, err := client.CreateAgent(t.Context(), &dnsid.CreateAgentRequest{Managed: true, Name: "sdk", PublicKey: keys.JWK()})
+	created, err := client.CreateAgent(t.Context(), &dnsid.CreateAgentRequest{Managed: true, Name: "sdk", Domain: "sdk.agents.example.test", PublicKey: keys.JWK()})
 	require.NoError(t, err)
-	assert.Equal(t, "abababababababab.agents.example.test", created.Domain)
+	assert.Equal(t, "sdk.agents.example.test", created.Domain)
 	assert.Equal(t, created.Domain, created.ID)
 	assert.Equal(t, "VERIFICATION", created.Status)
 	assert.Equal(t, "sdk", created.Name)
 	assert.Equal(t, "example.test", created.PublicationConfig.GovernanceID)
 
-	_, err = client.CreateAgent(t.Context(), &dnsid.CreateAgentRequest{Managed: true, Domain: "sdk.agents.example.test", PublicKey: keys.JWK()})
-	require.NoError(t, err)
-	_, err = client.CreateAgent(t.Context(), &dnsid.CreateAgentRequest{Managed: true, Domain: "sdk.agents.example.test", PublicKey: keys.JWK()})
+	// Another key at the name is another registration, so the SDK sees 409.
+	_, err = client.CreateAgent(t.Context(), &dnsid.CreateAgentRequest{Managed: true, Domain: "sdk.agents.example.test", PublicKey: dnsid.GenerateEd25519KeyProvider().JWK()})
 	var apiErr *dnsid.RegistryAPIError
 	require.ErrorAs(t, err, &apiErr, "the SDK surfaces the refusal")
 	assert.Equal(t, http.StatusConflict, apiErr.StatusCode)

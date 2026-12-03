@@ -39,6 +39,7 @@ The flags that matter:
 | `--admin-token` | The registry's admin token, which only the scenarios that need admin send. They are skipped without it. |
 | `--resolver` | Names a nameserver, as `host:port`, that serves the registry's zones. The spec suite needs it. |
 | `--agent-fqdn` | Names the agent the spec suite checks. Without it, the runner registers one through `--base-url`. |
+| `--zone` | Names a zone the registry holds, `test` unless given, under which the runner registers each agent at a random label. A registry whose zone differs refuses every registration without it. |
 | `--apex-zone` | Names a zone the registry holds, which turns on the scenario that registers an agent at the zone's own name. |
 | `--tui` | Pauses before each step and shows what it sent, what came back, and the registry's state. |
 | `--tags` | Selects scenarios by tag, or leaves them out with `~`: `--tags=@register`, `--tags=~@apex`. |
