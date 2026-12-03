@@ -47,7 +47,7 @@ AGENTS.md's rule that a shape shared with dnsid-go takes dnsid-go's name is repl
 
 - **Keep dnsid-go's and the hosted registry's names on `/v2`, so one client shape serves both registries.** Rejected. It keeps every duplicate above, and with them the mapping tables a reader of the contract has to learn. It saves nothing either: dnsid-go needs a `/v2` client in any case and can map the hosted registry's names on its own side.
 - **Address agents by `stream_id` in the path.** Rejected. Callers and the specification's documents know an agent by its name, and every call would first need a lookup. The optional precondition gives the same safety.
-- **Let registration leave `fqdn` out and assign a random name** (#236). Dropped after it shipped in this ADR's first form: a client that lost the 201 could not recognise its agent, so a retry registered a second one and left the first PROVISIONING for good. Recognising the retry would have needed an idempotency key, while a named registration is recognised by its name and its request.
+- **Let registration leave `fqdn` out and assign a random name** (#236). Dropped in #236: a client that lost the 201 could not tell which agent was its own, so a retry registered a second one and left the first PROVISIONING for good. Recognising that retry would have needed an idempotency key; a named registration is recognised by its name and its request.
 - **Answer 200 for the bytes of any logged entry, not only the head.** Rejected for now. It needs a log read on a retry that only a client that went offline makes, and the log already answers it.
 
 ## Consequences

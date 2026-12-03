@@ -255,10 +255,11 @@ paths:
         records are published after that submit.
 
         The same registration sent again while the agent is PROVISIONING
-        with no ISSUANCE submitted answers 200 with the same agent and the
-        same entry bytes, and stores nothing, so a client that lost the
-        201 retries safely. The same key, `display_name` and
-        `capabilities_url` make it the same registration.
+        and its ISSUANCE is not submitted returns 200 with the same agent
+        and the same entry bytes and stores nothing, so a client that lost
+        the 201 can retry. A registration is the same when its `public_key`
+        JWK, `kid` included, its `display_name` and its `capabilities_url`
+        match.
 
         A refused request returns 400 with one of the codes `invalid_domain`,
         `domain_outside_zone`, `domain_reserved` (the entity or the external
@@ -282,7 +283,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/RegisteredAgent"
         "200":
-          description: The same registration was sent again before its ISSUANCE was submitted; the answer is the 201's.
+          description: The same registration was sent again before its ISSUANCE was submitted; the body is the 201's.
           content:
             application/json:
               schema:
@@ -772,8 +773,9 @@ components:
         fqdn:
           type: string
           description: |
-            The name to register, at or under a zone the registry holds. A
-            caller that wants a random name generates the label itself.
+            The name to register, at or under a zone the registry holds. The
+            registry assigns no name: a caller that wants a random one
+            generates the label.
         display_name:
           type: string
           maxLength: 255
