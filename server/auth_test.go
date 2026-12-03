@@ -164,9 +164,10 @@ func TestRoles(t *testing.T) {
 }
 
 // TestRouteRoles reads the roles from a document: an operation under /v2
-// needs the role its x-dnsid-role names, or user when it names none, and a
-// role that is neither admin nor user is an error. In the embedded document
-// every operation needs user.
+// needs the role its x-dnsid-role names, or user when it names none. In the
+// embedded document every role is admin or user, and every key is the
+// pattern the mux matches for its route, since a key it never matches would
+// leave the route without a role check.
 func TestRouteRoles(t *testing.T) {
 	load := func(role string) *openapi3.T {
 		doc := `{"openapi": "3.0.3", "info": {"title": "t", "version": "0"}, "paths": {
@@ -178,27 +179,21 @@ func TestRouteRoles(t *testing.T) {
 		return spec
 	}
 
-	roles, err := routeRoles(load(`"x-dnsid-role": "admin", `))
-	require.NoError(t, err)
 	assert.Equal(t, map[string]Role{
 		"POST /v2/agent/{fqdn}/reject": RoleAdmin,
 		"GET /v2/agent":                RoleUser,
 		"GET /metrics":                 RoleUser,
-	}, roles)
-
-	roles, err = routeRoles(load(""))
-	require.NoError(t, err)
-	assert.Equal(t, RoleUser, roles["POST /v2/agent/{fqdn}/reject"])
-
-	_, err = routeRoles(load(`"x-dnsid-role": "root", `))
-	assert.ErrorContains(t, err, "POST /v2/agent/{fqdn}/reject")
+	}, routeRoles(load(`"x-dnsid-role": "admin", `)))
 
 	spec, err := generated.GetSpec()
 	require.NoError(t, err)
-	roles, err = routeRoles(spec)
-	require.NoError(t, err)
-	assert.Len(t, roles, 10, "nine operations under /v2 and /metrics")
-	for pattern, role := range roles {
-		assert.Equalf(t, RoleUser, role, "%s", pattern)
+	mux := http.NewServeMux()
+	generated.HandlerWithOptions(generated.NewStrictHandler(&server{}, nil), generated.StdHTTPServerOptions{BaseRouter: mux})
+	mux.HandleFunc("GET "+metricsPath, http.NotFound)
+	for key, role := range routeRoles(spec) {
+		assert.Containsf(t, []Role{RoleAdmin, RoleUser}, role, "%s", key)
+		method, path, _ := strings.Cut(key, " ")
+		_, pattern := mux.Handler(httptest.NewRequest(method, strings.ReplaceAll(path, "{fqdn}", "a.example.test"), nil))
+		assert.Equal(t, key, pattern)
 	}
 }

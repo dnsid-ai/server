@@ -74,9 +74,8 @@ const roleExtension = "x-dnsid-role"
 // routeRoles returns the role each route behind the authenticator needs,
 // by its ServeMux pattern: each /v2 operation of spec as its roleExtension
 // names it, user when it names none, and user for /metrics, which the
-// document does not hold. It returns an error for a roleExtension that is not admin or
-// user.
-func routeRoles(spec *openapi3.T) (map[string]Role, error) {
+// document does not hold.
+func routeRoles(spec *openapi3.T) map[string]Role {
 	roles := map[string]Role{"GET " + metricsPath: RoleUser}
 	for path, item := range spec.Paths.Map() {
 		if !underAPI(path) {
@@ -84,16 +83,13 @@ func routeRoles(spec *openapi3.T) (map[string]Role, error) {
 		}
 		for method, op := range item.Operations() {
 			role := RoleUser
-			if v, ok := op.Extensions[roleExtension]; ok {
-				s, _ := v.(string)
-				if role = Role(s); role != RoleAdmin && role != RoleUser {
-					return nil, fmt.Errorf("%s %s: %s %v is neither admin nor user", method, path, roleExtension, v)
-				}
+			if s, ok := op.Extensions[roleExtension].(string); ok {
+				role = Role(s)
 			}
 			roles[method+" "+path] = role
 		}
 	}
-	return roles, nil
+	return roles
 }
 
 // allows reports whether a principal with role may use a route that

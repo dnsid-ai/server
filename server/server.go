@@ -90,8 +90,7 @@ var _ generated.StrictServerInterface = (*server)(nil)
 // A program that serves routes of its own mounts the handler at the root
 // of its own router, with no prefix stripped, since every URL the server
 // publishes derives from its configuration and agent hosts are routed by
-// Host. New panics when the embedded document names a role that is neither
-// admin nor user, which only a change to api/openapi.yaml can cause.
+// Host.
 func New(deps Deps) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
@@ -99,10 +98,6 @@ func New(deps Deps) http.Handler {
 	spec, err := generated.GetSpec()
 	if err != nil {
 		panic(fmt.Sprintf("server: embedded OpenAPI document: %v", err))
-	}
-	roles, err := routeRoles(spec)
-	if err != nil {
-		panic(fmt.Sprintf("server: %v", err))
 	}
 	errs := errorLog{logger: cmp.Or(deps.Logger, slog.Default())}
 	s := &server{
@@ -132,7 +127,7 @@ func New(deps Deps) http.Handler {
 	if deps.Metrics != nil {
 		s.mux.Handle("GET "+metricsPath, metricsHandler(deps.Metrics))
 	}
-	h := requireAuth(deps.Authenticator, roles, errs, s.mux)
+	h := requireAuth(deps.Authenticator, routeRoles(spec), errs, s.mux)
 	if deps.Registry != nil {
 		h = &hostRouter{registry: deps.Registry, errs: errs, api: h, agent: s.agents}
 	}
