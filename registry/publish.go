@@ -94,7 +94,7 @@ func (r *Registry) Records(agent *Agent) ([]Record, error) {
 // writes the agent back, and then emits the transition's event. It
 // touches only the store and the event sink. It returns the agent as
 // stored, ErrInvalidDomain, ErrAgentNotFound, or move's or the store's
-// error as it is. Activation, revoke, cancel and retire go through here.
+// error as it is. Activation, revoke and retire go through here.
 func (r *Registry) transition(ctx context.Context, fqdn string, move func(*Agent) error) (*Agent, error) {
 	name, err := dnsid.NormalizeFQDN(fqdn)
 	if err != nil {

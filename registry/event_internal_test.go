@@ -28,8 +28,8 @@ import (
 )
 
 // TestEventTypesForEveryTransition walks the transition table: the
-// registration is CREATED, and entering ACTIVE, REVOKED or RETIRED is the
-// event of that name.
+// registration is CREATED, entering ACTIVE, REVOKED or RETIRED is the
+// event of that name, and a cancel, which enters no state, is CANCELLED.
 func TestEventTypesForEveryTransition(t *testing.T) {
 	want := map[dnsidlog.AgentState]EventType{
 		dnsidlog.AgentStateActive:  EventActive,
@@ -49,6 +49,7 @@ func TestEventTypesForEveryTransition(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 6, moves, "every move the table allows was covered")
+	assert.Equal(t, EventCancelled, Event{From: dnsidlog.AgentStateProvisioning}.Type(), "a cancel")
 }
 
 // recordingSink keeps every event it is given.

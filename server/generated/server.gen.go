@@ -180,19 +180,6 @@ func (siw *ServerInterfaceWrapper) ListAgents(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// ------------- Optional query parameter "include_cancelled" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "include_cancelled", r.URL.Query(), &params.IncludeCancelled, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "include_cancelled"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "include_cancelled", Err: err})
-		}
-		return
-	}
-
 	// ------------- Optional query parameter "created_since" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "created_since", r.URL.Query(), &params.CreatedSince, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})

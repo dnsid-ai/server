@@ -221,7 +221,7 @@ func TestModelKeepsEachStepsSnapshotAndMarksAStatusChange(t *testing.T) {
 	require.NotNil(t, cmd)
 	m.Update(cmd())
 	assert.Same(t, m.snapshot, m.last.snapshot, "R re-reads the state the last step left")
-	assert.Equal(t, "PROVISIONING (cancelled)", m.last.snapshot.State)
+	assert.Equal(t, "PROVISIONING", m.last.snapshot.State)
 	assert.Contains(t, plain(m.View()), "after When the runner reads /version")
 }
 

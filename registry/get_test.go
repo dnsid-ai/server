@@ -72,8 +72,8 @@ func TestGetRefusals(t *testing.T) {
 }
 
 // TestStatusAndListRevokedWithIssuanceQueued: an agent revoked while its
-// ISSUANCE waits in the journal is REVOKED and not cancelled, by status
-// and by list.
+// ISSUANCE waits in the journal is REVOKED with both entries pending, by
+// status and by list.
 func TestStatusAndListRevokedWithIssuanceQueued(t *testing.T) {
 	ctx := context.Background()
 	l := &faultyLog{Log: openLog(t), lookupErr: context.DeadlineExceeded}
@@ -92,7 +92,6 @@ func TestStatusAndListRevokedWithIssuanceQueued(t *testing.T) {
 	require.Len(t, statuses, 1)
 	for name, got := range map[string]*registry.AgentStatus{"status": status, "list": statuses[0]} {
 		assert.Equalf(t, dnsidlog.AgentStateRevoked, got.Agent.State, "%s state", name)
-		assert.Falsef(t, got.Agent.Cancelled, "%s cancelled", name)
 		assert.Equalf(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance, dnsidlog.LogEventRevocation}, pendingTypes(got), "%s pending", name)
 		assert.Equalf(t, registry.DNSPending, got.DNS, "%s dns", name)
 		assert.Equalf(t, 1, got.Pending[0].Attempts, "%s: the failed lookup is counted", name)
@@ -166,7 +165,6 @@ func TestStatusAndListStraddleAReregistration(t *testing.T) {
 			status, err := read(s.r)
 			require.NoError(t, err)
 			assert.Equal(t, agent.StreamID, status.Agent.StreamID, "the new agent")
-			assert.False(t, status.Agent.Cancelled)
 			assert.Empty(t, status.Pending, "as read before its submit")
 			assert.Equal(t, registry.DNSNone, status.DNS, "the new agent's row was not read")
 		})
@@ -206,8 +204,11 @@ func TestListAReusedName(t *testing.T) {
 	ctx := context.Background()
 	l := &faultyLog{Log: openLog(t)}
 	s := newRevoking(t, l, registry.NewMemoryJournal())
-	_, err := s.r.Cancel(ctx, recordFQDN, "")
+	s.activate(t)
+	answer, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
+	_, pending := answered(t, s.r, answer)
 	require.NoError(t, err)
+	require.False(t, pending)
 	agent, entry, err := s.reregister(t)
 	require.NoError(t, err)
 	l.appendErr = errors.New("the log refuses the entry")
@@ -224,8 +225,8 @@ func TestListAReusedName(t *testing.T) {
 			assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance}, pendingTypes(status), "the new agent's ISSUANCE")
 			continue
 		}
-		assert.True(t, status.Agent.Cancelled, "the ended agent")
+		assert.Equal(t, dnsidlog.AgentStateRevoked, status.Agent.State, "the ended agent")
 		assert.Empty(t, status.Pending, "the new agent's ISSUANCE is not the ended agent's")
-		assert.Equal(t, registry.DNSNone, status.DNS)
+		assert.Equal(t, registry.DNSWithdrawn, status.DNS)
 	}
 }

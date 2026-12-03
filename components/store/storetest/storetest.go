@@ -54,6 +54,7 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"get returns a copy", testGetCopies},
 		{"update", testUpdate},
 		{"update unknown", testUpdateUnknown},
+		{"delete", testDelete},
 		{"list empty", testListEmpty},
 		{"list ordered by FQDN", testListOrdered},
 		{"list returns copies", testListCopies},
@@ -114,7 +115,6 @@ func equal(a, b *registry.Agent) bool {
 		a.State == b.State &&
 		a.LastTransitionAt.Equal(b.LastTransitionAt) &&
 		a.RevocationReason == b.RevocationReason &&
-		a.Cancelled == b.Cancelled &&
 		a.DisplayName == b.DisplayName &&
 		a.CapabilitiesURL == b.CapabilitiesURL &&
 		a.OperationalKey.Equal(b.OperationalKey) &&
@@ -173,7 +173,6 @@ func testUpdate(t *testing.T, s registry.Store) {
 	mustCreate(t, s, "a.example.test", "b.example.test")
 	want := mustGet(t, s, "a.example.test")
 	require.NoError(t, want.Revoke("keyCompromise", t1))
-	want.Cancelled = true
 	require.NoError(t, s.UpdateAgent(context.Background(), want))
 	wantEqual(t, mustGet(t, s, "a.example.test"), want)
 	wantEqual(t, mustGet(t, s, "b.example.test"), agent("b.example.test"))
@@ -190,6 +189,29 @@ func testUpdateUnknown(t *testing.T, s registry.Store) {
 	all, err := s.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
 	assert.Len(t, all, 1, "ListAgents after a refused update")
+}
+
+// testDelete checks that a delete removes one registration: a missing one
+// is ErrAgentNotFound, and the name then answers with its ended one and
+// frees for a new agent.
+func testDelete(t *testing.T, s registry.Store) {
+	ctx := context.Background()
+	old := ended(t, s, registration(t, "a.example.test", "old", t0))
+	live := registration(t, "a.example.test", "live", t1)
+	require.NoError(t, s.CreateAgent(ctx, live))
+	mustCreate(t, s, "b.example.test")
+
+	require.NoError(t, s.DeleteAgent(ctx, "a.example.test", "live"))
+	wantEqual(t, mustGet(t, s, "a.example.test"), old)
+	require.ErrorIs(t, s.DeleteAgent(ctx, "a.example.test", "live"), registry.ErrAgentNotFound, "a second delete")
+	require.ErrorIs(t, s.DeleteAgent(ctx, "c.example.test", ""), registry.ErrAgentNotFound, "an unknown name")
+	wantEqual(t, mustGet(t, s, "b.example.test"), agent("b.example.test"))
+
+	next := registration(t, "a.example.test", "next", t2)
+	require.NoError(t, s.CreateAgent(ctx, next), "the name is free")
+	require.NoError(t, s.DeleteAgent(ctx, "b.example.test", ""))
+	_, err := s.GetAgent(ctx, "b.example.test")
+	require.ErrorIs(t, err, registry.ErrAgentNotFound)
 }
 
 func testListEmpty(t *testing.T, s registry.Store) {
@@ -263,12 +285,12 @@ func testListAfterGone(t *testing.T, s registry.Store) {
 // sorts or filters on, and in its tie-breaks: several share a second, and
 // c.example.test is registered twice.
 //
-//	agent              zone          created  state         at  cancelled  reason
+//	agent              zone          created  state         at  reason
 //	a.example.test/s1  example.test  t0       ACTIVE        t2
 //	b.example.test/s1  other.test    t1       PROVISIONING  t1
-//	c.example.test/old example.test  t0       REVOKED       t1             keyCompromise
+//	c.example.test/old example.test  t0       REVOKED       t1  keyCompromise
 //	c.example.test/new example.test  t2       PROVISIONING  t2
-//	d.example.test/s1  example.test  t1       REVOKED       t2  yes        cessationOfOperation
+//	d.example.test/s1  example.test  t1       REVOKED       t2  cessationOfOperation
 //	e.example.test/s1  example.test  t1       RETIRED       t2
 //	f.example.test/s1  example.test  t1       ACTIVE        t1
 func listFixture(t *testing.T, s registry.Store) {
@@ -278,20 +300,19 @@ func listFixture(t *testing.T, s registry.Store) {
 		created            time.Time
 		state              dnsidlog.AgentState
 		at                 time.Time
-		cancelled          bool
 		reason             string
 	}{
-		{"a.example.test", "s1", "example.test", t0, dnsidlog.AgentStateActive, t2, false, ""},
-		{"b.example.test", "s1", "other.test", t1, dnsidlog.AgentStateProvisioning, t1, false, ""},
-		{"c.example.test", "old", "example.test", t0, dnsidlog.AgentStateRevoked, t1, false, "keyCompromise"},
-		{"c.example.test", "new", "example.test", t2, dnsidlog.AgentStateProvisioning, t2, false, ""},
-		{"d.example.test", "s1", "example.test", t1, dnsidlog.AgentStateRevoked, t2, true, "cessationOfOperation"},
-		{"e.example.test", "s1", "example.test", t1, dnsidlog.AgentStateRetired, t2, false, ""},
-		{"f.example.test", "s1", "example.test", t1, dnsidlog.AgentStateActive, t1, false, ""},
+		{"a.example.test", "s1", "example.test", t0, dnsidlog.AgentStateActive, t2, ""},
+		{"b.example.test", "s1", "other.test", t1, dnsidlog.AgentStateProvisioning, t1, ""},
+		{"c.example.test", "old", "example.test", t0, dnsidlog.AgentStateRevoked, t1, "keyCompromise"},
+		{"c.example.test", "new", "example.test", t2, dnsidlog.AgentStateProvisioning, t2, ""},
+		{"d.example.test", "s1", "example.test", t1, dnsidlog.AgentStateRevoked, t2, "cessationOfOperation"},
+		{"e.example.test", "s1", "example.test", t1, dnsidlog.AgentStateRetired, t2, ""},
+		{"f.example.test", "s1", "example.test", t1, dnsidlog.AgentStateActive, t1, ""},
 	} {
 		a := registry.NewAgent(f.fqdn, f.created)
 		a.StreamID, a.Zone, a.State, a.LastTransitionAt = f.stream, f.zone, f.state, f.at
-		a.Cancelled, a.RevocationReason = f.cancelled, f.reason
+		a.RevocationReason = f.reason
 		require.NoErrorf(t, s.CreateAgent(context.Background(), a), "CreateAgent(%s/%s)", f.fqdn, f.stream)
 	}
 }
@@ -421,9 +442,7 @@ func testListFilters(t *testing.T, s registry.Store) {
 	}{
 		"live states":            {registry.ListQuery{States: live}, []string{"a.example.test/s1", "b.example.test/s1", "c.example.test/new", "f.example.test/s1"}},
 		"REVOKED":                {registry.ListQuery{States: []dnsidlog.AgentState{dnsidlog.AgentStateRevoked}}, []string{"c.example.test/old", "d.example.test/s1"}},
-		"REVOKED, not cancelled": {registry.ListQuery{States: []dnsidlog.AgentState{dnsidlog.AgentStateRevoked}, ExcludeCancelled: true}, []string{"c.example.test/old"}},
 		"ended":                  {registry.ListQuery{States: []dnsidlog.AgentState{dnsidlog.AgentStateRevoked, dnsidlog.AgentStateRetired}}, []string{"c.example.test/old", "d.example.test/s1", "e.example.test/s1"}},
-		"not cancelled":          {registry.ListQuery{ExcludeCancelled: true}, []string{"a.example.test/s1", "b.example.test/s1", "c.example.test/new", "c.example.test/old", "e.example.test/s1", "f.example.test/s1"}},
 		"created since t1":       {registry.ListQuery{CreatedSince: t1}, []string{"b.example.test/s1", "c.example.test/new", "d.example.test/s1", "e.example.test/s1", "f.example.test/s1"}},
 		"created before t1":      {registry.ListQuery{CreatedBefore: t1}, []string{"a.example.test/s1", "c.example.test/old"}},
 		"created in [t1, t2)":    {registry.ListQuery{CreatedSince: t1, CreatedBefore: t2}, []string{"b.example.test/s1", "d.example.test/s1", "e.example.test/s1", "f.example.test/s1"}},
@@ -432,7 +451,7 @@ func testListFilters(t *testing.T, s registry.Store) {
 		"zone":                   {registry.ListQuery{Zone: "other.test"}, []string{"b.example.test/s1"}},
 		"zone and live":          {registry.ListQuery{Zone: "example.test", States: live}, []string{"a.example.test/s1", "c.example.test/new", "f.example.test/s1"}},
 		"reason":                 {registry.ListQuery{RevocationReason: "keyCompromise"}, []string{"c.example.test/old"}},
-		"reason of a cancel":     {registry.ListQuery{RevocationReason: "cessationOfOperation"}, nil},
+		"another reason":         {registry.ListQuery{RevocationReason: "cessationOfOperation"}, []string{"d.example.test/s1"}},
 		"limit":                  {registry.ListQuery{Limit: 2}, []string{"a.example.test/s1", "b.example.test/s1"}},
 		"no match":               {registry.ListQuery{Zone: "none.test"}, nil},
 	} {

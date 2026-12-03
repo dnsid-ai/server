@@ -58,7 +58,6 @@ const schema = `CREATE TABLE agents (
 	state              TEXT NOT NULL,
 	last_transition_at INTEGER NOT NULL,
 	revocation_reason  TEXT NOT NULL,
-	cancelled          INTEGER NOT NULL,
 	name               TEXT NOT NULL,
 	capabilities_url   TEXT NOT NULL,
 	operational_key    TEXT NOT NULL,
@@ -164,6 +163,11 @@ func (s *Store) UpdateAgent(ctx context.Context, a *registry.Agent) error {
 	return agents{s.db}.update(ctx, a)
 }
 
+// DeleteAgent implements registry.Store.
+func (s *Store) DeleteAgent(ctx context.Context, fqdn, streamID string) error {
+	return agents{s.db}.delete(ctx, fqdn, streamID)
+}
+
 // ListAgents implements registry.Store.
 func (s *Store) ListAgents(ctx context.Context, q registry.ListQuery) ([]*registry.Agent, error) {
 	return agents{s.db}.list(ctx, q)
@@ -214,6 +218,10 @@ func (t *tx) UpdateAgent(ctx context.Context, a *registry.Agent) error {
 	return t.update(ctx, a)
 }
 
+func (t *tx) DeleteAgent(ctx context.Context, fqdn, streamID string) error {
+	return t.delete(ctx, fqdn, streamID)
+}
+
 func (t *tx) ListAgents(ctx context.Context, q registry.ListQuery) ([]*registry.Agent, error) {
 	return t.list(ctx, q)
 }
@@ -239,7 +247,7 @@ type agents struct {
 	q querier
 }
 
-const agentColumns = `fqdn, zone, created_at, state, last_transition_at, revocation_reason, cancelled, name, capabilities_url, operational_key, stream_id, chain_head`
+const agentColumns = `fqdn, zone, created_at, state, last_transition_at, revocation_reason, name, capabilities_url, operational_key, stream_id, chain_head`
 
 func (t agents) create(ctx context.Context, a *registry.Agent) error {
 	head, err := jsonText(a.Head, "chain head")
@@ -247,8 +255,8 @@ func (t agents) create(ctx context.Context, a *registry.Agent) error {
 		return err
 	}
 	res, err := t.q.ExecContext(ctx,
-		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.FQDN, a.Zone, a.CreatedAt.UnixNano(), string(a.State), a.LastTransitionAt.UnixNano(), a.RevocationReason, a.Cancelled, a.DisplayName, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, head)
+		`INSERT OR IGNORE INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.FQDN, a.Zone, a.CreatedAt.UnixNano(), string(a.State), a.LastTransitionAt.UnixNano(), a.RevocationReason, a.DisplayName, a.CapabilitiesURL, keyText(a.OperationalKey), a.StreamID, head)
 	if err != nil {
 		return fmt.Errorf("sqlite: create agent: %w", err)
 	}
@@ -273,10 +281,18 @@ func (t agents) update(ctx context.Context, a *registry.Agent) error {
 		return err
 	}
 	res, err := t.q.ExecContext(ctx,
-		`UPDATE agents SET zone = ?, state = ?, last_transition_at = ?, revocation_reason = ?, cancelled = ?, name = ?, capabilities_url = ?, operational_key = ?, chain_head = ? WHERE fqdn = ? AND stream_id = ?`,
-		a.Zone, string(a.State), a.LastTransitionAt.UnixNano(), a.RevocationReason, a.Cancelled, a.DisplayName, a.CapabilitiesURL, keyText(a.OperationalKey), head, a.FQDN, a.StreamID)
+		`UPDATE agents SET zone = ?, state = ?, last_transition_at = ?, revocation_reason = ?, name = ?, capabilities_url = ?, operational_key = ?, chain_head = ? WHERE fqdn = ? AND stream_id = ?`,
+		a.Zone, string(a.State), a.LastTransitionAt.UnixNano(), a.RevocationReason, a.DisplayName, a.CapabilitiesURL, keyText(a.OperationalKey), head, a.FQDN, a.StreamID)
 	if err != nil {
 		return fmt.Errorf("sqlite: update agent: %w", err)
+	}
+	return oneRow(res, registry.ErrAgentNotFound)
+}
+
+func (t agents) delete(ctx context.Context, fqdn, streamID string) error {
+	res, err := t.q.ExecContext(ctx, `DELETE FROM agents WHERE fqdn = ? AND stream_id = ?`, fqdn, streamID)
+	if err != nil {
+		return fmt.Errorf("sqlite: delete agent: %w", err)
 	}
 	return oneRow(res, registry.ErrAgentNotFound)
 }
@@ -351,9 +367,6 @@ func listWhere(q registry.ListQuery) ([]string, []any) {
 			args = append(args, string(s))
 		}
 	}
-	if q.ExcludeCancelled {
-		where = append(where, "cancelled = 0")
-	}
 	for _, bound := range []struct {
 		at   time.Time
 		cond string
@@ -373,14 +386,14 @@ func listWhere(q registry.ListQuery) ([]string, []any) {
 		args = append(args, q.Zone)
 	}
 	if q.RevocationReason != "" {
-		where = append(where, "state = 'REVOKED' AND cancelled = 0 AND revocation_reason = ?")
+		where = append(where, "revocation_reason = ?")
 		args = append(args, q.RevocationReason)
 	}
 	return where, args
 }
 
 // oneRow returns missing when res touched no row: an INSERT OR IGNORE that
-// hit an existing key, or an UPDATE that matched nothing.
+// hit an existing key, or an UPDATE or DELETE that matched nothing.
 func oneRow(res sql.Result, missing error) error {
 	n, err := res.RowsAffected()
 	if err != nil {
@@ -405,7 +418,7 @@ func scanAgent(s scanner) (*registry.Agent, error) {
 		key     string
 		head    sql.NullString
 	)
-	if err := s.Scan(&a.FQDN, &a.Zone, &created, &state, &at, &a.RevocationReason, &a.Cancelled, &a.DisplayName, &a.CapabilitiesURL, &key, &a.StreamID, &head); err != nil {
+	if err := s.Scan(&a.FQDN, &a.Zone, &created, &state, &at, &a.RevocationReason, &a.DisplayName, &a.CapabilitiesURL, &key, &a.StreamID, &head); err != nil {
 		return nil, err
 	}
 	a.State = dnsidlog.AgentState(state)

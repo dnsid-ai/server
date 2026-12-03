@@ -215,50 +215,45 @@ func TestRevoke(t *testing.T) {
 	})
 }
 
-// TestRevokeBeforeIssuance: a PROVISIONING agent is revoked with no entry
-// and no head, and its preparation can no longer activate it.
+// TestRevokeBeforeIssuance: an agent with nothing submitted has no stream
+// to revoke, so the revoke is refused and changes nothing.
 func TestRevokeBeforeIssuance(t *testing.T) {
 	ctx := context.Background()
 	l := openLog(t)
 	s := newRevoking(t, l, nil)
-	answer, err := s.r.Revoke(ctx, recordFQDN, "", "cessationOfOperation")
-	agent, pending := answered(t, s.r, answer)
-	require.NoError(t, err)
-	assert.False(t, pending)
-	assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
-	assert.Nil(t, agent.Head)
-	assert.Equal(t, 0, s.provider.publishes+s.provider.removes, "a cancel makes no provider call")
+	_, err := s.r.Revoke(ctx, recordFQDN, "", "cessationOfOperation")
+	require.ErrorIs(t, err, registry.ErrNothingSubmitted)
+	assert.Equal(t, dnsidlog.AgentStateProvisioning, s.agent(t).State)
+	assert.Equal(t, []registry.EventType{registry.EventCreated}, s.sink.types(), "no event")
 	assertLogSize(t, l, 0)
-	_, err = activate(ctx, s.r, recordFQDN, s.entry)
-	var refused *registry.TransitionError
-	assert.ErrorAs(t, err, &refused)
 }
 
-// TestCancel: a PROVISIONING agent is cancelled as a revoke for
-// cessationOfOperation with no entry, a second cancel changes nothing,
-// and an ACTIVE agent cannot be cancelled. A revoke with no entry is
-// stored as a cancel too, and one behind a queued ISSUANCE is not.
+// TestCancel: a PROVISIONING agent with nothing submitted is deleted with
+// a CANCELLED event and no log or DNS write, and its name is free; an
+// ACTIVE agent cannot be cancelled.
 func TestCancel(t *testing.T) {
 	ctx := context.Background()
 	t.Run("provisioning", func(t *testing.T) {
 		l := openLog(t)
 		s := newRevoking(t, l, nil)
+		before := s.agent(t)
 		answer, err := s.r.Cancel(ctx, recordFQDN, "")
-		agent, pending := answered(t, s.r, answer)
 		require.NoError(t, err)
-		assert.False(t, pending)
-		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
-		assert.Equal(t, registry.ReasonCessationOfOperation, agent.RevocationReason)
-		assert.Nil(t, agent.Head)
-		assert.True(t, agent.Cancelled)
-		assert.True(t, s.agent(t).Cancelled, "the cancel is stored")
+		assert.Equal(t, before, answer.Agent, "the agent as it was")
+		assert.Equal(t, registry.DNSNone, answer.DNS)
+		_, err = s.store.GetAgent(ctx, recordFQDN)
+		require.ErrorIs(t, err, registry.ErrAgentNotFound, "the agent is deleted")
+		assert.Equal(t, 0, s.provider.publishes+s.provider.removes, "a cancel makes no provider call")
 		assertLogSize(t, l, 0)
+		assert.Equal(t, []registry.EventType{registry.EventCreated, registry.EventCancelled}, s.sink.types())
 
-		answer, err = s.r.Cancel(ctx, recordFQDN, "")
-		again, _ := answered(t, s.r, answer)
-		require.NoError(t, err)
-		assert.Equal(t, agent.LastTransitionAt, again.LastTransitionAt)
-		assert.Equal(t, []registry.EventType{registry.EventCreated, registry.EventRevoked}, s.sink.types(), "one REVOKED event")
+		_, err = s.r.Cancel(ctx, recordFQDN, before.StreamID)
+		require.ErrorIs(t, err, registry.ErrAgentNotFound, "a retry")
+		_, err = activate(ctx, s.r, recordFQDN, s.entry)
+		require.ErrorIs(t, err, registry.ErrAgentNotFound, "the preparation activates nothing")
+		agent, _, err := s.reregister(t)
+		require.NoError(t, err, "the name is free")
+		assert.NotEqual(t, before.StreamID, agent.StreamID)
 	})
 	t.Run("active", func(t *testing.T) {
 		l := openLog(t)
@@ -268,34 +263,19 @@ func TestCancel(t *testing.T) {
 		var refused *registry.TransitionError
 		require.ErrorAs(t, err, &refused)
 		assert.Equal(t, dnsidlog.AgentStateActive, refused.From)
+		assert.Empty(t, refused.To, "a cancel enters no state")
+		assert.Equal(t, "registry: cancel refused: the agent is ACTIVE", err.Error())
 		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
-		assert.False(t, s.agent(t).Cancelled)
 		assertLogSize(t, l, 1)
 	})
-	t.Run("revoke with no entry", func(t *testing.T) {
-		s := newRevoking(t, openLog(t), nil)
-		answer, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
-		agent, pending := answered(t, s.r, answer)
-		require.NoError(t, err)
-		assert.False(t, pending)
-		assert.True(t, agent.Cancelled)
-		assert.True(t, s.agent(t).Cancelled, "the cancel is stored")
-
-		_, err = s.r.Cancel(ctx, recordFQDN, "")
-		require.NoError(t, err, "a cancelled agent has no REVOCATION, so its reason refuses nothing")
-		_, err = s.r.Revoke(ctx, recordFQDN, "", "superseded")
-		require.NoError(t, err)
-		assert.Equal(t, agent.LastTransitionAt, s.agent(t).LastTransitionAt, "neither changes the agent")
-	})
-	t.Run("the answer's read fails after the move", func(t *testing.T) {
+	t.Run("the answer's read fails after the delete", func(t *testing.T) {
 		j := &secondReadFails{Journal: registry.NewMemoryJournal()}
 		s := newRevoking(t, openLog(t), j)
 		j.reads.Store(0)
 		answer, err := s.r.Cancel(ctx, recordFQDN, "")
 		require.NoError(t, err, "the cancel took effect, so a failed read of the queue does not refuse it")
-		assert.Equal(t, dnsidlog.AgentStateRevoked, answer.Agent.State)
-		assert.True(t, answer.Agent.Cancelled)
-		assert.True(t, s.agent(t).Cancelled)
+		assert.Equal(t, dnsidlog.AgentStateProvisioning, answer.Agent.State)
+		assert.Equal(t, registry.DNSNone, answer.DNS)
 	})
 	t.Run("revoke with the ISSUANCE queued", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), lookupErr: context.DeadlineExceeded}
@@ -307,8 +287,6 @@ func TestCancel(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, pending, "the log is down, so both entries wait")
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
-		assert.False(t, agent.Cancelled)
-		assert.False(t, s.agent(t).Cancelled)
 	})
 }
 
@@ -413,7 +391,8 @@ func TestRevokeRefuses(t *testing.T) {
 // TestRevokeStreamID: a revoke or cancel naming the agent's own stream is
 // the call without one, a replay included; one naming an earlier
 // registration's stream is ErrStreamMoved and leaves the current agent and
-// the journal as they were; a name with no agent is ErrAgentNotFound.
+// the journal as they were; a name with no agent is ErrAgentNotFound,
+// a cancelled one included.
 func TestRevokeStreamID(t *testing.T) {
 	ctx := context.Background()
 	t.Run("the agent's own stream", func(t *testing.T) {
@@ -453,7 +432,6 @@ func TestRevokeStreamID(t *testing.T) {
 		got := s.agent(t)
 		assert.Equal(t, current.StreamID, got.StreamID)
 		assert.Equal(t, dnsidlog.AgentStateProvisioning, got.State, "the current agent is untouched")
-		assert.False(t, got.Cancelled)
 		assert.Empty(t, queueTypes(t, j), "nothing is journaled")
 		assert.Len(t, s.sink.types(), events, "no event")
 	})
@@ -467,5 +445,9 @@ func TestRevokeStreamID(t *testing.T) {
 		s := newRevoking(t, openLog(t), nil)
 		_, err := s.r.Revoke(ctx, "other.agents.example.test", "c3RyZWFt", "keyCompromise")
 		require.ErrorIs(t, err, registry.ErrAgentNotFound)
+		status, err := s.r.Cancel(ctx, recordFQDN, "")
+		require.NoError(t, err)
+		_, err = s.r.Revoke(ctx, recordFQDN, status.Agent.StreamID, "keyCompromise")
+		require.ErrorIs(t, err, registry.ErrAgentNotFound, "a cancelled stream")
 	})
 }

@@ -2,9 +2,9 @@ Feature: agent-list
   A registry lists the registrations it holds a page at a time, which is
   how an operator or the CLI's agent list finds agents by name, state,
   zone or time. A row is one registration, in the shape the status
-  route answers: fqdn, fqdn_display, zone, stream_id, state, cancelled,
+  route answers: fqdn, fqdn_display, zone, stream_id, state,
   last_transition_at, created_at and record. With no state named, the
-  list holds the agents that have not ended and were not cancelled. A
+  list holds the agents that have not ended. A
   page that is not the last carries a next_token, which the next request
   sends back as next with the same query without fqdn. The fqdn parameter
   starts the first page at a name, so fqdn with limit 1 finds an agent
@@ -39,20 +39,6 @@ Feature: agent-list
     And it has registered a second managed agent with a fresh key
     When it reads the agent list with "sort=created_at&order=desc"
     Then the page is ordered by created_at desc
-
-  @list-agents-ended
-  Scenario: a cancelled agent is listed only when asked for
-    Given it has registered a managed agent with that key
-    When it cancels that agent
-    Then the registry answers 200 with:
-      | state     | REVOKED |
-      | cancelled | true    |
-    When it reads the agent list from that agent's name
-    Then that agent is not listed
-    When it reads the agent list from that agent's name with "state=REVOKED"
-    Then that agent is not listed
-    When it reads the agent list from that agent's name with "state=REVOKED&include_cancelled=true"
-    Then that agent is listed with state REVOKED and cancelled
 
   @list-agents-bad-next
   Scenario: a token the registry did not issue is refused

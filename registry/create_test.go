@@ -620,17 +620,12 @@ func (s *revoking) reregister(t *testing.T) (*registry.Agent, []byte, error) {
 	return status.Agent, countersign(t, entryLR(t, prepared), prepared, kp), nil
 }
 
-// TestCreateReusesEndedName: a name whose agent was cancelled, revoked or
-// retired, with its entries written, registers again as a new agent on a
+// TestCreateReusesEndedName: a name whose agent was revoked or retired, with its entries written, registers again as a new agent on a
 // fresh stream, which every lookup by name answers with; the new agent
 // activates and publishes its records, and the ended agent's row stays.
 func TestCreateReusesEndedName(t *testing.T) {
 	ctx := context.Background()
 	for name, end := range map[string]func(t *testing.T, s *revoking){
-		"cancelled": func(t *testing.T, s *revoking) {
-			_, err := s.r.Cancel(ctx, recordFQDN, "")
-			require.NoError(t, err)
-		},
 		"revoked": func(t *testing.T, s *revoking) {
 			s.activate(t)
 			answer, err := s.r.Revoke(ctx, recordFQDN, "", "keyCompromise")
@@ -656,7 +651,6 @@ func TestCreateReusesEndedName(t *testing.T) {
 			assert.Equal(t, dnsidlog.AgentStateProvisioning, agent.State)
 			assert.NotEqual(t, old.StreamID, agent.StreamID, "a fresh stream")
 			assert.Nil(t, agent.Head)
-			assert.False(t, agent.Cancelled)
 			got, err := s.r.Get(ctx, recordFQDN)
 			require.NoError(t, err)
 			assert.Equal(t, agent.StreamID, got.StreamID, "a lookup by name finds the new agent")

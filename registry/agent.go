@@ -43,13 +43,17 @@ func ended(state dnsidlog.AgentState) bool {
 	return state == dnsidlog.AgentStateRevoked || state == dnsidlog.AgentStateRetired
 }
 
-// TransitionError reports a transition the table refuses.
+// TransitionError reports a transition the table refuses, or a refused
+// cancel, which enters no state and leaves To empty.
 type TransitionError struct {
 	From dnsidlog.AgentState
 	To   dnsidlog.AgentState
 }
 
 func (e *TransitionError) Error() string {
+	if e.To == "" {
+		return fmt.Sprintf("registry: cancel refused: the agent is %s", e.From)
+	}
 	return fmt.Sprintf("registry: transition %s to %s refused", e.From, e.To)
 }
 
@@ -88,10 +92,6 @@ type Agent struct {
 	// RevocationReason is the specification's reason code. It is set when
 	// the agent is REVOKED and empty otherwise.
 	RevocationReason string
-
-	// Cancelled is set when the agent is revoked before anything of it was
-	// journaled. The reference API reports it as cancelled.
-	Cancelled bool
 
 	// DisplayName is the display name the caller gave at registration, if
 	// any. It is metadata: nothing is published under it.

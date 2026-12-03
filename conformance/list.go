@@ -34,7 +34,7 @@ const listPath = registerPath
 // it must have; record's members are the record scenarios' to check.
 var listItemFields = map[string]string{
 	"fqdn": "string", "fqdn_display": "string", "zone": "string", "stream_id": "string", "state": "string",
-	"cancelled": "bool", "last_transition_at": "string", "created_at": "string", "record": "object",
+	"last_transition_at": "string", "created_at": "string", "record": "object",
 	"dns": "string", "pending_entries": "list",
 }
 
@@ -99,19 +99,12 @@ func (w *world) readListWithQuery(ctx context.Context, query string) error {
 	return w.readList(ctx, q)
 }
 
-// readListFromAgent reads one row from the agent's name, with any more
-// query the scenario spells out.
-func (w *world) readListFromAgent(ctx context.Context, more string) error {
+// readListFromAgent reads one row from the agent's name.
+func (w *world) readListFromAgent(ctx context.Context) error {
 	if w.agent == nil || w.agent.fqdn == "" {
 		return errors.New("no agent is registered yet to list")
 	}
-	q, err := url.ParseQuery(more)
-	if err != nil {
-		return fmt.Errorf("the scenario's query %q: %w", more, err)
-	}
-	q.Set("fqdn", w.agent.fqdn)
-	q.Set("limit", "1")
-	return w.readList(ctx, q)
+	return w.readList(ctx, url.Values{"fqdn": {w.agent.fqdn}, "limit": {"1"}})
 }
 
 // readNextListPage follows the next_token of the last page checked with
@@ -154,8 +147,8 @@ func (w *world) listedRow() (map[string]any, error) {
 }
 
 // listedWith checks that the page lists the agent's registration with the
-// given state, and cancelled when the scenario says so.
-func (w *world) listedWith(state, cancelled string) error {
+// given state.
+func (w *world) listedWith(state string) error {
 	row, err := w.listedRow()
 	if err != nil {
 		return err
@@ -165,21 +158,6 @@ func (w *world) listedWith(state, cancelled string) error {
 	}
 	if got := fmt.Sprint(row["state"]); got != state {
 		return fmt.Errorf("the list entry for %s has state %q, want %q", w.agent.fqdn, got, state)
-	}
-	if want := cancelled != ""; row["cancelled"] != want {
-		return fmt.Errorf("the list entry for %s has cancelled %v, want %t", w.agent.fqdn, row["cancelled"], want)
-	}
-	return nil
-}
-
-// notListed checks that the page does not list the agent's registration.
-func (w *world) notListed() error {
-	row, err := w.listedRow()
-	if err != nil {
-		return err
-	}
-	if row != nil {
-		return fmt.Errorf("%s lists %s with state %v, want it left out", w.what, w.agent.fqdn, row["state"])
 	}
 	return nil
 }

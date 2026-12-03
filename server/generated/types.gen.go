@@ -186,19 +186,14 @@ func (e ListAgentsParamsOrder) Valid() bool {
 // registered again after its agent ended is a new agent with a new
 // `stream_id`.
 type Agent struct {
-	// Cancelled True when the registration ended before its ISSUANCE was
-	// submitted. The log holds nothing for a cancelled agent; it is
-	// REVOKED with no `revocation_reason`.
-	Cancelled bool `json:"cancelled"`
-
 	// ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
 	ChainHead   *ChainHead `json:"chain_head,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 	DisplayName *string    `json:"display_name,omitempty"`
 
 	// Dns Where the agent's records stand in DNS. `none` before anything was
-	// written: the agent is PROVISIONING with no ISSUANCE submitted, or
-	// was cancelled. `pending` until the registry has finished every
+	// written: the agent is PROVISIONING with no ISSUANCE submitted.
+	// `pending` until the registry has finished every
 	// entry it holds for the agent, DNS write included, and while the
 	// state is not the one `chain_head` implies; it can be `pending` with
 	// `pending_entries` empty, since the registry keeps an entry that is
@@ -226,7 +221,7 @@ type Agent struct {
 	// Record The values of the agent's `_dnsid` record, keyed by the tag each fills.
 	Record Record `json:"record"`
 
-	// RevocationReason The reason the agent's REVOCATION records, present when it is REVOKED and not `cancelled`.
+	// RevocationReason The reason the agent's REVOCATION records, present when it is REVOKED.
 	RevocationReason *RevocationReason `json:"revocation_reason,omitempty"`
 
 	// State The specification's lifecycle state.
@@ -300,8 +295,8 @@ type CreateAgentRequest struct {
 }
 
 // DNSState Where the agent's records stand in DNS. `none` before anything was
-// written: the agent is PROVISIONING with no ISSUANCE submitted, or
-// was cancelled. `pending` until the registry has finished every
+// written: the agent is PROVISIONING with no ISSUANCE submitted.
+// `pending` until the registry has finished every
 // entry it holds for the agent, DNS write included, and while the
 // state is not the one `chain_head` implies; it can be `pending` with
 // `pending_entries` empty, since the registry keeps an entry that is
@@ -393,19 +388,14 @@ type Record struct {
 
 // RegisteredAgent The agent a registration created, with its prepared ISSUANCE entry.
 type RegisteredAgent struct {
-	// Cancelled True when the registration ended before its ISSUANCE was
-	// submitted. The log holds nothing for a cancelled agent; it is
-	// REVOKED with no `revocation_reason`.
-	Cancelled bool `json:"cancelled"`
-
 	// ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
 	ChainHead   *ChainHead `json:"chain_head,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 	DisplayName *string    `json:"display_name,omitempty"`
 
 	// Dns Where the agent's records stand in DNS. `none` before anything was
-	// written: the agent is PROVISIONING with no ISSUANCE submitted, or
-	// was cancelled. `pending` until the registry has finished every
+	// written: the agent is PROVISIONING with no ISSUANCE submitted.
+	// `pending` until the registry has finished every
 	// entry it holds for the agent, DNS write included, and while the
 	// state is not the one `chain_head` implies; it can be `pending` with
 	// `pending_entries` empty, since the registry keeps an entry that is
@@ -439,7 +429,7 @@ type RegisteredAgent struct {
 	// Record The values of the agent's `_dnsid` record, keyed by the tag each fills.
 	Record Record `json:"record"`
 
-	// RevocationReason The reason the agent's REVOCATION records, present when it is REVOKED and not `cancelled`.
+	// RevocationReason The reason the agent's REVOCATION records, present when it is REVOKED.
 	RevocationReason *RevocationReason `json:"revocation_reason,omitempty"`
 
 	// State The specification's lifecycle state.
@@ -532,9 +522,6 @@ type ListAgentsParams struct {
 	// State Keeps the agents in any of these states; repeatable.
 	State *[]AgentState `form:"state,omitempty" json:"state,omitempty"`
 
-	// IncludeCancelled Keeps the agents cancelled before issuance.
-	IncludeCancelled *bool `form:"include_cancelled,omitempty" json:"include_cancelled,omitempty"`
-
 	// CreatedSince Keeps the agents created at or after this time.
 	CreatedSince *time.Time `form:"created_since,omitempty" json:"created_since,omitempty"`
 
@@ -550,7 +537,7 @@ type ListAgentsParams struct {
 	// Zone Keeps the agents registered under this zone.
 	Zone *string `form:"zone,omitempty" json:"zone,omitempty"`
 
-	// RevocationReason Keeps the REVOKED agents, not cancelled, with this reason.
+	// RevocationReason Keeps the REVOKED agents with this reason.
 	RevocationReason *RevocationReason `form:"revocation_reason,omitempty" json:"revocation_reason,omitempty"`
 }
 

@@ -165,6 +165,7 @@ func TestHostRoutingWithoutRegistry(t *testing.T) {
 type failingStore struct{ err error }
 
 func (f failingStore) CreateAgent(context.Context, *registry.Agent) error { return f.err }
+func (f failingStore) DeleteAgent(context.Context, string, string) error  { return f.err }
 func (f failingStore) GetAgent(context.Context, string) (*registry.Agent, error) {
 	return nil, f.err
 }

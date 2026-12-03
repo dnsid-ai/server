@@ -65,6 +65,14 @@ func (s *fakeStore) UpdateAgent(_ context.Context, a *Agent) error {
 	return nil
 }
 
+func (s *fakeStore) DeleteAgent(_ context.Context, fqdn, streamID string) error {
+	if a, ok := s.agents[fqdn]; !ok || a.StreamID != streamID {
+		return ErrAgentNotFound
+	}
+	delete(s.agents, fqdn)
+	return nil
+}
+
 func (s *fakeStore) ListAgents(context.Context, ListQuery) ([]*Agent, error) { return nil, nil }
 
 func (s *fakeStore) InTransaction(_ context.Context, fn func(tx Store) error) error {

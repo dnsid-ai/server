@@ -312,7 +312,7 @@ func (w *world) holdsClosingEntry(typ dnsidlog.LogEventType, reason string) erro
 }
 
 // streamHoldsNoEntry is the Then of revoke-before-issuance: the stream
-// the status names holds nothing for the agent.
+// the status names holds nothing for the agent after the refused revoke.
 func (w *world) streamHoldsNoEntry(ctx context.Context) error {
 	if err := w.readStream(ctx); err != nil {
 		return err

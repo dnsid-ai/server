@@ -1,7 +1,6 @@
 Feature: agent-revoke
   A registry revokes an agent when its owner stops it or its key is
-  compromised, and cancels a registration whose identity was never
-  issued. Either way the agent's records leave DNS at once, its status
+  compromised. The agent's records leave DNS at once, its status
   document says REVOKED with the specification's reason code, and its
   operational key document answers 410 with a tombstone, so a relying
   party stops trusting the agent on its next read. The reason a client
@@ -12,9 +11,10 @@ Feature: agent-revoke
   REVOCATION entry in its stream after it, signed by the entity key and
   chained to the ISSUANCE, so the log says the identity ended. The entry
   follows the state: the agent is REVOKED before the entry is appended.
-  An agent with nothing submitted has no stream to end, so its revoke
-  appends nothing and the agent reads cancelled; a cancel is that
-  revoke. Once the ISSUANCE is submitted it counts as written, so the
+  An agent with nothing submitted has no stream to end, so a revoke of
+  it is refused and the client cancels it instead: a cancel deletes the
+  registration and answers the agent as it was, so the name then has no
+  agent. Once the ISSUANCE is submitted it counts as written, so the
   agent is revoked or retired instead of cancelled.
 
   A name can be registered again once its agent ends, so a revoke or a
@@ -23,12 +23,11 @@ Feature: agent-revoke
   wrong_state and leaves the newer registration as it was.
 
   The status route's dns reads withdrawn once the REVOCATION is the
-  chain head and nothing is pending; a cancelled agent never had a record
-  written, so its dns reads none.
+  chain head and nothing is pending.
 
-  A stream holds one REVOCATION, so revoking again with the same reason,
-  or cancelling again, answers the same and changes nothing, and another
-  reason is refused with 409 wrong_state. The routes are this server's
+  A stream holds one REVOCATION, so revoking again with the same reason
+  answers the same and changes nothing, and another reason is refused
+  with 409 wrong_state. Cancelling again finds no agent. The routes are this server's
   reference contract, so the statuses and codes are its choices: 400
   for a body it cannot use, a member the contract does not define
   included.
@@ -45,7 +44,6 @@ Feature: agent-revoke
       | fqdn              | <as registered>      |
       | stream_id         | <as registered>      |
       | state             | REVOKED              |
-      | cancelled         | false                |
       | revocation_reason | cessationOfOperation |
       | status            | <absent>             |
       | status_note       | <absent>             |
@@ -78,20 +76,15 @@ Feature: agent-revoke
     And its chain head is the last entry the stream holds for it
 
   @revoke-before-issuance
-  Scenario: an agent revoked before its ISSUANCE is cancelled
+  Scenario: an agent with nothing submitted cannot be revoked
     When it revokes that agent with the reason "cessationOfOperation"
-    Then the registry answers 200 with:
-      | fqdn      | <as registered> |
-      | state     | REVOKED         |
-      | cancelled | true            |
+    Then the registry refuses with 409 "wrong_state"
     When it reads the status of that agent
     Then the registry answers 200 with:
-      | state             | REVOKED  |
-      | cancelled         | true     |
-      | revocation_reason | <absent> |
-      | chain_head        | <absent> |
-      | pending_entries   | <empty>  |
-      | dns               | none     |
+      | state           | PROVISIONING |
+      | chain_head      | <absent>     |
+      | pending_entries | <empty>      |
+      | dns             | none         |
     And the stream its status names holds no entry for that agent
 
   @jwks-tombstone
@@ -130,24 +123,22 @@ Feature: agent-revoke
       | state | PROVISIONING |
 
   @cancel
-  Scenario: a registration in progress is cancelled
+  Scenario: a registration in progress is cancelled and deleted
     When it cancels that agent
     Then the registry answers 200 with:
-      | fqdn      | <as registered> |
-      | stream_id | <as registered> |
-      | state     | REVOKED         |
-      | cancelled | true            |
+      | fqdn       | <as registered> |
+      | stream_id  | <as registered> |
+      | state      | PROVISIONING    |
+      | chain_head | <absent>        |
+      | dns        | none            |
     When it reads the status of that agent
-    Then the registry answers 200 with:
-      | state             | REVOKED              |
-      | cancelled         | true                 |
-      | revocation_reason | <absent>             |
+    Then the registry refuses with 404 "not_found"
 
   @cancel-replay
-  Scenario: cancelling again answers the same
+  Scenario: cancelling again finds no agent
     Given it has cancelled that agent
     When it cancels that agent
-    Then the registry answers 200 with the same lifecycle answer as before
+    Then the registry refuses with 404 "not_found"
 
   @cancel-active
   Scenario: an agent whose identity was issued cannot be cancelled
@@ -156,8 +147,7 @@ Feature: agent-revoke
     Then the registry refuses with 409 "wrong_state"
     When it reads the status of that agent
     Then the registry answers 200 with:
-      | state     | ACTIVE |
-      | cancelled | false  |
+      | state | ACTIVE |
 
   @cancel-after-submit
   Scenario: a registration whose ISSUANCE is submitted cannot be cancelled
@@ -189,7 +179,6 @@ Feature: agent-revoke
     Then the registry answers 200 with:
       | stream_id | <as registered> |
       | state     | PROVISIONING    |
-      | cancelled | false           |
 
   @cancel-stream-moved
   Scenario: a cancel naming an earlier registration's stream leaves the newer one as it was
@@ -203,4 +192,3 @@ Feature: agent-revoke
     Then the registry answers 200 with:
       | stream_id | <as registered> |
       | state     | PROVISIONING    |
-      | cancelled | false           |
