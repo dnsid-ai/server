@@ -19,9 +19,7 @@ Feature: tlog-key-rotation-prepare
   is not the current one; 400 invalid_public_key for a new key the
   registry would not register, the current key again included; 400 for
   a body with a member the contract does not define; 404
-  not_found for a name it does not hold. The codes are the server's
-  default profile; a server configured with another error_codes profile
-  fails the scenarios whose codes it respells, on purpose.
+  not_found for a name it does not hold.
 
   Background:
     Given the runner holds a fresh operational key

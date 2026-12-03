@@ -20,7 +20,7 @@ A run goes like this:
 4. A scenario's steps run in order, the Background's first. The first step that does not pass ends the scenario.
 5. godog prints the report in the chosen `--format` and the exit code says what happened.
 
-A step definition returns `nil` when the step passed. It returns `godog.ErrSkip`, wrapped with the reason, when the target says it lacks what the step needs. Any other error means the target is wrong. When the target cannot be reached, the error says `target_unreachable`: the name did not resolve, nothing accepted the connection, or the target did not answer in time. A malformed answer is the target's behaviour and so a plain failure.
+A step definition returns `nil` when the step passed. It returns `godog.ErrSkip`, wrapped with the reason, when the run lacks what the step needs, such as a flag it was not given. Any other error means the target is wrong. When the target cannot be reached, the error says `target_unreachable`: the name did not resolve, nothing accepted the connection, or the target did not answer in time. A malformed answer is the target's behaviour and so a plain failure.
 
 | Exit code | When |
 |---|---|

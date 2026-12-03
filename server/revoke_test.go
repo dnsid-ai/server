@@ -244,29 +244,26 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		assert.Equal(t, generated.AgentStateACTIVE, agentStatus(t, h).State)
 	})
 	t.Run("waits for the ISSUANCE append, busy when the request ends first", func(t *testing.T) {
-		busy := func(t *testing.T) *dnsid.RegistryAPIError {
-			l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 2), release: make(chan struct{})}
-			h, r, _ := issuanceServer(t, l)
-			prepared, lr := prepare(t, h)
-			resp, _ := postEntry(t, h, issuanceFQDN, "events", countersign(t, lr, prepared))
-			require.Equal(t, http.StatusAccepted, resp.StatusCode)
-			runRegistry(t, r)
-			<-l.started
-			ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-			defer cancel()
-			resp, body := lifecycleResponse(t, ended, h, "revoke", revokeBody("cessationOfOperation"))
+		l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 2), release: make(chan struct{})}
+		h, r, _ := issuanceServer(t, l)
+		prepared, lr := prepare(t, h)
+		resp, _ := postEntry(t, h, issuanceFQDN, "events", countersign(t, lr, prepared))
+		require.Equal(t, http.StatusAccepted, resp.StatusCode)
+		runRegistry(t, r)
+		<-l.started
+		ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		resp, body := lifecycleResponse(t, ended, h, "revoke", revokeBody("cessationOfOperation"))
 
-			waited := make(chan int)
-			go func() {
-				status, _ := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
-				waited <- status
-			}()
-			close(l.release)
-			assert.Equal(t, http.StatusOK, <-waited, "a revoke waits for the append and goes on")
-			assert.Equal(t, generated.AgentStateREVOKED, agentStatus(t, h).State)
-			return sdkError(t, resp.StatusCode, body)
-		}
-		assertRetrySame(t, busy(t), http.StatusServiceUnavailable, "submission_busy", dnsid.SubmissionStatePending)
+		waited := make(chan int)
+		go func() {
+			status, _ := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
+			waited <- status
+		}()
+		close(l.release)
+		assert.Equal(t, http.StatusOK, <-waited, "a revoke waits for the append and goes on")
+		assert.Equal(t, generated.AgentStateREVOKED, agentStatus(t, h).State)
+		assertRetrySame(t, sdkError(t, resp.StatusCode, body), http.StatusServiceUnavailable, "submission_busy", dnsid.SubmissionStatePending)
 	})
 	t.Run("pending ISSUANCE the log cannot append", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}

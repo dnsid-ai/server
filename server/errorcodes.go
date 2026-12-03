@@ -48,7 +48,6 @@ const (
 	codeTLogUnavailable     errorCode = "tlog_unavailable"
 	codeUnauthorized        errorCode = "unauthorized"
 	codeInternal            errorCode = "internal"
-	codeInternalServerError errorCode = "internal_server_error"
 	codeRequestTooLarge     errorCode = "request_too_large"
 )
 

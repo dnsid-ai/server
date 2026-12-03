@@ -72,36 +72,6 @@ An agent's records are published into its zone through the DNS provider after it
 
 Two records go under the name: the signed `_dnsid` TXT record at `_dnsid.<fqdn>`, and the address record at `<fqdn>` itself, an `A` or `AAAA` when the external URL's host is an IP literal and a `CNAME` when it is a name, both with a TTL of five minutes. The address record is what makes a name under a zone the registry has just started holding resolve to the front end that serves the agent's documents, with nothing added by hand. Its target is the host of `external_url`: the one front end that reaches the API is where the agents' names go too, since the server serves each agent's operational key document on the agent's own name. An operator who needs an `A` record rather than a `CNAME`, as a name at a zone apex does, gives `external_url` an IP literal, `https://192.0.2.10`, which dnsid-go accepts in `su`. For an agent at a zone apex the `A` or `AAAA` sits beside the zone's SOA and NS, where a `CNAME` cannot, so an external URL whose host is a name refuses the apex (see [Managed zones](#managed-zones)).
 
-## Error codes
-
-Every refusal the server answers has an error code, the `error` member of the body, which a client matches on; the `message` beside it is for a person. The codes are lower case with words joined by `_`, the same on every route, and the [API surface](surface.md) and the conformance suites name them.
-
-| Code | Status | When |
-|---|---|---|
-| `invalid_domain` | 400 | A registration whose domain is not a DNS name. |
-| `domain_outside_zone` | 400 | A registration whose domain no held zone covers. |
-| `domain_reserved` | 400 | A registration for the entity or the external URL's host. |
-| `apex_needs_address` | 400 | A zone apex registration while the external URL's host is a name. |
-| `invalid_public_key` | 400 | A registration or key rotation whose key the registry does not take as an operational key. |
-| `invalid_capabilities_url` | 400 | A `capabilities_url` the record's `cu` tag cannot carry. |
-| `agent_exists` | 409 | A registration of a name already taken. |
-| `not_found` | 404 | An agent, document, tile or route that does not exist. |
-| `method_not_allowed` | 405 | A method other than GET on a document or the log's read routes, or a method a route under `/v2` does not take. |
-| `bad_request` | 400 | A request the document or the route refuses, such as an entry over the size limit or an unknown revocation reason. |
-| `invalid_cursor` | 400 | An agent list `next` that is not a token or was issued for another sort, order or filters. |
-| `wrong_state` | 409 | A request the agent's state does not allow. |
-| `invalid_entry` | 422 | A submitted body that is not a log entry the route takes. |
-| `preparation_mismatch` | 422 | An entry whose domain, `gi`, `ek` or `ku` is not the agent's, the entity's, the entity key or the registered key, or other bytes than the entry already submitted. |
-| `signature_invalid` | 422 | An entry without a valid operational countersignature. |
-| `submission_busy` | 503 | A registration, submit, revoke, cancel or retire whose request ended while it waited for another call holding the agent; the route waits with no deadline, so the answer usually reaches no one. |
-| `tlog_unavailable` | 503 | No transparency log, or one that did not answer. |
-| `unauthorized` | 401 | A `/v2` request with no credential the authenticator accepts. |
-| `internal` | 500 | A fault in a handler. |
-| `internal_server_error` | 500 | A request the validator could not check. |
-| `request_too_large` | 413 | A request whose body is over `max_request_bytes`. |
-
-`internal_server_error` and `internal` are both 500: the first is the request validator's, for a request it could not check against the embedded document, and the second a handler's fault.
-
 ## Request size
 
 The server reads no more than `max_request_bytes` of any request body, with Go's `http.MaxBytesHandler`. An authenticated `/v2` request whose body is larger is answered 413 `request_too_large`, with or without a `Content-Length`; a request that fails authentication is answered 401 before its body is read. The API document does not declare 413, so a client generated from it sees it as an undeclared status.

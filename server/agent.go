@@ -47,7 +47,7 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 	}
 	key, err := registry.ParseOperationalKey(raw)
 	if err != nil {
-		return s.refuseCreate(http.StatusBadRequest, codeInvalidPublicKey, err.Error()), nil
+		return refuseCreate(http.StatusBadRequest, codeInvalidPublicKey, err.Error()), nil
 	}
 	status, entry, err := s.deps.Registry.CreateAndPrepare(ctx, registry.CreateRequest{
 		FQDN:            deref(body.Fqdn),
@@ -58,20 +58,20 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 	switch {
 	case err == nil:
 	case errors.Is(err, registry.ErrAgentExists):
-		return s.refuseCreate(http.StatusConflict, codeAgentExists, err.Error()), nil
+		return refuseCreate(http.StatusConflict, codeAgentExists, err.Error()), nil
 	case errors.Is(err, registry.ErrInvalidOperationalKey):
-		return s.refuseCreate(http.StatusBadRequest, codeInvalidPublicKey, err.Error()), nil
+		return refuseCreate(http.StatusBadRequest, codeInvalidPublicKey, err.Error()), nil
 	case errors.Is(err, registry.ErrDomainOutsideZone):
-		return s.refuseCreate(http.StatusBadRequest, codeDomainOutsideZone,
+		return refuseCreate(http.StatusBadRequest, codeDomainOutsideZone,
 			fmt.Sprintf("no zone this registry holds covers %s", deref(body.Fqdn))), nil
 	case errors.Is(err, registry.ErrDomainReserved):
-		return s.refuseCreate(http.StatusBadRequest, codeDomainReserved, err.Error()), nil
+		return refuseCreate(http.StatusBadRequest, codeDomainReserved, err.Error()), nil
 	case errors.Is(err, registry.ErrApexNeedsAddress):
-		return s.refuseCreate(http.StatusBadRequest, codeApexNeedsAddress, err.Error()), nil
+		return refuseCreate(http.StatusBadRequest, codeApexNeedsAddress, err.Error()), nil
 	case errors.Is(err, registry.ErrInvalidDomain):
-		return s.refuseCreate(http.StatusBadRequest, codeInvalidDomain, err.Error()), nil
+		return refuseCreate(http.StatusBadRequest, codeInvalidDomain, err.Error()), nil
 	case errors.Is(err, registry.ErrInvalidCapabilitiesURL):
-		return s.refuseCreate(http.StatusBadRequest, codeInvalidCapabilities, err.Error()), nil
+		return refuseCreate(http.StatusBadRequest, codeInvalidCapabilities, err.Error()), nil
 	case errors.Is(err, registry.ErrEntryBusy):
 		return generated.CreateAgent503JSONResponse{BusyJSONResponse: s.busy()}, nil
 	default:
@@ -179,8 +179,8 @@ func (s *server) agent(status *registry.AgentStatus) generated.Agent {
 // refuseCreate is a refused registration in the contract's error shape.
 // The strict server has one response type per declared status, so the
 // status picks the type.
-func (s *server) refuseCreate(status int, key errorCode, message string) generated.CreateAgentResponseObject {
-	body := apiError(key, message)
+func refuseCreate(status int, code errorCode, message string) generated.CreateAgentResponseObject {
+	body := apiError(code, message)
 	switch status {
 	case http.StatusBadRequest:
 		return generated.CreateAgent400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(body)}

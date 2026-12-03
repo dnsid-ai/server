@@ -30,14 +30,14 @@ import (
 )
 
 // TestValidationCode: each status the validator suggests answers its
-// status text in snake case.
+// status text in snake case, and its 500 answers internal.
 func TestValidationCode(t *testing.T) {
 	for status, code := range map[int]string{
 		http.StatusBadRequest:          "bad_request",
 		http.StatusUnauthorized:        "unauthorized",
 		http.StatusNotFound:            "not_found",
 		http.StatusMethodNotAllowed:    "method_not_allowed",
-		http.StatusInternalServerError: "internal_server_error",
+		http.StatusInternalServerError: "internal",
 	} {
 		assert.Equal(t, code, string(validationCode(status)), status)
 	}

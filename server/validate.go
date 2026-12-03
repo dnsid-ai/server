@@ -117,7 +117,7 @@ func validationError(_ context.Context, err error, w http.ResponseWriter, _ *htt
 }
 
 // validationCode is the code for a status the validator suggests. Its 500
-// is for an embedded document it cannot use.
+// is for an embedded document it cannot use, a fault like a handler's.
 func validationCode(status int) errorCode {
 	switch status {
 	case http.StatusBadRequest:
@@ -129,7 +129,7 @@ func validationCode(status int) errorCode {
 	case http.StatusMethodNotAllowed:
 		return codeMethodNotAllowed
 	default:
-		return codeInternalServerError
+		return codeInternal
 	}
 }
 

@@ -108,8 +108,8 @@ func (s *server) SubmitEntry(ctx context.Context, req generated.SubmitEntryReque
 // returns the error for an unknown fault.
 func (s *server) refuseSubmit(ctx context.Context, err error, fqdn string) (generated.SubmitEntryResponseObject, error) {
 	var transition *registry.TransitionError
-	unprocessable := func(key errorCode) (generated.SubmitEntryResponseObject, error) {
-		return generated.SubmitEntry422JSONResponse(apiError(key, err.Error())), nil
+	unprocessable := func(code errorCode) (generated.SubmitEntryResponseObject, error) {
+		return generated.SubmitEntry422JSONResponse(apiError(code, err.Error())), nil
 	}
 	wrongState := func(message string) (generated.SubmitEntryResponseObject, error) {
 		return generated.SubmitEntry409JSONResponse(apiError(codeWrongState, message)), nil

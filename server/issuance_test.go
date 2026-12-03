@@ -393,45 +393,40 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 	})
 
 	t.Run("events while the agent is held and during the append", func(t *testing.T) {
-		run := func(t *testing.T) *dnsid.RegistryAPIError {
-			l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 1), release: make(chan struct{})}
-			j := &heldJournal{Journal: registry.NewMemoryJournal(), started: make(chan struct{}, 1), release: make(chan struct{})}
-			h, r, _ := issuanceServer(t, l, j)
-			resp, prepared := getPrepared(t, h, issuanceFQDN)
-			require.Equal(t, http.StatusOK, resp.StatusCode)
-			entry := countersign(t, entryLR(t, prepared), prepared)
+		l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 1), release: make(chan struct{})}
+		j := &heldJournal{Journal: registry.NewMemoryJournal(), started: make(chan struct{}, 1), release: make(chan struct{})}
+		h, r, _ := issuanceServer(t, l, j)
+		resp, prepared := getPrepared(t, h, issuanceFQDN)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		entry := countersign(t, entryLR(t, prepared), prepared)
 
-			first := make(chan int)
-			go func() {
-				resp, _ := postEntry(t, h, issuanceFQDN, "events", entry)
-				first <- resp.StatusCode
-			}()
-			<-j.started
-			ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-			defer cancel()
-			resp, body := postEntryWith(t, ended, h, issuanceFQDN, "events", entry)
-			busy := sdkError(t, resp.StatusCode, body)
-			waited := make(chan int)
-			go func() {
-				resp, _ := postEntry(t, h, issuanceFQDN, "events", entry)
-				waited <- resp.StatusCode
-			}()
-			close(j.release)
-			require.Equal(t, http.StatusAccepted, <-first)
-			assert.Equal(t, http.StatusAccepted, <-waited, "a submit waits for the agent, then answers the bytes journaled")
+		first := make(chan int)
+		go func() {
+			resp, _ := postEntry(t, h, issuanceFQDN, "events", entry)
+			first <- resp.StatusCode
+		}()
+		<-j.started
+		ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		resp, body := postEntryWith(t, ended, h, issuanceFQDN, "events", entry)
+		assertRetrySame(t, sdkError(t, resp.StatusCode, body), http.StatusServiceUnavailable, "submission_busy", dnsid.SubmissionStatePending)
+		waited := make(chan int)
+		go func() {
+			resp, _ := postEntry(t, h, issuanceFQDN, "events", entry)
+			waited <- resp.StatusCode
+		}()
+		close(j.release)
+		require.Equal(t, http.StatusAccepted, <-first)
+		assert.Equal(t, http.StatusAccepted, <-waited, "a submit waits for the agent, then answers the bytes journaled")
 
-			runRegistry(t, r)
-			<-l.started
-			resp, body = postEntry(t, h, issuanceFQDN, "events", entry)
-			assert.Equalf(t, http.StatusAccepted, resp.StatusCode, "the same bytes during the append; body: %s", body)
-			close(l.release)
-			waitLogged(t, h)
-			resp, body = postEntry(t, h, issuanceFQDN, "events", entry)
-			assert.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-			return busy
-		}
-
-		assertRetrySame(t, run(t), http.StatusServiceUnavailable, "submission_busy", dnsid.SubmissionStatePending)
+		runRegistry(t, r)
+		<-l.started
+		resp, body = postEntry(t, h, issuanceFQDN, "events", entry)
+		assert.Equalf(t, http.StatusAccepted, resp.StatusCode, "the same bytes during the append; body: %s", body)
+		close(l.release)
+		waitLogged(t, h)
+		resp, body = postEntry(t, h, issuanceFQDN, "events", entry)
+		assert.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	})
 
 	t.Run("events while the log does not answer", func(t *testing.T) {
