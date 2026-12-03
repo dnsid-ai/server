@@ -492,9 +492,6 @@ type Busy = ErrorResponse
 // Error defines model for Error.
 type Error = ErrorResponse
 
-// Forbidden defines model for Forbidden.
-type Forbidden = ErrorResponse
-
 // LifecycleConflict defines model for LifecycleConflict.
 type LifecycleConflict = ErrorResponse
 

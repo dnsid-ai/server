@@ -48,6 +48,7 @@ const (
 	codeSubmissionBusy      errorCode = "submission_busy"
 	codeTLogUnavailable     errorCode = "tlog_unavailable"
 	codeUnauthorized        errorCode = "unauthorized"
+	codeForbidden           errorCode = "forbidden"
 	codeInternal            errorCode = "internal"
 	codeRequestTooLarge     errorCode = "request_too_large"
 )
