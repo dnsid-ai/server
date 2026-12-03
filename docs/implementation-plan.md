@@ -19,7 +19,7 @@ A step is done when its **done when** line is true. A slice is done when every s
 - **A pull request is a testable event.** One step, one pull request, one to a few commits a human can review in a sitting. If a step grows, split it where something becomes testable, never by file count.
 - **Spec surface is proven early.** The spec suite passes by the end of slice 4, except the log, which slice 5 adds.
 - **Go shape.** Standard library `http.ServeMux`. Packages are created when a second file has nowhere to live, named for their domain, one level deep. Interfaces are defined where they are consumed. The reference contract's types, handler interface and routing are generated from `api/openapi.yaml` (ADR 0002); the spec surface is hand-written. The server is configured from one file with a `name` and an opaque `config` block per replaceable part, selecting its plugin (ADR 0003); `--listen` and `--config` are the only flags. `Store`, `DNSProvider` and `Authenticator` are interfaces from the start because two open implementations of each are planned. The workflow executor stays a concrete type until a second executor exists.
-- **Status names.** The registry's states are the spec's: PENDING, PROVISIONING, VERIFYING, ACTIVE, RETIRED, REVOKED. The reference contract reports them as one `state` with a `cancelled` flag and uses the specification's names throughout (ADR 0009).
+- **Status names.** The registry's states are the spec's: PENDING, PROVISIONING, VERIFYING, ACTIVE, RETIRED, REVOKED. The reference contract reports them as one `state`, deletes a registration cancelled before its ISSUANCE was submitted, and uses the specification's names throughout (ADR 0009).
 
 ## Slices
 

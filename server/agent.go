@@ -22,7 +22,6 @@ import (
 	"net/http"
 	"time"
 
-	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"golang.org/x/net/idna"
 
 	"github.com/dnsid-ai/server/registry"
@@ -90,7 +89,6 @@ func registered(a generated.Agent, entry []byte) generated.RegisteredAgent {
 		DisplayName:      a.DisplayName,
 		StreamId:         a.StreamId,
 		State:            a.State,
-		Cancelled:        a.Cancelled,
 		LastTransitionAt: a.LastTransitionAt,
 		RevocationReason: a.RevocationReason,
 		CreatedAt:        a.CreatedAt,
@@ -128,7 +126,7 @@ func (s *server) noAgent(fqdn string) generated.NotFoundJSONResponse {
 
 // agent is the agent in the contract's Agent shape, which every agent
 // route answers. revocation_reason is present only when the agent is
-// REVOKED.
+// REVOKED, the only state the registry sets it in.
 func (s *server) agent(status *registry.AgentStatus) generated.Agent {
 	agent := status.Agent
 	a := generated.Agent{
@@ -137,7 +135,6 @@ func (s *server) agent(status *registry.AgentStatus) generated.Agent {
 		Zone:             agent.Zone,
 		StreamId:         agent.StreamID,
 		State:            generated.AgentState(agent.State),
-		Cancelled:        agent.Cancelled,
 		LastTransitionAt: wireTime(agent.LastTransitionAt),
 		CreatedAt:        wireTime(agent.CreatedAt),
 		Record:           s.record(agent),
@@ -169,7 +166,7 @@ func (s *server) agent(status *registry.AgentStatus) generated.Agent {
 			Attempts:  p.Attempts,
 		})
 	}
-	if agent.State == dnsidlog.AgentStateRevoked && !agent.Cancelled {
+	if agent.RevocationReason != "" {
 		reason := generated.RevocationReason(agent.RevocationReason)
 		a.RevocationReason = &reason
 	}

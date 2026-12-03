@@ -25,10 +25,10 @@ import (
 )
 
 // RevokeAgent answers POST /v2/agent/{fqdn}/revoke with 200 and the
-// agent, cancelled when it had nothing submitted; the same reason again
-// answers the same. Another reason, a RETIRED agent or a stream_id that
-// is not the agent's is 409 wrong_state, and the other refusals are as on
-// the events route.
+// agent; the same reason again answers the same. Another reason, a RETIRED
+// agent, one with nothing submitted or a stream_id that is not the
+// agent's is 409 wrong_state, and the other refusals are as on the events
+// route.
 func (s *server) RevokeAgent(ctx context.Context, req generated.RevokeAgentRequestObject) (generated.RevokeAgentResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -40,10 +40,10 @@ func (s *server) RevokeAgent(ctx context.Context, req generated.RevokeAgentReque
 	return generated.RevokeAgent200JSONResponse(s.agent(status)), nil
 }
 
-// CancelAgent answers POST /v2/agent/{fqdn}/cancel, a revoke with
-// cessationOfOperation of an agent with nothing submitted, with the agent
-// cancelled. An agent whose ISSUANCE is submitted or issued is 409
-// wrong_state; the other answers are as on the revoke route.
+// CancelAgent answers POST /v2/agent/{fqdn}/cancel, which deletes an
+// agent with nothing submitted, with the agent as it was. An agent whose
+// ISSUANCE is submitted or issued is 409 wrong_state; the other answers
+// are as on the revoke route.
 func (s *server) CancelAgent(ctx context.Context, req generated.CancelAgentRequestObject) (generated.CancelAgentResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -73,6 +73,8 @@ func (s *server) refuseLifecycle(err error, fqdn, what string) (generated.Revoke
 		return wrongState(err.Error())
 	case errors.Is(err, registry.ErrRevokedForAnotherReason):
 		return wrongState("the agent is revoked for another reason; its log stream records one revocation")
+	case errors.Is(err, registry.ErrNothingSubmitted):
+		return wrongState("nothing of the agent is submitted, so it has no stream to revoke; cancel it instead")
 	case errors.Is(err, registry.ErrIssuanceInProgress):
 		return wrongState("issuance in progress: the agent's ISSUANCE is submitted to the transparency log; revoke it instead")
 	case errors.As(err, &transition) && what == "cancel":

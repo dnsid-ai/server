@@ -40,9 +40,9 @@ type Snapshot struct {
 	// been registered yet, in which case only the routes that take no
 	// agent are read.
 	Agent string
-	// State is the agent's state as the status route reports it, with
-	// "(cancelled)" after a cancelled agent's, or "HTTP n" when the route
-	// answered anything but 200; "" without an agent.
+	// State is the agent's state as the status route reports it, or
+	// "HTTP n" when the route answered anything but 200; "" without an
+	// agent.
 	State     string
 	Endpoints []Endpoint
 	// DNS is what the resolver serves for the agent, nil without a
@@ -137,9 +137,8 @@ func (s *HTTPSource) Snapshot(ctx context.Context, agent string) Snapshot {
 	}
 	read := snap.get(ctx, "agent", agentsPath+url.PathEscape(agent)+"/status", s.Target.Get)
 	var detail struct {
-		State     string `json:"state"`
-		Cancelled bool   `json:"cancelled"`
-		Record    struct {
+		State  string `json:"state"`
+		Record struct {
 			KU string `json:"ku"`
 			EK string `json:"ek"`
 			SU string `json:"su"`
@@ -150,9 +149,6 @@ func (s *HTTPSource) Snapshot(ctx context.Context, agent string) Snapshot {
 	case read.Status == http.StatusOK:
 		_ = json.Unmarshal(read.Body, &detail)
 		snap.State = detail.State
-		if detail.Cancelled {
-			snap.State += " (cancelled)"
-		}
 	case read.Err == nil:
 		snap.State = "HTTP " + strconv.Itoa(read.Status)
 	default:

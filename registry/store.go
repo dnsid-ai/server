@@ -25,7 +25,7 @@ import (
 // ErrAgentExists reports a CreateAgent for a name a live agent holds.
 var ErrAgentExists = errors.New("registry: agent exists")
 
-// ErrAgentNotFound reports a GetAgent or UpdateAgent for an agent the
+// ErrAgentNotFound reports a GetAgent, UpdateAgent or DeleteAgent for an agent the
 // store does not hold.
 var ErrAgentNotFound = errors.New("registry: agent not found")
 
@@ -54,6 +54,10 @@ type Store interface {
 	// if a is live and a live agent holds a.FQDN, or if the store holds
 	// an agent at a.FQDN with a.StreamID.
 	CreateAgent(ctx context.Context, a *Agent) error
+
+	// DeleteAgent removes the agent at fqdn with streamID. It returns
+	// ErrAgentNotFound, and changes nothing, if no agent is there.
+	DeleteAgent(ctx context.Context, fqdn, streamID string) error
 
 	// GetAgent returns the current agent at fqdn, or ErrAgentNotFound.
 	GetAgent(ctx context.Context, fqdn string) (*Agent, error)
@@ -122,9 +126,6 @@ type ListQuery struct {
 	// States keeps the agents in any of these states.
 	States []dnsidlog.AgentState
 
-	// ExcludeCancelled leaves out the agents cancelled before issuance.
-	ExcludeCancelled bool
-
 	// CreatedSince and TransitionedSince are inclusive, CreatedBefore and
 	// TransitionedBefore exclusive.
 	CreatedSince, CreatedBefore           time.Time
@@ -133,8 +134,7 @@ type ListQuery struct {
 	// Zone keeps the agents registered under exactly this zone.
 	Zone string
 
-	// RevocationReason keeps the REVOKED agents with this reason that were
-	// not cancelled.
+	// RevocationReason keeps the REVOKED agents with this reason.
 	RevocationReason string
 }
 

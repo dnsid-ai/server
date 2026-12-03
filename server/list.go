@@ -145,7 +145,6 @@ func listQuery(p generated.ListAgentsParams) (registry.ListQuery, error) {
 	default:
 		q.States = notEnded
 	}
-	q.ExcludeCancelled = p.IncludeCancelled == nil || !*p.IncludeCancelled
 	for _, bound := range []struct {
 		from *time.Time
 		to   *time.Time
@@ -187,7 +186,7 @@ func queryHash(q registry.ListQuery) string {
 		states[i] = string(state)
 	}
 	slices.Sort(states)
-	text := fmt.Sprintf("%d|%t|%s|%t|%s|%s|%s|%s|%s|%s", q.Sort, q.Descending, strings.Join(states, ","), q.ExcludeCancelled,
+	text := fmt.Sprintf("%d|%t|%s|%s|%s|%s|%s|%s|%s", q.Sort, q.Descending, strings.Join(states, ","),
 		ns(q.CreatedSince), ns(q.CreatedBefore), ns(q.TransitionedSince), ns(q.TransitionedBefore), q.Zone, q.RevocationReason)
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:16])

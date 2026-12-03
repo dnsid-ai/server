@@ -55,7 +55,7 @@ type DNSState string
 // The DNS states an agent reports.
 const (
 	// DNSNone is an agent that never had a DNS write: PROVISIONING with
-	// no ISSUANCE journaled, or cancelled.
+	// no ISSUANCE journaled.
 	DNSNone DNSState = "none"
 	// DNSPending is an agent with a row in the journal, which keeps it
 	// until DNS matches the store, or whose state its head does not imply.

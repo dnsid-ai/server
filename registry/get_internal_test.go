@@ -50,32 +50,30 @@ func TestAgentStatusPending(t *testing.T) {
 	revoked.Index = 8
 	iss, rev := dnsidlog.LogEventIssuance, dnsidlog.LogEventRevocation
 	for name, tc := range map[string]struct {
-		state     dnsidlog.AgentState
-		cancelled bool
-		head      *ChainHead
-		queue     []*PendingEntry
-		want      []dnsidlog.LogEventType
-		dns       DNSState
+		state dnsidlog.AgentState
+		head  *ChainHead
+		queue []*PendingEntry
+		want  []dnsidlog.LogEventType
+		dns   DNSState
 	}{
-		"nothing submitted":                 {dnsidlog.AgentStateProvisioning, false, nil, nil, nil, DNSNone},
-		"PENDING":                           {dnsidlog.AgentStatePending, false, nil, nil, nil, DNSNone},
-		"cancelled":                         {dnsidlog.AgentStateRevoked, true, nil, nil, nil, DNSNone},
-		"ISSUANCE queued":                   {dnsidlog.AgentStateProvisioning, false, nil, []*PendingEntry{issuance}, []dnsidlog.LogEventType{iss}, DNSPending},
-		"ISSUANCE and REVOCATION queued":    {dnsidlog.AgentStateRevoked, false, nil, []*PendingEntry{issuance, revocation}, []dnsidlog.LogEventType{iss, rev}, DNSPending},
-		"finished ISSUANCE kept":            {dnsidlog.AgentStateActive, false, &issued, []*PendingEntry{issuance}, nil, DNSPending},
-		"finished REVOCATION kept":          {dnsidlog.AgentStateRevoked, false, &revoked, []*PendingEntry{issuance, revocation}, nil, DNSPending},
-		"finished row, REVOCATION queued":   {dnsidlog.AgentStateRevoked, false, &issued, []*PendingEntry{issuance, revocation}, []dnsidlog.LogEventType{rev}, DNSPending},
-		"another REVOCATION at the head":    {dnsidlog.AgentStateRevoked, false, &revoked, []*PendingEntry{other}, []dnsidlog.LogEventType{rev}, DNSPending},
-		"RETIREMENT whose store move fails": {dnsidlog.AgentStateActive, false, &issued, []*PendingEntry{{Sequence: 1, Type: dnsidlog.LogEventRetirement}}, []dnsidlog.LogEventType{dnsidlog.LogEventRetirement}, DNSPending},
-		"ACTIVE":                            {dnsidlog.AgentStateActive, false, &issued, nil, nil, DNSPublished},
-		"REVOKED, row read after finish":    {dnsidlog.AgentStateRevoked, false, &issued, nil, nil, DNSPending},
-		"RETIRED, row read after finish":    {dnsidlog.AgentStateRetired, false, &issued, nil, nil, DNSPending},
-		"REVOKED with no head, row unread":  {dnsidlog.AgentStateRevoked, false, nil, nil, nil, DNSPending},
-		"REVOKED":                           {dnsidlog.AgentStateRevoked, false, &revoked, nil, nil, DNSWithdrawn},
+		"nothing submitted":                 {dnsidlog.AgentStateProvisioning, nil, nil, nil, DNSNone},
+		"PENDING":                           {dnsidlog.AgentStatePending, nil, nil, nil, DNSNone},
+		"ISSUANCE queued":                   {dnsidlog.AgentStateProvisioning, nil, []*PendingEntry{issuance}, []dnsidlog.LogEventType{iss}, DNSPending},
+		"ISSUANCE and REVOCATION queued":    {dnsidlog.AgentStateRevoked, nil, []*PendingEntry{issuance, revocation}, []dnsidlog.LogEventType{iss, rev}, DNSPending},
+		"finished ISSUANCE kept":            {dnsidlog.AgentStateActive, &issued, []*PendingEntry{issuance}, nil, DNSPending},
+		"finished REVOCATION kept":          {dnsidlog.AgentStateRevoked, &revoked, []*PendingEntry{issuance, revocation}, nil, DNSPending},
+		"finished row, REVOCATION queued":   {dnsidlog.AgentStateRevoked, &issued, []*PendingEntry{issuance, revocation}, []dnsidlog.LogEventType{rev}, DNSPending},
+		"another REVOCATION at the head":    {dnsidlog.AgentStateRevoked, &revoked, []*PendingEntry{other}, []dnsidlog.LogEventType{rev}, DNSPending},
+		"RETIREMENT whose store move fails": {dnsidlog.AgentStateActive, &issued, []*PendingEntry{{Sequence: 1, Type: dnsidlog.LogEventRetirement}}, []dnsidlog.LogEventType{dnsidlog.LogEventRetirement}, DNSPending},
+		"ACTIVE":                            {dnsidlog.AgentStateActive, &issued, nil, nil, DNSPublished},
+		"REVOKED, row read after finish":    {dnsidlog.AgentStateRevoked, &issued, nil, nil, DNSPending},
+		"RETIRED, row read after finish":    {dnsidlog.AgentStateRetired, &issued, nil, nil, DNSPending},
+		"REVOKED with no head, row unread":  {dnsidlog.AgentStateRevoked, nil, nil, nil, DNSPending},
+		"REVOKED":                           {dnsidlog.AgentStateRevoked, &revoked, nil, nil, DNSWithdrawn},
 	} {
 		t.Run(name, func(t *testing.T) {
 			agent := *a
-			agent.State, agent.Cancelled, agent.Head = tc.state, tc.cancelled, tc.head
+			agent.State, agent.Head = tc.state, tc.head
 			status := r.agentStatus(&agent, tc.queue)
 			types := []dnsidlog.LogEventType{}
 			for _, p := range status.Pending {

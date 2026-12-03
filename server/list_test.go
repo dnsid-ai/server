@@ -159,7 +159,7 @@ func TestListAgentsDefaultLimit(t *testing.T) {
 //	a  PROVISIONING                      created t0+0s  at t0+9s
 //	b  ACTIVE                            created t0+1s  at t0+8s  zone other.test
 //	c  REVOKED keyCompromise             created t0+2s  at t0+7s
-//	d  REVOKED, cancelled                created t0+3s  at t0+6s
+//	d  REVOKED cessationOfOperation      created t0+3s  at t0+6s
 //	e  RETIRED                           created t0+4s  at t0+5s
 func listAgents(t *testing.T, store registry.Store) {
 	t.Helper()
@@ -178,7 +178,6 @@ func listAgents(t *testing.T, store registry.Store) {
 		a := registry.NewAgent(f.name+".agents.example.test", t0.Add(time.Duration(i)*time.Second))
 		a.StreamID, a.State, a.RevocationReason = f.name+"-stream", f.state, f.reason
 		a.LastTransitionAt = t0.Add(time.Duration(9-i) * time.Second)
-		a.Cancelled = f.name == "d"
 		a.Zone = "agents.example.test"
 		if f.zone != "" {
 			a.Zone = f.zone
@@ -208,24 +207,22 @@ func TestListAgentsFilters(t *testing.T) {
 		query url.Values
 		want  []string
 	}{
-		"default: not ended, not cancelled": {nil, []string{"a", "b"}},
-		"REVOKED":                           {url.Values{"state": {"REVOKED"}}, []string{"c"}},
-		"REVOKED and cancelled":             {url.Values{"state": {"REVOKED"}, "include_cancelled": {"true"}}, []string{"c", "d"}},
-		"include_cancelled alone":           {url.Values{"include_cancelled": {"true"}}, []string{"a", "b"}},
-		"two states":                        {url.Values{"state": {"RETIRED", "ACTIVE", "RETIRED"}}, []string{"b", "e"}},
-		"reason alone means REVOKED":        {url.Values{"revocation_reason": {"keyCompromise"}}, []string{"c"}},
-		"reason of a cancel":                {url.Values{"revocation_reason": {"cessationOfOperation"}, "include_cancelled": {"true"}}, nil},
-		"reason with another state":         {url.Values{"revocation_reason": {"keyCompromise"}, "state": {"ACTIVE"}}, nil},
-		"zone":                              {url.Values{"zone": {"Other.Test."}}, []string{"b"}},
-		"created since":                     {url.Values{"created_since": {at(1)}, "state": {"ACTIVE", "REVOKED", "RETIRED"}}, []string{"b", "c", "e"}},
-		"created before":                    {url.Values{"created_before": {at(1)}}, []string{"a"}},
-		"transitioned since":                {url.Values{"transitioned_since": {at(9)}}, []string{"a"}},
-		"transitioned before":               {url.Values{"transitioned_before": {at(9)}}, []string{"b"}},
-		"before the year 9999":              {url.Values{"created_before": {"9999-12-31T23:59:59Z"}}, []string{"a", "b"}},
-		"before 2300":                       {url.Values{"created_before": {"2300-01-01T00:00:00Z"}}, []string{"a", "b"}},
-		"since 1600":                        {url.Values{"created_since": {"1600-01-01T00:00:00Z"}}, []string{"a", "b"}},
-		"before the year 1":                 {url.Values{"created_before": {"0001-01-01T00:00:00Z"}}, nil},
-		"since the year 9999":               {url.Values{"transitioned_since": {"9999-01-01T00:00:00Z"}}, nil},
+		"default: not ended":         {nil, []string{"a", "b"}},
+		"REVOKED":                    {url.Values{"state": {"REVOKED"}}, []string{"c", "d"}},
+		"two states":                 {url.Values{"state": {"RETIRED", "ACTIVE", "RETIRED"}}, []string{"b", "e"}},
+		"reason alone means REVOKED": {url.Values{"revocation_reason": {"keyCompromise"}}, []string{"c"}},
+		"another reason":             {url.Values{"revocation_reason": {"cessationOfOperation"}}, []string{"d"}},
+		"reason with another state":  {url.Values{"revocation_reason": {"keyCompromise"}, "state": {"ACTIVE"}}, nil},
+		"zone":                       {url.Values{"zone": {"Other.Test."}}, []string{"b"}},
+		"created since":              {url.Values{"created_since": {at(1)}, "state": {"ACTIVE", "REVOKED", "RETIRED"}}, []string{"b", "c", "d", "e"}},
+		"created before":             {url.Values{"created_before": {at(1)}}, []string{"a"}},
+		"transitioned since":         {url.Values{"transitioned_since": {at(9)}}, []string{"a"}},
+		"transitioned before":        {url.Values{"transitioned_before": {at(9)}}, []string{"b"}},
+		"before the year 9999":       {url.Values{"created_before": {"9999-12-31T23:59:59Z"}}, []string{"a", "b"}},
+		"before 2300":                {url.Values{"created_before": {"2300-01-01T00:00:00Z"}}, []string{"a", "b"}},
+		"since 1600":                 {url.Values{"created_since": {"1600-01-01T00:00:00Z"}}, []string{"a", "b"}},
+		"before the year 1":          {url.Values{"created_before": {"0001-01-01T00:00:00Z"}}, nil},
+		"since the year 9999":        {url.Values{"transitioned_since": {"9999-01-01T00:00:00Z"}}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			page, _ := decodePage(t, list(t, h, tc.query))
@@ -247,7 +244,7 @@ func TestListAgentsWalks(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
 	listAgents(t, store)
-	all := url.Values{"state": {"PROVISIONING", "ACTIVE", "REVOKED", "RETIRED"}, "include_cancelled": {"true"}}
+	all := url.Values{"state": {"PROVISIONING", "ACTIVE", "REVOKED", "RETIRED"}}
 
 	for _, tc := range []struct {
 		sort, order string
@@ -353,13 +350,11 @@ func TestListAgentsItem(t *testing.T) {
 	agent, err := store.GetAgent(t.Context(), fqdn)
 	require.NoError(t, err)
 	require.NoError(t, agent.Revoke("keyCompromise", t1))
-	agent.Cancelled = true
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 	page, _ = decodePage(t, list(t, h, nil))
-	assert.Empty(t, page.Agents, "a cancelled agent is left out by default")
-	page, _ = decodePage(t, list(t, h, url.Values{"state": {"REVOKED"}, "include_cancelled": {"true"}}))
+	assert.Empty(t, page.Agents, "an ended agent is left out by default")
+	page, _ = decodePage(t, list(t, h, url.Values{"state": {"REVOKED"}}))
 	require.Len(t, page.Agents, 1)
-	assert.True(t, page.Agents[0].Cancelled, "cancelled before its ISSUANCE was submitted")
 	assert.Equal(t, generated.AgentStateREVOKED, page.Agents[0].State)
 	assert.WithinDuration(t, t0, page.Agents[0].CreatedAt, 0)
 	assert.WithinDuration(t, t1, page.Agents[0].LastTransitionAt, 0)
@@ -398,7 +393,7 @@ func TestListAgentsRefusals(t *testing.T) {
 		"next under another sort":   {url.Values{"next": {token}, "sort": {"created_at"}}, "invalid_cursor"},
 		"next under another order":  {url.Values{"next": {token}, "order": {"desc"}}, "invalid_cursor"},
 		"next under another filter": {url.Values{"next": {token}, "state": {"PENDING"}}, "invalid_cursor"},
-		"next with cancelled kept":  {url.Values{"next": {token}, "include_cancelled": {"true"}}, "invalid_cursor"},
+		"include_cancelled":         {url.Values{"include_cancelled": {"true"}}, "bad_request"},
 		"next with a zone":          {url.Values{"next": {token}, "zone": {"agents.example.test"}}, "invalid_cursor"},
 		"next with a reason":        {url.Values{"next": {token}, "revocation_reason": {"keyCompromise"}}, "invalid_cursor"},
 		"next created since":        {url.Values{"next": {token}, "created_since": {"2026-01-01T00:00:00Z"}}, "invalid_cursor"},

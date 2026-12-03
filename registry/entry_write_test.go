@@ -489,7 +489,6 @@ func TestActivateRecovers(t *testing.T) {
 			assert.NotNil(t, status.Head, "the ISSUANCE is finished")
 			assert.Empty(t, status.Pending)
 			assert.Equal(t, dnsidlog.AgentStateActive, status.Agent.State)
-			assert.False(t, status.Agent.Cancelled)
 		}},
 	} {
 		t.Run(read.name, func(t *testing.T) {
@@ -1111,15 +1110,6 @@ func TestRevokeRecovers(t *testing.T) {
 		assert.Equal(t, 0, s.provider.removes)
 		return store, s, l, j
 	}
-	t.Run("cancel", func(t *testing.T) {
-		s := newRevoking(t, openLog(t), registry.NewMemoryJournal())
-		answer, err := s.r.Cancel(ctx, recordFQDN, "")
-		agent, pending := answered(t, s.r, answer)
-		require.NoError(t, err)
-		assert.False(t, pending)
-		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
-		assert.Equal(t, 0, s.provider.publishes+s.provider.removes, "a cancel makes no provider call")
-	})
 	t.Run("the move fails", func(t *testing.T) {
 		_, s, l, j := moveFails(t)
 		left, err := s.r.ResumePending(ctx)

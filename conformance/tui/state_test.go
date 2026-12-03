@@ -97,7 +97,7 @@ func stubRegistry(t *testing.T) *httptest.Server {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"fqdn":%q,"state":"PROVISIONING","cancelled":true,"record":{"v":"dnsid-draft-01","ku":"https://a.test/.well-known/jwks.json","ek":"https://registry.test/.well-known/dnsid/entity.jwks","su":"https://test/.well-known/dnsid/status/a.test","lr":"c2sp-tlog:public:https://test/tlog#c3RyZWFt","gi":"registry.test"}}`, stubAgent)
+		_, _ = fmt.Fprintf(w, `{"fqdn":%q,"state":"PROVISIONING","record":{"v":"dnsid-draft-01","ku":"https://a.test/.well-known/jwks.json","ek":"https://registry.test/.well-known/dnsid/entity.jwks","su":"https://test/.well-known/dnsid/status/a.test","lr":"c2sp-tlog:public:https://test/tlog#c3RyZWFt","gi":"registry.test"}}`, stubAgent)
 	})
 	mux.HandleFunc("GET /.well-known/dnsid/entity.jwks", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -144,7 +144,7 @@ func TestHTTPSourceFollowsTheAgentsDocuments(t *testing.T) {
 	}
 	assert.Equal(t, []string{"health", "version", "agent", "ku", "ek", "su", "lr"}, names)
 	assert.Equal(t, http.StatusOK, byName["agent"].Status)
-	assert.Equal(t, "PROVISIONING (cancelled)", snap.State)
+	assert.Equal(t, "PROVISIONING", snap.State)
 	assert.Equal(t, "https://a.test/.well-known/jwks.json", byName["ku"].URL)
 	assert.Equal(t, "a.test", byName["ku"].Host)
 	assert.Equal(t, http.StatusOK, byName["ku"].Status, "fetched on the agent's host")

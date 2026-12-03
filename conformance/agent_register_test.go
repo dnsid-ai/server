@@ -77,14 +77,14 @@ const (
 	logRef         = "c2sp-tlog:public:" + stubTLogPrefix + "#" + stubStream
 	agentName      = `"fqdn":"` + stubFQDN + `","fqdn_display":"` + stubFQDN + `","zone":"` + stubZone + `","stream_id":"` + stubStream + `"`
 	agentRecord    = `"record":{"v":"dnsid-draft-01","ku":"` + jwksURL + `","ek":"` + entityKeyURL + `","su":"` + statusURL + `","lr":"` + logRef + `","gi":"` + stubEntity + `"}`
-	provisioning   = `{` + agentName + `,"state":"PROVISIONING","cancelled":false,"last_transition_at":"2026-10-14T12:00:00Z","created_at":"2026-10-14T12:00:00Z",` + agentRecord + `,"dns":"none","pending_entries":[]}`
+	provisioning   = `{` + agentName + `,"state":"PROVISIONING","last_transition_at":"2026-10-14T12:00:00Z","created_at":"2026-10-14T12:00:00Z",` + agentRecord + `,"dns":"none","pending_entries":[]}`
 	created        = provisioning
-	ready          = `{` + agentName + `,"state":"ACTIVE","cancelled":false,"last_transition_at":"2026-10-14T12:01:00Z","created_at":"2026-10-14T12:00:00Z",` + agentRecord + `,"dns":"published","pending_entries":[]}`
+	ready          = `{` + agentName + `,"state":"ACTIVE","last_transition_at":"2026-10-14T12:01:00Z","created_at":"2026-10-14T12:00:00Z",` + agentRecord + `,"dns":"published","pending_entries":[]}`
 	activeDocument = `{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"}`
 	badRequest     = `{"error":"bad_request","message":"the body is not the request shape"}`
 	invalidCursor  = `{"error":"invalid_cursor","message":"not a token this registry issued"}`
 	listEntry      = provisioning
-	otherEntry     = `{"fqdn":"other.agents.test","fqdn_display":"other.agents.test","zone":"agents.test","stream_id":"b3RoZXI","state":"PROVISIONING","cancelled":false,"last_transition_at":"2026-10-14T12:00:00Z","created_at":"2026-10-14T12:00:00Z","record":{},"dns":"none","pending_entries":[]}`
+	otherEntry     = `{"fqdn":"other.agents.test","fqdn_display":"other.agents.test","zone":"agents.test","stream_id":"b3RoZXI","state":"PROVISIONING","last_transition_at":"2026-10-14T12:00:00Z","created_at":"2026-10-14T12:00:00Z","record":{},"dns":"none","pending_entries":[]}`
 )
 
 // stubRegistrar answers the routes agent-register, agent-jwks,
@@ -505,7 +505,7 @@ func TestAgentRegisterFails(t *testing.T) {
 		"no fqdn":          {stubRegistrar{create: answer{http.StatusCreated, replace(created, `"fqdn":"`+stubFQDN+`",`, ``)}}, "no fqdn", 1},
 		"no stream_id":     {stubRegistrar{create: answer{http.StatusCreated, replace(created, `,"stream_id":"`+stubStream+`"`, ``)}}, "no stream_id", 1},
 		"wrong state":      {stubRegistrar{create: answer{http.StatusCreated, replace(created, `"state":"PROVISIONING"`, `"state":"ACTIVE"`)}}, `state "ACTIVE"`, 2},
-		"has status_url":   {stubRegistrar{create: answer{http.StatusCreated, replace(created, `"cancelled":false`, `"cancelled":false,"status_url":"u"`)}}, "returned status_url u, want none", 2},
+		"has status_url":   {stubRegistrar{create: answer{http.StatusCreated, replace(created, `"state":"PROVISIONING"`, `"state":"PROVISIONING","status_url":"u"`)}}, "returned status_url u, want none", 2},
 		"fqdn not normalized": {stubRegistrar{create: answer{http.StatusCreated,
 			replace(created, `"fqdn":"`+stubFQDN+`"`, `"fqdn":"A.agents.test."`)}}, "normalized", 1},
 		"fqdn not a name": {stubRegistrar{create: answer{http.StatusCreated,
@@ -515,7 +515,6 @@ func TestAgentRegisterFails(t *testing.T) {
 		"status not json":     {stubRegistrar{status: answer{http.StatusOK, `agent`}}, "not the expected JSON", 2},
 		"status other stream": {stubRegistrar{status: answer{http.StatusOK, replace(base, `"stream_id":"`+stubStream+`"`, `"stream_id":"other"`)}}, `stream_id "other"`, 2},
 		"status other fqdn":   {stubRegistrar{status: answer{http.StatusOK, replace(base, `"fqdn":"`+stubFQDN+`"`, `"fqdn":"other.agents.test"`)}}, `fqdn "other.agents.test"`, 2},
-		"status cancelled":    {stubRegistrar{status: answer{http.StatusOK, replace(base, `"cancelled":false`, `"cancelled":true`)}}, `cancelled "true"`, 2},
 		"status no state":     {stubRegistrar{status: answer{http.StatusOK, replace(base, `"state":"PROVISIONING",`, ``)}}, "no state", 2},
 		"status wrong state":  {stubRegistrar{status: answer{http.StatusOK, replace(base, `"state":"PROVISIONING"`, `"state":"ACTIVE"`)}}, `state "ACTIVE"`, 2},
 		"unknown found":       {stubRegistrar{unknown: answer{http.StatusOK, provisioning}}, "HTTP 200", 2},
@@ -685,7 +684,7 @@ func replace(s, old, new string) string {
 const listTags = "@list-agents,@list-agents-page,@list-agents-sorted,@list-agents-bad-next,@list-agents-next-other-query,@list-agents-fqdn-time-sort,@list-agents-from-then-next,@list-agents-unknown-parameter,@list-agents-bad-limit"
 
 // listParams are the query parameters the list route takes.
-var listParams = []string{"limit", "next", "sort", "order", "fqdn", "state", "include_cancelled", "created_since", "created_before", "transitioned_since", "transitioned_before", "zone", "revocation_reason"}
+var listParams = []string{"limit", "next", "sort", "order", "fqdn", "state", "created_since", "created_before", "transitioned_since", "transitioned_before", "zone", "revocation_reason"}
 
 // stubToken is the stub's next_token after the name last under sort and
 // order.
@@ -694,7 +693,7 @@ func stubToken(sort, order, last string) string {
 }
 
 // TestAgentListPasses checks the passing shape of the list scenarios the
-// stub can play, every one but the cancelled agent's, and how the runner
+// stub can play, and how the runner
 // read the list: one row from the agent's name, a token followed with the
 // same query, and the refusals sent as spelled.
 func TestAgentListPasses(t *testing.T) {

@@ -139,7 +139,6 @@ func TestCreateAgent(t *testing.T) {
 	assert.Equal(t, fqdn, created.FqdnDisplay)
 	assert.Equal(t, agent.StreamID, created.StreamId)
 	assert.Equal(t, generated.AgentStatePROVISIONING, created.State)
-	assert.False(t, created.Cancelled)
 	assert.Equal(t, generated.DNSStateNone, created.Dns, "nothing is published before the ISSUANCE is submitted")
 	assert.Nil(t, created.ChainHead)
 	assert.Empty(t, created.PendingEntries)
@@ -467,7 +466,6 @@ func TestGetAgent(t *testing.T) {
 	require.NotNil(t, detail.DisplayName)
 	assert.Equal(t, "Alice's agent", *detail.DisplayName)
 	assert.Equal(t, generated.AgentStatePROVISIONING, detail.State)
-	assert.False(t, detail.Cancelled)
 	assert.WithinDuration(t, t0, detail.LastTransitionAt, 0)
 	assert.Nil(t, detail.RevocationReason)
 	assert.Equal(t, generated.DNSStateNone, detail.Dns, "nothing is published before the ISSUANCE is submitted")
@@ -577,7 +575,8 @@ func TestGetAgentChainHead(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
 		status, body := lifecycle(t, h, "cancel", "")
 		require.Equalf(t, http.StatusOK, status, "body: %s", body)
-		detail := agentStatus(t, h)
+		var detail generated.Agent
+		require.NoError(t, json.Unmarshal(body, &detail))
 		assert.Nil(t, detail.ChainHead)
 		assert.Empty(t, detail.PendingEntries, "a cancel writes no entry")
 		assert.Equal(t, generated.DNSStateNone, detail.Dns, "nothing was ever written")
@@ -672,7 +671,6 @@ func TestGetAgentAfterTransition(t *testing.T) {
 	t.Run("revoked", func(t *testing.T) {
 		detail, _ := decodeAgent(t, getAgent(t, h, fqdn))
 		assert.Equal(t, generated.AgentStateREVOKED, detail.State)
-		assert.False(t, detail.Cancelled)
 		require.NotNil(t, detail.RevocationReason)
 		assert.Equal(t, generated.RevocationReasonKeyCompromise, *detail.RevocationReason)
 		assert.WithinDuration(t, t2, detail.LastTransitionAt, 0)

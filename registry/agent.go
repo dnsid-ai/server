@@ -89,10 +89,6 @@ type Agent struct {
 	// the agent is REVOKED and empty otherwise.
 	RevocationReason string
 
-	// Cancelled is set when the agent is revoked before anything of it was
-	// journaled. The reference API reports it as cancelled.
-	Cancelled bool
-
 	// DisplayName is the display name the caller gave at registration, if
 	// any. It is metadata: nothing is published under it.
 	DisplayName string

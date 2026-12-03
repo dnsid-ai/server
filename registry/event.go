@@ -37,6 +37,8 @@ const (
 	EventRevoked EventType = "REVOKED"
 	// EventRetired is a retirement from ACTIVE.
 	EventRetired EventType = "RETIRED"
+	// EventCancelled is a cancel: the agent, never issued, is deleted.
+	EventCancelled EventType = "CANCELLED"
 )
 
 // Event describes one transition of an agent: the state it left, the
@@ -47,6 +49,7 @@ type Event struct {
 	FQDN string
 
 	// From and To are the spec states the transition left and entered.
+	// To is empty for a cancel, which deletes the agent.
 	From, To dnsidlog.AgentState
 
 	// At is when the transition happened: the agent's LastTransitionAt
@@ -58,12 +61,14 @@ type Event struct {
 	RevocationReason string
 }
 
-// Type is the event's type: CREATED for the registration, and ACTIVE,
-// REVOKED or RETIRED by the state entered otherwise.
+// Type is the event's type: CREATED for the registration, CANCELLED for
+// a cancel, and ACTIVE, REVOKED or RETIRED by the state entered otherwise.
 func (e Event) Type() EventType {
 	switch {
 	case e.From == dnsidlog.AgentStatePending && e.To == dnsidlog.AgentStateProvisioning:
 		return EventCreated
+	case e.To == "":
+		return EventCancelled
 	case e.To == dnsidlog.AgentStateActive:
 		return EventActive
 	case e.To == dnsidlog.AgentStateRevoked:

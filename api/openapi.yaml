@@ -111,10 +111,7 @@ paths:
         The filters combine with AND. With no `state`, the list holds the
         agents that have not ended (PENDING, PROVISIONING, VERIFYING,
         ACTIVE), except that `revocation_reason` with no `state` means
-        REVOKED. A cancelled agent is REVOKED and is left out unless
-        `include_cancelled` is true, so that flag matters only when the
-        states include REVOKED. `revocation_reason` never matches a
-        cancelled agent, which answers no reason.
+        REVOKED.
 
         `fqdn` starts the first page at that name, inclusive, or at the
         next name in order when no row there matches, so a client checks
@@ -191,13 +188,6 @@ paths:
             items:
               $ref: "#/components/schemas/AgentState"
           description: Keeps the agents in any of these states; repeatable.
-        - name: include_cancelled
-          in: query
-          required: false
-          schema:
-            type: boolean
-            default: false
-          description: Keeps the agents cancelled before issuance.
         - name: created_since
           in: query
           required: false
@@ -237,7 +227,7 @@ paths:
           required: false
           schema:
             $ref: "#/components/schemas/RevocationReason"
-          description: Keeps the REVOKED agents, not cancelled, with this reason.
+          description: Keeps the REVOKED agents with this reason.
       responses:
         "200":
           description: One page of agents.
@@ -332,12 +322,13 @@ paths:
       operationId: revokeAgent
       summary: Revoke an agent
       description: |
-        Allowed from any non-terminal state. The status document carries the
-        reason the request gave, one of the specification's codes. An agent
-        whose ISSUANCE entry is submitted gets a REVOCATION entry after the
-        state changes; one with nothing submitted is cancelled. The same
-        reason again answers the same; another is 409 `wrong_state`, except
-        for a cancelled agent, which answers the same for any reason.
+        Allowed from any non-terminal state once the agent's ISSUANCE entry
+        is submitted. The status document carries the reason the request
+        gave, one of the specification's codes, and a REVOCATION entry is
+        appended after the state changes. An agent with nothing submitted
+        has no stream to end: it is 409 `wrong_state` and is cancelled
+        instead. The same reason again answers the same; another is 409
+        `wrong_state`.
       tags: [agents]
       parameters:
         - $ref: "#/components/parameters/fqdn"
@@ -350,7 +341,7 @@ paths:
               $ref: "#/components/schemas/RevokeRequest"
       responses:
         "200":
-          description: The agent is REVOKED, with `cancelled` true when nothing of it was submitted.
+          description: The agent is REVOKED.
           content:
             application/json:
               schema:
@@ -375,20 +366,21 @@ paths:
       operationId: cancelAgent
       summary: Cancel a registration in progress
       description: |
-        Ends an agent whose ISSUANCE entry is not submitted: it becomes
-        REVOKED with `cancelled` true and no `revocation_reason`, since no
-        REVOCATION is logged. Cancelling it again, or revoking it with any
-        reason, answers the same. An agent whose ISSUANCE is submitted is 409
-        `wrong_state` and is revoked or retired instead, so a cancel never
-        puts an issuance or a revocation in the log, which a revoke racing
-        a pending ISSUANCE can.
+        Deletes an agent that was created and whose ISSUANCE entry was never
+        submitted, and answers the agent as it was. Nothing of it is in the
+        log, so nothing is kept: the name then answers 404, or for an earlier
+        registration of it, and cancelling again is 404, or 409 `wrong_state`
+        when another registration holds the name. An agent whose ISSUANCE is
+        submitted is 409 `wrong_state` and is revoked or retired instead, so
+        a cancel never puts an issuance or a revocation in the log, which a
+        revoke racing a pending ISSUANCE can.
       tags: [agents]
       parameters:
         - $ref: "#/components/parameters/fqdn"
         - $ref: "#/components/parameters/stream_id"
       responses:
         "200":
-          description: The agent is REVOKED with `cancelled` true.
+          description: The agent as it was before it was deleted.
           content:
             application/json:
               schema:
@@ -814,19 +806,13 @@ components:
           description: The agent's stream in the log, the part of `record.lr` after `#`.
         state:
           $ref: "#/components/schemas/AgentState"
-        cancelled:
-          type: boolean
-          description: |
-            True when the registration ended before its ISSUANCE was
-            submitted. The log holds nothing for a cancelled agent; it is
-            REVOKED with no `revocation_reason`.
         last_transition_at:
           type: string
           format: date-time
         revocation_reason:
           allOf:
             - $ref: "#/components/schemas/RevocationReason"
-          description: The reason the agent's REVOCATION records, present when it is REVOKED and not `cancelled`.
+          description: The reason the agent's REVOCATION records, present when it is REVOKED.
         created_at:
           type: string
           format: date-time
@@ -856,7 +842,6 @@ components:
         - zone
         - stream_id
         - state
-        - cancelled
         - last_transition_at
         - created_at
         - record
@@ -922,8 +907,8 @@ components:
       enum: [none, pending, published, withdrawn]
       description: |
         Where the agent's records stand in DNS. `none` before anything was
-        written: the agent is PROVISIONING with no ISSUANCE submitted, or
-        was cancelled. `pending` until the registry has finished every
+        written: the agent is PROVISIONING with no ISSUANCE submitted.
+        `pending` until the registry has finished every
         entry it holds for the agent, DNS write included, and while the
         state is not the one `chain_head` implies; it can be `pending` with
         `pending_entries` empty, since the registry keeps an entry that is

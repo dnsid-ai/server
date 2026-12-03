@@ -72,7 +72,7 @@ func dnsState(agent *Agent, rows bool) DNSState {
 	switch {
 	case rows:
 		return DNSPending
-	case agent.Cancelled, agent.Head == nil && !ended(agent.State):
+	case agent.Head == nil && !ended(agent.State):
 		return DNSNone
 	case agent.Head == nil || impliedStates[agent.Head.Type] != agent.State:
 		return DNSPending
@@ -152,7 +152,7 @@ func (r *Registry) queueTail(agent *Agent, queue []*PendingEntry) (tail ChainHea
 		return tail, last.FromSize, nil
 	}
 	if agent.Head == nil {
-		return ChainHead{}, 0, fmt.Errorf("registry: %s has no ISSUANCE to chain from", agent.FQDN)
+		return ChainHead{}, 0, fmt.Errorf("%w: %s has no ISSUANCE to chain from", ErrNothingSubmitted, agent.FQDN)
 	}
 	return *agent.Head, agent.Head.Index, nil
 }

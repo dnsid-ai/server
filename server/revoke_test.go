@@ -130,7 +130,8 @@ func codeOf(t *testing.T, raw []byte) string {
 
 // TestRevokeRoutes is the done-when check on the server side: an ACTIVE agent is revoked with its reason mapped to
 // the specification's code and its REVOCATION in the log, the same
-// revoke answers the same, and a PROVISIONING agent is cancelled.
+// revoke answers the same, and a PROVISIONING agent is cancelled, which
+// deletes it.
 func TestRevokeRoutes(t *testing.T) {
 	ctx := context.Background()
 	t.Run("revoke an active agent", func(t *testing.T) {
@@ -174,28 +175,17 @@ func TestRevokeRoutes(t *testing.T) {
 	}
 	t.Run("cancel a registration", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
+		before := agentStatus(t, h)
 		status, got := lifecycle(t, h, "cancel", "")
 		require.Equalf(t, http.StatusOK, status, "body: %s", got)
-		detail := agentStatus(t, h)
-		assert.Equal(t, detail, lifecycleAgent(t, got))
-		assert.True(t, detail.Cancelled)
-		assert.Equal(t, generated.AgentStateREVOKED, detail.State)
-		assert.Nil(t, detail.RevocationReason, "a cancel logs no REVOCATION, so it has no reason")
+		assert.Equal(t, before, lifecycleAgent(t, got), "the agent as it was")
+		req := httptest.NewRequest(http.MethodGet, "/v2/agent/"+issuanceFQDN+"/status", nil)
+		req.Host = "registry.example.test"
+		resp := serve(t, h, req)
+		defer resp.Body.Close()
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode, "the agent is deleted")
 		status, again := lifecycle(t, h, "cancel", "")
-		require.Equal(t, http.StatusOK, status)
-		assert.JSONEq(t, string(got), string(again))
-	})
-	t.Run("revoke before the ISSUANCE is a cancel", func(t *testing.T) {
-		h, _, _ := issuanceServer(t, openTLog(t))
-		status, body := lifecycle(t, h, "revoke", revokeBody("keyCompromise"))
-		require.Equalf(t, http.StatusOK, status, "body: %s", body)
-		got := lifecycleAgent(t, body)
-		assert.True(t, got.Cancelled)
-		assert.Equal(t, generated.AgentStateREVOKED, got.State)
-		assert.Nil(t, got.RevocationReason)
-		status, again := lifecycle(t, h, "cancel", "")
-		require.Equalf(t, http.StatusOK, status, "a cancel of the cancelled agent answers it: %s", again)
-		assert.JSONEq(t, string(body), string(again))
+		assert.Equalf(t, http.StatusNotFound, status, "a retry: %s", again)
 	})
 }
 
@@ -233,6 +223,14 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		status, body := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 		assert.Equal(t, http.StatusConflict, status)
 		assert.Equal(t, "wrong_state", codeOf(t, body))
+	})
+	t.Run("revoke with nothing submitted", func(t *testing.T) {
+		h, _, _ := issuanceServer(t, openTLog(t))
+		status, body := lifecycle(t, h, "revoke", revokeBody("keyCompromise"))
+		assert.Equal(t, http.StatusConflict, status)
+		assert.Equal(t, "wrong_state", codeOf(t, body))
+		assert.Contains(t, errorBody(t, body).Message, "cancel it instead")
+		assert.Equal(t, generated.AgentStatePROVISIONING, agentStatus(t, h).State)
 	})
 	t.Run("cancel an issued agent", func(t *testing.T) {
 		h, r, _ := issuanceServer(t, openTLog(t))
@@ -276,7 +274,6 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		require.Equalf(t, http.StatusOK, status, "a revoke never waits on the log; body: %s", body)
 		got := lifecycleAgent(t, body)
 		assert.Equal(t, generated.AgentStateREVOKED, got.State)
-		assert.False(t, got.Cancelled, "the ISSUANCE is queued")
 		assert.Nil(t, got.ChainHead)
 		assert.Equal(t, []string{"ISSUANCE", "REVOCATION"}, pendingTypes(got))
 		assert.Equal(t, generated.AgentStateREVOKED, agentStatus(t, h).State)

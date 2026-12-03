@@ -16,11 +16,11 @@ Feature: agent-register
   under it; a second run against the same registry finds the name taken.
 
   A name is taken while a registration that can still be used holds it.
-  Once its agent is cancelled, revoked or retired, the same name registers
-  again as a new agent with its own stream in the log, and the routes and
-  documents at the name answer for the new agent. A revoked or retired
-  agent's closing entry is written after the state changes, so the name
-  frees once it is: the runner retries a registration refused with 409
+  Once its agent is cancelled, which deletes it, or revoked or retired,
+  the same name registers again as a new agent with its own stream in the
+  log, and the routes and documents at the name answer for the new agent.
+  A revoked or retired agent's closing entry is written after the state
+  changes, so the name frees once it is: the runner retries a registration refused with 409
   while the previous registration's entry is written, for as long as it
   waits for a chain head.
 
@@ -42,7 +42,6 @@ Feature: agent-register
       | fqdn           | <normalised> |
       | stream_id      | <non-empty>  |
       | state          | PROVISIONING |
-      | cancelled      | false        |
       | record.v       | <non-empty>  |
       | record.ku      | <non-empty>  |
       | issuance_entry | <non-empty>  |
@@ -57,7 +56,6 @@ Feature: agent-register
       | fqdn      | <as registered> |
       | stream_id       | <as registered> |
       | state           | PROVISIONING    |
-      | cancelled       | false           |
       | dns             | none            |
       | pending_entries | <empty>         |
       | chain_head      | <absent>        |
@@ -117,7 +115,6 @@ Feature: agent-register
     When it reads the status of that agent
     Then the registry answers 200 with:
       | state      | PROVISIONING |
-      | cancelled  | false        |
       | chain_head | <absent>     |
 
   @reregister-revoked
