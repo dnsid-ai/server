@@ -116,8 +116,8 @@ func validationError(_ context.Context, err error, w http.ResponseWriter, _ *htt
 	writeJSON(w, opts.StatusCode, apiError(validationCode(opts.StatusCode), message))
 }
 
-// validationCode is the code for a status the validator suggests. Its 500
-// is for an embedded document it cannot use, a fault like a handler's.
+// validationCode is the code for a status the validator suggests. Its 500,
+// for an embedded document it cannot use, is a fault like a handler's.
 func validationCode(status int) errorCode {
 	switch status {
 	case http.StatusBadRequest:
