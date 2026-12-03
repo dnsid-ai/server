@@ -24,9 +24,9 @@ import (
 )
 
 // Anonymous is the authenticator that accepts every request as the
-// principal named "anonymous", with the admin role. It is the plugin selected by
-// auth: {name: anonymous} in the configuration file and what the local
-// profile runs with. It gives everyone who can reach the server the whole
+// principal named "anonymous", with the admin role. It is the plugin
+// selected by auth: {name: anonymous} in the configuration file and what
+// the local profile runs with. It gives everyone who can reach the server the whole
 // of /v2, so a deployment selects it only behind something that has
 // already decided who can reach the server.
 type Anonymous struct{}
