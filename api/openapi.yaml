@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Open DNSid Server reference contract
-  version: 0.4.0
+  version: 0.3.0
   description: |
     The HTTP API this server defines beyond the spec surface: agent
     registration and lifecycle under `/v2`, and the health, version and
