@@ -24,10 +24,11 @@ import (
 )
 
 // errorCode is the stable code in the error member of a refusal, which a
-// client may branch on. docs/configuration.md lists each with its status.
+// client may branch on. The Error codes section of docs/surface.md lists
+// each with its status, in the order of the constants below.
 type errorCode string
 
-// The error codes, in the order the documentation lists them.
+// The error codes.
 const (
 	codeInvalidDomain       errorCode = "invalid_domain"
 	codeDomainOutsideZone   errorCode = "domain_outside_zone"
