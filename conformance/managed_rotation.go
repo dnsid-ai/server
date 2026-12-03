@@ -94,7 +94,7 @@ func signingPaused(context.Context, bool) error { return nil }
 // dnsid-go generates the new key inside the agent's provider.
 func (w *world) rotateWithSDK(ctx context.Context) error {
 	if skipSDK {
-		return fmt.Errorf("%w: dnsid-go v0.49.0 calls /api/v1; unskip when it has a /v2 client (#171)", godog.ErrSkip)
+		return fmt.Errorf("%w: dnsid-go v0.49.0 calls /api/v1; unskip when it has a /v2 client (#245)", godog.ErrSkip)
 	}
 	lr, err := w.publishedURL(ctx, "record.lr")
 	if err != nil {

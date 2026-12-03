@@ -392,7 +392,7 @@ func TestCreateAgentDisplayName(t *testing.T) {
 }
 
 // skipSDK is why the tests that call the server through dnsid-go skip.
-const skipSDK = "dnsid-go v0.49.0 calls /api/v1; unskip when it has a /v2 client (#171)"
+const skipSDK = "dnsid-go v0.49.0 calls /api/v1; unskip when it has a /v2 client (#245)"
 
 // TestCreateAgentWithSDK registers through dnsid-go's client, which
 // checks the answer the way every SDK user will: the status, the identity
