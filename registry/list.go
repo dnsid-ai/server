@@ -16,18 +16,15 @@ package registry
 
 import "context"
 
-// List returns the current agent of each name that sorts after after, in
-// FQDN order, at most limit of them, each with its status as Status
-// reports it, the journal read first as there. The empty
-// string starts at the first agent and a limit of zero or less means every
-// agent; a name the store does not hold starts at the next one. It returns
-// the journal's and the store's errors.
-func (r *Registry) List(ctx context.Context, after string, limit int) ([]*AgentStatus, error) {
+// List returns the agents that match q, as Store.ListAgents orders them,
+// each with its status as Status reports it, the journal read first as
+// there. It returns the journal's and the store's errors.
+func (r *Registry) List(ctx context.Context, q ListQuery) ([]*AgentStatus, error) {
 	pending, err := r.journal.List(ctx)
 	if err != nil {
 		return nil, err
 	}
-	agents, err := r.store.ListAgents(ctx, after, limit)
+	agents, err := r.store.ListAgents(ctx, q)
 	if err != nil {
 		return nil, err
 	}

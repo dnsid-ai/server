@@ -100,13 +100,50 @@ paths:
   /v2/agent:
     get:
       operationId: listAgents
-      summary: List agents with cursor-based pagination
+      summary: List agents a page at a time, filtered and sorted
       description: |
-        Lists the registry's agents in order of their names, a page at a
-        time. A page that is not the last carries a `next_cursor`, opaque
-        to the client, which the next request sends as `cursor`. The
-        registry refuses a `limit` outside 1 to 200 with 400 `bad_request`
-        and a `cursor` it did not issue with 400 `invalid_cursor`.
+        Lists the registrations that match the filters, a page at a time.
+        A row is one registration of a name, so a name registered again
+        after its agent ended has a row for each registration that
+        matches, told apart by `stream_id`. Rows are ordered by `sort`,
+        then `fqdn`, then `stream_id`, all in `order`'s direction.
+
+        The filters combine with AND. With no `state`, the list holds the
+        agents that have not ended (PENDING, PROVISIONING, VERIFYING,
+        ACTIVE), except that `revocation_reason` with no `state` means
+        REVOKED. A cancelled agent is REVOKED and is left out unless
+        `include_cancelled` is true, so that flag matters only when the
+        states include REVOKED. `revocation_reason` never matches a
+        cancelled agent, which answers no reason.
+
+        `fqdn` starts the first page at that name, inclusive, or at the
+        next name in order when no row there matches, so a client checks
+        the first row's `fqdn` before reading it as a lookup. It applies
+        only with `sort=fqdn`, and must be a whole DNS name, not a prefix.
+
+        A page that is not the last carries `next_token`. The next page
+        sends the same `sort`, `order` and filters, without `fqdn`, with
+        `next` set to the token, which the client passes back unread;
+        `limit` may change. Each page is a fresh query starting after the
+        previous page's last row, not a snapshot.
+
+        Times are whole seconds. A time bound before or after the range
+        the registry can hold matches as if it were at that range's end.
+        A row whose `last_transition_at` changes during a walk sorted by
+        it can be listed twice or not at all; a walk that must be stable
+        sets `transitioned_before` to the second it started, rounded down.
+        A revocation or retirement that reaches the store late carries
+        its log entry's time, which can be earlier than the time it
+        appears; a client that polls with `transitioned_since` sends the
+        largest `last_transition_at` it has already seen, not its own
+        clock, and drops the rows it has by `stream_id`.
+
+        The registry refuses with 400 `bad_request` a query parameter
+        this operation does not declare, a value outside a parameter's
+        schema, an `fqdn` or `zone` that is not a DNS name, `fqdn` with a
+        sort other than `fqdn`, and `fqdn` with `next`; and with 400
+        `invalid_cursor` a `next` that is not a token or was issued for
+        another sort, order or filters.
       tags: [agents]
       parameters:
         - name: limit
@@ -118,12 +155,89 @@ paths:
             maximum: 200
             default: 50
           description: Page size (1–200, default 50).
-        - name: cursor
+        - name: next
           in: query
           required: false
           schema:
             type: string
-          description: Pagination cursor from a previous page.
+          description: The previous page's `next_token`; not with `fqdn`.
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [fqdn, created_at, last_transition_at]
+            default: fqdn
+        - name: order
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: asc
+        - name: fqdn
+          in: query
+          required: false
+          schema:
+            type: string
+          description: The whole DNS name the first page starts at, inclusive; only with `sort=fqdn`, and not with `next`.
+        - name: state
+          in: query
+          required: false
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              $ref: "#/components/schemas/AgentState"
+          description: Keeps the agents in any of these states; repeatable.
+        - name: include_cancelled
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+          description: Keeps the agents cancelled before issuance.
+        - name: created_since
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: Keeps the agents created at or after this time.
+        - name: created_before
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: Keeps the agents created before this time.
+        - name: transitioned_since
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: Keeps the agents whose `last_transition_at` is at or after this time.
+        - name: transitioned_before
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: Keeps the agents whose `last_transition_at` is before this time.
+        - name: zone
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Keeps the agents registered under this zone.
+        - name: revocation_reason
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/RevocationReason"
+          description: Keeps the REVOKED agents, not cancelled, with this reason.
       responses:
         "200":
           description: One page of agents.
@@ -692,6 +806,9 @@ components:
         display_name:
           type: string
           maxLength: 255
+        zone:
+          type: string
+          description: The zone the agent was registered under.
         stream_id:
           type: string
           description: The agent's stream in the log, the part of `record.lr` after `#`.
@@ -736,6 +853,7 @@ components:
       required:
         - fqdn
         - fqdn_display
+        - zone
         - stream_id
         - state
         - cancelled
@@ -768,9 +886,9 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Agent"
-        next_cursor:
+        next_token:
           type: string
-          description: Absent on the last page.
+          description: The `next` of the following page; absent on the last page.
       required: [agents]
 
     RevokeRequest:

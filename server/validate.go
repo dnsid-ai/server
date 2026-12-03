@@ -21,7 +21,10 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/getkin/kin-openapi/routers"
+	"github.com/getkin/kin-openapi/routers/gorillamux"
 	nethttpmiddleware "github.com/oapi-codegen/nethttp-middleware"
 
 	"github.com/dnsid-ai/server/server/generated"
@@ -35,7 +38,8 @@ import (
 // job: the document's security requirements are satisfied by nothing so
 // that the server's own middleware decides who may call what. A request
 // with a body and no Content-Type is taken as JSON, since the contract has
-// no other body type; a body declared as something else is refused.
+// no other body type; a body declared as something else is refused. A
+// query parameter the operation does not declare is refused too.
 //
 // It panics when the embedded document does not parse, which only a broken
 // generated file can cause.
@@ -50,9 +54,41 @@ func requestValidator(codes ErrorCodes) generated.MiddlewareFunc {
 		},
 		ErrorHandlerWithOpts: codes.validationError,
 	})
-	return func(next http.Handler) http.Handler {
-		return assumeJSON(validate(next))
+	router, err := gorillamux.NewRouter(spec)
+	if err != nil {
+		panic(fmt.Sprintf("server: embedded OpenAPI document: %v", err))
 	}
+	return func(next http.Handler) http.Handler {
+		return codes.knownQuery(router, assumeJSON(validate(next)))
+	}
+}
+
+// knownQuery answers 400 bad_request for a query parameter the operation
+// does not declare. A request with no route is left to the validator.
+func (c ErrorCodes) knownQuery(router routers.Router, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		route, _, err := router.FindRoute(r)
+		if err == nil {
+			for name := range r.URL.Query() {
+				if !declared(route, name) {
+					writeJSON(w, http.StatusBadRequest, c.body(keyBadRequest, fmt.Sprintf("query parameter %q is not one this route takes", name)))
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// declared reports whether the route's operation or path takes the query
+// parameter name.
+func declared(route *routers.Route, name string) bool {
+	for _, params := range []openapi3.Parameters{route.Operation.Parameters, route.PathItem.Parameters} {
+		if p := params.GetByInAndName(openapi3.ParameterInQuery, name); p != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // assumeJSON sets Content-Type to application/json on a request that has a

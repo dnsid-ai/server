@@ -87,7 +87,7 @@ func TestStatusAndListRevokedWithIssuanceQueued(t *testing.T) {
 
 	status, err := r.Status(ctx, recordFQDN)
 	require.NoError(t, err)
-	statuses, err := r.List(ctx, "", 10)
+	statuses, err := r.List(ctx, registry.ListQuery{Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, statuses, 1)
 	for name, got := range map[string]*registry.AgentStatus{"status": status, "list": statuses[0]} {
@@ -141,7 +141,7 @@ func TestStatusAndListStraddleAReregistration(t *testing.T) {
 	reads := map[string]func(r *registry.Registry) (*registry.AgentStatus, error){
 		"status": func(r *registry.Registry) (*registry.AgentStatus, error) { return r.Status(ctx, recordFQDN) },
 		"list": func(r *registry.Registry) (*registry.AgentStatus, error) {
-			statuses, err := r.List(ctx, "", 0)
+			statuses, err := r.List(ctx, registry.ListQuery{States: []dnsidlog.AgentState{dnsidlog.AgentStateProvisioning}})
 			if err != nil || len(statuses) != 1 {
 				return nil, errors.Join(err, errors.New("the list does not hold one agent"))
 			}
@@ -196,5 +196,36 @@ func TestStatusAndListStraddleAReregistration(t *testing.T) {
 			assert.Empty(t, status.Pending, "the ended agent's row is not the new agent's")
 			assert.Equal(t, registry.DNSNone, status.DNS, "nor does it make the new agent's DNS pending")
 		})
+	}
+}
+
+// TestListAReusedName: with a name's ended registration and its new one
+// on one page, the new one's queued ISSUANCE is its own, not the ended
+// one's.
+func TestListAReusedName(t *testing.T) {
+	ctx := context.Background()
+	l := &faultyLog{Log: openLog(t)}
+	s := newRevoking(t, l, registry.NewMemoryJournal())
+	_, err := s.r.Cancel(ctx, recordFQDN, "")
+	require.NoError(t, err)
+	agent, entry, err := s.reregister(t)
+	require.NoError(t, err)
+	l.appendErr = errors.New("the log refuses the entry")
+	_, err = s.r.Submit(ctx, recordFQDN, entry)
+	require.NoError(t, err)
+
+	statuses, err := s.r.List(ctx, registry.ListQuery{
+		States: []dnsidlog.AgentState{dnsidlog.AgentStateProvisioning, dnsidlog.AgentStateRevoked},
+	})
+	require.NoError(t, err)
+	require.Len(t, statuses, 2, "both registrations of the name")
+	for _, status := range statuses {
+		if status.Agent.StreamID == agent.StreamID {
+			assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance}, pendingTypes(status), "the new agent's ISSUANCE")
+			continue
+		}
+		assert.True(t, status.Agent.Cancelled, "the ended agent")
+		assert.Empty(t, status.Pending, "the new agent's ISSUANCE is not the ended agent's")
+		assert.Equal(t, registry.DNSNone, status.DNS)
 	}
 }

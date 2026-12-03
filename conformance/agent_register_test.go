@@ -75,16 +75,16 @@ const (
 	statusURL      = "https://registry.test/.well-known/dnsid/status/" + stubFQDN
 	stubStream     = "c3R1Yi1zdHJlYW0tMQ"
 	logRef         = "c2sp-tlog:public:" + stubTLogPrefix + "#" + stubStream
-	agentName      = `"fqdn":"` + stubFQDN + `","fqdn_display":"` + stubFQDN + `","stream_id":"` + stubStream + `"`
+	agentName      = `"fqdn":"` + stubFQDN + `","fqdn_display":"` + stubFQDN + `","zone":"` + stubZone + `","stream_id":"` + stubStream + `"`
 	agentRecord    = `"record":{"v":"dnsid-draft-01","ku":"` + jwksURL + `","ek":"` + entityKeyURL + `","su":"` + statusURL + `","lr":"` + logRef + `","gi":"` + stubEntity + `"}`
 	provisioning   = `{` + agentName + `,"state":"PROVISIONING","cancelled":false,"last_transition_at":"2026-10-14T12:00:00Z","created_at":"2026-10-14T12:00:00Z",` + agentRecord + `,"dns":"none","pending_entries":[]}`
 	created        = provisioning
 	ready          = `{` + agentName + `,"state":"ACTIVE","cancelled":false,"last_transition_at":"2026-10-14T12:01:00Z","created_at":"2026-10-14T12:00:00Z",` + agentRecord + `,"dns":"published","pending_entries":[]}`
 	activeDocument = `{"state":"ACTIVE","lastTransitionAt":"2026-10-14T12:01:00Z"}`
 	badRequest     = `{"error":"bad_request","message":"the body is not the request shape"}`
-	invalidCursor  = `{"error":"invalid_cursor","message":"not a cursor this registry issued"}`
+	invalidCursor  = `{"error":"invalid_cursor","message":"not a token this registry issued"}`
 	listEntry      = provisioning
-	otherEntry     = `{"fqdn":"other.agents.test","fqdn_display":"other.agents.test","stream_id":"b3RoZXI","state":"PROVISIONING","cancelled":false,"last_transition_at":"2026-10-14T12:00:00Z","created_at":"2026-10-14T12:00:00Z","record":{},"dns":"none","pending_entries":[]}`
+	otherEntry     = `{"fqdn":"other.agents.test","fqdn_display":"other.agents.test","zone":"agents.test","stream_id":"b3RoZXI","state":"PROVISIONING","cancelled":false,"last_transition_at":"2026-10-14T12:00:00Z","created_at":"2026-10-14T12:00:00Z","record":{},"dns":"none","pending_entries":[]}`
 )
 
 // stubRegistrar answers the routes agent-register, agent-jwks,
@@ -102,7 +102,7 @@ type stubRegistrar struct {
 	create          answer
 	distinctNames   bool     // name the n-th registration a1b2-n rather than all of them stubFQDN
 	registered      []string // every name a registration answered with, in order
-	list            answer   // every page of the list that passes the limit and cursor checks, when set
+	list            answer   // every page of the list that passes the query checks, when set
 	lists           []string // the request URI of every list request
 	refuse          answer   // every refused registration, when set
 	lenient         bool     // accept every registration
@@ -321,12 +321,22 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 		}
 		write(w, answer{s.create.status, body})
 	})
-	// The list pages the registered names in order, limit at a time, the
-	// cursor being the last name of the previous page encoded; a limit
-	// outside 1 to 200 or a cursor naming no registered agent is refused.
+	// The list pages the registered names in name order, or in reverse
+	// under desc, limit at a time; every agent shares one created_at, so
+	// a created_at sort is the same order. The token is the sort, the
+	// order and the last name of the previous page, encoded; a limit
+	// outside 1 to 200, a token for another sort or order, fqdn with a
+	// time sort or with next, and a parameter the route does not take
+	// are refused.
 	api.HandleFunc("GET /v2/agent", func(w http.ResponseWriter, r *http.Request) {
 		s.lists = append(s.lists, r.URL.RequestURI())
 		query := r.URL.Query()
+		for name := range query {
+			if !slices.Contains(listParams, name) {
+				write(w, answer{http.StatusBadRequest, badRequest})
+				return
+			}
+		}
 		limit := 50
 		if v := query.Get("limit"); v != "" {
 			n, err := strconv.Atoi(v)
@@ -336,28 +346,46 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 			}
 			limit = n
 		}
-		after := ""
-		if c, present := query["cursor"]; present {
-			raw, err := base64.RawURLEncoding.DecodeString(c[0])
-			if err != nil || !slices.Contains(s.registered, string(raw)) {
+		sort, order := cmp.Or(query.Get("sort"), "fqdn"), cmp.Or(query.Get("order"), "asc")
+		from, hasFrom := query["fqdn"]
+		_, hasNext := query["next"]
+		if hasFrom && (sort != "fqdn" || hasNext) {
+			write(w, answer{http.StatusBadRequest, badRequest})
+			return
+		}
+		names := slices.Compact(slices.Sorted(slices.Values(s.registered)))
+		if order == "desc" {
+			slices.Reverse(names)
+		}
+		before := func(a, b string) bool { return a < b == (order == "asc") && a != b }
+		start := 0
+		if hasNext {
+			raw, err := base64.RawURLEncoding.DecodeString(query.Get("next"))
+			prefix := sort + "|" + order + "|"
+			after, ok := strings.CutPrefix(string(raw), prefix)
+			if err != nil || !ok || !slices.Contains(s.registered, after) {
 				write(w, answer{http.StatusBadRequest, invalidCursor})
 				return
 			}
-			after = string(raw)
+			for start < len(names) && !before(after, names[start]) {
+				start++
+			}
+		}
+		if hasFrom {
+			for start < len(names) && before(names[start], from[0]) {
+				start++
+			}
 		}
 		if s.list.status != 0 {
 			write(w, s.list)
 			return
 		}
-		names := slices.Compact(slices.Sorted(slices.Values(s.registered)))
 		entries := []json.RawMessage{}
 		page := map[string]any{"agents": &entries}
-		for _, name := range names {
-			if name <= after {
-				continue
-			}
+		for i, name := range names[start:] {
 			if len(entries) == limit {
-				page["next_cursor"] = base64.RawURLEncoding.EncodeToString([]byte(names[slices.Index(names, name)-1]))
+				last := names[start+i-1]
+				page["next_token"] = base64.RawURLEncoding.EncodeToString([]byte(sort + "|" + order + "|" + last))
 				break
 			}
 			entries = append(entries, json.RawMessage(strings.ReplaceAll(listEntry, stubFQDN, name)))
@@ -654,29 +682,44 @@ func replace(s, old, new string) string {
 	return strings.Replace(s, old, new, 1)
 }
 
-const listTags = "@list-agents,@list-agents-page,@list-agents-bad-cursor,@list-agents-bad-limit"
+const listTags = "@list-agents,@list-agents-page,@list-agents-sorted,@list-agents-bad-next,@list-agents-next-other-query,@list-agents-fqdn-time-sort,@list-agents-from-then-next,@list-agents-unknown-parameter,@list-agents-bad-limit"
 
-// TestAgentListPasses checks the passing shape of the four list
-// scenarios and how the runner read the list: the walk starts at the
-// first page with no query, the page scenario registers a second agent
-// and reads one agent at a time, following the cursor with the same
-// limit, and the refusals send the limit and the cursor as spelled.
+// listParams are the query parameters the list route takes.
+var listParams = []string{"limit", "next", "sort", "order", "fqdn", "state", "include_cancelled", "created_since", "created_before", "transitioned_since", "transitioned_before", "zone", "revocation_reason"}
+
+// stubToken is the stub's next_token after the name last under sort and
+// order.
+func stubToken(sort, order, last string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(sort + "|" + order + "|" + last))
+}
+
+// TestAgentListPasses checks the passing shape of the list scenarios the
+// stub can play, every one but the cancelled agent's, and how the runner
+// read the list: one row from the agent's name, a token followed with the
+// same query, and the refusals sent as spelled.
 func TestAgentListPasses(t *testing.T) {
 	stub := &stubRegistrar{distinctNames: true}
 	status, out := runCore(t, stub.target(t), listTags)
 	require.Equalf(t, 0, status, "report:\n%s", out)
-	assert.Contains(t, out, "4 scenarios (4 passed)")
-	assert.Len(t, stub.bodies, 3, "one registration for the walk and two for the page scenario")
+	assert.Contains(t, out, "9 scenarios (9 passed)")
+	assert.Len(t, stub.bodies, 9, "one registration for the lookup and two for each scenario that pages")
+	second := "a1b2-2." + stubZone // sorts before a1b2, since '-' sorts before '.'
 	assert.Equal(t, []string{
-		"/v2/agent",
+		"/v2/agent?fqdn=" + stubFQDN + "&limit=1",
 		"/v2/agent?limit=1",
-		"/v2/agent?cursor=" + base64.RawURLEncoding.EncodeToString([]byte("a1b2-2."+stubZone)) + "&limit=1",
-		"/v2/agent?cursor=not-a-cursor",
+		"/v2/agent?limit=1&next=" + stubToken("fqdn", "asc", second),
+		"/v2/agent?order=desc&sort=created_at",
+		"/v2/agent?next=not-a-token",
+		"/v2/agent?limit=1",
+		"/v2/agent?limit=1&next=" + stubToken("fqdn", "asc", second) + "&sort=created_at",
+		"/v2/agent?fqdn=a.example&sort=created_at",
+		"/v2/agent?fqdn=a&limit=1",
+		"/v2/agent?limit=1&next=" + stubToken("fqdn", "asc", second),
+		"/v2/agent?cursor=abc",
 		"/v2/agent?limit=0",
-	}, stub.lists, "a1b2-2 sorts before a1b2, since '-' sorts before '.'")
-	assert.Equal(t, []string{stubFQDN, "a1b2-2." + stubZone, "a1b2-3." + stubZone}, stub.registered)
+	}, stub.lists)
 
-	t.Run("the walk follows the pages to the agent", func(t *testing.T) {
+	t.Run("one request finds the agent among many", func(t *testing.T) {
 		stub := &stubRegistrar{}
 		for i := range 120 {
 			stub.registered = append(stub.registered, fmt.Sprintf("0%03d.%s", i, stubZone)) // sorts before a1b2
@@ -684,81 +727,103 @@ func TestAgentListPasses(t *testing.T) {
 		status, out := runCore(t, stub.target(t), "@list-agents")
 		require.Equalf(t, 0, status, "report:\n%s", out)
 		assert.Contains(t, out, "1 scenarios (1 passed)")
-		assert.Len(t, stub.lists, 3, "fifty a page: the agent is on the third")
+		assert.Len(t, stub.lists, 1)
 	})
 }
 
+// listFailTags are the scenarios a wrong page fails, beside one refusal
+// the page never reaches.
+const listFailTags = "@list-agents,@list-agents-page,@list-agents-bad-limit"
+
 // TestAgentListFails gives the registry one wrong page at a time and
-// checks the run fails with a detail naming the fault, while the two
-// refusal scenarios, which the page never reaches, still pass.
+// checks the run fails with a detail naming the fault, while the refusal
+// scenario, which the page never reaches, still passes.
 func TestAgentListFails(t *testing.T) {
-	cursor := base64.RawURLEncoding.EncodeToString([]byte(stubFQDN))
+	token := stubToken("fqdn", "asc", stubFQDN)
+	missing := `does not list ` + stubFQDN + ` with stream_id "` + stubStream + `"`
 	cases := map[string]struct {
 		list   answer
 		detail string
 	}{
-		"wrong status":        {answer{http.StatusInternalServerError, `{"error":"internal","message":"stub"}`}, "GET /v2/agent returned HTTP 500 internal: stub, want 200"},
+		"wrong status":        {answer{http.StatusInternalServerError, `{"error":"internal","message":"stub"}`}, "GET /v2/agent?fqdn=" + stubFQDN + "&limit=1 returned HTTP 500 internal: stub, want 200"},
 		"not json":            {answer{http.StatusOK, `agents`}, "body is not the expected JSON"},
 		"no agents":           {answer{http.StatusOK, `{"items":[]}`}, "returned no agents list"},
 		"agents not a list":   {answer{http.StatusOK, `{"agents":{}}`}, "returned agents that is not a list"},
 		"entry not an object": {answer{http.StatusOK, `{"agents":["` + stubFQDN + `"]}`}, "returned agents[0] that is not an object"},
 		"entry without fqdn":  {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"fqdn":"`+stubFQDN+`",`, ``) + `]}`}, "returned agents[0] with no fqdn"},
+		"entry without zone":  {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"zone":"`+stubZone+`",`, ``) + `]}`}, "returned agents[0] with no zone"},
+		"entry with a null zone": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"zone":"`+stubZone+`"`, `"zone":null`) + `]}`},
+			"returned agents[0] with zone a null, want a string"},
+		"entry without dns": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"dns":`, `"dns_state":`) + `]}`}, "returned agents[0] with no dns"},
 		"entry without state": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"state":"PROVISIONING",`, ``) + `]}`},
 			"returned agents[0] with no state"},
-		"cursor not a string":  {answer{http.StatusOK, `{"agents":[` + otherEntry + `],"next_cursor":5}`}, "returned a next_cursor that is not a non-empty string"},
-		"agent on no page":     {answer{http.StatusOK, `{"agents":[]}`}, "the agent " + stubFQDN + " is on none of the 1 pages of /v2/agent"},
-		"walk that never ends": {answer{http.StatusOK, `{"agents":[` + otherEntry + `],"next_cursor":"` + cursor + `"}`}, "still had a next_cursor after 200 pages"},
-		"limit ignored":        {answer{http.StatusOK, `{"agents":[` + otherEntry + `,` + otherEntry + `],"next_cursor":"` + cursor + `"}`}, "GET /v2/agent?limit=1 returned 2 agents, want 1"},
-		"no cursor on a first page that is not the last": {answer{http.StatusOK, `{"agents":[` + otherEntry + `]}`},
-			"GET /v2/agent?limit=1 returned no next_cursor, want one since more agents exist"},
+		"next_token not a string": {answer{http.StatusOK, `{"agents":[` + otherEntry + `],"next_token":5}`}, "returned a next_token that is not a non-empty string"},
+		"agent not on the page":   {answer{http.StatusOK, `{"agents":[]}`}, missing},
+		"limit ignored":           {answer{http.StatusOK, `{"agents":[` + otherEntry + `,` + otherEntry + `],"next_token":"` + token + `"}`}, "GET /v2/agent?limit=1 returned 2 agents, want 1"},
+		"no next_token on a first page that is not the last": {answer{http.StatusOK, `{"agents":[` + otherEntry + `]}`},
+			"GET /v2/agent?limit=1 returned no next_token, want one since more agents exist"},
 		"entry with another state": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"state":"PROVISIONING"`, `"state":"ACTIVE"`) + `]}`},
 			`the list entry for ` + stubFQDN + ` has state "ACTIVE", want "PROVISIONING"`},
-		"entry with another stream": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"stream_id":"`+stubStream+`"`, `"stream_id":"other"`) + `]}`},
-			`the list entry for ` + stubFQDN + ` has stream_id "other", want "` + stubStream + `" as registered`},
+		"entry with another stream": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"stream_id":"`+stubStream+`"`, `"stream_id":"other"`) + `]}`}, missing},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			stub := &stubRegistrar{list: tc.list, distinctNames: true}
-			status, out := runCore(t, stub.target(t), listTags)
+			status, out := runCore(t, stub.target(t), listFailTags)
 			assert.Equalf(t, 1, status, "report:\n%s", out)
 			assert.Contains(t, out, tc.detail)
-			assert.Contains(t, out, tally(4, 2))
+			assert.Contains(t, out, tally(3, 1))
 		})
 	}
 
 	t.Run("the next page repeats the first", func(t *testing.T) {
-		// The stub pages its registrations; told to ignore the cursor, it
+		// The stub pages its registrations; told to ignore the token, it
 		// answers the first page again.
 		stub := &stubRegistrar{distinctNames: true}
 		target := stub.target(t)
 		target.BaseURL = repeatFirstPage(t, target.BaseURL)
 		status, out := runCore(t, target, "@list-agents-page")
 		assert.Equalf(t, 1, status, "report:\n%s", out)
-		assert.Contains(t, out, `returned agent "a1b2-2.`+stubZone+`" again, which the previous page listed`)
+		assert.Contains(t, out, `returned a1b2-2.`+stubZone+`#`+stubStream+` again, which the previous page listed`)
+	})
+	t.Run("a page out of order", func(t *testing.T) {
+		stub := &stubRegistrar{distinctNames: true}
+		target := stub.target(t)
+		target.BaseURL = proxyQuery(t, target.BaseURL, func(q url.Values) { q.Del("order") })
+		status, out := runCore(t, target, "@list-agents-sorted")
+		assert.Equalf(t, 1, status, "report:\n%s", out)
+		assert.Contains(t, out, "out of created_at desc order")
 	})
 	t.Run("a refusal that is not 400", func(t *testing.T) {
 		stub := &stubRegistrar{}
 		target := stub.target(t)
 		target.BaseURL = acceptEveryQuery(t, target.BaseURL)
-		status, out := runCore(t, target, "@list-agents-bad-cursor,@list-agents-bad-limit")
+		status, out := runCore(t, target, "@list-agents-bad-next,@list-agents-fqdn-time-sort,@list-agents-unknown-parameter,@list-agents-bad-limit")
 		assert.Equalf(t, 1, status, "report:\n%s", out)
-		assert.Contains(t, out, "GET /v2/agent?cursor=not-a-cursor returned HTTP 200, want 400")
+		assert.Contains(t, out, "GET /v2/agent?cursor=abc returned HTTP 200, want 400")
+		assert.Contains(t, out, "GET /v2/agent?next=not-a-token returned HTTP 200, want 400")
+		assert.Contains(t, out, "GET /v2/agent?fqdn=a.example&sort=created_at returned HTTP 200, want 400")
 		assert.Contains(t, out, "GET /v2/agent?limit=0 returned HTTP 200, want 400")
 	})
 }
 
-// repeatFirstPage proxies to the stub with the cursor dropped from every
+// repeatFirstPage proxies to the stub with the token dropped from every
 // list request, so each page is the first.
 func repeatFirstPage(t *testing.T, upstream string) string {
 	t.Helper()
-	return proxyQuery(t, upstream, func(q url.Values) { q.Del("cursor") })
+	return proxyQuery(t, upstream, func(q url.Values) { q.Del("next") })
 }
 
 // acceptEveryQuery proxies to the stub with the query dropped from every
-// list request, so a bad limit or cursor is answered like none.
+// list request, so a bad limit, token or combination is answered like
+// none.
 func acceptEveryQuery(t *testing.T, upstream string) string {
 	t.Helper()
-	return proxyQuery(t, upstream, func(q url.Values) { q.Del("cursor"); q.Del("limit") })
+	return proxyQuery(t, upstream, func(q url.Values) {
+		for k := range q {
+			q.Del(k)
+		}
+	})
 }
 
 // proxyQuery is a server in front of upstream that lets edit change the

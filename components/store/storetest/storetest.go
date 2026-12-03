@@ -58,7 +58,11 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"list ordered by FQDN", testListOrdered},
 		{"list returns copies", testListCopies},
 		{"list pages in FQDN order", testListPages},
-		{"list after a name not in the store", testListAfterUnknown},
+		{"list after a position no agent holds", testListAfterGone},
+		{"list in each sort and direction", testListSorts},
+		{"list a reused name with equal times", testListReusedTie},
+		{"list from a name", testListFrom},
+		{"list filters", testListFilters},
 		{"transaction commits", testTransactionCommits},
 		{"transaction rolls back on error", testTransactionRollsBack},
 		{"transaction sees its own writes", testTransactionSeesOwnWrites},
@@ -183,20 +187,20 @@ func testUpdate(t *testing.T, s registry.Store) {
 func testUpdateUnknown(t *testing.T, s registry.Store) {
 	mustCreate(t, s, "a.example.test")
 	require.ErrorIs(t, s.UpdateAgent(context.Background(), agent("b.example.test")), registry.ErrAgentNotFound, "UpdateAgent(unknown)")
-	all, err := s.ListAgents(context.Background(), "", 0)
+	all, err := s.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
 	assert.Len(t, all, 1, "ListAgents after a refused update")
 }
 
 func testListEmpty(t *testing.T, s registry.Store) {
-	all, err := s.ListAgents(context.Background(), "", 0)
+	all, err := s.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
 	assert.Empty(t, all)
 }
 
 func testListOrdered(t *testing.T, s registry.Store) {
 	mustCreate(t, s, "c.example.test", "a.example.test", "b.example.test")
-	all, err := s.ListAgents(context.Background(), "", 0)
+	all, err := s.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
 	want := []string{"a.example.test", "b.example.test", "c.example.test"}
 	require.Len(t, all, len(want))
@@ -205,18 +209,18 @@ func testListOrdered(t *testing.T, s registry.Store) {
 	}
 }
 
-// testListPages walks a longer list with after and limit and checks the
-// pages cover it exactly once, in order, with next_cursor's rule: a page
-// shorter than the limit is the last.
+// testListPages walks a longer list a page at a time, each page starting
+// after the last agent of the one before, and checks the pages cover it
+// exactly once, in order: a page shorter than the limit is the last.
 func testListPages(t *testing.T, s registry.Store) {
 	want := []string{"a.example.test", "b.example.test", "c.example.test", "d.example.test", "e.example.test", "f.example.test", "g.example.test"}
 	mustCreate(t, s, "g.example.test", "c.example.test", "a.example.test", "f.example.test", "b.example.test", "e.example.test", "d.example.test")
 
 	var got []string
-	after := ""
+	q := registry.ListQuery{Limit: 3}
 	for pages := 0; ; pages++ {
 		require.Less(t, pages, 10, "the walk does not end")
-		page, err := s.ListAgents(context.Background(), after, 3)
+		page, err := s.ListAgents(context.Background(), q)
 		require.NoError(t, err)
 		require.LessOrEqual(t, len(page), 3, "a page holds at most limit agents")
 		for _, a := range page {
@@ -225,36 +229,216 @@ func testListPages(t *testing.T, s registry.Store) {
 		if len(page) < 3 {
 			break
 		}
-		after = page[len(page)-1].FQDN
+		last := page[len(page)-1].Position(q.Sort)
+		q.After = &last
 	}
 	assert.Equal(t, want, got, "the pages cover the list exactly once")
 
 	// A limit larger than the list, or none, returns the rest in one page.
-	rest, err := s.ListAgents(context.Background(), "c.example.test", 100)
+	rest, err := s.ListAgents(context.Background(), registry.ListQuery{After: &registry.ListPosition{FQDN: "c.example.test"}, Limit: 100})
 	require.NoError(t, err)
 	assert.Equal(t, want[3:], fqdns(rest))
-	all, err := s.ListAgents(context.Background(), "", 0)
-	require.NoError(t, err)
-	assert.Equal(t, want, fqdns(all))
-	last, err := s.ListAgents(context.Background(), "g.example.test", 3)
+	last, err := s.ListAgents(context.Background(), registry.ListQuery{After: &registry.ListPosition{FQDN: "g.example.test"}, Limit: 3})
 	require.NoError(t, err)
 	assert.Empty(t, last, "nothing sorts after the last name")
 }
 
-// testListAfterUnknown checks that after a name the store does not hold
-// the list starts at the next name in order, so a cursor stays valid
-// when the agent it named is gone.
-func testListAfterUnknown(t *testing.T, s registry.Store) {
+// testListAfterGone checks that a position whose agent the store does not
+// hold continues at the next agent in order, so a walk survives a
+// position no row holds.
+func testListAfterGone(t *testing.T, s registry.Store) {
 	mustCreate(t, s, "a.example.test", "c.example.test", "e.example.test")
 	for after, want := range map[string][]string{
 		"b.example.test": {"c.example.test", "e.example.test"},
 		"d.example.test": {"e.example.test"},
-		"":               {"a.example.test", "c.example.test", "e.example.test"},
 		"z.example.test": nil,
 	} {
-		got, err := s.ListAgents(context.Background(), after, 0)
+		got, err := s.ListAgents(context.Background(), registry.ListQuery{After: &registry.ListPosition{FQDN: after}})
 		require.NoErrorf(t, err, "ListAgents(after %q)", after)
 		assert.Equalf(t, want, fqdns(got), "ListAgents(after %q)", after)
+	}
+}
+
+// listFixture stores registrations that differ in every field a list
+// sorts or filters on, and in its tie-breaks: several share a second, and
+// c.example.test is registered twice.
+//
+//	agent              zone          created  state         at  cancelled  reason
+//	a.example.test/s1  example.test  t0       ACTIVE        t2
+//	b.example.test/s1  other.test    t1       PROVISIONING  t1
+//	c.example.test/old example.test  t0       REVOKED       t1             keyCompromise
+//	c.example.test/new example.test  t2       PROVISIONING  t2
+//	d.example.test/s1  example.test  t1       REVOKED       t2  yes        cessationOfOperation
+//	e.example.test/s1  example.test  t1       RETIRED       t2
+//	f.example.test/s1  example.test  t1       ACTIVE        t1
+func listFixture(t *testing.T, s registry.Store) {
+	t.Helper()
+	for _, f := range []struct {
+		fqdn, stream, zone string
+		created            time.Time
+		state              dnsidlog.AgentState
+		at                 time.Time
+		cancelled          bool
+		reason             string
+	}{
+		{"a.example.test", "s1", "example.test", t0, dnsidlog.AgentStateActive, t2, false, ""},
+		{"b.example.test", "s1", "other.test", t1, dnsidlog.AgentStateProvisioning, t1, false, ""},
+		{"c.example.test", "old", "example.test", t0, dnsidlog.AgentStateRevoked, t1, false, "keyCompromise"},
+		{"c.example.test", "new", "example.test", t2, dnsidlog.AgentStateProvisioning, t2, false, ""},
+		{"d.example.test", "s1", "example.test", t1, dnsidlog.AgentStateRevoked, t2, true, "cessationOfOperation"},
+		{"e.example.test", "s1", "example.test", t1, dnsidlog.AgentStateRetired, t2, false, ""},
+		{"f.example.test", "s1", "example.test", t1, dnsidlog.AgentStateActive, t1, false, ""},
+	} {
+		a := registry.NewAgent(f.fqdn, f.created)
+		a.StreamID, a.Zone, a.State, a.LastTransitionAt = f.stream, f.zone, f.state, f.at
+		a.Cancelled, a.RevocationReason = f.cancelled, f.reason
+		require.NoErrorf(t, s.CreateAgent(context.Background(), a), "CreateAgent(%s/%s)", f.fqdn, f.stream)
+	}
+}
+
+// rows is each agent as fqdn/stream, in order.
+func rows(agents []*registry.Agent) []string {
+	var out []string
+	for _, a := range agents {
+		out = append(out, a.FQDN+"/"+a.StreamID)
+	}
+	return out
+}
+
+// listOrders is the fixture's order under each sort and direction: the
+// sort key, then the FQDN, then the stream, all one way.
+var listOrders = []struct {
+	name string
+	q    registry.ListQuery
+	want []string
+}{
+	{"fqdn asc", registry.ListQuery{}, []string{"a.example.test/s1", "b.example.test/s1", "c.example.test/new", "c.example.test/old", "d.example.test/s1", "e.example.test/s1", "f.example.test/s1"}},
+	{"fqdn desc", registry.ListQuery{Descending: true}, []string{"f.example.test/s1", "e.example.test/s1", "d.example.test/s1", "c.example.test/old", "c.example.test/new", "b.example.test/s1", "a.example.test/s1"}},
+	{"created_at asc", registry.ListQuery{Sort: registry.ListByCreatedAt}, []string{"a.example.test/s1", "c.example.test/old", "b.example.test/s1", "d.example.test/s1", "e.example.test/s1", "f.example.test/s1", "c.example.test/new"}},
+	{"created_at desc", registry.ListQuery{Sort: registry.ListByCreatedAt, Descending: true}, []string{"c.example.test/new", "f.example.test/s1", "e.example.test/s1", "d.example.test/s1", "b.example.test/s1", "c.example.test/old", "a.example.test/s1"}},
+	{"last_transition_at asc", registry.ListQuery{Sort: registry.ListByLastTransitionAt}, []string{"b.example.test/s1", "c.example.test/old", "f.example.test/s1", "a.example.test/s1", "c.example.test/new", "d.example.test/s1", "e.example.test/s1"}},
+	{"last_transition_at desc", registry.ListQuery{Sort: registry.ListByLastTransitionAt, Descending: true}, []string{"e.example.test/s1", "d.example.test/s1", "c.example.test/new", "a.example.test/s1", "f.example.test/s1", "c.example.test/old", "b.example.test/s1"}},
+}
+
+// testListSorts checks every sort and direction, ties included, and that
+// pages of two, each after the last agent of the one before, walk it
+// exactly once.
+func testListSorts(t *testing.T, s registry.Store) {
+	listFixture(t, s)
+	for _, tc := range listOrders {
+		t.Run(tc.name, func(t *testing.T) {
+			all, err := s.ListAgents(context.Background(), tc.q)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, rows(all))
+
+			var walked []string
+			q := tc.q
+			q.Limit = 2
+			for pages := 0; pages < 10; pages++ {
+				page, err := s.ListAgents(context.Background(), q)
+				require.NoError(t, err)
+				walked = append(walked, rows(page)...)
+				if len(page) < q.Limit {
+					break
+				}
+				last := page[len(page)-1].Position(q.Sort)
+				q.After = &last
+			}
+			assert.Equal(t, tc.want, walked, "pages of two walk the list once")
+		})
+	}
+}
+
+// testListReusedTie walks two registrations of one name, created and
+// moved at the same time, a row at a time under each sort and direction:
+// the stream breaks the tie, in the query's direction.
+func testListReusedTie(t *testing.T, s registry.Store) {
+	for _, stream := range []string{"s1", "s2"} {
+		a := registry.NewAgent("a.example.test", t1)
+		a.StreamID = stream
+		if stream == "s1" {
+			a.State = dnsidlog.AgentStateRetired
+		}
+		require.NoError(t, s.CreateAgent(context.Background(), a))
+	}
+	for _, sort := range []registry.ListSort{registry.ListByFQDN, registry.ListByCreatedAt, registry.ListByLastTransitionAt} {
+		for _, desc := range []bool{false, true} {
+			want := []string{"a.example.test/s1", "a.example.test/s2"}
+			if desc {
+				want = []string{"a.example.test/s2", "a.example.test/s1"}
+			}
+			q := registry.ListQuery{Sort: sort, Descending: desc, Limit: 1}
+			var walked []string
+			for range 5 {
+				page, err := s.ListAgents(context.Background(), q)
+				require.NoError(t, err)
+				if len(page) == 0 {
+					break
+				}
+				walked = append(walked, rows(page)...)
+				last := page[0].Position(sort)
+				q.After = &last
+			}
+			assert.Equalf(t, want, walked, "sort %d, descending %t", sort, desc)
+		}
+	}
+}
+
+// testListFrom checks that From starts at the name, inclusive, or at the
+// next one in the query's direction when no agent holds it.
+func testListFrom(t *testing.T, s registry.Store) {
+	listFixture(t, s)
+	for _, tc := range []struct {
+		from string
+		desc bool
+		want []string
+	}{
+		{"c.example.test", false, []string{"c.example.test/new", "c.example.test/old", "d.example.test/s1", "e.example.test/s1", "f.example.test/s1"}},
+		{"c", false, []string{"c.example.test/new", "c.example.test/old", "d.example.test/s1", "e.example.test/s1", "f.example.test/s1"}},
+		{"e.example.test", false, []string{"e.example.test/s1", "f.example.test/s1"}},
+		{"z.example.test", false, nil},
+		{"c.example.test", true, []string{"c.example.test/old", "c.example.test/new", "b.example.test/s1", "a.example.test/s1"}},
+		{"bz", true, []string{"b.example.test/s1", "a.example.test/s1"}},
+		{"a", true, nil},
+	} {
+		got, err := s.ListAgents(context.Background(), registry.ListQuery{From: tc.from, Descending: tc.desc})
+		require.NoError(t, err)
+		assert.Equalf(t, tc.want, rows(got), "From %q, descending %v", tc.from, tc.desc)
+	}
+	one, err := s.ListAgents(context.Background(), registry.ListQuery{From: "b.example.test", Limit: 1})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"b.example.test/s1"}, rows(one), "From with a limit of one finds the name")
+}
+
+// testListFilters checks each filter alone and in combination, in FQDN
+// order.
+func testListFilters(t *testing.T, s registry.Store) {
+	listFixture(t, s)
+	live := []dnsidlog.AgentState{dnsidlog.AgentStatePending, dnsidlog.AgentStateProvisioning, dnsidlog.AgentStateVerifying, dnsidlog.AgentStateActive}
+	for name, tc := range map[string]struct {
+		q    registry.ListQuery
+		want []string
+	}{
+		"live states":            {registry.ListQuery{States: live}, []string{"a.example.test/s1", "b.example.test/s1", "c.example.test/new", "f.example.test/s1"}},
+		"REVOKED":                {registry.ListQuery{States: []dnsidlog.AgentState{dnsidlog.AgentStateRevoked}}, []string{"c.example.test/old", "d.example.test/s1"}},
+		"REVOKED, not cancelled": {registry.ListQuery{States: []dnsidlog.AgentState{dnsidlog.AgentStateRevoked}, ExcludeCancelled: true}, []string{"c.example.test/old"}},
+		"ended":                  {registry.ListQuery{States: []dnsidlog.AgentState{dnsidlog.AgentStateRevoked, dnsidlog.AgentStateRetired}}, []string{"c.example.test/old", "d.example.test/s1", "e.example.test/s1"}},
+		"not cancelled":          {registry.ListQuery{ExcludeCancelled: true}, []string{"a.example.test/s1", "b.example.test/s1", "c.example.test/new", "c.example.test/old", "e.example.test/s1", "f.example.test/s1"}},
+		"created since t1":       {registry.ListQuery{CreatedSince: t1}, []string{"b.example.test/s1", "c.example.test/new", "d.example.test/s1", "e.example.test/s1", "f.example.test/s1"}},
+		"created before t1":      {registry.ListQuery{CreatedBefore: t1}, []string{"a.example.test/s1", "c.example.test/old"}},
+		"created in [t1, t2)":    {registry.ListQuery{CreatedSince: t1, CreatedBefore: t2}, []string{"b.example.test/s1", "d.example.test/s1", "e.example.test/s1", "f.example.test/s1"}},
+		"transitioned since t2":  {registry.ListQuery{TransitionedSince: t2}, []string{"a.example.test/s1", "c.example.test/new", "d.example.test/s1", "e.example.test/s1"}},
+		"transitioned before t2": {registry.ListQuery{TransitionedBefore: t2}, []string{"b.example.test/s1", "c.example.test/old", "f.example.test/s1"}},
+		"zone":                   {registry.ListQuery{Zone: "other.test"}, []string{"b.example.test/s1"}},
+		"zone and live":          {registry.ListQuery{Zone: "example.test", States: live}, []string{"a.example.test/s1", "c.example.test/new", "f.example.test/s1"}},
+		"reason":                 {registry.ListQuery{RevocationReason: "keyCompromise"}, []string{"c.example.test/old"}},
+		"reason of a cancel":     {registry.ListQuery{RevocationReason: "cessationOfOperation"}, nil},
+		"limit":                  {registry.ListQuery{Limit: 2}, []string{"a.example.test/s1", "b.example.test/s1"}},
+		"no match":               {registry.ListQuery{Zone: "none.test"}, nil},
+	} {
+		got, err := s.ListAgents(context.Background(), tc.q)
+		require.NoErrorf(t, err, name)
+		assert.Equalf(t, tc.want, rows(got), name)
 	}
 }
 
@@ -269,7 +453,7 @@ func fqdns(agents []*registry.Agent) []string {
 
 func testListCopies(t *testing.T, s registry.Store) {
 	mustCreate(t, s, "a.example.test")
-	all, err := s.ListAgents(context.Background(), "", 0)
+	all, err := s.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
 	all[0].State = dnsidlog.AgentStateActive
 	wantEqual(t, mustGet(t, s, "a.example.test"), agent("a.example.test"))
@@ -333,7 +517,7 @@ func testTransactionSeesOwnWrites(t *testing.T, s registry.Store) {
 			return err
 		}
 		wantEqual(t, a, agent("a.example.test"))
-		all, err := tx.ListAgents(context.Background(), "", 0)
+		all, err := tx.ListAgents(context.Background(), registry.ListQuery{})
 		if err != nil {
 			return err
 		}
@@ -401,7 +585,7 @@ func testEndedContext(t *testing.T, s registry.Store) {
 	changed := agent("a.example.test")
 	changed.State = dnsidlog.AgentStateActive
 	assert.ErrorIs(t, s.UpdateAgent(ctx, changed), context.Canceled, "UpdateAgent")
-	_, err = s.ListAgents(ctx, "", 0)
+	_, err = s.ListAgents(ctx, registry.ListQuery{})
 	assert.ErrorIs(t, err, context.Canceled, "ListAgents")
 	ran := false
 	err = s.InTransaction(ctx, func(tx registry.Store) error {
@@ -450,7 +634,7 @@ func testAgentFields(t *testing.T, s registry.Store) {
 	// An agent with none of them round-trips too, and lists with the rest.
 	mustCreate(t, s, "b.example.test")
 	wantEqual(t, mustGet(t, s, "b.example.test"), agent("b.example.test"))
-	all, err := s.ListAgents(context.Background(), "", 0)
+	all, err := s.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 	wantEqual(t, all[0], changed)
@@ -514,7 +698,7 @@ func testAgentZone(t *testing.T, s registry.Store) {
 	wantEqual(t, got, changed)
 
 	mustCreate(t, s, "b.example.test")
-	all, err := s.ListAgents(context.Background(), "", 0)
+	all, err := s.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 	assert.Equal(t, "other.example.test", all[0].Zone)
@@ -638,12 +822,12 @@ func testNameReusedSameTime(t *testing.T, s registry.Store) {
 		require.NoError(t, s.CreateAgent(context.Background(), next))
 		wantEqual(t, mustGet(t, s, name), next)
 	}
-	all, err := s.ListAgents(context.Background(), "", 0)
+	all, err := s.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
-	require.Len(t, all, 2)
-	for _, a := range all {
-		assert.Equal(t, dnsidlog.AgentStateProvisioning, a.State, "the list shows the agent created last")
-	}
+	assert.Len(t, all, 4, "the list shows every registration")
+	live, err := s.ListAgents(context.Background(), registry.ListQuery{States: []dnsidlog.AgentState{dnsidlog.AgentStateProvisioning}})
+	require.NoError(t, err)
+	assert.Len(t, live, 2, "one live registration per name")
 }
 
 // testNameReused checks that a name whose agent is REVOKED or RETIRED
@@ -656,10 +840,13 @@ func testNameReused(t *testing.T, s registry.Store) {
 	wantEqual(t, mustGet(t, s, "a.example.test"), next)
 
 	mustCreate(t, s, "b.example.test")
-	all, err := s.ListAgents(context.Background(), "", 0)
+	all, err := s.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
-	require.Len(t, all, 2, "the list shows a name once")
-	wantEqual(t, all[0], next)
+	assert.Equal(t, []string{"a.example.test/new", "a.example.test/old", "b.example.test/"}, rows(all), "the list shows each registration")
+	live, err := s.ListAgents(context.Background(), registry.ListQuery{States: []dnsidlog.AgentState{dnsidlog.AgentStatePending, dnsidlog.AgentStateProvisioning}})
+	require.NoError(t, err)
+	require.Len(t, live, 2, "the live list shows a name once")
+	wantEqual(t, live[0], next)
 
 	// Once the new agent ends too, the name answers with the one created
 	// last, and frees again.
@@ -703,14 +890,13 @@ func testUpdateEnded(t *testing.T, s registry.Store) {
 	require.NoError(t, s.UpdateAgent(context.Background(), old))
 	wantEqual(t, mustGet(t, s, "a.example.test"), next)
 
-	// The ended agent took the write: moving the new one aside shows it.
-	require.NoError(t, next.Revoke("cessationOfOperation", t1))
-	require.NoError(t, s.UpdateAgent(context.Background(), next))
-	require.NoError(t, s.CreateAgent(context.Background(), registration(t, "a.example.test", "third", t2)))
-	all, err := s.ListAgents(context.Background(), "", 0)
+	// The ended agent took the write, which the list of every
+	// registration shows.
+	all, err := s.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
-	require.Len(t, all, 1)
-	assert.Equal(t, "third", all[0].StreamID)
+	require.Equal(t, []string{"a.example.test/new", "a.example.test/old"}, rows(all))
+	wantEqual(t, all[0], next)
+	wantEqual(t, all[1], old)
 }
 
 // testReuseRollsBack checks that a transaction that registers a name
@@ -732,7 +918,7 @@ func testReuseRollsBack(t *testing.T, s registry.Store) {
 	})
 	require.ErrorIs(t, err, boom)
 	wantEqual(t, mustGet(t, s, "a.example.test"), old)
-	all, err := s.ListAgents(context.Background(), "", 0)
+	all, err := s.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
 	require.Len(t, all, 1)
 	wantEqual(t, all[0], old)

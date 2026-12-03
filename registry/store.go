@@ -17,6 +17,9 @@ package registry
 import (
 	"context"
 	"errors"
+	"time"
+
+	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
 // ErrAgentExists reports a CreateAgent for a name a live agent holds.
@@ -61,11 +64,11 @@ type Store interface {
 	// agent is there.
 	UpdateAgent(ctx context.Context, a *Agent) error
 
-	// ListAgents returns the current agent of each name that sorts after
-	// after, in FQDN order, at most limit of them. The empty string starts
-	// at the first name, a name the store does not hold starts at the next
-	// one, and a limit of zero or less means every name.
-	ListAgents(ctx context.Context, after string, limit int) ([]*Agent, error)
+	// ListAgents returns the agents that match q, every registration of a
+	// name included, ordered by q's sort key, then FQDN, then StreamID, all
+	// in q's direction. The zero ListQuery returns every agent in FQDN
+	// order.
+	ListAgents(ctx context.Context, q ListQuery) ([]*Agent, error)
 
 	// InTransaction runs fn against a Store whose writes land together or
 	// not at all. The transaction commits when fn returns nil and rolls
@@ -86,4 +89,71 @@ type Store interface {
 	// transactions one after another; a store over several connections
 	// must lock the agent's row for the transaction.
 	InTransaction(ctx context.Context, fn func(tx Store) error) error
+}
+
+// ListSort is the key a ListQuery orders by.
+type ListSort int
+
+const (
+	// ListByFQDN orders by name.
+	ListByFQDN ListSort = iota
+	// ListByCreatedAt orders by CreatedAt.
+	ListByCreatedAt
+	// ListByLastTransitionAt orders by LastTransitionAt.
+	ListByLastTransitionAt
+)
+
+// ListQuery selects and orders the agents ListAgents returns. A zero
+// field filters nothing; the filters combine with AND.
+type ListQuery struct {
+	Sort       ListSort
+	Descending bool
+
+	// From starts the list at the first agent whose FQDN is From or sorts
+	// after it in the query's direction. It applies to ListByFQDN only.
+	From string
+
+	// After starts the list just past this position, exclusive.
+	After *ListPosition
+
+	// Limit caps the agents returned; zero or less means no cap.
+	Limit int
+
+	// States keeps the agents in any of these states.
+	States []dnsidlog.AgentState
+
+	// ExcludeCancelled leaves out the agents cancelled before issuance.
+	ExcludeCancelled bool
+
+	// CreatedSince and TransitionedSince are inclusive, CreatedBefore and
+	// TransitionedBefore exclusive.
+	CreatedSince, CreatedBefore           time.Time
+	TransitionedSince, TransitionedBefore time.Time
+
+	// Zone keeps the agents registered under exactly this zone.
+	Zone string
+
+	// RevocationReason keeps the REVOKED agents with this reason that were
+	// not cancelled.
+	RevocationReason string
+}
+
+// ListPosition is where an agent sorts in a list: At is its sort key's
+// time, unused under ListByFQDN.
+type ListPosition struct {
+	At       time.Time
+	FQDN     string
+	StreamID string
+}
+
+// Position is where a sorts under sort.
+func (a *Agent) Position(sort ListSort) ListPosition {
+	p := ListPosition{FQDN: a.FQDN, StreamID: a.StreamID}
+	switch sort {
+	case ListByCreatedAt:
+		p.At = a.CreatedAt
+	case ListByLastTransitionAt:
+		p.At = a.LastTransitionAt
+	}
+	return p
 }

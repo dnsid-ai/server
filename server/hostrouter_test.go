@@ -169,7 +169,7 @@ func (f failingStore) GetAgent(context.Context, string) (*registry.Agent, error)
 	return nil, f.err
 }
 func (f failingStore) UpdateAgent(context.Context, *registry.Agent) error { return f.err }
-func (f failingStore) ListAgents(context.Context, string, int) ([]*registry.Agent, error) {
+func (f failingStore) ListAgents(context.Context, registry.ListQuery) ([]*registry.Agent, error) {
 	return nil, f.err
 }
 func (f failingStore) InTransaction(context.Context, func(registry.Store) error) error {

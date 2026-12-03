@@ -161,7 +161,7 @@ func TestConcurrent(t *testing.T) {
 	for err := range errs {
 		assert.NoError(t, err)
 	}
-	all, err := s.ListAgents(context.Background(), "", 0)
+	all, err := s.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
 	assert.Len(t, all, n+1)
 }
