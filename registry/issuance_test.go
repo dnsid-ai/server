@@ -99,7 +99,7 @@ func TestCreatePreparesIssuance(t *testing.T) {
 	r := newRegistry(t, store, registry.Options{Entity: "example.test", ExternalURL: issuanceURL,
 		DNSProvider: dnsmemory.New("agents.example.test"), TransparencyLog: openLog(t), Now: func() time.Time { return clock }})
 	key, _ := publicJWK(t)
-	agent, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	agent, err := r.Create(ctx, registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
 	require.NoError(t, err)
 	prepared, err := r.PreparedIssuance(ctx, agent.FQDN)
 	require.NoError(t, err)
@@ -170,7 +170,7 @@ func TestPreparedIssuanceRebuilt(t *testing.T) {
 				TransparencyLog: openLog(t), Now: func() time.Time { return at }}
 			r := newRegistry(t, store, opts)
 			key, _ := publicJWK(t)
-			agent, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
+			agent, err := r.Create(ctx, registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
 			require.NoError(t, err)
 			created, err := registry.PrepareIssuance(ctx, r, agent, agent.CreatedAt)
 			require.NoError(t, err)
@@ -413,7 +413,7 @@ func TestCreateRefusesEntityKey(t *testing.T) {
 	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", Signer: fixtureSigner(t)})
 	key, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-a"))
 	require.NoError(t, err)
-	_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	_, err = r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
 	assert.ErrorIs(t, err, registry.ErrInvalidOperationalKey)
 	assert.ErrorContains(t, err, "entity key")
 }
@@ -480,7 +480,7 @@ func TestSubmitIssuanceFromTheCreatedSink(t *testing.T) {
 	sink := &submittingSink{t: t, done: make(chan error, 1)}
 	sink.r = newRegistry(t, memoryStore(t), registry.Options{Entity: "example.test", ExternalURL: issuanceURL, TransparencyLog: openLog(t), Events: sink})
 	key, _ := publicJWK(t)
-	_, err := sink.r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	_, err := sink.r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
 	require.NoError(t, err)
 	require.NoError(t, <-sink.done)
 	journaled, err := registry.Journaled(context.Background(), sink.r, recordFQDN)

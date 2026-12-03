@@ -110,7 +110,7 @@ func issue(t *testing.T, r *registry.Registry, fqdn string) {
 // records wait for the ISSUANCE to be journaled.
 func TestCreatePublishesNothing(t *testing.T) {
 	r, provider, _ := publishingRegistry(t, "https://registry.example.test")
-	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: publishedKey(t)})
+	agent, err := r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: publishedKey(t)})
 	require.NoError(t, err)
 	require.Equal(t, recordFQDN, agent.FQDN)
 	assert.Equal(t, 0, provider.publishes, "the provider was not asked")
@@ -125,7 +125,7 @@ func TestCreatePublishesNothing(t *testing.T) {
 func TestSubmitPublishes(t *testing.T) {
 	r, provider, _ := publishingRegistry(t, "https://registry.example.test")
 	key := publishedKey(t)
-	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	agent, err := r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
 	require.NoError(t, err)
 	issue(t, r, agent.FQDN)
 	assert.Equal(t, 1, provider.publishes)
@@ -236,7 +236,7 @@ func TestAddressRecord(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, provider, _ := publishingRegistry(t, tc.externalURL)
-			_, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: publishedKey(t)})
+			_, err := r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: publishedKey(t)})
 			require.NoError(t, err)
 			issue(t, r, recordFQDN)
 			assert.Len(t, provider.Lookup("_dnsid."+recordFQDN), 1)
@@ -273,13 +273,13 @@ func TestCreateRefusedCommitLeavesNothing(t *testing.T) {
 	provider := &recordingProvider{Provider: dnsmemory.New("agents.example.test")}
 	store := &failingCreate{Store: memoryStore(t), fail: errors.New("the disk is full")}
 	r := newRegistry(t, store, registry.Options{Zone: "agents.example.test", Signer: fixtureSigner(t), DNSProvider: provider})
-	_, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: publishedKey(t)})
+	_, err := r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: publishedKey(t)})
 	require.ErrorIs(t, err, store.fail)
 	assert.Equal(t, 0, provider.publishes+provider.removes, "the provider was not asked")
 	assert.Empty(t, provider.Lookup("_dnsid."+recordFQDN))
 
 	store.fail = nil
-	_, err = r.Create(context.Background(), registry.CreateRequest{OperationalKey: publishedKey(t)})
+	_, err = r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: publishedKey(t)})
 	require.NoError(t, err, "the name is free for the next attempt")
 }
 
@@ -303,7 +303,7 @@ func TestPublished(t *testing.T) {
 func TestDNSStateFollowsTheSync(t *testing.T) {
 	ctx := context.Background()
 	r, provider, _ := publishingRegistry(t, "https://registry.example.test")
-	agent, err := r.Create(ctx, registry.CreateRequest{OperationalKey: publishedKey(t)})
+	agent, err := r.Create(ctx, registry.CreateRequest{FQDN: recordFQDN, OperationalKey: publishedKey(t)})
 	require.NoError(t, err)
 	status, err := r.Status(ctx, agent.FQDN)
 	require.NoError(t, err)

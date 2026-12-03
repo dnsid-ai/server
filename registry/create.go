@@ -16,10 +16,8 @@ package registry
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"strings"
 
@@ -56,8 +54,7 @@ var ErrInvalidCapabilitiesURL = errors.New("registry: invalid capabilities URL")
 // CreateRequest is what a caller gives to register a managed agent.
 type CreateRequest struct {
 	// FQDN is the name the caller asks for, which must be at or under a
-	// zone the DNS provider holds. Empty means the registry assigns one
-	// under the default zone.
+	// zone the DNS provider holds. Required.
 	FQDN string
 	// DisplayName is an optional display name. Metadata only.
 	DisplayName string
@@ -70,10 +67,6 @@ type CreateRequest struct {
 	OperationalKey OperationalKey
 }
 
-// labelBytes is the size of the random label the registry assigns when
-// the caller names no domain.
-const labelBytes = 8
-
 // Create registers a managed agent (ADR 0001): it validates the request,
 // stores the agent in PROVISIONING with its key, its zone and a fresh
 // stream, and emits the CREATED event. It writes nothing to DNS: the
@@ -84,7 +77,9 @@ const labelBytes = 8
 //
 // A name is free when the store holds no agent there, or its agent is
 // REVOKED or RETIRED with nothing left in the pending-entry journal; the
-// new agent is then stored beside the ended one. It returns
+// new agent is then stored beside the ended one. The same request sent
+// again while its agent is PROVISIONING with nothing journaled returns
+// that agent and stores nothing: a replay (see replays). It returns
 // ErrAgentExists when the name is not free, ErrEntryBusy when ctx ends
 // while another call holds the name, ErrInvalidDomain,
 // ErrDomainReserved, ErrDomainOutsideZone or ErrApexNeedsAddress for the
@@ -96,32 +91,37 @@ func (r *Registry) Create(ctx context.Context, req CreateRequest) (*Agent, error
 	if err != nil {
 		return nil, err
 	}
-	if err := r.register(ctx, agent); err != nil {
-		return nil, err
-	}
-	return agent, nil
+	stored, _, err := r.register(ctx, agent)
+	return stored, err
 }
 
 // CreateAndPrepare registers a managed agent as Create does and returns
-// its status, with nothing queued, and its ISSUANCE entry, the bytes
-// PreparedIssuance answers. The
+// its status, with nothing queued, its ISSUANCE entry, the bytes
+// PreparedIssuance answers, and whether it stored a new agent, false for
+// a replay, whose entry is the first answer's bytes. The
 // entry is built before the agent is stored, so a registration that
 // fails stores nothing. It returns Create's errors,
 // ErrInvalidOperationalKey if the key cannot be included in a valid entry
 // (for example, its metadata makes the entry too large), or the signer's error.
-func (r *Registry) CreateAndPrepare(ctx context.Context, req CreateRequest) (*AgentStatus, []byte, error) {
+func (r *Registry) CreateAndPrepare(ctx context.Context, req CreateRequest) (*AgentStatus, []byte, bool, error) {
 	agent, err := r.newAgent(ctx, req)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	entry, err := r.prepareIssuance(ctx, agent, agent.CreatedAt)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
-	if err := r.register(ctx, agent); err != nil {
-		return nil, nil, err
+	stored, created, err := r.register(ctx, agent)
+	if err != nil {
+		return nil, nil, false, err
 	}
-	return r.agentStatus(agent, nil), entry, nil
+	if !created {
+		if entry, err = r.prepareIssuance(ctx, stored, stored.CreatedAt); err != nil {
+			return nil, nil, false, err
+		}
+	}
+	return r.agentStatus(stored, nil), entry, created, nil
 }
 
 // newAgent validates req and returns the agent it registers, in
@@ -159,33 +159,41 @@ func (r *Registry) newAgent(ctx context.Context, req CreateRequest) (*Agent, err
 }
 
 // register stores agent if its name is free and emits CREATED once it has
-// released the name, so a sink can submit the agent's ISSUANCE.
-func (r *Registry) register(ctx context.Context, agent *Agent) error {
-	if err := r.insert(ctx, agent); err != nil {
-		return err
+// released the name, so a sink can submit the agent's ISSUANCE. It
+// returns the stored agent and whether it stored agent, false for a replay,
+// which emits nothing.
+func (r *Registry) register(ctx context.Context, agent *Agent) (*Agent, bool, error) {
+	stored, created, err := r.insert(ctx, agent)
+	if err != nil || !created {
+		return stored, false, err
 	}
 	r.emit(ctx, eventFor(agent, dnsidlog.AgentStatePending))
-	return nil
+	return agent, true, nil
 }
 
-// insert stores agent if its name is free. It holds the name's claim, so
+// insert stores agent if its name is free, or returns the name's agent
+// with created false when agent replays it. It holds the name's claim, so
 // no resume of the ended agent's rows runs between the journal read and
 // the insert.
-func (r *Registry) insert(ctx context.Context, agent *Agent) error {
+func (r *Registry) insert(ctx context.Context, agent *Agent) (stored *Agent, created bool, err error) {
 	if err := r.claimWait(ctx, agent.FQDN); err != nil {
-		return err
+		return nil, false, err
 	}
 	defer r.release(agent.FQDN)
 	queue, err := r.journal.Pending(ctx, agent.FQDN)
 	if err != nil {
-		return err
+		return nil, false, err
 	}
-	return r.store.InTransaction(ctx, func(tx Store) error {
+	stored, created = agent, true
+	err = r.store.InTransaction(ctx, func(tx Store) error {
 		current, err := tx.GetAgent(ctx, agent.FQDN)
 		switch {
 		case errors.Is(err, ErrAgentNotFound):
 		case err != nil:
 			return err
+		case replays(agent, current, queue):
+			stored, created = current, false
+			return nil
 		case !ended(current.State):
 			return fmt.Errorf("%w: an agent named %s already exists", ErrAgentExists, agent.FQDN)
 		case len(queue) > 0:
@@ -193,28 +201,26 @@ func (r *Registry) insert(ctx context.Context, agent *Agent) error {
 		}
 		return tx.CreateAgent(ctx, agent)
 	})
+	if err != nil {
+		return nil, false, err
+	}
+	return stored, created, nil
+}
+
+// replays reports whether agent is the same registration as current sent
+// again before anything of it was journaled: the same key JWK, display
+// name and capabilities URL, with current PROVISIONING and no head.
+func replays(agent, current *Agent, queue []*PendingEntry) bool {
+	return current.State == dnsidlog.AgentStateProvisioning && current.Head == nil && len(queue) == 0 &&
+		current.OperationalKey.Equal(agent.OperationalKey) &&
+		current.DisplayName == agent.DisplayName && current.CapabilitiesURL == agent.CapabilitiesURL
 }
 
 // domain returns the agent's FQDN and its zone: the requested domain,
-// normalised, at or under the first zone the provider holds, or a fresh
-// label under the default zone when none was requested. The entity and
+// normalised, at or under the first zone the provider holds. The entity and
 // the external URL's host are reserved, and a zone's own name needs that
 // host to be an IP literal, since a CNAME cannot sit at the apex.
 func (r *Registry) domain(ctx context.Context, requested string) (string, string, error) {
-	if requested == "" {
-		var b [labelBytes]byte
-		if _, err := io.ReadFull(r.rand, b[:]); err != nil {
-			return "", "", fmt.Errorf("registry: assigning a name: %w", err)
-		}
-		// The zone was normalised at construction, but the label can push
-		// the name past the limit. The fault is then the operator's zone,
-		// so the error is a plain one rather than ErrInvalidDomain.
-		fqdn, err := dnsid.NormalizeFQDN(hex.EncodeToString(b[:]) + "." + r.zone)
-		if err != nil {
-			return "", "", fmt.Errorf("registry: assigning a name under %s: %w", r.zone, err)
-		}
-		return fqdn, r.zone, nil
-	}
 	fqdn, err := dnsid.NormalizeFQDN(requested)
 	if err != nil {
 		return "", "", fmt.Errorf("%w: %w", ErrInvalidDomain, err)

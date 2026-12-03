@@ -34,7 +34,8 @@ var errNoRegistry = errors.New("server: no registry configured")
 
 // CreateAgent answers POST /v2/agent: it registers a managed agent in
 // PROVISIONING and answers it with its ISSUANCE entry, which the agent
-// countersigns and submits to become ACTIVE (ADR 0001).
+// countersigns and submits to become ACTIVE (ADR 0001). A replay of the
+// registration answers 200 with the same body.
 func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentRequestObject) (generated.CreateAgentResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
@@ -48,8 +49,8 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 	if err != nil {
 		return refuseCreate(http.StatusBadRequest, codeInvalidPublicKey, err.Error()), nil
 	}
-	status, entry, err := s.deps.Registry.CreateAndPrepare(ctx, registry.CreateRequest{
-		FQDN:            deref(body.Fqdn),
+	status, entry, created, err := s.deps.Registry.CreateAndPrepare(ctx, registry.CreateRequest{
+		FQDN:            body.Fqdn,
 		DisplayName:     deref(body.DisplayName),
 		CapabilitiesURL: deref(body.CapabilitiesUrl),
 		OperationalKey:  key,
@@ -62,7 +63,7 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 		return refuseCreate(http.StatusBadRequest, codeInvalidPublicKey, err.Error()), nil
 	case errors.Is(err, registry.ErrDomainOutsideZone):
 		return refuseCreate(http.StatusBadRequest, codeDomainOutsideZone,
-			fmt.Sprintf("no zone this registry holds covers %s", deref(body.Fqdn))), nil
+			fmt.Sprintf("no zone this registry holds covers %s", body.Fqdn)), nil
 	case errors.Is(err, registry.ErrDomainReserved):
 		return refuseCreate(http.StatusBadRequest, codeDomainReserved, err.Error()), nil
 	case errors.Is(err, registry.ErrApexNeedsAddress):
@@ -75,6 +76,9 @@ func (s *server) CreateAgent(ctx context.Context, req generated.CreateAgentReque
 		return generated.CreateAgent503JSONResponse{BusyJSONResponse: s.busy()}, nil
 	default:
 		return nil, err
+	}
+	if !created {
+		return generated.CreateAgent200JSONResponse(registered(s.agent(status), entry)), nil
 	}
 	return generated.CreateAgent201JSONResponse(registered(s.agent(status), entry)), nil
 }

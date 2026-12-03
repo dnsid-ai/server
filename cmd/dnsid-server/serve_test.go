@@ -17,6 +17,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log"
@@ -290,13 +292,16 @@ func TestServeStopsOnContextCancel(t *testing.T) {
 }
 
 // createAgent registers a managed agent with a fresh key through the
-// running server and returns the status and the decoded answer.
-func createAgent(t *testing.T, addr string) (int, generated.RegisteredAgent) {
+// running server, under zone at a random label, and returns the status
+// and the decoded answer.
+func createAgent(t *testing.T, addr, zone string) (int, generated.RegisteredAgent) {
 	t.Helper()
 	key, err := json.Marshal(dnsid.GenerateEd25519KeyProvider().JWK())
 	require.NoError(t, err)
+	sum := sha256.Sum256(key)
+	fqdn := hex.EncodeToString(sum[:8]) + "." + zone
 	resp, err := httpClient.Post("http://"+addr+"/v2/agent", "application/json",
-		strings.NewReader(`{"public_key":`+string(key)+`}`))
+		strings.NewReader(`{"fqdn":"`+fqdn+`","public_key":`+string(key)+`}`))
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	var created generated.RegisteredAgent
@@ -337,7 +342,7 @@ func TestServeWithoutFile(t *testing.T) {
 	}()
 	waitHealthy(t, addr)
 	status, body := getAPI(t, addr, "/v2/agent")
-	createStatus, created := createAgent(t, addr)
+	createStatus, created := createAgent(t, addr, "test")
 	detailStatus, detail := getAgent(t, addr, created.Fqdn)
 	metricsStatus, metrics := getText(t, addr, "/metrics")
 	cancel()
@@ -429,7 +434,7 @@ func TestEntityKeySurvivesRestart(t *testing.T) {
 	var first, second string
 	serveOnce(t, addr, path, func() {
 		first = entityKeyKID(t, addr, "example.test")
-		_, created := createAgent(t, addr)
+		_, created := createAgent(t, addr, "agents.example.test")
 		assert.Equal(t, "https://example.test/.well-known/dnsid/entity.jwks", created.Record.Ek)
 		assert.Equal(t, "https://registry.example.test/.well-known/dnsid/status/"+created.Fqdn, created.Record.Su)
 	})
@@ -513,7 +518,7 @@ func TestServeWithAnonymousFile(t *testing.T) {
 	}()
 	waitHealthy(t, addr)
 	status, body := getAPI(t, addr, "/v2/agent")
-	createStatus, created := createAgent(t, addr)
+	createStatus, created := createAgent(t, addr, "agents.example.test")
 	// The wrapper hides the reader's length, so the body is sent chunked.
 	resp, err := httpClient.Post("http://"+addr+"/v2/agent", "application/json", struct{ io.Reader }{strings.NewReader(strings.Repeat("a", 1025))})
 	require.NoError(t, err)
@@ -871,9 +876,9 @@ type emptyProvider struct{ registry.DNSProvider }
 
 func (emptyProvider) HasZone(context.Context, string) (bool, error) { return false, nil }
 
-// TestServeRejectsZoneTheProviderDoesNotHold: assigned names go under
-// the configured zone, so a provider that does not hold it fails the
-// start with the zone and the provider named.
+// TestServeRejectsZoneTheProviderDoesNotHold: a provider that does not
+// hold the configured zone fails the start with the zone and the provider
+// named.
 func TestServeRejectsZoneTheProviderDoesNotHold(t *testing.T) {
 	dnsProviders["empty"] = func(config.Plugin, string, string) (registry.DNSProvider, error) {
 		return emptyProvider{}, nil
@@ -1064,7 +1069,7 @@ func TestServeEvents(t *testing.T) {
 		addr := freeAddr(t)
 		path := writeConfig(t, "data: "+t.TempDir()+"\nzone: agents.example.test\nauth:\n  name: anonymous\nevents:\n  name: none\n")
 		serveOnce(t, addr, path, func() {
-			status, _ := createAgent(t, addr)
+			status, _ := createAgent(t, addr, "agents.example.test")
 			require.Equal(t, http.StatusCreated, status)
 		})
 		assert.Subset(t, startLine(t, logs), map[string]any{"events": "none"})
@@ -1180,7 +1185,7 @@ func TestShutdownWaitsForBackgroundAppend(t *testing.T) {
 	require.NoError(t, err)
 	key, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-a"))
 	require.NoError(t, err)
-	agent, err := reg.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	agent, err := reg.Create(ctx, registry.CreateRequest{FQDN: "alice.agents.example.test", OperationalKey: key})
 	require.NoError(t, err)
 	prepared, err := reg.PreparedIssuance(ctx, agent.FQDN)
 	require.NoError(t, err)

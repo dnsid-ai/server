@@ -75,7 +75,7 @@ func TestPublication(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newRegistry(t, memoryStore(t), tc.opts)
 			key, _ := publicJWK(t)
-			agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+			agent, err := r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
 			require.NoError(t, err)
 			require.Equal(t, fqdn, agent.FQDN)
 			tc.want.LogRef = recordLR(agent)
@@ -87,7 +87,7 @@ func TestPublication(t *testing.T) {
 func TestPublicationCarriesCapabilitiesURL(t *testing.T) {
 	r := newRegistry(t, memoryStore(t), registry.Options{})
 	key, _ := publicJWK(t)
-	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key, CapabilitiesURL: "https://alice.example.test/caps"})
+	agent, err := r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key, CapabilitiesURL: "https://alice.example.test/caps"})
 	require.NoError(t, err)
 	assert.Equal(t, "https://alice.example.test/caps", r.Publication(agent).CapabilitiesURL)
 }

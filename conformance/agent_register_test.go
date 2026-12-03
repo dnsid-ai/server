@@ -28,6 +28,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -160,10 +161,8 @@ func registrationStatus(raw []byte) int {
 	if err := strict.Decode(&req); err != nil {
 		return http.StatusBadRequest
 	}
-	if req.FQDN != "" {
-		if name, err := dnsid.NormalizeFQDN(req.FQDN); err != nil || !strings.HasSuffix(name, "."+stubZone) {
-			return http.StatusBadRequest
-		}
+	if name, err := dnsid.NormalizeFQDN(req.FQDN); err != nil || !strings.HasSuffix(name, "."+stubZone) {
+		return http.StatusBadRequest
 	}
 	if req.CapabilitiesURL != "" {
 		if u, err := url.Parse(req.CapabilitiesURL); err != nil || u.Scheme != "https" || u.Fragment != "" {
@@ -464,15 +463,15 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	})
 	srv := httptest.NewServer(byHost)
 	t.Cleanup(srv.Close)
-	return conformance.Target{BaseURL: srv.URL, HTTPClient: srv.Client(), ApexZone: s.apexZone}
+	return conformance.Target{BaseURL: srv.URL, HTTPClient: srv.Client(), Zone: stubZone, ApexZone: s.apexZone}
 }
 
 const registerTags = "@register,@status-provisioning,@status-unknown"
 
 // TestAgentRegisterPasses checks the passing shape and that the runner
-// played the agent: it let the registry pick
-// the name, sent an Ed25519 public JWK, and read the status back under
-// the name it was given.
+// played the agent: it named the agent at a random label under --zone,
+// sent an Ed25519 public JWK, and read the status back under the name it
+// was given.
 func TestAgentRegisterPasses(t *testing.T) {
 	stub := &stubRegistrar{}
 	status, out := runCore(t, stub.target(t), registerTags)
@@ -481,7 +480,7 @@ func TestAgentRegisterPasses(t *testing.T) {
 	assert.Contains(t, out, "the runner holds a fresh operational key", "the Background should run")
 
 	req := stub.got
-	assert.Empty(t, req.FQDN, "the runner should let the registry assign the name")
+	assert.Regexp(t, `^[0-9a-f]{16}\.`+regexp.QuoteMeta(stubZone)+`$`, req.FQDN, "a random label under --zone")
 	assert.Equal(t, "OKP", req.PublicKey["kty"])
 	assert.Equal(t, "Ed25519", req.PublicKey["crv"])
 	assert.NotEmpty(t, req.PublicKey["x"])

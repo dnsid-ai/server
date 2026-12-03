@@ -65,6 +65,7 @@ jobs:
         if: always()
         env:
           DNSID_CONFORMANCE_CONFIG: .github/conformance/sqlite.yaml
+          DNSID_CONFORMANCE_ZONE: agents.example.test
         run: scripts/conformance-image.sh dnsid-server:dev bin/conformance-report-sqlite.md
 
       - name: Run every suite against the compose stack, zonefile and CoreDNS

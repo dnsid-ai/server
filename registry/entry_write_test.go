@@ -270,7 +270,7 @@ func recoveringWith(t *testing.T, store registry.Store, l registry.TransparencyL
 	provider := &recordingProvider{Provider: dnsmemory.New("agents.example.test")}
 	r := newRegistry(t, store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: provider, TransparencyLog: l, Journal: j, Now: now})
 	key, _ := publicJWK(t)
-	_, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	_, err := r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
 	require.NoError(t, err)
 	prepared, err := r.PreparedIssuance(context.Background(), recordFQDN)
 	require.NoError(t, err)
@@ -714,7 +714,7 @@ func TestRunWarns(t *testing.T) {
 	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test"), Journal: pending})
 	logs := applyTextLogger(r)
 	key, _ := publicJWK(t)
-	agent, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	agent, err := r.Create(ctx, registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
 	require.NoError(t, err)
 	require.NoError(t, pending.Put(ctx, &registry.PendingEntry{FQDN: agent.FQDN, Type: dnsidlog.LogEventMigration, Entry: []byte("entry"), MarkedAt: t0.Add(-time.Hour)}))
 
@@ -777,7 +777,7 @@ func TestRunLogsJournalFailed(t *testing.T) {
 	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test"), Journal: j})
 	logs := applyTextLogger(r)
 	key, _ := publicJWK(t)
-	agent, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	agent, err := r.Create(ctx, registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
 	require.NoError(t, err)
 	require.NoError(t, j.Put(ctx, &registry.PendingEntry{FQDN: agent.FQDN, Type: dnsidlog.LogEventMigration, Entry: []byte("entry"), MarkedAt: t0}))
 
@@ -837,7 +837,7 @@ func TestRunCountsJournalFailed(t *testing.T) {
 	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test"), Journal: j})
 	reg := registerMetrics(t, r)
 	key, _ := publicJWK(t)
-	agent, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	agent, err := r.Create(ctx, registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
 	require.NoError(t, err)
 	require.NoError(t, j.Put(ctx, &registry.PendingEntry{FQDN: agent.FQDN, Type: dnsidlog.LogEventMigration, Entry: []byte("entry"), MarkedAt: t0.Add(-time.Hour)}))
 

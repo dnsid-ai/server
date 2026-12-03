@@ -15,15 +15,18 @@
 package conformance
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
 	"path"
+	"reflect"
 	"strings"
 	"time"
 
@@ -150,11 +153,33 @@ func (w *world) read(ctx context.Context, path string) error {
 	return w.sent("GET "+path, status, header, raw, err)
 }
 
+// register registers the agent under a random name in the runner's zone,
+// and keeps the body for a retry.
 func (w *world) register(ctx context.Context) error {
 	body, err := w.agent.registerBody()
 	if err != nil {
 		return err
 	}
+	body["fqdn"] = randomName(TargetFrom(ctx).Zone)
+	w.agent.registration = body
+	return w.postRegistration(ctx, body)
+}
+
+// registerSameAgain sends the agent's registration again, with a field
+// changed when change names one.
+func (w *world) registerSameAgain(ctx context.Context, change string) error {
+	if w.agent == nil || w.agent.registration == nil {
+		return errors.New("no registration was sent to send again")
+	}
+	body := maps.Clone(w.agent.registration)
+	if change != "" {
+		body["display_name"] = "conformance, changed"
+	}
+	return w.postRegistration(ctx, body)
+}
+
+// postRegistration posts body to the registration route and keeps a 201.
+func (w *world) postRegistration(ctx context.Context, body map[string]any) error {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("encoding the registration: %w", err)
@@ -165,6 +190,22 @@ func (w *world) register(ctx context.Context) error {
 	}
 	if status == http.StatusCreated {
 		w.keepRegistration()
+		w.agent.registered = w.body
+	}
+	return nil
+}
+
+// answersSameRegistration checks a retried registration's answer: want,
+// with the body the first registration's 201 carried, member for member.
+func (w *world) answersSameRegistration(want int) error {
+	if err := w.answers(want); err != nil {
+		return err
+	}
+	if w.agent.registered == nil {
+		return errors.New("no registration answered 201 to compare the retry with")
+	}
+	if !reflect.DeepEqual(w.body, w.agent.registered) {
+		return fmt.Errorf("%s returned a body that differs from the registration's 201", w.what)
 	}
 	return nil
 }
@@ -197,13 +238,15 @@ func carriedEntry(body map[string]any) ([]byte, error) {
 }
 
 // registerPayload posts the file of that name under testdata/requests as
-// it is, so a body the runner could not build itself reaches the registry
-// unchanged. The outline says what each payload must get.
+// it is but for {name}, a random name under the runner's zone, so a body
+// the runner could not build itself reaches the registry unchanged. The
+// outline says what each payload must get.
 func (w *world) registerPayload(ctx context.Context, name string) error {
 	body, err := corpus.ReadFile("testdata/requests/" + name)
 	if err != nil {
 		return fmt.Errorf("no payload %q under conformance/testdata/requests", name)
 	}
+	body = bytes.ReplaceAll(body, []byte("{name}"), []byte(randomName(TargetFrom(ctx).Zone)))
 	status, header, raw, err := TargetFrom(ctx).Post(ctx, registerPath, body)
 	return w.sent("POST "+registerPath+" with "+name, status, header, raw, err)
 }

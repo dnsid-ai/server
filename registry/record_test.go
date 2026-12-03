@@ -85,7 +85,7 @@ func recordRegistry(t *testing.T, signer registry.EntitySigner, capabilities str
 		Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test", Signer: signer,
 	})
 	key := otherKey(t)
-	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key, CapabilitiesURL: capabilities})
+	agent, err := r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key, CapabilitiesURL: capabilities})
 	require.NoError(t, err)
 	require.Equal(t, recordFQDN, agent.FQDN)
 	return r, agent

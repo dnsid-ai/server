@@ -46,6 +46,11 @@ cd "$REPO_ROOT"
 go build -o bin/dnsid-conformance ./cmd/dnsid-conformance
 
 runner_args=(--base-url "http://localhost:$PORT" --no-colors --format "dnsid-pretty,dnsid-markdown:$REPORT")
+# DNSID_CONFORMANCE_ZONE is the zone the runner registers under, the
+# runner's default when unset; it must match the server's zone.
+if [ -n "${DNSID_CONFORMANCE_ZONE:-}" ]; then
+  runner_args+=(--zone "$DNSID_CONFORMANCE_ZONE")
+fi
 if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
   export DNSID_SERVER_IMAGE="$IMAGE" DNSID_PORT="$PORT" DNSID_DNS_PORT="${DNSID_CONFORMANCE_DNS_PORT:-15353}"
   # The compose server holds a second zone, apex.example.test, and its

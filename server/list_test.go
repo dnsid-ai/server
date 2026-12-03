@@ -324,7 +324,7 @@ func TestListAgentsItem(t *testing.T) {
 	now := t0
 	r, store := newRegistryWithClock(t, "agents.example.test", "example.test", func() time.Time { return now })
 	h := New(Deps{Authenticator: anonymous, Registry: r})
-	created := create(t, h, `{"display_name":"Alice's agent","public_key":`+string(publicJWK(t))+`}`)
+	created := create(t, h, `{"fqdn":"abababababababab.agents.example.test","display_name":"Alice's agent","public_key":`+string(publicJWK(t))+`}`)
 	require.Equal(t, http.StatusCreated, created.StatusCode)
 	var answer map[string]any
 	require.NoError(t, json.NewDecoder(created.Body).Decode(&answer))

@@ -1,6 +1,7 @@
 Feature: agent-register
-  A registry creates a managed agent from an operational key alone and
-  names it under its zone. The registration answers the agent's ISSUANCE
+  A registry creates a managed agent from a name and an operational key;
+  the runner names each agent at a random label under its --zone. The
+  registration answers the agent's ISSUANCE
   entry, and the agent stays provisioning until the entry, countersigned,
   makes it active. The status route shows which, and its dns says where
   the records stand: none before anything is written, pending while an
@@ -24,9 +25,15 @@ Feature: agent-register
   while the previous registration's entry is written, for as long as it
   waits for a chain head.
 
+  The same registration sent again before its ISSUANCE is submitted
+  answers 200 with the first answer's agent and entry, so a client that
+  lost the 201 retries safely. Another key or other fields, or a retry
+  after the submit, find the name taken.
+
   A registration the registry cannot use is refused, and nothing is
   stored. The payloads are files under conformance/testdata/requests,
-  posted as they are. The registration route is this server's reference
+  posted as they are but for {name}, a random name under the runner's
+  zone. The registration route is this server's reference
   contract, so the statuses are its choices: 400 for a body it cannot
   use, a member the contract does not define included. The error code
   and message are not checked, since a second implementation might word
@@ -36,8 +43,8 @@ Feature: agent-register
     Given the runner holds a fresh operational key
 
   @register
-  Scenario: registering with a key and no domain creates a managed agent
-    When it registers a managed agent with that key and no domain
+  Scenario: registering a name with a key creates a managed agent
+    When it registers a managed agent with that key under a random name
     Then the registry answers 201 with:
       | fqdn           | <normalised> |
       | stream_id      | <non-empty>  |
@@ -93,6 +100,25 @@ Feature: agent-register
       | pending_entries | <empty>     |
     When it fetches the operational key document its status names
     Then the registry answers 200 with a JWKS holding exactly the key it registered
+
+  @register-retry
+  Scenario: the same registration sent again answers the first agent
+    Given it has registered a managed agent with that key
+    When it sends the same registration again
+    Then the registry answers 200 with the same registration
+
+  @register-retry-changed
+  Scenario: the same name and key with other fields is taken
+    Given it has registered a managed agent with that key
+    When it sends the same registration again with another display name
+    Then the registry refuses with 409 "agent_exists"
+
+  @register-retry-issued
+  Scenario: the same registration after its ISSUANCE is submitted is taken
+    Given it has registered a managed agent with that key
+    And it has activated that agent through its ISSUANCE entry
+    When it sends the same registration again
+    Then the registry refuses with 409 "agent_exists"
 
   @register-taken
   Scenario: a name held by a live agent stays taken
@@ -153,6 +179,7 @@ Feature: agent-register
       | a key without x                    | register-no-x.json                  | 400    |
       | a key for encryption               | register-use-enc.json               | 400    |
       | no key                             | register-no-key.json                | 400    |
+      | no fqdn                            | register-no-fqdn.json               | 400    |
       | a domain outside the zone          | register-outside-zone.json          | 400    |
       | a domain that is not a name        | register-invalid-domain.json        | 400    |
       | a capabilities URL with a fragment | register-capabilities-fragment.json | 400    |
