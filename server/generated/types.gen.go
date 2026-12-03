@@ -143,6 +143,45 @@ func (e SubmissionState) Valid() bool {
 	}
 }
 
+// Defines values for ListAgentsParamsSort.
+const (
+	ListAgentsParamsSortCreatedAt        ListAgentsParamsSort = "created_at"
+	ListAgentsParamsSortFqdn             ListAgentsParamsSort = "fqdn"
+	ListAgentsParamsSortLastTransitionAt ListAgentsParamsSort = "last_transition_at"
+)
+
+// Valid indicates whether the value is a known member of the ListAgentsParamsSort enum.
+func (e ListAgentsParamsSort) Valid() bool {
+	switch e {
+	case ListAgentsParamsSortCreatedAt:
+		return true
+	case ListAgentsParamsSortFqdn:
+		return true
+	case ListAgentsParamsSortLastTransitionAt:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListAgentsParamsOrder.
+const (
+	ListAgentsParamsOrderAsc  ListAgentsParamsOrder = "asc"
+	ListAgentsParamsOrderDesc ListAgentsParamsOrder = "desc"
+)
+
+// Valid indicates whether the value is a known member of the ListAgentsParamsOrder enum.
+func (e ListAgentsParamsOrder) Valid() bool {
+	switch e {
+	case ListAgentsParamsOrderAsc:
+		return true
+	case ListAgentsParamsOrderDesc:
+		return true
+	default:
+		return false
+	}
+}
+
 // Agent A registration of a name: what every agent route answers. A name
 // registered again after its agent ended is a new agent with a new
 // `stream_id`.
@@ -195,14 +234,17 @@ type Agent struct {
 
 	// StreamId The agent's stream in the log, the part of `record.lr` after `#`.
 	StreamId string `json:"stream_id"`
+
+	// Zone The zone the agent was registered under.
+	Zone string `json:"zone"`
 }
 
 // AgentListResponse defines model for AgentListResponse.
 type AgentListResponse struct {
 	Agents []Agent `json:"agents"`
 
-	// NextCursor Absent on the last page.
-	NextCursor *string `json:"next_cursor,omitempty"`
+	// NextToken The `next` of the following page; absent on the last page.
+	NextToken *string `json:"next_token,omitempty"`
 }
 
 // AgentState The specification's lifecycle state.
@@ -406,6 +448,9 @@ type RegisteredAgent struct {
 
 	// StreamId The agent's stream in the log, the part of `record.lr` after `#`.
 	StreamId string `json:"stream_id"`
+
+	// Zone The zone the agent was registered under.
+	Zone string `json:"zone"`
 }
 
 // RevocationReason The specification's revocation reason codes.
@@ -477,9 +522,44 @@ type ListAgentsParams struct {
 	// Limit Page size (1–200, default 50).
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 
-	// Cursor Pagination cursor from a previous page.
-	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+	// Next The previous page's `next_token`.
+	Next  *string                `form:"next,omitempty" json:"next,omitempty"`
+	Sort  *ListAgentsParamsSort  `form:"sort,omitempty" json:"sort,omitempty"`
+	Order *ListAgentsParamsOrder `form:"order,omitempty" json:"order,omitempty"`
+
+	// Fqdn The name the first page starts at, inclusive; only with `sort=fqdn`.
+	Fqdn *string `form:"fqdn,omitempty" json:"fqdn,omitempty"`
+
+	// State Keeps the agents in any of these states; repeatable.
+	State *[]AgentState `form:"state,omitempty" json:"state,omitempty"`
+
+	// IncludeCancelled Keeps the agents cancelled before issuance.
+	IncludeCancelled *bool `form:"include_cancelled,omitempty" json:"include_cancelled,omitempty"`
+
+	// CreatedSince Keeps the agents created at or after this time.
+	CreatedSince *time.Time `form:"created_since,omitempty" json:"created_since,omitempty"`
+
+	// CreatedBefore Keeps the agents created before this time.
+	CreatedBefore *time.Time `form:"created_before,omitempty" json:"created_before,omitempty"`
+
+	// TransitionedSince Keeps the agents whose `last_transition_at` is at or after this time.
+	TransitionedSince *time.Time `form:"transitioned_since,omitempty" json:"transitioned_since,omitempty"`
+
+	// TransitionedBefore Keeps the agents whose `last_transition_at` is before this time.
+	TransitionedBefore *time.Time `form:"transitioned_before,omitempty" json:"transitioned_before,omitempty"`
+
+	// Zone Keeps the agents registered under this zone.
+	Zone *string `form:"zone,omitempty" json:"zone,omitempty"`
+
+	// RevocationReason Keeps the REVOKED agents, not cancelled, with this reason.
+	RevocationReason *RevocationReason `form:"revocation_reason,omitempty" json:"revocation_reason,omitempty"`
 }
+
+// ListAgentsParamsSort defines parameters for ListAgents.
+type ListAgentsParamsSort string
+
+// ListAgentsParamsOrder defines parameters for ListAgents.
+type ListAgentsParamsOrder string
 
 // CancelAgentParams defines parameters for CancelAgent.
 type CancelAgentParams struct {

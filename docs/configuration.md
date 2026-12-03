@@ -110,7 +110,7 @@ A name other than `default` or `legacy` is a path, read at start. A relative pat
 | `not_found` | `not_found` | the same | 404 | An agent, document, tile or route that does not exist. |
 | `method_not_allowed` | `method_not_allowed` | the same | 405 | A method other than GET on a document or the log's read routes, or a method a route under `/v2` does not take. |
 | `bad_request` | `bad_request` | the same | 400 | A request the document or the route refuses, such as an entry over the size limit or an unknown revocation reason. |
-| `invalid_cursor` | `invalid_cursor` | the same | 400 | An agent list cursor this server did not issue. |
+| `invalid_cursor` | `invalid_cursor` | the same | 400 | An agent list `next` token this server did not issue for the same sort, order and filters. |
 | `wrong_state` | `wrong_state` | the same | 409 | A request the agent's state does not allow. |
 | `invalid_entry` | `invalid_entry` | `TLOG_INVALID_ENTRY` | 422 | A submitted body that is not a log entry the route takes. |
 | `preparation_mismatch` | `preparation_mismatch` | `TLOG_PREPARATION_MISMATCH` | 422 | An entry whose domain, `gi`, `ek` or `ku` is not the agent's, the entity's, the entity key or the registered key, or other bytes than the entry already submitted. |

@@ -20,6 +20,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -285,7 +286,7 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		assert.Nil(t, got.ChainHead)
 		assert.Equal(t, []string{"ISSUANCE", "REVOCATION"}, pendingTypes(got))
 		assert.Equal(t, generated.AgentStateREVOKED, agentStatus(t, h).State)
-		page, _ := decodePage(t, list(t, h, nil))
+		page, _ := decodePage(t, list(t, h, url.Values{"state": {"REVOKED"}}))
 		require.Len(t, page.Agents, 1)
 		assert.Equal(t, got, page.Agents[0], "the list reads the queue too")
 	})

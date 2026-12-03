@@ -90,6 +90,7 @@ func registered(a generated.Agent, entry []byte) generated.RegisteredAgent {
 	return generated.RegisteredAgent{
 		Fqdn:             a.Fqdn,
 		FqdnDisplay:      a.FqdnDisplay,
+		Zone:             a.Zone,
 		DisplayName:      a.DisplayName,
 		StreamId:         a.StreamId,
 		State:            a.State,
@@ -137,6 +138,7 @@ func (s *server) agent(status *registry.AgentStatus) generated.Agent {
 	a := generated.Agent{
 		Fqdn:             agent.FQDN,
 		FqdnDisplay:      displayName(agent.FQDN),
+		Zone:             agent.Zone,
 		StreamId:         agent.StreamID,
 		State:            generated.AgentState(agent.State),
 		Cancelled:        agent.Cancelled,

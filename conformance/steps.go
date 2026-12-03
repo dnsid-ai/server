@@ -91,13 +91,11 @@ type world struct {
 	secondRotation []byte
 	// managed is the rotation dnsid-go last persisted.
 	managed *c2sptlog.ManagedKeyRotationState
-	// listed is the list entry found for the agent, pageIDs the names of
-	// the last page checked, cursor its next_cursor and limit the page
-	// size the list is being read with.
-	listed  map[string]any
-	pageIDs []string
-	cursor  string
-	limit   int
+	// pageIDs is the names of the last page checked, next its next_token,
+	// and listQuery the query and limit the list is being read with.
+	pageIDs   []string
+	next      string
+	listQuery url.Values
 	// lifecycle is the body of the revoke, cancel or retire a Given made, and
 	// events the agent's history as dnsid-go verified it in its stream.
 	lifecycle map[string]any

@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -164,8 +165,8 @@ func (s *Store) UpdateAgent(ctx context.Context, a *registry.Agent) error {
 }
 
 // ListAgents implements registry.Store.
-func (s *Store) ListAgents(ctx context.Context, after string, limit int) ([]*registry.Agent, error) {
-	return agents{s.db}.list(ctx, after, limit)
+func (s *Store) ListAgents(ctx context.Context, q registry.ListQuery) ([]*registry.Agent, error) {
+	return agents{s.db}.list(ctx, q)
 }
 
 // InTransaction implements registry.Store. The transaction rolls back when
@@ -213,8 +214,8 @@ func (t *tx) UpdateAgent(ctx context.Context, a *registry.Agent) error {
 	return t.update(ctx, a)
 }
 
-func (t *tx) ListAgents(ctx context.Context, after string, limit int) ([]*registry.Agent, error) {
-	return t.list(ctx, after, limit)
+func (t *tx) ListAgents(ctx context.Context, q registry.ListQuery) ([]*registry.Agent, error) {
+	return t.list(ctx, q)
 }
 
 // InTransaction joins the enclosing transaction.
@@ -280,15 +281,44 @@ func (t agents) update(ctx context.Context, a *registry.Agent) error {
 	return oneRow(res, registry.ErrAgentNotFound)
 }
 
-// list pages through the table in fqdn order, one agent per name as get
-// picks it; a negative LIMIT is SQLite's spelling of no limit.
-func (t agents) list(ctx context.Context, after string, limit int) (_ []*registry.Agent, err error) {
+// list answers q with one statement: its filters, a keyset comparison on
+// the sort key, FQDN and stream ID, and a negative LIMIT for no cap.
+func (t agents) list(ctx context.Context, q registry.ListQuery) (_ []*registry.Agent, err error) {
+	where, args := listWhere(q)
+	keys := []string{"fqdn", "stream_id"}
+	switch q.Sort {
+	case registry.ListByCreatedAt:
+		keys = append([]string{"created_at"}, keys...)
+	case registry.ListByLastTransitionAt:
+		keys = append([]string{"last_transition_at"}, keys...)
+	}
+	dir, cmp, from := "", ">", ">="
+	if q.Descending {
+		dir, cmp, from = " DESC", "<", "<="
+	}
+	if q.From != "" && q.Sort == registry.ListByFQDN {
+		where = append(where, "fqdn "+from+" ?")
+		args = append(args, q.From)
+	}
+	if p := q.After; p != nil {
+		marks := "?, ?"
+		if len(keys) == 3 {
+			marks = "?, ?, ?"
+			args = append(args, p.At.UnixNano())
+		}
+		where = append(where, "("+strings.Join(keys, ", ")+") "+cmp+" ("+marks+")")
+		args = append(args, p.FQDN, p.StreamID)
+	}
+	limit := q.Limit
 	if limit <= 0 {
 		limit = -1
 	}
-	rows, err := t.q.QueryContext(ctx, `SELECT `+agentColumns+` FROM agents a WHERE fqdn > ?
-		AND stream_id = (SELECT stream_id FROM agents WHERE fqdn = a.fqdn `+current+` LIMIT 1)
-		ORDER BY fqdn LIMIT ?`, after, limit)
+	query := `SELECT ` + agentColumns + ` FROM agents`
+	if len(where) > 0 {
+		query += ` WHERE ` + strings.Join(where, " AND ")
+	}
+	query += ` ORDER BY ` + strings.Join(keys, dir+", ") + dir + ` LIMIT ?`
+	rows, err := t.q.QueryContext(ctx, query, append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list agents: %w", err)
 	}
@@ -309,6 +339,44 @@ func (t agents) list(ctx context.Context, after string, limit int) (_ []*registr
 		return nil, fmt.Errorf("sqlite: list agents: %w", err)
 	}
 	return out, nil
+}
+
+// listWhere is q's filters as SQL conditions and their arguments.
+func listWhere(q registry.ListQuery) ([]string, []any) {
+	var where []string
+	var args []any
+	if len(q.States) > 0 {
+		where = append(where, "state IN (?"+strings.Repeat(", ?", len(q.States)-1)+")")
+		for _, s := range q.States {
+			args = append(args, string(s))
+		}
+	}
+	if q.ExcludeCancelled {
+		where = append(where, "cancelled = 0")
+	}
+	for _, bound := range []struct {
+		at   time.Time
+		cond string
+	}{
+		{q.CreatedSince, "created_at >= ?"},
+		{q.CreatedBefore, "created_at < ?"},
+		{q.TransitionedSince, "last_transition_at >= ?"},
+		{q.TransitionedBefore, "last_transition_at < ?"},
+	} {
+		if !bound.at.IsZero() {
+			where = append(where, bound.cond)
+			args = append(args, bound.at.UnixNano())
+		}
+	}
+	if q.Zone != "" {
+		where = append(where, "zone = ?")
+		args = append(args, q.Zone)
+	}
+	if q.RevocationReason != "" {
+		where = append(where, "state = 'REVOKED' AND cancelled = 0 AND revocation_reason = ?")
+		args = append(args, q.RevocationReason)
+	}
+	return where, args
 }
 
 // oneRow returns missing when res touched no row: an INSERT OR IGNORE that

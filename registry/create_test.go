@@ -195,7 +195,7 @@ func TestCreateWithDomain(t *testing.T) {
 		assert.ErrorIsf(t, err, registry.ErrInvalidDomain, "Create(%q)", domain)
 	}
 
-	all, err := store.ListAgents(context.Background(), "", 0)
+	all, err := store.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
 	assert.Len(t, all, 2, "nothing was stored for a refused request")
 }
@@ -264,7 +264,7 @@ func TestCreateRefusesBadKeys(t *testing.T) {
 	// The zero value, which is all a refused key leaves, is no key.
 	_, err = r.Create(context.Background(), registry.CreateRequest{})
 	assert.ErrorIs(t, err, registry.ErrInvalidOperationalKey)
-	all, err := store.ListAgents(context.Background(), "", 0)
+	all, err := store.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
 	assert.Empty(t, all, "nothing was stored for a refused key")
 }
@@ -309,7 +309,7 @@ func TestCreateChecksCapabilitiesURL(t *testing.T) {
 			assert.ErrorIs(t, err, registry.ErrInvalidCapabilitiesURL)
 		})
 	}
-	all, err := store.ListAgents(context.Background(), "", 0)
+	all, err := store.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
 	assert.Len(t, all, 5, "only the accepted URLs were stored")
 }
@@ -372,7 +372,7 @@ func TestCreateHonoursContext(t *testing.T) {
 	cancel()
 	_, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
 	assert.ErrorIs(t, err, context.Canceled)
-	all, err := store.ListAgents(context.Background(), "", 0)
+	all, err := store.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
 	assert.Empty(t, all)
 }
@@ -507,7 +507,7 @@ func TestCreateRefusesReservedNames(t *testing.T) {
 		assert.ErrorIsf(t, err, registry.ErrDomainReserved, "Create(%q)", domain)
 		assert.ErrorContains(t, err, why)
 	}
-	all, err := store.ListAgents(context.Background(), "", 0)
+	all, err := store.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
 	assert.Empty(t, all, "a reserved name stores nothing")
 
@@ -592,7 +592,7 @@ func TestCreateReportsProviderFailure(t *testing.T) {
 	_, err := r.Create(context.Background(), registry.CreateRequest{FQDN: "alice.agents.example.test", OperationalKey: key})
 	require.ErrorContains(t, err, "provider down")
 	assert.NotErrorIs(t, err, registry.ErrDomainOutsideZone)
-	all, err := store.ListAgents(context.Background(), "", 0)
+	all, err := store.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
 	assert.Empty(t, all)
 }

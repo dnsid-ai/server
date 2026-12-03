@@ -87,7 +87,7 @@ func TestStatusAndListRevokedWithIssuanceQueued(t *testing.T) {
 
 	status, err := r.Status(ctx, recordFQDN)
 	require.NoError(t, err)
-	statuses, err := r.List(ctx, "", 10)
+	statuses, err := r.List(ctx, registry.ListQuery{Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, statuses, 1)
 	for name, got := range map[string]*registry.AgentStatus{"status": status, "list": statuses[0]} {
@@ -141,7 +141,7 @@ func TestStatusAndListStraddleAReregistration(t *testing.T) {
 	reads := map[string]func(r *registry.Registry) (*registry.AgentStatus, error){
 		"status": func(r *registry.Registry) (*registry.AgentStatus, error) { return r.Status(ctx, recordFQDN) },
 		"list": func(r *registry.Registry) (*registry.AgentStatus, error) {
-			statuses, err := r.List(ctx, "", 0)
+			statuses, err := r.List(ctx, registry.ListQuery{States: []dnsidlog.AgentState{dnsidlog.AgentStateProvisioning}})
 			if err != nil || len(statuses) != 1 {
 				return nil, errors.Join(err, errors.New("the list does not hold one agent"))
 			}

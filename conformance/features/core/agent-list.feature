@@ -1,39 +1,71 @@
 Feature: agent-list
-  A registry lists the agents it holds a page at a time, which is how an
-  operator or the CLI's agent list reads them. A page carries an agents
-  list and, unless it is the last, a next_cursor that leads to the next
-  page; the cursor is opaque to the client. Each entry is the agent in
-  the shape the status route answers: fqdn, fqdn_display, stream_id,
-  state, cancelled, last_transition_at, created_at and record. A registry that has run this suite before
-  holds many agents, so the runner walks the pages until it finds the
-  one it registered, and gives up after two hundred pages.
+  A registry lists the registrations it holds a page at a time, which is
+  how an operator or the CLI's agent list finds agents by name, state,
+  zone or time. A row is one registration, in the shape the status
+  route answers: fqdn, fqdn_display, zone, stream_id, state, cancelled,
+  last_transition_at, created_at and record. With no state named, the
+  list holds the agents that have not ended and were not cancelled. A
+  page that is not the last carries a next_token, which the next request
+  sends back as next with the same query. The fqdn parameter starts the
+  first page at a name, so fqdn with limit 1 finds an agent when the
+  first row is that name.
 
   The list route is this server's reference contract, so the statuses
-  are its choices: 400 for a limit or cursor it cannot use. The error
-  code is not checked, since a second implementation might word it
-  differently.
+  are its choices: 400 for a limit, a token or a combination it cannot
+  use. The error code is not checked, since a second implementation
+  might word it differently.
 
   Background:
     Given the runner holds a fresh operational key
 
   @list-agents
-  Scenario: a registered agent is on a page of the list
+  Scenario: a registered agent is the first row from its name
     Given it has registered a managed agent with that key
-    When it reads the agent list a page at a time until it finds that agent
+    When it reads the agent list from that agent's name
     Then that agent is listed with state PROVISIONING
 
   @list-agents-page
-  Scenario: a page holds as many agents as asked and its cursor leads to the next
+  Scenario: a page holds as many agents as asked and its token leads to the next
     Given it has registered a managed agent with that key
     And it has registered a second managed agent with a fresh key
     When it reads the agent list with limit 1
-    Then the registry answers 200 with 1 agent and a next_cursor
+    Then the registry answers 200 with 1 agent and a next_token
     When it reads the next page of the agent list
     Then the registry answers 200 with agents other than the previous page's
 
-  @list-agents-bad-cursor
-  Scenario: a cursor the registry did not issue is refused
-    When it reads the agent list with the cursor "not-a-cursor"
+  @list-agents-sorted
+  Scenario: a page is in the order asked
+    Given it has registered a managed agent with that key
+    And it has registered a second managed agent with a fresh key
+    When it reads the agent list with "sort=created_at&order=desc"
+    Then the page is ordered by created_at desc
+
+  @list-agents-ended
+  Scenario: a cancelled agent is listed only when asked for
+    Given it has registered a managed agent with that key
+    When it cancels that agent
+    And it reads the agent list from that agent's name
+    Then that agent is not listed
+    When it reads the agent list from that agent's name with "state=REVOKED&include_cancelled=true"
+    Then that agent is listed with state REVOKED
+
+  @list-agents-bad-next
+  Scenario: a token the registry did not issue is refused
+    When it reads the agent list with "next=not-a-token"
+    Then the registry refuses with 400
+
+  @list-agents-next-other-query
+  Scenario: a token sent with another query is refused
+    Given it has registered a managed agent with that key
+    And it has registered a second managed agent with a fresh key
+    When it reads the agent list with limit 1
+    Then the registry answers 200 with 1 agent and a next_token
+    When it reads the next page of the agent list with "sort=created_at"
+    Then the registry refuses with 400
+
+  @list-agents-fqdn-time-sort
+  Scenario: a name to start at is refused under a time sort
+    When it reads the agent list with "fqdn=a.example&sort=created_at"
     Then the registry refuses with 400
 
   @list-agents-bad-limit
