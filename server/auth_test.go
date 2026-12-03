@@ -19,12 +19,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -162,14 +162,44 @@ func TestRoles(t *testing.T) {
 	}
 }
 
-// TestRouteRolesMatchContract checks routeRoles against the embedded
-// document, and that checkRoles refuses a table that lacks an operation.
-func TestRouteRolesMatchContract(t *testing.T) {
+// TestRouteRoles reads the roles from a document: an operation under /v2
+// needs the role its x-dnsid-role names, or user when it names none, and a
+// role that is neither admin nor user is an error. In the embedded document
+// every operation needs user.
+func TestRouteRoles(t *testing.T) {
+	load := func(role string) *openapi3.T {
+		doc := `{"openapi": "3.0.3", "info": {"title": "t", "version": "0"}, "paths": {
+			"/health": {"get": {"responses": {"200": {"description": "ok"}}}},
+			"/v2/agent/{fqdn}/reject": {"post": {` + role + `"responses": {"200": {"description": "ok"}}}},
+			"/v2/agent": {"get": {"responses": {"200": {"description": "ok"}}}}}}`
+		spec, err := openapi3.NewLoader().LoadFromData([]byte(doc))
+		require.NoError(t, err)
+		return spec
+	}
+
+	roles, err := routeRoles(load(`"x-dnsid-role": "admin", `))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]Role{
+		"POST /v2/agent/{fqdn}/reject": RoleAdmin,
+		"GET /v2/agent":                RoleUser,
+		"/v2":                          RoleUser,
+		"/v2/":                         RoleUser,
+		"GET /metrics":                 RoleUser,
+	}, roles)
+
+	roles, err = routeRoles(load(""))
+	require.NoError(t, err)
+	assert.Equal(t, RoleUser, roles["POST /v2/agent/{fqdn}/reject"])
+
+	_, err = routeRoles(load(`"x-dnsid-role": "root", `))
+	assert.ErrorContains(t, err, "POST /v2/agent/{fqdn}/reject")
+
 	spec, err := generated.GetSpec()
 	require.NoError(t, err)
-	require.NoError(t, checkRoles(spec, routeRoles))
-
-	missing := maps.Clone(routeRoles)
-	delete(missing, "POST /v2/agent/{fqdn}/revoke")
-	assert.ErrorContains(t, checkRoles(spec, missing), "POST /v2/agent/{fqdn}/revoke")
+	roles, err = routeRoles(spec)
+	require.NoError(t, err)
+	assert.Len(t, roles, 12, "nine operations under /v2, the prefix, the catch-all and /metrics")
+	for pattern, role := range roles {
+		assert.Equalf(t, RoleUser, role, "%s", pattern)
+	}
 }

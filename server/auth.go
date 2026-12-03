@@ -23,9 +23,8 @@ import (
 )
 
 // Role is what a Principal may do. There is one tenant, so a role is the
-// whole of a principal's authority, checked against the route's role in
-// routeRoles: RoleAdmin reaches every route and RoleUser every route that
-// does not need admin.
+// whole of a principal's authority: RoleAdmin reaches every route and
+// RoleUser every route that does not need admin (see routeRoles).
 type Role string
 
 // The roles of the token authenticator's two tokens.
@@ -68,38 +67,33 @@ func (denyAll) Authenticate(*http.Request) (*Principal, error) { return nil, nil
 // apiPrefix is the path under which every request needs a principal.
 const apiPrefix = "/v2"
 
-// routeRoles is the role each route behind the authenticator needs, by
-// its ServeMux pattern. New panics unless it names every /v2 operation of
-// the contract.
-var routeRoles = map[string]Role{
-	"GET /v2/agent":                              RoleUser,
-	"POST /v2/agent":                             RoleUser,
-	"GET /v2/agent/{fqdn}/status":                RoleUser,
-	"POST /v2/agent/{fqdn}/revoke":               RoleUser,
-	"POST /v2/agent/{fqdn}/cancel":               RoleUser,
-	"POST /v2/agent/{fqdn}/retire":               RoleUser,
-	"GET /v2/agent/{fqdn}/prepare/issuance":      RoleUser,
-	"POST /v2/agent/{fqdn}/prepare/key-rotation": RoleUser,
-	"POST /v2/agent/{fqdn}/events":               RoleUser,
-	apiPrefix:                                    RoleUser,
-	apiPrefix + "/":                              RoleUser,
-	"GET " + metricsPath:                         RoleUser,
-}
+// roleExtension is the member of an operation in api/openapi.yaml that
+// names a role other than user, such as "x-dnsid-role: admin".
+const roleExtension = "x-dnsid-role"
 
-// checkRoles returns an error unless roles names every /v2 operation of
-// spec.
-func checkRoles(spec *openapi3.T, roles map[string]Role) error {
+// routeRoles returns the role each route behind the authenticator needs,
+// by its ServeMux pattern: each /v2 operation of spec as its roleExtension
+// names it, user when it names none, and user for the routes outside the
+// document. It returns an error for a roleExtension that is not admin or
+// user.
+func routeRoles(spec *openapi3.T) (map[string]Role, error) {
+	roles := map[string]Role{apiPrefix: RoleUser, apiPrefix + "/": RoleUser, "GET " + metricsPath: RoleUser}
 	for path, item := range spec.Paths.Map() {
 		if !underAPI(path) {
 			continue
 		}
-		for method := range item.Operations() {
-			if _, ok := roles[method+" "+path]; !ok {
-				return fmt.Errorf("no role for the contract route %s %s", method, path)
+		for method, op := range item.Operations() {
+			role := RoleUser
+			if v, ok := op.Extensions[roleExtension]; ok {
+				s, _ := v.(string)
+				if role = Role(s); role != RoleAdmin && role != RoleUser {
+					return nil, fmt.Errorf("%s %s: %s %v is neither admin nor user", method, path, roleExtension, v)
+				}
 			}
+			roles[method+" "+path] = role
 		}
 	}
-	return nil
+	return roles, nil
 }
 
 // allows reports whether a principal with role may use a route that
