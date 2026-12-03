@@ -123,7 +123,7 @@ func activateAgent(t *testing.T, h http.Handler, r *registry.Registry) []byte {
 	return entry
 }
 
-func errorCode(t *testing.T, raw []byte) string {
+func codeOf(t *testing.T, raw []byte) string {
 	t.Helper()
 	return errorBody(t, raw).Error
 }
@@ -208,7 +208,7 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		require.Equal(t, http.StatusOK, status)
 		status, body := lifecycle(t, h, "revoke", revokeBody("keyCompromise"))
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, "wrong_state", errorCode(t, body))
+		assert.Equal(t, "wrong_state", codeOf(t, body))
 	})
 	t.Run("a reason outside the contract", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
@@ -232,44 +232,38 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		require.NoError(t, store.UpdateAgent(t.Context(), agent))
 		status, body := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, "wrong_state", errorCode(t, body))
+		assert.Equal(t, "wrong_state", codeOf(t, body))
 	})
 	t.Run("cancel an issued agent", func(t *testing.T) {
 		h, r, _ := issuanceServer(t, openTLog(t))
 		activateAgent(t, h, r)
 		status, body := lifecycle(t, h, "cancel", "")
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, "wrong_state", errorCode(t, body))
+		assert.Equal(t, "wrong_state", codeOf(t, body))
 		assert.Contains(t, errorBody(t, body).Message, "revoke or retire")
 		assert.Equal(t, generated.AgentStateACTIVE, agentStatus(t, h).State)
 	})
 	t.Run("waits for the ISSUANCE append, busy when the request ends first", func(t *testing.T) {
-		busy := func(t *testing.T, codes ErrorCodes) *dnsid.RegistryAPIError {
-			l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 2), release: make(chan struct{})}
-			h, r, _ := issuanceServerWith(t, l, codes)
-			prepared, lr := prepare(t, h)
-			resp, _ := postEntry(t, h, issuanceFQDN, "events", countersign(t, lr, prepared))
-			require.Equal(t, http.StatusAccepted, resp.StatusCode)
-			runRegistry(t, r)
-			<-l.started
-			ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-			defer cancel()
-			resp, body := lifecycleResponse(t, ended, h, "revoke", revokeBody("cessationOfOperation"))
+		l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 2), release: make(chan struct{})}
+		h, r, _ := issuanceServer(t, l)
+		prepared, lr := prepare(t, h)
+		resp, _ := postEntry(t, h, issuanceFQDN, "events", countersign(t, lr, prepared))
+		require.Equal(t, http.StatusAccepted, resp.StatusCode)
+		runRegistry(t, r)
+		<-l.started
+		ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		resp, body := lifecycleResponse(t, ended, h, "revoke", revokeBody("cessationOfOperation"))
 
-			waited := make(chan int)
-			go func() {
-				status, _ := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
-				waited <- status
-			}()
-			close(l.release)
-			assert.Equal(t, http.StatusOK, <-waited, "a revoke waits for the append and goes on")
-			assert.Equal(t, generated.AgentStateREVOKED, agentStatus(t, h).State)
-			return sdkError(t, resp.StatusCode, body)
-		}
-		assertRetrySame(t, busy(t, ErrorCodes{}), http.StatusServiceUnavailable, "submission_busy", dnsid.SubmissionStatePending)
-		t.Run("legacy", func(t *testing.T) {
-			assertRetrySame(t, busy(t, legacyCodes(t)), http.StatusServiceUnavailable, "TLOG_SUBMISSION_BUSY", dnsid.SubmissionStatePending)
-		})
+		waited := make(chan int)
+		go func() {
+			status, _ := lifecycle(t, h, "revoke", revokeBody("cessationOfOperation"))
+			waited <- status
+		}()
+		close(l.release)
+		assert.Equal(t, http.StatusOK, <-waited, "a revoke waits for the append and goes on")
+		assert.Equal(t, generated.AgentStateREVOKED, agentStatus(t, h).State)
+		assertRetrySame(t, sdkError(t, resp.StatusCode, body), http.StatusServiceUnavailable, "submission_busy", dnsid.SubmissionStatePending)
 	})
 	t.Run("pending ISSUANCE the log cannot append", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}
@@ -411,11 +405,11 @@ func TestBusyWhileHeld(t *testing.T) {
 		raw, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
-		assert.Equal(t, "submission_busy", errorCode(t, raw))
+		assert.Equal(t, "submission_busy", codeOf(t, raw))
 	})
 	t.Run("cancel", func(t *testing.T) {
 		resp, body := lifecycleResponse(t, ended(t), h, "cancel", "")
 		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
-		assert.Equal(t, "submission_busy", errorCode(t, body))
+		assert.Equal(t, "submission_busy", codeOf(t, body))
 	})
 }

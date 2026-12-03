@@ -67,10 +67,10 @@ func TestRetireRoute(t *testing.T) {
 	t.Run("revoke and cancel are refused", func(t *testing.T) {
 		status, body := lifecycle(t, h, "revoke", revokeBody("keyCompromise"))
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, "wrong_state", errorCode(t, body))
+		assert.Equal(t, "wrong_state", codeOf(t, body))
 		status, body = lifecycle(t, h, "cancel", "")
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, "wrong_state", errorCode(t, body))
+		assert.Equal(t, "wrong_state", codeOf(t, body))
 	})
 }
 
@@ -80,7 +80,7 @@ func TestRetireRouteRefuses(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
 		status, body := lifecycle(t, h, "retire", "")
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, "wrong_state", errorCode(t, body))
+		assert.Equal(t, "wrong_state", codeOf(t, body))
 		assert.Contains(t, errorBody(t, body).Message, "retire needs an ACTIVE agent")
 	})
 	t.Run("revoked", func(t *testing.T) {
@@ -90,7 +90,7 @@ func TestRetireRouteRefuses(t *testing.T) {
 		require.Equal(t, http.StatusOK, status)
 		status, body := lifecycle(t, h, "retire", "")
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, "wrong_state", errorCode(t, body))
+		assert.Equal(t, "wrong_state", codeOf(t, body))
 	})
 	t.Run("unknown agent", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))
@@ -112,7 +112,7 @@ func TestRetireRouteRefuses(t *testing.T) {
 		defer cancel()
 		resp, body := lifecycleResponse(t, ended, h, "retire", "")
 		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
-		assert.Equal(t, "submission_busy", errorCode(t, body))
+		assert.Equal(t, "submission_busy", codeOf(t, body))
 
 		waited := make(chan int)
 		go func() {
@@ -132,7 +132,7 @@ func TestRetireRouteRefuses(t *testing.T) {
 		l.findErr = assert.AnError
 		status, body := lifecycle(t, h, "retire", "")
 		assert.Equal(t, http.StatusConflict, status)
-		assert.Equal(t, "wrong_state", errorCode(t, body))
+		assert.Equal(t, "wrong_state", codeOf(t, body))
 		assert.Equal(t, generated.AgentStatePROVISIONING, agentStatus(t, h).State, "nothing changed")
 	})
 }

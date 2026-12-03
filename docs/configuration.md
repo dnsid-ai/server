@@ -33,7 +33,6 @@ The top level is closed. A field that is not in the following table fails the st
 | `external_url` | `https://<zone>` | The origin address written into the `_dnsid` records for the HTTP endpoints directed at this server: every agent's status document (`su`) and the log (`lr`), such as `https://registry.example.com`. Every agent's name is also pointed at its host by the address record the registry publishes. An absolute `https` URL with a host and nothing else; `http` is refused, since the draft requires `su` over HTTPS and a relying party rejects a record without it. The loader takes any string, the server checks the form at start. See [The record's hosts](#the-records-hosts). |
 | `zone_cache_ttl` | `1m` | How long the registry keeps the DNS provider's answer about whether a zone exists, positive or negative, as a duration such as `30s`. See [Managed zones](#managed-zones). |
 | `resume_interval` | `1m` | The time between two runs of the resume pending process, which retries the log entries the pending-entry journal holds and writes the warning lines, as a duration such as `30s`; a negative one fails the start. Each acknowledged submit is appended at once, not on this interval. See [The `tlog` block](#the-tlog-block). |
-| `error_codes` | `default` | The error code profile: `default`, `legacy`, or the path of a YAML file mapping keys to error codes, relative to `data` unless absolute. See [Error codes](#error-codes). |
 | `log_format` | `json` | How the server writes its log to standard error: `json`, one JSON object per line, or `text`, one line of `key=value` pairs. Any other value fails the start naming the field. The no-file profile writes JSON. The start line names the format as `log_format`. See [Failures in the log](#failures-in-the-log). |
 | `max_request_bytes` | `1048576` (1 MiB) | The largest request body, in bytes, on every route. `0` means the default; a negative value fails the start. See [Request size](#request-size). |
 | `store` | the sqlite plugin | The registry's store. See [Blocks](#blocks). |
@@ -72,57 +71,6 @@ Every record's `lr` names this server's transparency log by its scope and its UR
 An agent's records are published into its zone through the DNS provider after its ISSUANCE entry is in the pending-entry journal, and withdrawn after it is retired or revoked. Registration writes nothing to DNS. The resume pending process writes what the stored state calls for, the records or none, after the store moves and before the log walk. It repeats the write on every run until the provider takes it, and no store transaction calls the provider. A provider failure is logged on the entry's warning line and never fails a submit, a revoke or a retire. The status route's `dns` reports where the records stand: `none` before anything is written, `pending` until the resume pending process has finished the agent's entries and its DNS write, then `published` or `withdrawn`.
 
 Two records go under the name: the signed `_dnsid` TXT record at `_dnsid.<fqdn>`, and the address record at `<fqdn>` itself, an `A` or `AAAA` when the external URL's host is an IP literal and a `CNAME` when it is a name, both with a TTL of five minutes. The address record is what makes a name under a zone the registry has just started holding resolve to the front end that serves the agent's documents, with nothing added by hand. Its target is the host of `external_url`: the one front end that reaches the API is where the agents' names go too, since the server serves each agent's operational key document on the agent's own name. An operator who needs an `A` record rather than a `CNAME`, as a name at a zone apex does, gives `external_url` an IP literal, `https://192.0.2.10`, which dnsid-go accepts in `su`. For an agent at a zone apex the `A` or `AAAA` sits beside the zone's SOA and NS, where a `CNAME` cannot, so an external URL whose host is a name refuses the apex (see [Managed zones](#managed-zones)).
-
-## Error codes
-
-Every refusal the server answers has an error code, the `error` member of the body, which a client matches on; the `message` beside it is for a person. Each kind of refusal has a stable key, and an error code profile maps every key to the error code the server answers. The `error_codes` field names the profile: a built-in one, or the path of a YAML file. The codes the [API surface](surface.md) and the conformance suites name are the `default` profile's, so a server running another profile fails the scenarios that check a respelt code, on purpose.
-
-Two profiles are built in:
-
-- `default`: this server's own codes, in lower case. A file with no `error_codes` field runs it, as does the no-file profile.
-- `legacy`: the `default` codes with the three this server sends that dnsid-go v0.40.0 classifies a submission by in dnsid-go's spelling. Under `default`, dnsid-go retries the 503 `submission_busy` with the same bytes: v0.40.0 reads it by its status as an indeterminate submission, and v0.49.0 by its code as a pending one. Under `legacy`, it reads `TLOG_SUBMISSION_BUSY` as a pending one and retries them too. The other two codes it classifies the same way under both, by status under `default` and by name under `legacy`. The busy key answers on the registration, revoke, cancel and retire routes as well as the events route, so those routes follow.
-
-To switch a server to `legacy`, add one line to its file:
-
-```yaml
-error_codes: legacy
-```
-
-A file of your own is a YAML map from key to error code:
-
-```yaml
-entry_busy: SUBMISSION_BUSY
-tlog_unavailable: LOG_UNAVAILABLE
-```
-
-A name other than `default` or `legacy` is a path, read at start. A relative path is read under `data`, so `error_codes: error-codes.yaml` reads `/data/error-codes.yaml` by default; an absolute path is read as written, such as a file mounted read-only beside the configuration file. The start fails when the file names a key that is not in the following table, or maps a key to an empty code. It also fails when two keys map to the same code, a key the file leaves out included, since a client could not tell those two refusals apart. A key the file leaves out takes the `default` profile's code, and the start line is preceded by one warning naming every such key. The start line names the profile as `error_codes=`.
-
-| Key | `default` | `legacy` | Status | When |
-|---|---|---|---|---|
-| `self_managed_disabled` | `self_managed_disabled` | the same | 403 | A registration that is not managed. |
-| `invalid_domain` | `invalid_domain` | the same | 400 | A registration whose domain is not a DNS name. |
-| `domain_outside_zone` | `domain_outside_zone` | the same | 400 | A registration whose domain no held zone covers. |
-| `domain_reserved` | `domain_reserved` | the same | 400 | A registration for the entity or the external URL's host. |
-| `apex_needs_address` | `apex_needs_address` | the same | 400 | A zone apex registration while the external URL's host is a name. |
-| `invalid_public_key` | `invalid_public_key` | the same | 400 | A registration or key rotation with no key or one that is not an operational key. |
-| `invalid_capabilities_url` | `invalid_capabilities_url` | the same | 400 | A `capabilities_url` the record's `cu` tag cannot carry. |
-| `agent_exists` | `agent_exists` | the same | 409 | A registration of a name already taken. |
-| `not_found` | `not_found` | the same | 404 | An agent, document, tile or route that does not exist. |
-| `method_not_allowed` | `method_not_allowed` | the same | 405 | A method other than GET on a document or the log's read routes, or a method a route under `/v2` does not take. |
-| `bad_request` | `bad_request` | the same | 400 | A request the document or the route refuses, such as an entry over the size limit or an unknown revocation reason. |
-| `invalid_cursor` | `invalid_cursor` | the same | 400 | An agent list `next` that is not a token or was issued for another sort, order or filters. |
-| `wrong_state` | `wrong_state` | the same | 409 | A request the agent's state does not allow. |
-| `invalid_entry` | `invalid_entry` | `TLOG_INVALID_ENTRY` | 422 | A submitted body that is not a log entry the route takes. |
-| `preparation_mismatch` | `preparation_mismatch` | `TLOG_PREPARATION_MISMATCH` | 422 | An entry whose domain, `gi`, `ek` or `ku` is not the agent's, the entity's, the entity key or the registered key, or other bytes than the entry already submitted. |
-| `signature_invalid` | `signature_invalid` | the same | 422 | An entry without a valid operational countersignature. |
-| `entry_busy` | `submission_busy` | `TLOG_SUBMISSION_BUSY` | 503 | A registration, submit, revoke, cancel or retire whose request ended while it waited for another call holding the agent; the route waits with no deadline, so the answer usually reaches no one. |
-| `tlog_unavailable` | `tlog_unavailable` | the same | 503 | No transparency log, or one that did not answer. |
-| `unauthorized` | `unauthorized` | the same | 401 | A `/v2` request with no credential the authenticator accepts. |
-| `internal` | `internal` | the same | 500 | A fault in a handler. |
-| `internal_server_error` | `internal_server_error` | the same | 500 | A request the validator could not check. |
-| `request_too_large` | `request_too_large` | the same | 413 | A request whose body is over `max_request_bytes`. |
-
-`internal_server_error` and `internal` are both 500: the first is the request validator's, for a request it could not check against the embedded document, and the second a handler's fault.
 
 ## Request size
 

@@ -35,7 +35,7 @@ import (
 // for the host.
 type hostRouter struct {
 	registry *registry.Registry
-	codes    ErrorCodes
+	errs     errorLog
 	api      http.Handler
 	agent    http.Handler
 }
@@ -55,7 +55,7 @@ func (h *hostRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, registry.ErrAgentNotFound):
 		h.api.ServeHTTP(w, r)
 	default:
-		h.codes.responseError(w, r, err)
+		h.errs.responseError(w, r, err)
 	}
 }
 
@@ -116,5 +116,5 @@ func (s *server) noDocument(w http.ResponseWriter, r *http.Request) {
 	if agent, ok := agentFrom(r.Context()); ok {
 		host = agent.FQDN
 	}
-	writeJSON(w, http.StatusNotFound, s.codes.body(keyNotFound, fmt.Sprintf("no such document on %s", host)))
+	writeJSON(w, http.StatusNotFound, apiError(codeNotFound, fmt.Sprintf("no such document on %s", host)))
 }

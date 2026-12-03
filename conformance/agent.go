@@ -27,13 +27,6 @@ import (
 	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
-// codeSelfManagedDisabled is the registry's stable code for a registration
-// it refuses because the agent would host its own documents. A target
-// that answers it lacks what the scenario needs, so the scenario is
-// skipped, as conformance.md says. On any other route the code means
-// nothing and the refusal is a plain failure.
-const codeSelfManagedDisabled = "self_managed_disabled"
-
 // apiError is the one error shape of the reference API: a stable code
 // under "error" and a message.
 type apiError struct {

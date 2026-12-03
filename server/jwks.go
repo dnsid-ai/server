@@ -65,7 +65,7 @@ func (s *server) operationalKeyDocument(w http.ResponseWriter, r *http.Request) 
 // reaches the API, the entity's among them.
 func (s *server) entityKeyDocument(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Registry == nil {
-		s.codes.responseError(w, r, errNoRegistry)
+		s.errs.responseError(w, r, errNoRegistry)
 		return
 	}
 	s.keyDocument(w, r, "entity", s.deps.Registry.EntityKey())
@@ -77,7 +77,7 @@ func (s *server) entityKeyDocument(w http.ResponseWriter, r *http.Request) {
 func (s *server) keyDocument(w http.ResponseWriter, r *http.Request, which string, key registry.PublicJWK) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
-		writeJSON(w, http.StatusMethodNotAllowed, s.codes.body(keyMethodNotAllowed,
+		writeJSON(w, http.StatusMethodNotAllowed, apiError(codeMethodNotAllowed,
 			"the "+which+" key document is read with GET"))
 		return
 	}

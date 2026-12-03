@@ -64,7 +64,7 @@ func (s *server) CancelAgent(ctx context.Context, req generated.CancelAgentReque
 func (s *server) refuseLifecycle(err error, fqdn, what string) (generated.RevokeAgentResponseObject, error) {
 	var transition *registry.TransitionError
 	wrongState := func(message string) (generated.RevokeAgentResponseObject, error) {
-		return generated.RevokeAgent409JSONResponse{LifecycleConflictJSONResponse: generated.LifecycleConflictJSONResponse(s.codes.body(keyWrongState, message))}, nil
+		return generated.RevokeAgent409JSONResponse{LifecycleConflictJSONResponse: generated.LifecycleConflictJSONResponse(apiError(codeWrongState, message))}, nil
 	}
 	switch {
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
@@ -91,7 +91,7 @@ func (s *server) refuseLifecycle(err error, fqdn, what string) (generated.Revoke
 // busy is the 503 a request gets when it ends while another call holds
 // the agent.
 func (s *server) busy() generated.BusyJSONResponse {
-	return generated.BusyJSONResponse(s.codes.body(keyEntryBusy, "another call holds this agent; retry"))
+	return generated.BusyJSONResponse(apiError(codeSubmissionBusy, "another call holds this agent; retry"))
 }
 
 // cancelRefusal answers a refused cancel with the revoke route's answer:

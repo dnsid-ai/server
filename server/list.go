@@ -61,22 +61,22 @@ func (s *server) ListAgents(ctx context.Context, req generated.ListAgentsRequest
 	}
 	q, err := listQuery(req.Params)
 	if err != nil {
-		return generated.ListAgents400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(s.codes.body(keyBadRequest, err.Error()))}, nil
+		return generated.ListAgents400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(apiError(codeBadRequest, err.Error()))}, nil
 	}
 	limit := defaultListLimit
 	if req.Params.Limit != nil {
 		limit = *req.Params.Limit
 	}
 	if limit < 1 || limit > maxListLimit {
-		return generated.ListAgents400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(s.codes.body(
-			keyBadRequest, fmt.Sprintf("limit %d is not between 1 and %d", limit, maxListLimit),
+		return generated.ListAgents400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(apiError(
+			codeBadRequest, fmt.Sprintf("limit %d is not between 1 and %d", limit, maxListLimit),
 		))}, nil
 	}
 	hash := queryHash(q)
 	if req.Params.Next != nil {
 		if q.After, err = decodeNext(*req.Params.Next, hash, q.Sort); err != nil {
-			return generated.ListAgents400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(s.codes.body(
-				keyInvalidCursor, "next is not a token, or was issued for another sort, order or filters; send the same query without fqdn, or start from the first page",
+			return generated.ListAgents400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(apiError(
+				codeInvalidCursor, "next is not a token, or was issued for another sort, order or filters; send the same query without fqdn, or start from the first page",
 			))}, nil
 		}
 	}

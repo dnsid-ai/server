@@ -17,9 +17,7 @@ Feature: tlog-key-rotation
   the agent's stream, its timestamps included, 409 wrong_state for an
   agent that is not ACTIVE, an entry prepared from a chain that has
   moved on or one the stream has moved past, and 404 not_found for a
-  name it does not hold. The codes are the server's default profile; a
-  server configured with another error_codes profile fails the scenarios
-  whose codes it respells, on purpose.
+  name it does not hold.
 
   Background:
     Given the runner holds a fresh operational key

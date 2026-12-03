@@ -37,9 +37,7 @@ Feature: tlog-issuance
   it, or one the agent built itself, which lacks the entity's signature;
   422 preparation_mismatch for an entry whose fields name another agent
   or key; 422 invalid_entry for a body that is not a log entry of the
-  agent's stream at all. The codes are the server's default profile; a
-  server configured with another error_codes profile fails the scenarios
-  whose codes it respells, on purpose.
+  agent's stream at all.
 
   Background:
     Given the runner holds a fresh operational key

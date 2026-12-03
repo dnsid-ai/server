@@ -79,14 +79,9 @@ func (l *heldLog) Append(ctx context.Context, entry []byte) (uint64, error) {
 const issuanceFQDN = "abababababababab.agents.example.test"
 
 // issuanceServer is a server over a registry with a fresh entity key and
-// the given log, with one agent registered in PROVISIONING.
-func issuanceServer(t *testing.T, l issuanceLog) (http.Handler, *registry.Registry, *sqlite.Store) {
-	t.Helper()
-	return issuanceServerWith(t, l, ErrorCodes{})
-}
-
-// issuanceServerWith is issuanceServer answering with the profile codes.
-func issuanceServerWith(t *testing.T, l issuanceLog, codes ErrorCodes, journals ...registry.Journal) (http.Handler, *registry.Registry, *sqlite.Store) {
+// the given log, with one agent registered in PROVISIONING. A journal,
+// when given, replaces the registry's default.
+func issuanceServer(t *testing.T, l issuanceLog, journals ...registry.Journal) (http.Handler, *registry.Registry, *sqlite.Store) {
 	t.Helper()
 	store, err := sqlite.Open(sqlite.Memory)
 	require.NoError(t, err)
@@ -101,7 +96,7 @@ func issuanceServerWith(t *testing.T, l issuanceLog, codes ErrorCodes, journals 
 	}
 	r, err := newWithDefaults(t, store, opts)
 	require.NoError(t, err)
-	h := New(Deps{Authenticator: anonymous, Registry: r, TransparencyLog: l, ErrorCodes: codes})
+	h := New(Deps{Authenticator: anonymous, Registry: r, TransparencyLog: l})
 	require.Equal(t, issuanceFQDN, registerAgent(t, h))
 	return h, r, store
 }
@@ -397,63 +392,41 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 		refused(t, resp, body, http.StatusConflict, "wrong_state")
 	})
 
-	t.Run("events under legacy", func(t *testing.T) {
-		h, _, _ := issuanceServerWith(t, openTLog(t), legacyCodes(t))
-		prepared, lr := prepare(t, h)
-		other := otherEntity(t, countersign(t, lr, prepared))
-		for body, code := range map[string]string{`{}`: "TLOG_INVALID_ENTRY", string(other): "TLOG_PREPARATION_MISMATCH"} {
-			e := submitRefused(t, h, []byte(body))
-			assert.Equal(t, http.StatusUnprocessableEntity, e.StatusCode)
-			assert.Equal(t, code, e.Code)
-			assert.False(t, e.RetrySameEntry(), code)
-			assert.Equal(t, dnsid.SubmissionStateRejected, e.SubmissionState(), code)
-		}
-	})
-
 	t.Run("events while the agent is held and during the append", func(t *testing.T) {
-		run := func(t *testing.T, codes ErrorCodes) *dnsid.RegistryAPIError {
-			l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 1), release: make(chan struct{})}
-			j := &heldJournal{Journal: registry.NewMemoryJournal(), started: make(chan struct{}, 1), release: make(chan struct{})}
-			h, r, _ := issuanceServerWith(t, l, codes, j)
-			resp, prepared := getPrepared(t, h, issuanceFQDN)
-			require.Equal(t, http.StatusOK, resp.StatusCode)
-			entry := countersign(t, entryLR(t, prepared), prepared)
+		l := &heldLog{Log: openTLog(t), started: make(chan struct{}, 1), release: make(chan struct{})}
+		j := &heldJournal{Journal: registry.NewMemoryJournal(), started: make(chan struct{}, 1), release: make(chan struct{})}
+		h, r, _ := issuanceServer(t, l, j)
+		resp, prepared := getPrepared(t, h, issuanceFQDN)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		entry := countersign(t, entryLR(t, prepared), prepared)
 
-			first := make(chan int)
-			go func() {
-				resp, _ := postEntry(t, h, issuanceFQDN, "events", entry)
-				first <- resp.StatusCode
-			}()
-			<-j.started
-			ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-			defer cancel()
-			resp, body := postEntryWith(t, ended, h, issuanceFQDN, "events", entry)
-			busy := sdkError(t, resp.StatusCode, body)
-			waited := make(chan int)
-			go func() {
-				resp, _ := postEntry(t, h, issuanceFQDN, "events", entry)
-				waited <- resp.StatusCode
-			}()
-			close(j.release)
-			require.Equal(t, http.StatusAccepted, <-first)
-			assert.Equal(t, http.StatusAccepted, <-waited, "a submit waits for the agent, then answers the bytes journaled")
+		first := make(chan int)
+		go func() {
+			resp, _ := postEntry(t, h, issuanceFQDN, "events", entry)
+			first <- resp.StatusCode
+		}()
+		<-j.started
+		ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		resp, body := postEntryWith(t, ended, h, issuanceFQDN, "events", entry)
+		assertRetrySame(t, sdkError(t, resp.StatusCode, body), http.StatusServiceUnavailable, "submission_busy", dnsid.SubmissionStatePending)
+		waited := make(chan int)
+		go func() {
+			resp, _ := postEntry(t, h, issuanceFQDN, "events", entry)
+			waited <- resp.StatusCode
+		}()
+		close(j.release)
+		require.Equal(t, http.StatusAccepted, <-first)
+		assert.Equal(t, http.StatusAccepted, <-waited, "a submit waits for the agent, then answers the bytes journaled")
 
-			runRegistry(t, r)
-			<-l.started
-			resp, body = postEntry(t, h, issuanceFQDN, "events", entry)
-			assert.Equalf(t, http.StatusAccepted, resp.StatusCode, "the same bytes during the append; body: %s", body)
-			close(l.release)
-			waitLogged(t, h)
-			resp, body = postEntry(t, h, issuanceFQDN, "events", entry)
-			assert.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-			return busy
-		}
-
-		assertRetrySame(t, run(t, ErrorCodes{}), http.StatusServiceUnavailable, "submission_busy", dnsid.SubmissionStatePending)
-
-		t.Run("legacy", func(t *testing.T) {
-			assertRetrySame(t, run(t, legacyCodes(t)), http.StatusServiceUnavailable, "TLOG_SUBMISSION_BUSY", dnsid.SubmissionStatePending)
-		})
+		runRegistry(t, r)
+		<-l.started
+		resp, body = postEntry(t, h, issuanceFQDN, "events", entry)
+		assert.Equalf(t, http.StatusAccepted, resp.StatusCode, "the same bytes during the append; body: %s", body)
+		close(l.release)
+		waitLogged(t, h)
+		resp, body = postEntry(t, h, issuanceFQDN, "events", entry)
+		assert.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	})
 
 	t.Run("events while the log does not answer", func(t *testing.T) {
@@ -533,14 +506,6 @@ func sdkError(t *testing.T, status int, body []byte) *dnsid.RegistryAPIError {
 	return e
 }
 
-// submitRefused submits entry to the events route and returns the
-// refusal as sdkError reads it.
-func submitRefused(t *testing.T, h http.Handler, entry []byte) *dnsid.RegistryAPIError {
-	t.Helper()
-	resp, body := postEntry(t, h, issuanceFQDN, "events", entry)
-	return sdkError(t, resp.StatusCode, body)
-}
-
 // assertRetrySame checks that dnsid-go classifies e as a submission to
 // retry with the same bytes, in state.
 func assertRetrySame(t *testing.T, e *dnsid.RegistryAPIError, status int, code string, state dnsid.SubmissionState) {
@@ -601,7 +566,7 @@ func TestSubmitKeyRotationRoute(t *testing.T) {
 
 	resp, body = postEntry(t, h, issuanceFQDN, "events", issuance)
 	assert.Equal(t, http.StatusConflict, resp.StatusCode, "the ISSUANCE once the stream has moved past it")
-	assert.Equal(t, "wrong_state", errorCode(t, body))
+	assert.Equal(t, "wrong_state", codeOf(t, body))
 	assert.Contains(t, errorBody(t, body).Message, "moved past this entry")
 }
 

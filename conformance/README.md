@@ -118,7 +118,7 @@ The tag, `@record-published`, is the name `--tags` selects and the reports use. 
 |---|---|
 | PASS | Every step passed. |
 | FAIL | A step failed. The report names the step and what came back, for example `POST /v2/agent returned HTTP 200 with no error code in the body, want 201`. |
-| SKIPPED | The target said, with a stable error code such as `self_managed_disabled`, that it does not offer what the scenario needs. There is no separate PRECONDITION status; a precondition shows up as a skip that carries its code. |
+| SKIPPED | The run lacks something the scenario needs, such as `--token` or `--apex-zone`. There is no separate PRECONDITION status; a precondition shows up as a skip that says what is missing. |
 | NOT RUN | `--stop-on-failure` stopped the run before this scenario. |
 
 A failure whose error starts `target_unreachable` means the runner could not reach the target at all. That happens when the name did not resolve, nothing accepted the connection, or the target did not answer in time. Any other failure is a fault in the target.

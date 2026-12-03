@@ -288,8 +288,7 @@ type CreateAgentRequest struct {
 	// Without it the registry assigns a name under its default zone.
 	Fqdn *string `json:"fqdn,omitempty"`
 
-	// PublicKey The operational public key as a JWK. A request without one is
-	// 400 `invalid_public_key`.
+	// PublicKey The operational public key as a JWK.
 	//
 	// This server accepts a public Ed25519 key (`kty` OKP, `crv`
 	// Ed25519) whose point is canonical and not of small order. The
@@ -297,7 +296,7 @@ type CreateAgentRequest struct {
 	// `alg` must be `EdDSA`, `use` must be `sig`, and `key_ops` must
 	// include `verify`. The key is stored and served as sent, with `kid`
 	// and the rest of its members.
-	PublicKey *map[string]interface{} `json:"public_key,omitempty"`
+	PublicKey map[string]interface{} `json:"public_key"`
 }
 
 // DNSState Where the agent's records stand in DNS. `none` before anything was

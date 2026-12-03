@@ -37,10 +37,10 @@ func (s *server) PrepareKeyRotation(ctx context.Context, req generated.PrepareKe
 		return nil, errNoRegistry
 	}
 	invalidKey := func(err error) (generated.PrepareKeyRotationResponseObject, error) {
-		return generated.PrepareKeyRotation400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(s.codes.body(keyInvalidPublicKey, err.Error()))}, nil
+		return generated.PrepareKeyRotation400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(apiError(codeInvalidPublicKey, err.Error()))}, nil
 	}
 	wrongState := func(message string) (generated.PrepareKeyRotationResponseObject, error) {
-		return generated.PrepareKeyRotation409JSONResponse(s.codes.body(keyWrongState, message)), nil
+		return generated.PrepareKeyRotation409JSONResponse(apiError(codeWrongState, message)), nil
 	}
 	raw, err := json.Marshal(req.Body.PublicKey)
 	if err != nil {

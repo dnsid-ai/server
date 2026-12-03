@@ -332,8 +332,9 @@ func TestCreateAgentRefusals(t *testing.T) {
 		wantCode    string
 		wantMessage string
 	}{
-		{"missing key", `{"fqdn":"alice.agents.example.test"}`, http.StatusBadRequest, "invalid_public_key", "public_key is required"},
-		{"empty body", `{}`, http.StatusBadRequest, "invalid_public_key", "public_key is required"},
+		{"missing key", `{"fqdn":"alice.agents.example.test"}`, http.StatusBadRequest, "bad_request", `property "public_key" is missing`},
+		{"empty body", `{}`, http.StatusBadRequest, "bad_request", `property "public_key" is missing`},
+		{"null key", `{"public_key":null}`, http.StatusBadRequest, "bad_request", "public_key"},
 		{"key is not a JWK", `{"public_key":{"hello":"world"}}`, http.StatusBadRequest, "invalid_public_key", "invalid operational key"},
 		{"key is ES256", `{"public_key":` + p256 + `}`, http.StatusBadRequest, "invalid_public_key", "not OKP"},
 		{"fqdn outside the zone", `{"fqdn":"alice.example.test","public_key":` + key + `}`, http.StatusBadRequest, "domain_outside_zone", "no zone this registry holds covers alice.example.test"},

@@ -38,10 +38,10 @@ From `/v2`, the reference contract uses the specification's words and says each 
 - **Answers.** Revoke, cancel and retire answer the agent in the same shape as the status route. The submit's states are `queued` (202) and `logged` (200).
 - **Routes.** The agent is read at `GET /v2/agent/{fqdn}/status` and entries are submitted at `POST /v2/agent/{fqdn}/events`, beside the `prepare/` routes. The status route keeps its name although it answers the whole agent and the specification's status service (`su`) is another document.
 - **Origins.** The top-level `status_url`, built from the request's `Host` and `X-Forwarded-Proto`, goes. Every URL the contract answers then comes from configuration.
-- **Refusals.** Every error answer is `{error, message}`, and one code may cover several cases that `message` tells apart. A request that finds another write holding the agent waits for it, with no deadline of the server's, and gets the route's own answer within the server's write timeout; past it the response cannot be written, and the client reads the status. Its handler answers 503 `submission_busy`, not 409, only when the request ends while it waits, so that answer usually reaches no one and carries no `Retry-After`. Competing writes for one agent are rare, a key rotation racing a retire for example, so the wait stays. The `legacy` error code profile goes, since the dnsid-go version it served cannot reach `/v2`.
+- **Refusals.** Every error answer is `{error, message}`, and one code may cover several cases that `message` tells apart. A request that finds another write holding the agent waits for it, with no deadline of the server's, and gets the route's own answer within the server's write timeout; past it the response cannot be written, and the client reads the status. Its handler answers 503 `submission_busy`, not 409, only when the request ends while it waits, so that answer usually reaches no one and carries no `Retry-After`. Competing writes for one agent are rare, a key rotation racing a retire for example, so the wait stays. The error code profiles go with the `legacy` one they existed for, since the dnsid-go version it served cannot reach `/v2`: this server's codes are the one spelling, the same on every route.
 - **Strict requests, open answers.** The registration, revoke and rotation-prepare bodies refuse unknown fields with 400; the JWKs inside them and a submitted entry's signed bytes stay open. Answers may gain fields and enum values, and a client ignores what it does not know.
 
-AGENTS.md's rule that a shape shared with dnsid-go takes dnsid-go's name is replaced: the reference contract takes the specification's names, and dnsid-go's `/v2` client follows the contract. Error codes still come from the error code profile.
+AGENTS.md's rule that a shape shared with dnsid-go takes dnsid-go's name is replaced: the reference contract takes the specification's names, and dnsid-go's `/v2` client follows the contract. Error codes are this server's own.
 
 ## Considered options
 
@@ -51,7 +51,7 @@ AGENTS.md's rule that a shape shared with dnsid-go takes dnsid-go's name is repl
 
 ## Consequences
 
-- Where routes are shared, the hosted registry and this server no longer answer the same shapes. Error codes are unaffected.
+- Where routes are shared, the hosted registry and this server no longer answer the same shapes, nor spell their error codes the same way: this server's are its own.
 - Every conformance table that names a response field changes, as do the conformance TUI and the SDK-compatibility tests. Those tests stay skipped until dnsid-go has a `/v2` client.
 - The list route's redesign (#129) uses these names. It decided that a row is a registration (see `docs/surface.md`).
 - Plans and documents written against `/api/v1` keep the old names as history.
