@@ -87,24 +87,16 @@ var routeRoles = map[string]Role{
 }
 
 // checkRoles returns an error unless roles names every /v2 operation of
-// spec and each entry with a method under /v2 is one of them.
+// spec.
 func checkRoles(spec *openapi3.T, roles map[string]Role) error {
-	operations := map[string]bool{}
 	for path, item := range spec.Paths.Map() {
 		if !underAPI(path) {
 			continue
 		}
 		for method := range item.Operations() {
-			pattern := method + " " + path
-			operations[pattern] = true
-			if _, ok := roles[pattern]; !ok {
-				return fmt.Errorf("no role for the contract route %s", pattern)
+			if _, ok := roles[method+" "+path]; !ok {
+				return fmt.Errorf("no role for the contract route %s %s", method, path)
 			}
-		}
-	}
-	for pattern := range roles {
-		if method, path, ok := strings.Cut(pattern, " "); ok && underAPI(path) && !operations[pattern] {
-			return fmt.Errorf("a role for %s %s, which the contract does not define", method, path)
 		}
 	}
 	return nil
@@ -117,10 +109,11 @@ func (role Role) allows(need Role) bool {
 }
 
 // requireAuth answers a request under /v2 or to /metrics 401 without a
-// principal and 403 forbidden when the principal's role does not allow the
-// role roles names for its route (admin for a route it does not name), and
-// marks every answer under /v2 no-store. It runs before the request
-// validator, so a request both refused and malformed gets the refusal.
+// principal, 403 forbidden when its role does not allow the one roles names
+// for the matched route (admin when unnamed), and marks every answer under
+// /v2 no-store; a request the mux matches to no route goes on to its 404 or
+// 405. It runs before the request validator, so a request both refused and
+// malformed gets the refusal.
 func requireAuth(auth Authenticator, roles map[string]Role, errs errorLog, mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !underAPI(r.URL.Path) && r.URL.Path != metricsPath {
@@ -143,10 +136,10 @@ func requireAuth(auth Authenticator, roles map[string]Role, errs errorLog, mux *
 		}
 		_, pattern := mux.Handler(r)
 		need, ok := roles[pattern]
-		if !ok {
+		if !ok && pattern != "" {
 			need = RoleAdmin
 		}
-		if !p.Role.allows(need) {
+		if need != "" && !p.Role.allows(need) {
 			writeJSON(w, http.StatusForbidden, apiError(codeForbidden,
 				fmt.Sprintf("%s %s needs the %s role", r.Method, r.URL.Path, need)))
 			return

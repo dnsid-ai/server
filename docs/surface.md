@@ -61,7 +61,7 @@ Every refusal the server answers has an error code, the `error` member of the bo
 | `submission_busy` | 503 | A registration, submit, revoke, cancel or retire whose request ended while it waited for another call holding the agent; the route waits with no deadline, so the answer usually reaches no one. |
 | `tlog_unavailable` | 503 | No transparency log, or one that did not answer. |
 | `unauthorized` | 401 | A `/v2` request with no credential the authenticator accepts. |
-| `forbidden` | 403 | A `/v2` request whose principal's role the route does not allow: the user token on a route that needs admin. |
+| `forbidden` | 403 | A `/v2` request whose principal's role the route does not allow, such as the user token on a route that needs admin, or a principal with no role from another authenticator. |
 | `internal` | 500 | A fault in a handler, or a request the validator could not check against the embedded document. |
 | `request_too_large` | 413 | A request whose body is over `max_request_bytes` (see [Request size](configuration.md#request-size)). |
 

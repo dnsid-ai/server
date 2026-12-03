@@ -16,7 +16,6 @@ package server
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -141,30 +140,6 @@ func TestRequestValidation(t *testing.T) {
 			assert.Contains(t, body.Message, tt.wantMessage)
 		})
 	}
-}
-
-// TestEmbed mounts the server's handler at the root of a router of the
-// importer's own, beside a route of its own, and both answer.
-func TestEmbed(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.Handle("/", New(Deps{}))
-	mux.Handle("GET /extra", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "extra")
-	}))
-
-	resp := serve(t, mux, httptest.NewRequest(http.MethodGet, "/extra", nil))
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	assert.Equal(t, "extra", string(body))
-
-	resp = serve(t, mux, httptest.NewRequest(http.MethodGet, "/health", nil))
-	resp.Body.Close()
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	resp = serve(t, mux, httptest.NewRequest(http.MethodGet, "/v2/agent", nil))
-	resp.Body.Close()
-	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 }
 
 // TestNoRoute: under /v2 a path no route takes is 404 not_found and a

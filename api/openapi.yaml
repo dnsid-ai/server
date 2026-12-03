@@ -239,6 +239,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         default:
           $ref: "#/components/responses/Error"
     post:
@@ -290,6 +292,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "409":
           description: The name is taken by another registration, or this one's ISSUANCE is submitted.
           content:
@@ -320,6 +324,8 @@ paths:
                 $ref: "#/components/schemas/Agent"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         default:
@@ -358,6 +364,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -395,6 +403,8 @@ paths:
                 $ref: "#/components/schemas/Agent"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -427,6 +437,8 @@ paths:
                 $ref: "#/components/schemas/Agent"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -463,6 +475,8 @@ paths:
                 $ref: "#/components/schemas/PreparedEntry"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -506,6 +520,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -566,6 +582,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -598,8 +616,9 @@ components:
         One of the server's two tokens, the admin token or the user token,
         passed as a bearer token in the Authorization header. The token
         authenticator writes them to files under the data directory on its
-        first start. The admin token reaches every route; the user token
-        every route but those that need admin, which answer it 403
+        first start. Each route needs a role: the admin token reaches every
+        route, and the user token every route that does not need admin. A
+        principal whose role the route does not allow is answered 403
         `forbidden`.
 
   parameters:

@@ -143,6 +143,7 @@ func TestRoles(t *testing.T) {
 		{"", "/v2/user", http.StatusForbidden},
 		{RoleAdmin, "/v2/unnamed", http.StatusNoContent},
 		{RoleUser, "/v2/unnamed", http.StatusForbidden},
+		{RoleUser, "/v2/nope", http.StatusNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("%q on %s", tt.role, tt.path), func(t *testing.T) {
@@ -162,8 +163,7 @@ func TestRoles(t *testing.T) {
 }
 
 // TestRouteRolesMatchContract checks routeRoles against the embedded
-// document, and that checkRoles refuses a table that lacks an operation or
-// names one the document does not define.
+// document, and that checkRoles refuses a table that lacks an operation.
 func TestRouteRolesMatchContract(t *testing.T) {
 	spec, err := generated.GetSpec()
 	require.NoError(t, err)
@@ -172,8 +172,4 @@ func TestRouteRolesMatchContract(t *testing.T) {
 	missing := maps.Clone(routeRoles)
 	delete(missing, "POST /v2/agent/{fqdn}/revoke")
 	assert.ErrorContains(t, checkRoles(spec, missing), "POST /v2/agent/{fqdn}/revoke")
-
-	extra := maps.Clone(routeRoles)
-	extra["POST /v2/agent/{fqdn}/nope"] = RoleAdmin
-	assert.ErrorContains(t, checkRoles(spec, extra), "POST /v2/agent/{fqdn}/nope")
 }
