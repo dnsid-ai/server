@@ -120,6 +120,12 @@ if err := file.Store.Decode(&c); err != nil {
 st, err := postgres.Open(c.DSN)
 // ...
 handler := server.New(server.Deps{ /* st, once Deps carries the store */ })
+
+mux := http.NewServeMux()
+mux.Handle("/", handler)
+mux.Handle("POST /cosign", theirAuth(cosign))
 ```
+
+Mount the handler at the root without stripping a prefix, since every URL the server publishes derives from its configuration and agent hosts are routed by `Host`. The program's own routes get none of the server's authentication, body limit or metrics, so it gives them its own.
 
 The program owns the table and the error for an unknown name. Listing the plugins shipped here beside its own carries them all, and this repository never learns the new plugin exists.
