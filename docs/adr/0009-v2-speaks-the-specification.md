@@ -19,7 +19,7 @@ Nothing calls `/v2` yet, and dnsid-go has to change to reach it anyway. So `/v2`
 
 From `/v2`, the reference contract uses the specification's words and says each thing once.
 
-- **State.** An agent has one `state`, the specification's lifecycle state. A registration cancelled before its ISSUANCE was submitted is deleted, since the log holds nothing of it, so the contract carries no trace of it (#249 replaced the `cancelled` flag this ADR first named). The SDK's status enum goes. The fields under `protocolStatus` move to the top level as `state`, `last_transition_at` and `revocation_reason`, and `revoked_at` and `updated_at` go, since both repeat `last_transition_at`.
+- **State.** An agent has one `state`, the specification's lifecycle state. A registration cancelled before its ISSUANCE was submitted is deleted, since the log holds nothing of it (#249 replaced the `cancelled` flag this ADR first named). The SDK's status enum goes. The fields under `protocolStatus` move to the top level as `state`, `last_transition_at` and `revocation_reason`, and `revoked_at` and `updated_at` go, since both repeat `last_transition_at`.
 - **Name and registration.**
   - An agent is identified by `fqdn`. Registration may leave it out, and the registry then assigns a name under the default zone, which every answer carries as `fqdn`. `id` and `domain` go, `name` becomes `display_name`, and `domain_display` becomes `fqdn_display`.
   - A name can be registered again after its agent ends, so every agent shape carries `stream_id`, the registration's stream.

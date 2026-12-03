@@ -12,11 +12,10 @@ Feature: agent-revoke
   chained to the ISSUANCE, so the log says the identity ended. The entry
   follows the state: the agent is REVOKED before the entry is appended.
   An agent with nothing submitted has no stream to end, so a revoke of
-  it is refused and it is cancelled instead: a cancel deletes the
-  registration, answers the agent as it was, and leaves nothing behind,
-  so the name then has no agent. Once the ISSUANCE is submitted it
-  counts as written, so the agent is revoked or retired instead of
-  cancelled.
+  it is refused and the client cancels it instead: a cancel deletes the
+  registration and answers the agent as it was, so the name then has no
+  agent. Once the ISSUANCE is submitted it counts as written, so the
+  agent is revoked or retired instead of cancelled.
 
   A name can be registered again once its agent ends, so a revoke or a
   cancel may name the registration it means by its stream_id. One whose

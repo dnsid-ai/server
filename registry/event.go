@@ -37,7 +37,8 @@ const (
 	EventRevoked EventType = "REVOKED"
 	// EventRetired is a retirement from ACTIVE.
 	EventRetired EventType = "RETIRED"
-	// EventCancelled is a cancel: the agent, never issued, is deleted.
+	// EventCancelled is a cancel, which deletes an agent with nothing
+	// submitted.
 	EventCancelled EventType = "CANCELLED"
 )
 

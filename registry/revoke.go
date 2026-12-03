@@ -34,7 +34,7 @@ var ErrRevokedForAnotherReason = errors.New("registry: the agent is revoked for 
 var ErrIssuanceInProgress = errors.New("registry: the agent's ISSUANCE is submitted")
 
 // ErrNothingSubmitted reports a revoke of an agent with no ISSUANCE
-// submitted: it has no stream to end, so it is cancelled instead.
+// submitted: it has no stream to end, so the caller cancels it instead.
 var ErrNothingSubmitted = errors.New("registry: nothing of the agent is submitted")
 
 // Revoke moves the agent to REVOKED with the specification's reason code
@@ -75,7 +75,7 @@ func (r *Registry) Revoke(ctx context.Context, fqdn, streamID, reason string) (*
 // An agent whose ISSUANCE is journaled is a *TransitionError with
 // ErrIssuanceInProgress, and one with a head or another entry queued a
 // *TransitionError. It also returns ErrInvalidDomain, ErrAgentNotFound,
-// ErrStreamMoved, ErrEntryBusy, or the store's error.
+// ErrStreamMoved, ErrEntryBusy, or the journal's or the store's error.
 func (r *Registry) Cancel(ctx context.Context, fqdn, streamID string) (*AgentStatus, error) {
 	return r.withProjectedAgent(ctx, fqdn, streamID, func(agent *Agent, queue []*PendingEntry) (*Agent, error) {
 		refused := &TransitionError{From: agent.State, To: dnsidlog.AgentStateRevoked}

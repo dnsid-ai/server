@@ -326,8 +326,8 @@ paths:
         is submitted. The status document carries the reason the request
         gave, one of the specification's codes, and a REVOCATION entry is
         appended after the state changes. An agent with nothing submitted
-        has no stream to end: it is 409 `wrong_state` and is cancelled
-        instead. The same reason again answers the same; another is 409
+        has no stream to end: its revoke is 409 `wrong_state`, and the
+        client cancels it instead. The same reason again answers the same; another is 409
         `wrong_state`.
       tags: [agents]
       parameters:
