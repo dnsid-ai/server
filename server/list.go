@@ -22,7 +22,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,6 +38,16 @@ import (
 // defaultListLimit is the page size when the request names none, as the
 // document says.
 const defaultListLimit = 50
+
+// maxListLimit is the largest page the document allows.
+const maxListLimit = 200
+
+// earliest and latest are the times a nanosecond count can hold; a time
+// bound past them is clamped, so it still matches every stored row.
+var (
+	earliest = time.Unix(0, math.MinInt64).UTC()
+	latest   = time.Unix(0, math.MaxInt64).UTC()
+)
 
 // notEnded is the list's states when the request names none.
 var notEnded = []dnsidlog.AgentState{dnsidlog.AgentStatePending, dnsidlog.AgentStateProvisioning, dnsidlog.AgentStateVerifying, dnsidlog.AgentStateActive}
@@ -51,17 +63,22 @@ func (s *server) ListAgents(ctx context.Context, req generated.ListAgentsRequest
 	if err != nil {
 		return generated.ListAgents400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(s.codes.body(keyBadRequest, err.Error()))}, nil
 	}
-	hash := queryHash(q)
-	if req.Params.Next != nil {
-		if q.After, err = decodeNext(*req.Params.Next, hash); err != nil {
-			return generated.ListAgents400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(s.codes.body(
-				keyInvalidCursor, "next is not a token this registry issued for this sort, order and filters; start from the first page",
-			))}, nil
-		}
-	}
 	limit := defaultListLimit
 	if req.Params.Limit != nil {
 		limit = *req.Params.Limit
+	}
+	if limit < 1 || limit > maxListLimit {
+		return generated.ListAgents400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(s.codes.body(
+			keyBadRequest, fmt.Sprintf("limit %d is not between 1 and %d", limit, maxListLimit),
+		))}, nil
+	}
+	hash := queryHash(q)
+	if req.Params.Next != nil {
+		if q.After, err = decodeNext(*req.Params.Next, hash, q.Sort); err != nil {
+			return generated.ListAgents400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(s.codes.body(
+				keyInvalidCursor, "next is not a token, or was issued for another sort, order or filters; send the same query without fqdn, or start from the first page",
+			))}, nil
+		}
 	}
 	q.Limit = limit + 1
 	agents, err := s.deps.Registry.List(ctx, q)
@@ -73,7 +90,7 @@ func (s *server) ListAgents(ctx context.Context, req generated.ListAgentsRequest
 		page.Agents = append(page.Agents, s.agent(agent))
 	}
 	if len(agents) > limit {
-		next := encodeNext(agents[limit-1].Agent.Position(q.Sort), hash)
+		next := encodeNext(agents[limit-1].Agent.Position(q.Sort), q.Sort, hash)
 		page.NextToken = &next
 	}
 	return generated.ListAgents200JSONResponse(page), nil
@@ -98,7 +115,7 @@ func listQuery(p generated.ListAgentsParams) (registry.ListQuery, error) {
 			return q, errors.New("fqdn is a position in name order and applies only with sort=fqdn")
 		}
 		if p.Next != nil {
-			return q, errors.New("fqdn starts the first page; a next page takes next alone")
+			return q, errors.New("fqdn starts the first page; a next page sends the same query without fqdn")
 		}
 		name, err := dnsid.NormalizeFQDN(*p.Fqdn)
 		if err != nil {
@@ -139,36 +156,47 @@ func listQuery(p generated.ListAgentsParams) (registry.ListQuery, error) {
 		{p.TransitionedBefore, &q.TransitionedBefore},
 	} {
 		if bound.from != nil {
-			*bound.to = bound.from.UTC()
+			*bound.to = clamp(*bound.from)
 		}
 	}
 	return q, nil
 }
 
+// clamp is t in UTC, moved into the range a nanosecond count can hold.
+func clamp(t time.Time) time.Time {
+	switch {
+	case t.Before(earliest):
+		return earliest
+	case t.After(latest):
+		return latest
+	}
+	return t.UTC()
+}
+
 // queryHash names q's sort, order and filters, the part a token is bound
 // to; the position and the limit are left out.
 func queryHash(q registry.ListQuery) string {
-	ns := func(t time.Time) int64 {
+	ns := func(t time.Time) string {
 		if t.IsZero() {
-			return 0
+			return "-"
 		}
-		return t.UnixNano()
+		return strconv.FormatInt(t.UnixNano(), 10)
 	}
 	states := make([]string, len(q.States))
 	for i, state := range q.States {
 		states[i] = string(state)
 	}
 	slices.Sort(states)
-	text := fmt.Sprintf("%d|%t|%s|%t|%d|%d|%d|%d|%s|%s", q.Sort, q.Descending, strings.Join(states, ","), q.ExcludeCancelled,
+	text := fmt.Sprintf("%d|%t|%s|%t|%s|%s|%s|%s|%s|%s", q.Sort, q.Descending, strings.Join(states, ","), q.ExcludeCancelled,
 		ns(q.CreatedSince), ns(q.CreatedBefore), ns(q.TransitionedSince), ns(q.TransitionedBefore), q.Zone, q.RevocationReason)
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:16])
 }
 
 // token is a next_token's content: the last row's position and the hash
-// of the query it was issued for.
+// of the query it was issued for. At is present under a time sort only.
 type token struct {
-	At     int64  `json:"k,omitempty"`
+	At     *int64 `json:"k,omitempty"`
 	FQDN   string `json:"f"`
 	Stream string `json:"i"`
 	Query  string `json:"q"`
@@ -176,18 +204,20 @@ type token struct {
 
 // encodeNext is the token for the page after p under the query hashed as
 // hash: JSON as base64url text without padding, opaque to the client.
-func encodeNext(p registry.ListPosition, hash string) string {
+func encodeNext(p registry.ListPosition, sort registry.ListSort, hash string) string {
 	t := token{FQDN: p.FQDN, Stream: p.StreamID, Query: hash}
-	if !p.At.IsZero() {
-		t.At = p.At.UnixNano()
+	if sort != registry.ListByFQDN {
+		at := p.At.UnixNano()
+		t.At = &at
 	}
 	raw, _ := json.Marshal(t)
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
 // decodeNext returns the position a token holds. It returns an error for
-// text that is not a token, or one issued for a query other than hash.
-func decodeNext(next, hash string) (*registry.ListPosition, error) {
+// text that is not a token, or one issued for a query other than hash, or
+// one without a whole position under sort.
+func decodeNext(next, hash string, sort registry.ListSort) (*registry.ListPosition, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(next)
 	if err != nil {
 		return nil, fmt.Errorf("next %q is not base64url: %w", next, err)
@@ -199,9 +229,12 @@ func decodeNext(next, hash string) (*registry.ListPosition, error) {
 	if t.Query != hash {
 		return nil, fmt.Errorf("next %q was issued for another query", next)
 	}
+	if t.FQDN == "" || (t.At != nil) != (sort != registry.ListByFQDN) {
+		return nil, fmt.Errorf("next %q does not hold a position", next)
+	}
 	p := &registry.ListPosition{FQDN: t.FQDN, StreamID: t.Stream}
-	if t.At != 0 {
-		p.At = time.Unix(0, t.At).UTC()
+	if t.At != nil {
+		p.At = time.Unix(0, *t.At).UTC()
 	}
 	return p, nil
 }

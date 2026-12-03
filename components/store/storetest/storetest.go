@@ -60,6 +60,7 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"list pages in FQDN order", testListPages},
 		{"list after a position no agent holds", testListAfterGone},
 		{"list in each sort and direction", testListSorts},
+		{"list a reused name with equal times", testListReusedTie},
 		{"list from a name", testListFrom},
 		{"list filters", testListFilters},
 		{"transaction commits", testTransactionCommits},
@@ -345,6 +346,41 @@ func testListSorts(t *testing.T, s registry.Store) {
 			}
 			assert.Equal(t, tc.want, walked, "pages of two walk the list once")
 		})
+	}
+}
+
+// testListReusedTie walks two registrations of one name, created and
+// moved at the same time, a row at a time under each sort and direction:
+// the stream breaks the tie, in the query's direction.
+func testListReusedTie(t *testing.T, s registry.Store) {
+	for _, stream := range []string{"s1", "s2"} {
+		a := registry.NewAgent("a.example.test", t1)
+		a.StreamID = stream
+		if stream == "s1" {
+			a.State = dnsidlog.AgentStateRetired
+		}
+		require.NoError(t, s.CreateAgent(context.Background(), a))
+	}
+	for _, sort := range []registry.ListSort{registry.ListByFQDN, registry.ListByCreatedAt, registry.ListByLastTransitionAt} {
+		for _, desc := range []bool{false, true} {
+			want := []string{"a.example.test/s1", "a.example.test/s2"}
+			if desc {
+				want = []string{"a.example.test/s2", "a.example.test/s1"}
+			}
+			q := registry.ListQuery{Sort: sort, Descending: desc, Limit: 1}
+			var walked []string
+			for range 5 {
+				page, err := s.ListAgents(context.Background(), q)
+				require.NoError(t, err)
+				if len(page) == 0 {
+					break
+				}
+				walked = append(walked, rows(page)...)
+				last := page[0].Position(sort)
+				q.After = &last
+			}
+			assert.Equalf(t, want, walked, "sort %d, descending %t", sort, desc)
+		}
 	}
 }
 

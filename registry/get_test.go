@@ -198,3 +198,34 @@ func TestStatusAndListStraddleAReregistration(t *testing.T) {
 		})
 	}
 }
+
+// TestListAReusedName: with a name's ended registration and its new one
+// on one page, the new one's queued ISSUANCE is its own, not the ended
+// one's.
+func TestListAReusedName(t *testing.T) {
+	ctx := context.Background()
+	l := &faultyLog{Log: openLog(t)}
+	s := newRevoking(t, l, registry.NewMemoryJournal())
+	_, err := s.r.Cancel(ctx, recordFQDN, "")
+	require.NoError(t, err)
+	agent, entry, err := s.reregister(t)
+	require.NoError(t, err)
+	l.appendErr = errors.New("the log refuses the entry")
+	_, err = s.r.Submit(ctx, recordFQDN, entry)
+	require.NoError(t, err)
+
+	statuses, err := s.r.List(ctx, registry.ListQuery{
+		States: []dnsidlog.AgentState{dnsidlog.AgentStateProvisioning, dnsidlog.AgentStateRevoked},
+	})
+	require.NoError(t, err)
+	require.Len(t, statuses, 2, "both registrations of the name")
+	for _, status := range statuses {
+		if status.Agent.StreamID == agent.StreamID {
+			assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance}, pendingTypes(status), "the new agent's ISSUANCE")
+			continue
+		}
+		assert.True(t, status.Agent.Cancelled, "the ended agent")
+		assert.Empty(t, status.Pending, "the new agent's ISSUANCE is not the ended agent's")
+		assert.Equal(t, registry.DNSNone, status.DNS)
+	}
+}

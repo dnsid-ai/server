@@ -325,11 +325,18 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	// under desc, limit at a time; every agent shares one created_at, so
 	// a created_at sort is the same order. The token is the sort, the
 	// order and the last name of the previous page, encoded; a limit
-	// outside 1 to 200, a token for another sort or order, and fqdn with
-	// a time sort or with next are refused.
+	// outside 1 to 200, a token for another sort or order, fqdn with a
+	// time sort or with next, and a parameter the route does not take
+	// are refused.
 	api.HandleFunc("GET /v2/agent", func(w http.ResponseWriter, r *http.Request) {
 		s.lists = append(s.lists, r.URL.RequestURI())
 		query := r.URL.Query()
+		for name := range query {
+			if !slices.Contains(listParams, name) {
+				write(w, answer{http.StatusBadRequest, badRequest})
+				return
+			}
+		}
 		limit := 50
 		if v := query.Get("limit"); v != "" {
 			n, err := strconv.Atoi(v)
@@ -675,7 +682,10 @@ func replace(s, old, new string) string {
 	return strings.Replace(s, old, new, 1)
 }
 
-const listTags = "@list-agents,@list-agents-page,@list-agents-sorted,@list-agents-bad-next,@list-agents-next-other-query,@list-agents-fqdn-time-sort,@list-agents-bad-limit"
+const listTags = "@list-agents,@list-agents-page,@list-agents-sorted,@list-agents-bad-next,@list-agents-next-other-query,@list-agents-fqdn-time-sort,@list-agents-from-then-next,@list-agents-unknown-parameter,@list-agents-bad-limit"
+
+// listParams are the query parameters the list route takes.
+var listParams = []string{"limit", "next", "sort", "order", "fqdn", "state", "include_cancelled", "created_since", "created_before", "transitioned_since", "transitioned_before", "zone", "revocation_reason"}
 
 // stubToken is the stub's next_token after the name last under sort and
 // order.
@@ -691,8 +701,8 @@ func TestAgentListPasses(t *testing.T) {
 	stub := &stubRegistrar{distinctNames: true}
 	status, out := runCore(t, stub.target(t), listTags)
 	require.Equalf(t, 0, status, "report:\n%s", out)
-	assert.Contains(t, out, "7 scenarios (7 passed)")
-	assert.Len(t, stub.bodies, 7, "one registration for the lookup and two for each scenario that pages")
+	assert.Contains(t, out, "9 scenarios (9 passed)")
+	assert.Len(t, stub.bodies, 9, "one registration for the lookup and two for each scenario that pages")
 	second := "a1b2-2." + stubZone // sorts before a1b2, since '-' sorts before '.'
 	assert.Equal(t, []string{
 		"/v2/agent?fqdn=" + stubFQDN + "&limit=1",
@@ -703,6 +713,9 @@ func TestAgentListPasses(t *testing.T) {
 		"/v2/agent?limit=1",
 		"/v2/agent?limit=1&next=" + stubToken("fqdn", "asc", second) + "&sort=created_at",
 		"/v2/agent?fqdn=a.example&sort=created_at",
+		"/v2/agent?fqdn=a&limit=1",
+		"/v2/agent?limit=1&next=" + stubToken("fqdn", "asc", second),
+		"/v2/agent?cursor=abc",
 		"/v2/agent?limit=0",
 	}, stub.lists)
 
@@ -739,6 +752,9 @@ func TestAgentListFails(t *testing.T) {
 		"entry not an object": {answer{http.StatusOK, `{"agents":["` + stubFQDN + `"]}`}, "returned agents[0] that is not an object"},
 		"entry without fqdn":  {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"fqdn":"`+stubFQDN+`",`, ``) + `]}`}, "returned agents[0] with no fqdn"},
 		"entry without zone":  {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"zone":"`+stubZone+`",`, ``) + `]}`}, "returned agents[0] with no zone"},
+		"entry with a null zone": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"zone":"`+stubZone+`"`, `"zone":null`) + `]}`},
+			"returned agents[0] with zone a null, want a string"},
+		"entry without dns": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"dns":`, `"dns_state":`) + `]}`}, "returned agents[0] with no dns"},
 		"entry without state": {answer{http.StatusOK, `{"agents":[` + replace(listEntry, `"state":"PROVISIONING",`, ``) + `]}`},
 			"returned agents[0] with no state"},
 		"next_token not a string": {answer{http.StatusOK, `{"agents":[` + otherEntry + `],"next_token":5}`}, "returned a next_token that is not a non-empty string"},
@@ -768,7 +784,7 @@ func TestAgentListFails(t *testing.T) {
 		target.BaseURL = repeatFirstPage(t, target.BaseURL)
 		status, out := runCore(t, target, "@list-agents-page")
 		assert.Equalf(t, 1, status, "report:\n%s", out)
-		assert.Contains(t, out, `returned agent "a1b2-2.`+stubZone+`" again, which the previous page listed`)
+		assert.Contains(t, out, `returned a1b2-2.`+stubZone+`#`+stubStream+` again, which the previous page listed`)
 	})
 	t.Run("a page out of order", func(t *testing.T) {
 		stub := &stubRegistrar{distinctNames: true}
@@ -782,8 +798,9 @@ func TestAgentListFails(t *testing.T) {
 		stub := &stubRegistrar{}
 		target := stub.target(t)
 		target.BaseURL = acceptEveryQuery(t, target.BaseURL)
-		status, out := runCore(t, target, "@list-agents-bad-next,@list-agents-fqdn-time-sort,@list-agents-bad-limit")
+		status, out := runCore(t, target, "@list-agents-bad-next,@list-agents-fqdn-time-sort,@list-agents-unknown-parameter,@list-agents-bad-limit")
 		assert.Equalf(t, 1, status, "report:\n%s", out)
+		assert.Contains(t, out, "GET /v2/agent?cursor=abc returned HTTP 200, want 400")
 		assert.Contains(t, out, "GET /v2/agent?next=not-a-token returned HTTP 200, want 400")
 		assert.Contains(t, out, "GET /v2/agent?fqdn=a.example&sort=created_at returned HTTP 200, want 400")
 		assert.Contains(t, out, "GET /v2/agent?limit=0 returned HTTP 200, want 400")

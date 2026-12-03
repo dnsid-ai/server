@@ -522,12 +522,12 @@ type ListAgentsParams struct {
 	// Limit Page size (1–200, default 50).
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 
-	// Next The previous page's `next_token`.
+	// Next The previous page's `next_token`; not with `fqdn`.
 	Next  *string                `form:"next,omitempty" json:"next,omitempty"`
 	Sort  *ListAgentsParamsSort  `form:"sort,omitempty" json:"sort,omitempty"`
 	Order *ListAgentsParamsOrder `form:"order,omitempty" json:"order,omitempty"`
 
-	// Fqdn The name the first page starts at, inclusive; only with `sort=fqdn`.
+	// Fqdn The whole DNS name the first page starts at, inclusive; only with `sort=fqdn`, and not with `next`.
 	Fqdn *string `form:"fqdn,omitempty" json:"fqdn,omitempty"`
 
 	// State Keeps the agents in any of these states; repeatable.

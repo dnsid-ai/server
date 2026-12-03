@@ -187,7 +187,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^its chain head is the last entry the stream holds for it$`, w.headIsLastEntry)
 	sc.Then(`^it lists the (ISSUANCE|KEY_ROTATION) it submitted as pending, or as its chain head$`, w.listsSubmitted)
 	sc.Then(`^its chain head names the hash of the entry it submitted$`, w.headNamesHash)
-	sc.Then(`^that agent is listed with state (\S+)$`, w.listedWith)
+	sc.Then(`^that agent is listed with state (\S+)( and cancelled)?$`, w.listedWith)
 	sc.Then(`^that agent is not listed$`, w.notListed)
 	sc.Then(`^the page is ordered by (created_at|last_transition_at|fqdn) (asc|desc)$`, w.pageOrdered)
 	sc.Then(`^the registry answers (\d+) with (\d+) agents? and a next_token$`, w.answersPage)

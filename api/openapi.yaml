@@ -119,21 +119,31 @@ paths:
         `fqdn` starts the first page at that name, inclusive, or at the
         next name in order when no row there matches, so a client checks
         the first row's `fqdn` before reading it as a lookup. It applies
-        only with `sort=fqdn`.
+        only with `sort=fqdn`, and must be a whole DNS name, not a prefix.
 
-        A page that is not the last carries `next_token`. The next page is
-        the same query, with only `limit` free to change, and `next` set to
-        the token, which the client passes back unread. Each page is a
-        fresh query starting after the previous page's last row, not a
-        snapshot. A row whose `last_transition_at` changes during a walk
-        sorted by it can be listed twice or not at all; a walk that must
-        be stable sets `transitioned_before` to the time it started.
+        A page that is not the last carries `next_token`. The next page
+        sends the same `sort`, `order` and filters, without `fqdn`, with
+        `next` set to the token, which the client passes back unread;
+        `limit` may change. Each page is a fresh query starting after the
+        previous page's last row, not a snapshot.
 
-        The registry refuses with 400 `bad_request` a parameter outside
-        its schema, an `fqdn` or `zone` that is not a DNS name, `fqdn`
-        with a sort other than `fqdn`, and `fqdn` with `next`; and with
-        400 `invalid_cursor` a `next` it did not issue for the same sort,
-        order and filters.
+        Times are whole seconds. A time bound before or after the range
+        the registry can hold matches as if it were at that range's end.
+        A row whose `last_transition_at` changes during a walk sorted by
+        it can be listed twice or not at all; a walk that must be stable
+        sets `transitioned_before` to the second it started, rounded down.
+        A revocation or retirement that reaches the store late carries
+        its log entry's time, which can be earlier than the time it
+        appears; a client that polls with `transitioned_since` sends the
+        largest `last_transition_at` it has already seen, not its own
+        clock, and drops the rows it has by `stream_id`.
+
+        The registry refuses with 400 `bad_request` a query parameter
+        this operation does not declare, a value outside a parameter's
+        schema, an `fqdn` or `zone` that is not a DNS name, `fqdn` with a
+        sort other than `fqdn`, and `fqdn` with `next`; and with 400
+        `invalid_cursor` a `next` that is not a token or was issued for
+        another sort, order or filters.
       tags: [agents]
       parameters:
         - name: limit
@@ -150,7 +160,7 @@ paths:
           required: false
           schema:
             type: string
-          description: The previous page's `next_token`.
+          description: The previous page's `next_token`; not with `fqdn`.
         - name: sort
           in: query
           required: false
@@ -170,7 +180,7 @@ paths:
           required: false
           schema:
             type: string
-          description: The name the first page starts at, inclusive; only with `sort=fqdn`.
+          description: The whole DNS name the first page starts at, inclusive; only with `sort=fqdn`, and not with `next`.
         - name: state
           in: query
           required: false

@@ -53,5 +53,5 @@ AGENTS.md's rule that a shape shared with dnsid-go takes dnsid-go's name is repl
 
 - Where routes are shared, the hosted registry and this server no longer answer the same shapes. Error codes are unaffected.
 - Every conformance table that names a response field changes, as do the conformance TUI and the SDK-compatibility tests. Those tests stay skipped until dnsid-go has a `/v2` client.
-- The list route's redesign (#129) uses these names and decides whether a row is a name or a registration.
+- The list route's redesign (#129) uses these names. It decided that a row is a registration (see `docs/surface.md`).
 - Plans and documents written against `/api/v1` keep the old names as history.

@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -29,8 +30,30 @@ import (
 const listPath = registerPath
 
 // listItemFields are the required members of the contract's Agent
-// schema, which every entry of a page must carry.
-var listItemFields = []string{"fqdn", "fqdn_display", "zone", "stream_id", "state", "cancelled", "last_transition_at", "created_at", "record"}
+// schema, which every entry of a page must carry, each with the JSON type
+// it must have; record's members are the record scenarios' to check.
+var listItemFields = map[string]string{
+	"fqdn": "string", "fqdn_display": "string", "zone": "string", "stream_id": "string", "state": "string",
+	"cancelled": "bool", "last_transition_at": "string", "created_at": "string", "record": "object",
+	"dns": "string", "pending_entries": "list",
+}
+
+// jsonType is the JSON type of a decoded value, as listItemFields names it.
+func jsonType(v any) string {
+	switch v.(type) {
+	case string:
+		return "string"
+	case bool:
+		return "bool"
+	case map[string]any:
+		return "object"
+	case []any:
+		return "list"
+	case nil:
+		return "null"
+	}
+	return "number"
+}
 
 // registeredSecond registers another managed agent with a fresh key, so
 // the registry holds at least two, and keeps the first as the agent the
@@ -92,7 +115,7 @@ func (w *world) readListFromAgent(ctx context.Context, more string) error {
 }
 
 // readNextListPage follows the next_token of the last page checked with
-// the same query, changed as the scenario spells out.
+// the same query without fqdn, changed as the scenario spells out.
 func (w *world) readNextListPage(ctx context.Context, change string) error {
 	if w.next == "" {
 		return errors.New("no next_token to follow: a page with one must be read first")
@@ -101,6 +124,7 @@ func (w *world) readNextListPage(ctx context.Context, change string) error {
 	for k, v := range w.listQuery {
 		q[k] = v
 	}
+	q.Del("fqdn")
 	more, err := url.ParseQuery(change)
 	if err != nil {
 		return fmt.Errorf("the scenario's query %q: %w", change, err)
@@ -130,8 +154,8 @@ func (w *world) listedRow() (map[string]any, error) {
 }
 
 // listedWith checks that the page lists the agent's registration with the
-// given state.
-func (w *world) listedWith(state string) error {
+// given state, and cancelled when the scenario says so.
+func (w *world) listedWith(state, cancelled string) error {
 	row, err := w.listedRow()
 	if err != nil {
 		return err
@@ -141,6 +165,9 @@ func (w *world) listedWith(state string) error {
 	}
 	if got := fmt.Sprint(row["state"]); got != state {
 		return fmt.Errorf("the list entry for %s has state %q, want %q", w.agent.fqdn, got, state)
+	}
+	if want := cancelled != ""; row["cancelled"] != want {
+		return fmt.Errorf("the list entry for %s has cancelled %v, want %t", w.agent.fqdn, row["cancelled"], want)
 	}
 	return nil
 }
@@ -157,35 +184,41 @@ func (w *world) notListed() error {
 	return nil
 }
 
-// pageOrdered checks that the page's rows run in the given order of key,
-// then fqdn, then stream_id.
+// pageOrdered checks that the page holds at least two rows and that they
+// run in the given order of key, then fqdn, then stream_id.
 func (w *world) pageOrdered(key, order string) error {
 	items, _, err := w.listPage(http.StatusOK)
 	if err != nil {
 		return err
 	}
-	rank := func(item map[string]any) (string, error) {
-		fqdn, _ := item["fqdn"].(string)
-		stream, _ := item["stream_id"].(string)
-		if key == "fqdn" {
-			return fqdn + "\x00" + stream, nil
+	if len(items) < 2 {
+		return fmt.Errorf("%s returned %d agents, want at least two to check the order", w.what, len(items))
+	}
+	compare := func(a, b map[string]any) (int, error) {
+		if key != "fqdn" {
+			var at [2]time.Time
+			for i, item := range []map[string]any{a, b} {
+				t, err := time.Parse(time.RFC3339Nano, fmt.Sprint(item[key]))
+				if err != nil {
+					return 0, fmt.Errorf("%s returned %s %v for %v, not an RFC 3339 time", w.what, key, item[key], item["fqdn"])
+				}
+				at[i] = t
+			}
+			if c := at[0].Compare(at[1]); c != 0 {
+				return c, nil
+			}
 		}
-		at, err := time.Parse(time.RFC3339, fmt.Sprint(item[key]))
-		if err != nil {
-			return "", fmt.Errorf("%s returned %s %v for %s, not an RFC 3339 time", w.what, key, item[key], fqdn)
+		if c := strings.Compare(fmt.Sprint(a["fqdn"]), fmt.Sprint(b["fqdn"])); c != 0 {
+			return c, nil
 		}
-		return fmt.Sprintf("%020d\x00%s\x00%s", at.Unix(), fqdn, stream), nil
+		return strings.Compare(fmt.Sprint(a["stream_id"]), fmt.Sprint(b["stream_id"])), nil
 	}
 	for i := 1; i < len(items); i++ {
-		prev, err := rank(items[i-1])
+		c, err := compare(items[i-1], items[i])
 		if err != nil {
 			return err
 		}
-		this, err := rank(items[i])
-		if err != nil {
-			return err
-		}
-		if (order == "asc" && prev > this) || (order == "desc" && prev < this) {
+		if (order == "asc" && c > 0) || (order == "desc" && c < 0) {
 			return fmt.Errorf("%s returned %v before %v, out of %s %s order", w.what, items[i-1]["fqdn"], items[i]["fqdn"], key, order)
 		}
 	}
@@ -209,14 +242,14 @@ func (w *world) answersPage(want, n int) error {
 	w.next = next
 	w.pageIDs = w.pageIDs[:0]
 	for _, item := range items {
-		fqdn, _ := item["fqdn"].(string)
-		w.pageIDs = append(w.pageIDs, fqdn)
+		w.pageIDs = append(w.pageIDs, rowID(item))
 	}
 	return nil
 }
 
 // answersOtherAgents checks the page a token led to: the status, at
-// least one agent, and none the previous page listed.
+// least one agent and no more than the limit, and none the previous page
+// listed.
 func (w *world) answersOtherAgents(want int) error {
 	items, _, err := w.listPage(want)
 	if err != nil {
@@ -225,12 +258,20 @@ func (w *world) answersOtherAgents(want int) error {
 	if len(items) == 0 {
 		return fmt.Errorf("%s returned no agents, want the page the token led to", w.what)
 	}
+	if limit, err := strconv.Atoi(w.listQuery.Get("limit")); err == nil && len(items) > limit {
+		return fmt.Errorf("%s returned %d agents, more than the limit %d", w.what, len(items), limit)
+	}
 	for _, item := range items {
-		if fqdn, _ := item["fqdn"].(string); slices.Contains(w.pageIDs, fqdn) {
-			return fmt.Errorf("%s returned agent %q again, which the previous page listed", w.what, fqdn)
+		if id := rowID(item); slices.Contains(w.pageIDs, id) {
+			return fmt.Errorf("%s returned %s again, which the previous page listed", w.what, id)
 		}
 	}
 	return nil
+}
+
+// rowID names a row by its registration: fqdn and stream_id.
+func rowID(item map[string]any) string {
+	return fmt.Sprintf("%v#%v", item["fqdn"], item["stream_id"])
 }
 
 // listPage checks the last answer as a page of the list and returns its
@@ -259,10 +300,17 @@ func (w *world) listPage(want int) ([]map[string]any, string, error) {
 		if !ok {
 			return nil, "", fmt.Errorf("%s returned agents[%d] that is not an object", w.what, i)
 		}
-		for _, field := range listItemFields {
-			if _, ok := item[field]; !ok {
+		for field, kind := range listItemFields {
+			v, ok := item[field]
+			if !ok {
 				return nil, "", fmt.Errorf("%s returned agents[%d] with no %s", w.what, i, field)
 			}
+			if got := jsonType(v); got != kind {
+				return nil, "", fmt.Errorf("%s returned agents[%d] with %s a %s, want a %s", w.what, i, field, got, kind)
+			}
+		}
+		if item["zone"] == "" {
+			return nil, "", fmt.Errorf("%s returned agents[%d] with an empty zone", w.what, i)
 		}
 		items = append(items, item)
 	}

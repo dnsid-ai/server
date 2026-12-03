@@ -15,7 +15,9 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -68,7 +70,7 @@ func pageNames(page generated.AgentListResponse) []string {
 }
 
 // TestListAgentsEmpty: an empty registry answers an empty list, present
-// as a list and not null, with no cursor.
+// as a list and not null, with no next_token.
 func TestListAgentsEmpty(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
@@ -116,6 +118,18 @@ func TestListAgentsPages(t *testing.T) {
 		rest, _ := decodePage(t, list(t, h, url.Values{"limit": {"5"}, "next": {*one.NextToken}}))
 		assert.Equal(t, []string{"c.agents.example.test", "xn--bcher-kva.agents.example.test"}, pageNames(rest))
 	})
+	t.Run("a walk from fqdn drops it on the next page", func(t *testing.T) {
+		page, _ := decodePage(t, list(t, h, url.Values{"fqdn": {"b"}, "limit": {"1"}}))
+		require.NotNil(t, page.NextToken)
+		next, _ := decodePage(t, list(t, h, url.Values{"next": {*page.NextToken}, "limit": {"1"}}))
+		assert.Equal(t, []string{"xn--bcher-kva.agents.example.test"}, pageNames(next))
+	})
+	t.Run("fqdn descending starts at the name or the one before", func(t *testing.T) {
+		page, _ := decodePage(t, list(t, h, url.Values{"fqdn": {"b"}, "order": {"desc"}}))
+		assert.Equal(t, []string{"a.agents.example.test"}, pageNames(page))
+		page, _ = decodePage(t, list(t, h, url.Values{"fqdn": {"c.agents.example.test"}, "order": {"desc"}}))
+		assert.Equal(t, []string{"c.agents.example.test", "a.agents.example.test"}, pageNames(page))
+	})
 	t.Run("fqdn starts at a name, or the next one", func(t *testing.T) {
 		page, _ := decodePage(t, list(t, h, url.Values{"fqdn": {"C.Agents.Example.Test."}, "limit": {"1"}}))
 		assert.Equal(t, []string{"c.agents.example.test"}, pageNames(page))
@@ -125,6 +139,18 @@ func TestListAgentsPages(t *testing.T) {
 		assert.Empty(t, page.Agents)
 		assert.NotContains(t, raw, "next_token")
 	})
+}
+
+// TestListAgentsDefaultLimit: with no limit a page holds 50 agents.
+func TestListAgentsDefaultLimit(t *testing.T) {
+	r, store := newRegistry(t, "agents.example.test", "")
+	h := New(Deps{Authenticator: anonymous, Registry: r})
+	for i := range defaultListLimit + 1 {
+		require.NoError(t, store.CreateAgent(t.Context(), registry.NewAgent(fmt.Sprintf("a%02d.agents.example.test", i), t0)))
+	}
+	page, _ := decodePage(t, list(t, h, nil))
+	assert.Len(t, page.Agents, defaultListLimit)
+	assert.NotNil(t, page.NextToken)
 }
 
 // listAgents stores, by name, an agent per state the list tells apart,
@@ -195,6 +221,11 @@ func TestListAgentsFilters(t *testing.T) {
 		"created before":                    {url.Values{"created_before": {at(1)}}, []string{"a"}},
 		"transitioned since":                {url.Values{"transitioned_since": {at(9)}}, []string{"a"}},
 		"transitioned before":               {url.Values{"transitioned_before": {at(9)}}, []string{"b"}},
+		"before the year 9999":              {url.Values{"created_before": {"9999-12-31T23:59:59Z"}}, []string{"a", "b"}},
+		"before 2300":                       {url.Values{"created_before": {"2300-01-01T00:00:00Z"}}, []string{"a", "b"}},
+		"since 1600":                        {url.Values{"created_since": {"1600-01-01T00:00:00Z"}}, []string{"a", "b"}},
+		"before the year 1":                 {url.Values{"created_before": {"0001-01-01T00:00:00Z"}}, nil},
+		"since the year 9999":               {url.Values{"transitioned_since": {"9999-01-01T00:00:00Z"}}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			page, _ := decodePage(t, list(t, h, tc.query))
@@ -247,6 +278,35 @@ func TestListAgentsWalks(t *testing.T) {
 		})
 	}
 
+	t.Run("a reused name is walked a registration at a time", func(t *testing.T) {
+		at := t0.Add(time.Minute)
+		for _, f := range []struct {
+			stream string
+			state  dnsidlog.AgentState
+		}{{"r-1", dnsidlog.AgentStateRetired}, {"r-2", dnsidlog.AgentStateActive}} {
+			a := registry.NewAgent("r.agents.example.test", at)
+			a.StreamID, a.State = f.stream, f.state
+			require.NoError(t, store.CreateAgent(t.Context(), a))
+		}
+		for _, sort := range []string{"fqdn", "created_at", "last_transition_at"} {
+			for order, want := range map[string][]string{"asc": {"r-1", "r-2"}, "desc": {"r-2", "r-1"}} {
+				query := url.Values{"sort": {sort}, "order": {order}, "limit": {"1"}, "state": {"ACTIVE", "RETIRED"}, "created_since": {at.Format(time.RFC3339)}}
+				var got []string
+				for range 5 {
+					page, _ := decodePage(t, list(t, h, query))
+					for _, a := range page.Agents {
+						got = append(got, a.StreamId)
+					}
+					if page.NextToken == nil {
+						break
+					}
+					query.Set("next", *page.NextToken)
+				}
+				assert.Equal(t, want, got, sort+" "+order)
+			}
+		}
+	})
+
 	t.Run("ties break on the name, then the stream", func(t *testing.T) {
 		for _, name := range []string{"y", "x"} {
 			a := registry.NewAgent(name+".agents.example.test", t0)
@@ -268,8 +328,10 @@ func TestListAgentsItem(t *testing.T) {
 	r, store := newRegistryWithClock(t, "agents.example.test", "example.test", func() time.Time { return now })
 	h := New(Deps{Authenticator: anonymous, Registry: r})
 	created := create(t, h, `{"display_name":"Alice's agent","public_key":`+string(publicJWK(t))+`}`)
-	created.Body.Close()
 	require.Equal(t, http.StatusCreated, created.StatusCode)
+	var answer map[string]any
+	require.NoError(t, json.NewDecoder(created.Body).Decode(&answer))
+	created.Body.Close()
 	const fqdn = "abababababababab.agents.example.test"
 
 	page, raw := decodePage(t, list(t, h, nil))
@@ -283,6 +345,8 @@ func TestListAgentsItem(t *testing.T) {
 	require.Len(t, agents, 1)
 	_, detail := decodeAgent(t, getAgent(t, h, fqdn))
 	assert.Equal(t, detail, agents[0], "the entry is the agent as the status route answers it")
+	assert.Equal(t, "agents.example.test", item.Zone)
+	assert.Equal(t, item.Zone, answer["zone"], "the registration answer carries the zone too")
 
 	// last_transition_at follows a transition, created_at does not.
 	t1 := t0.Add(time.Minute)
@@ -335,6 +399,20 @@ func TestListAgentsRefusals(t *testing.T) {
 		"next under another order":  {url.Values{"next": {token}, "order": {"desc"}}, "invalid_cursor"},
 		"next under another filter": {url.Values{"next": {token}, "state": {"PENDING"}}, "invalid_cursor"},
 		"next with cancelled kept":  {url.Values{"next": {token}, "include_cancelled": {"true"}}, "invalid_cursor"},
+		"next with a zone":          {url.Values{"next": {token}, "zone": {"agents.example.test"}}, "invalid_cursor"},
+		"next with a reason":        {url.Values{"next": {token}, "revocation_reason": {"keyCompromise"}}, "invalid_cursor"},
+		"next created since":        {url.Values{"next": {token}, "created_since": {"2026-01-01T00:00:00Z"}}, "invalid_cursor"},
+		"next created before":       {url.Values{"next": {token}, "created_before": {"2026-01-01T00:00:00Z"}}, "invalid_cursor"},
+		"next transitioned since":   {url.Values{"next": {token}, "transitioned_since": {"2026-01-01T00:00:00Z"}}, "invalid_cursor"},
+		"next transitioned before":  {url.Values{"next": {token}, "transitioned_before": {"2026-01-01T00:00:00Z"}}, "invalid_cursor"},
+		"next bounded at the epoch": {url.Values{"next": {token}, "created_before": {"1970-01-01T00:00:00Z"}}, "invalid_cursor"},
+		"next without a position":   {url.Values{"next": {rawToken(t, `{"q":"`+hashOf(t, url.Values{})+`"}`)}}, "invalid_cursor"},
+		"next with a time by name":  {url.Values{"next": {rawToken(t, `{"k":1,"f":"a","i":"","q":"`+hashOf(t, url.Values{})+`"}`)}}, "invalid_cursor"},
+		"next without its time":     {url.Values{"next": {rawToken(t, `{"f":"a","i":"","q":"`+hashOf(t, url.Values{"sort": {"created_at"}})+`"}`)}, "sort": {"created_at"}}, "invalid_cursor"},
+		"limit with a leading zero": {url.Values{"limit": {"0310"}}, "bad_request"},
+		"an old cursor":             {url.Values{"cursor": {"abc"}}, "bad_request"},
+		"an old from":               {url.Values{"from": {"a.agents.example.test"}}, "bad_request"},
+		"a misspelt filter":         {url.Values{"states": {"REVOKED"}}, "bad_request"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			resp := list(t, h, tc.query)
@@ -351,6 +429,19 @@ func TestListAgentsRefusals(t *testing.T) {
 		page, _ := decodePage(t, list(t, h, url.Values{"next": {token}, "state": {"ACTIVE", "PENDING", "VERIFYING", "PROVISIONING"}}))
 		assert.Equal(t, []string{"b.agents.example.test"}, pageNames(page))
 	})
+	t.Run("the same instant in another offset is the same query", func(t *testing.T) {
+		bound := url.Values{"limit": {"1"}, "created_before": {"2027-01-01T00:00:00Z"}}
+		first, _ := decodePage(t, list(t, h, bound))
+		require.NotNil(t, first.NextToken)
+		page, _ := decodePage(t, list(t, h, url.Values{"next": {*first.NextToken}, "created_before": {"2027-01-01T02:00:00+02:00"}}))
+		assert.Equal(t, []string{"b.agents.example.test"}, pageNames(page))
+	})
+	t.Run("a reason with REVOKED named is the same query", func(t *testing.T) {
+		next := rawToken(t, `{"f":"a","i":"","q":"`+hashOf(t, url.Values{"revocation_reason": {"keyCompromise"}})+`"}`)
+		resp := list(t, h, url.Values{"next": {next}, "state": {"REVOKED"}, "revocation_reason": {"keyCompromise"}})
+		resp.Body.Close()
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+	})
 	t.Run("no authenticator", func(t *testing.T) {
 		resp := list(t, New(Deps{Registry: r}), nil)
 		defer resp.Body.Close()
@@ -364,8 +455,32 @@ func TestListAgentsRefusals(t *testing.T) {
 	})
 }
 
+// rawToken is text as a next token, for a token the server did not make.
+func rawToken(t *testing.T, text string) string {
+	t.Helper()
+	return base64.RawURLEncoding.EncodeToString([]byte(text))
+}
+
+// hashOf is the hash a token binds for the list query in values.
+func hashOf(t *testing.T, values url.Values) string {
+	t.Helper()
+	var params generated.ListAgentsParams
+	if v := values.Get("sort"); v != "" {
+		sort := generated.ListAgentsParamsSort(v)
+		params.Sort = &sort
+	}
+	if v := values.Get("revocation_reason"); v != "" {
+		reason := generated.RevocationReason(v)
+		params.RevocationReason = &reason
+	}
+	q, err := listQuery(params)
+	require.NoError(t, err)
+	return queryHash(q)
+}
+
 // TestListAgentsWithSDK pages through the list with dnsid-go's client,
-// the way the CLI's agent list does, and sees every agent once.
+// the way the CLI's agent list does, and sees every agent once. It is the
+// legacy /api/v1 client's shape and changes when the test is unskipped.
 func TestListAgentsWithSDK(t *testing.T) {
 	t.Skip(skipSDK)
 	r, store := newRegistry(t, "agents.example.test", "example.test")
