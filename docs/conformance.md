@@ -37,7 +37,7 @@ A Scenario Outline runs once per row of its Examples table, whose first column n
 
 A scenario passes, fails at the first step that does not pass, or is skipped; the outcomes are godog's. A failed step's error names the request and what came back: `POST /v2/agent returned HTTP 200 with no error code in the body, want 201`. When the runner cannot reach the target at all, the error says `target_unreachable` and carries the dial error. A reader can tell a target that is down from one that is wrong.
 
-A scenario that needs something the runner was not told, such as a token or a zone for the apex, is skipped. The `dnsid-pretty` and `dnsid-markdown` reports list it as SKIPPED; godog's own formats count it as passed and show the skipped steps in the steps tally.
+A scenario is skipped when the run lacks something it needs, such as a `--token`, an `--apex-zone` or a dnsid-go with a `/v2` client. The `dnsid-pretty` and `dnsid-markdown` reports list it as SKIPPED; godog's own formats count it as passed and show the skipped steps in the steps tally.
 
 Undefined, pending and ambiguous steps fail the run (`--strict` is on). They are faults in the runner, not in the target. With `--stop-on-failure`, the scenarios after the first failure are listed as NOT RUN.
 

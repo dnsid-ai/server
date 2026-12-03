@@ -57,7 +57,7 @@ func apiError(code errorCode, message string) generated.ErrorResponse {
 	return generated.ErrorResponse{Error: string(code), Message: message}
 }
 
-// errorLog answers a request that failed and logs why.
+// errorLog logs a request that failed, and answers it 500.
 type errorLog struct {
 	logger *slog.Logger
 }

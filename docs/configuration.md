@@ -82,7 +82,7 @@ Every refusal the server answers has an error code, the `error` member of the bo
 | `domain_outside_zone` | 400 | A registration whose domain no held zone covers. |
 | `domain_reserved` | 400 | A registration for the entity or the external URL's host. |
 | `apex_needs_address` | 400 | A zone apex registration while the external URL's host is a name. |
-| `invalid_public_key` | 400 | A registration or key rotation whose key is not an operational key. |
+| `invalid_public_key` | 400 | A registration or key rotation whose key the registry does not take as an operational key. |
 | `invalid_capabilities_url` | 400 | A `capabilities_url` the record's `cu` tag cannot carry. |
 | `agent_exists` | 409 | A registration of a name already taken. |
 | `not_found` | 404 | An agent, document, tile or route that does not exist. |
