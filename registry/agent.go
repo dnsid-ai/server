@@ -43,13 +43,17 @@ func ended(state dnsidlog.AgentState) bool {
 	return state == dnsidlog.AgentStateRevoked || state == dnsidlog.AgentStateRetired
 }
 
-// TransitionError reports a transition the table refuses.
+// TransitionError reports a transition the table refuses, or a refused
+// cancel, which enters no state and leaves To empty.
 type TransitionError struct {
 	From dnsidlog.AgentState
 	To   dnsidlog.AgentState
 }
 
 func (e *TransitionError) Error() string {
+	if e.To == "" {
+		return fmt.Sprintf("registry: cancel refused: the agent is %s", e.From)
+	}
 	return fmt.Sprintf("registry: transition %s to %s refused", e.From, e.To)
 }
 

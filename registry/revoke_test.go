@@ -263,6 +263,8 @@ func TestCancel(t *testing.T) {
 		var refused *registry.TransitionError
 		require.ErrorAs(t, err, &refused)
 		assert.Equal(t, dnsidlog.AgentStateActive, refused.From)
+		assert.Empty(t, refused.To, "a cancel enters no state")
+		assert.Equal(t, "registry: cancel refused: the agent is ACTIVE", err.Error())
 		assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
 		assertLogSize(t, l, 1)
 	})
