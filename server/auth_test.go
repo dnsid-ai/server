@@ -119,12 +119,12 @@ func TestRequireAuth(t *testing.T) {
 // does not name, such as a 404.
 func TestRoles(t *testing.T) {
 	mux := http.NewServeMux()
-	for _, pattern := range []string{"GET /v2/admin", "GET /v2/user", "GET /v2/unnamed"} {
+	for _, pattern := range []string{"GET /v2/admin", "GET /v2/admin/{fqdn}", "GET /v2/user", "GET /v2/unnamed"} {
 		mux.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 		}))
 	}
-	roles := map[string]Role{"GET /v2/admin": RoleAdmin, "GET /v2/user": RoleUser}
+	roles := map[string]Role{"GET /v2/admin": RoleAdmin, "GET /v2/admin/{fqdn}": RoleAdmin, "GET /v2/user": RoleUser}
 	as := func(role Role) Authenticator {
 		return authenticatorFunc(func(*http.Request) (*Principal, error) {
 			return &Principal{Name: string(role), Role: role}, nil
@@ -138,6 +138,8 @@ func TestRoles(t *testing.T) {
 		{RoleAdmin, "/v2/admin", http.StatusNoContent},
 		{RoleUser, "/v2/admin", http.StatusForbidden},
 		{"", "/v2/admin", http.StatusForbidden},
+		{RoleUser, "/v2/admin/a.example.test", http.StatusForbidden},
+		{RoleAdmin, "/v2/admin/a.example.test", http.StatusNoContent},
 		{RoleAdmin, "/v2/user", http.StatusNoContent},
 		{RoleUser, "/v2/user", http.StatusNoContent},
 		{"", "/v2/user", http.StatusForbidden},
