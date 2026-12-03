@@ -46,7 +46,7 @@ func (s *server) PrepareIssuance(ctx context.Context, req generated.PrepareIssua
 		return generated.PrepareIssuance404JSONResponse{NotFoundJSONResponse: s.noAgent(req.Fqdn)}, nil
 	case errors.Is(err, registry.ErrIssuanceLogged):
 		message := "the agent's ISSUANCE is in the transparency log; a new ISSUANCE is prepared only for a new registration of the name"
-		return generated.PrepareIssuance409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(s.codes.body(keyWrongState, message))}, nil
+		return generated.PrepareIssuance409JSONResponse{WrongStateJSONResponse: generated.WrongStateJSONResponse(apiError(codeWrongState, message))}, nil
 	default:
 		return nil, err
 	}
@@ -82,7 +82,7 @@ func (s *server) SubmitEntry(ctx context.Context, req generated.SubmitEntryReque
 		entry = *req.Body
 	}
 	if len(entry) > maxEntryBytes {
-		return generated.SubmitEntry400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(s.codes.body(keyBadRequest,
+		return generated.SubmitEntry400JSONResponse{BadRequestJSONResponse: generated.BadRequestJSONResponse(apiError(codeBadRequest,
 			fmt.Sprintf("the entry is %d bytes; an entry is at most %d", len(entry), maxEntryBytes)))}, nil
 	}
 	result, err := s.deps.Registry.Submit(ctx, req.Fqdn, entry)
@@ -108,11 +108,11 @@ func (s *server) SubmitEntry(ctx context.Context, req generated.SubmitEntryReque
 // returns the error for an unknown fault.
 func (s *server) refuseSubmit(ctx context.Context, err error, fqdn string) (generated.SubmitEntryResponseObject, error) {
 	var transition *registry.TransitionError
-	unprocessable := func(key errorKey) (generated.SubmitEntryResponseObject, error) {
-		return generated.SubmitEntry422JSONResponse(s.codes.body(key, err.Error())), nil
+	unprocessable := func(key errorCode) (generated.SubmitEntryResponseObject, error) {
+		return generated.SubmitEntry422JSONResponse(apiError(key, err.Error())), nil
 	}
 	wrongState := func(message string) (generated.SubmitEntryResponseObject, error) {
-		return generated.SubmitEntry409JSONResponse(s.codes.body(keyWrongState, message)), nil
+		return generated.SubmitEntry409JSONResponse(apiError(codeWrongState, message)), nil
 	}
 	switch {
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
@@ -125,18 +125,18 @@ func (s *server) refuseSubmit(ctx context.Context, err error, fqdn string) (gene
 	case errors.Is(err, registry.ErrStaleKey), errors.Is(err, registry.ErrStaleChain):
 		return wrongState(err.Error())
 	case errors.Is(err, registry.ErrInvalidEntry):
-		return unprocessable(keyInvalidEntry)
+		return unprocessable(codeInvalidEntry)
 	case errors.Is(err, registry.ErrPreparationMismatch):
-		return unprocessable(keyPreparationMismatch)
+		return unprocessable(codePreparationMismatch)
 	case errors.Is(err, registry.ErrSignatureInvalid):
-		return unprocessable(keySignatureInvalid)
+		return unprocessable(codeSignatureInvalid)
 	case errors.Is(err, registry.ErrEntryBusy):
-		return generated.SubmitEntry503JSONResponse(s.codes.body(keyEntryBusy, "another call holds this agent; retry with the same bytes")), nil
+		return generated.SubmitEntry503JSONResponse(apiError(codeSubmissionBusy, "another call holds this agent; retry with the same bytes")), nil
 	case errors.Is(err, registry.ErrLogUnavailable):
 		if r, ok := ctx.Value(requestKey{}).(*http.Request); ok {
-			s.codes.logFailure(r, http.StatusServiceUnavailable, err)
+			s.errs.logFailure(r, http.StatusServiceUnavailable, err)
 		}
-		return generated.SubmitEntry503JSONResponse(s.codes.body(keyTLogUnavailable,
+		return generated.SubmitEntry503JSONResponse(apiError(codeTLogUnavailable,
 			"the transparency log did not answer; retry with the same bytes")), nil
 	default:
 		return nil, err

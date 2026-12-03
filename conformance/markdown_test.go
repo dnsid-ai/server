@@ -15,7 +15,6 @@
 package conformance_test
 
 import (
-	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -46,11 +45,11 @@ func TestMarkdownReport(t *testing.T) {
 	})
 
 	t.Run("a skip is a skip, not a pass", func(t *testing.T) {
-		stub := &stubRegistrar{create: answer{http.StatusForbidden, `{"error":"self_managed_disabled","message":"managed agents only"}`}}
-		status, out := runFormat(t, stub.target(t), registerTags, conformance.FormatMarkdown)
+		stub := &stubRegistrar{}
+		status, out := runFormat(t, stub.target(t), apexTags+",@status-unknown", conformance.FormatMarkdown)
 		require.Equalf(t, 0, status, "report:\n%s", out)
-		assert.Contains(t, out, "3 scenarios: 1 passed, 0 failed, 2 skipped")
-		assert.Contains(t, out, "| core | agent-register | a registered agent is provisioning | SKIPPED | - | - |\n")
-		assert.Contains(t, out, "## core: 1/3 passed, 2 skipped\n\n")
+		assert.Contains(t, out, "2 scenarios: 1 passed, 0 failed, 1 skipped")
+		assert.Contains(t, out, "| core | agent-register | a zone's own name registers at its apex, with its records published and its key document on it | SKIPPED | - | - |\n")
+		assert.Contains(t, out, "## core: 1/2 passed, 1 skipped\n\n")
 	})
 }

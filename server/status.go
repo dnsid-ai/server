@@ -47,12 +47,12 @@ type statusDocument struct {
 func (s *server) statusService(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
-		writeJSON(w, http.StatusMethodNotAllowed, s.codes.body(keyMethodNotAllowed,
+		writeJSON(w, http.StatusMethodNotAllowed, apiError(codeMethodNotAllowed,
 			"the status document is read with GET"))
 		return
 	}
 	if s.deps.Registry == nil {
-		s.codes.responseError(w, r, errNoRegistry)
+		s.errs.responseError(w, r, errNoRegistry)
 		return
 	}
 	fqdn := r.PathValue("fqdn")
@@ -63,7 +63,7 @@ func (s *server) statusService(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, s.noAgent(fqdn))
 		return
 	default:
-		s.codes.responseError(w, r, err)
+		s.errs.responseError(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", statusCacheControl(agent.State))

@@ -24,7 +24,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -115,10 +114,9 @@ func localProfile() *config.File {
 			Name:   "sqlite",
 			Config: map[string]any{"path": sqlite.Memory},
 		},
-		Auth:       config.Plugin{Name: authenticatorAnonymous},
-		Signer:     config.Plugin{Name: signerMemory},
-		TLog:       config.Plugin{Name: defaultLog},
-		ErrorCodes: config.DefaultErrorCodes,
+		Auth:   config.Plugin{Name: authenticatorAnonymous},
+		Signer: config.Plugin{Name: signerMemory},
+		TLog:   config.Plugin{Name: defaultLog},
 	}
 }
 
@@ -215,14 +213,6 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	file.TLog.Name = cmp.Or(file.TLog.Name, defaultLog)
 	file.Events.Name = cmp.Or(file.Events.Name, defaultEvents)
 	file.ResumeInterval = cmp.Or(file.ResumeInterval, config.DefaultResumeInterval)
-	file.ErrorCodes = errorCodesPath(cmp.Or(file.ErrorCodes, config.DefaultErrorCodes), file.DataDir)
-	codes, missing, err := server.LoadErrorCodes(file.ErrorCodes)
-	if err != nil {
-		return err
-	}
-	if len(missing) > 0 {
-		logger.Warn(fmt.Sprintf("error_codes %s leaves out %s, which answer the default profile's error codes", file.ErrorCodes, strings.Join(missing, ", ")))
-	}
 	st, err := openStore(file.Store, file.DataDir)
 	if err != nil {
 		return err
@@ -291,7 +281,7 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	metrics.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	// The server registers its request metrics first, so a part that
 	// repeats one of their names fails the start below rather than New.
-	handler := server.New(server.Deps{Authenticator: auth, Registry: reg, TransparencyLog: tl, ErrorCodes: codes, Logger: logger, Metrics: metrics, MaxRequestBytes: file.MaxRequestBytes})
+	handler := server.New(server.Deps{Authenticator: auth, Registry: reg, TransparencyLog: tl, Logger: logger, Metrics: metrics, MaxRequestBytes: file.MaxRequestBytes})
 	for _, c := range parts {
 		if c, ok := c.(components.LoggerApplier); ok {
 			c.ApplyLogger(logger)
@@ -326,7 +316,7 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 		return err
 	}
 
-	logger.Info("dnsid-server "+buildinfo.Version+" listening on "+file.Listen, "log_format", file.LogFormat, "zone", reg.Zone(), "entity", reg.Entity(), "external_url", reg.ExternalURL(), "store", file.Store.Name, "auth", cmp.Or(file.Auth.Name, "none"), "signer", file.Signer.Name, "dns", file.DNS.Name, "tlog", file.TLog.Name, "tlog_origin", tl.Origin(), "tlog_scope", tl.Scope(), "resume_interval", file.ResumeInterval, "events", file.Events.Name, "error_codes", file.ErrorCodes)
+	logger.Info("dnsid-server "+buildinfo.Version+" listening on "+file.Listen, "log_format", file.LogFormat, "zone", reg.Zone(), "entity", reg.Entity(), "external_url", reg.ExternalURL(), "store", file.Store.Name, "auth", cmp.Or(file.Auth.Name, "none"), "signer", file.Signer.Name, "dns", file.DNS.Name, "tlog", file.TLog.Name, "tlog_origin", tl.Origin(), "tlog_scope", tl.Scope(), "resume_interval", file.ResumeInterval, "events", file.Events.Name)
 	httpSrv := &http.Server{
 		Addr:              file.Listen,
 		Handler:           handler,
@@ -352,15 +342,6 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	case <-ctx.Done():
 		return nil
 	}
-}
-
-// errorCodesPath is the error_codes setting with a relative path resolved
-// under the data directory; a built-in profile name is left as it is.
-func errorCodesPath(setting, dataDir string) string {
-	if setting == server.ErrorCodesDefault || setting == server.ErrorCodesLegacy || filepath.IsAbs(setting) {
-		return setting
-	}
-	return filepath.Join(dataDir, setting)
 }
 
 // signerMemory names the local profile's signer in the start line. It is

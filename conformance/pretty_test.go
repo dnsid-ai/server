@@ -17,7 +17,6 @@ package conformance_test
 import (
 	"bytes"
 	"context"
-	"net/http"
 	"testing"
 
 	"github.com/cucumber/godog"
@@ -65,11 +64,11 @@ func TestPrettyReport(t *testing.T) {
 	})
 
 	t.Run("a skip is a skip", func(t *testing.T) {
-		stub := &stubRegistrar{create: answer{http.StatusForbidden, `{"error":"self_managed_disabled","message":"managed agents only"}`}}
-		status, out := runFormat(t, stub.target(t), registerTags, conformance.FormatPretty)
+		stub := &stubRegistrar{}
+		status, out := runFormat(t, stub.target(t), apexTags+",@status-unknown", conformance.FormatPretty)
 		require.Equalf(t, 0, status, "report:\n%s", out)
-		assert.Contains(t, out, "    register             SKIPPED\n    status-provisioning  SKIPPED\n    status-unknown       PASS\n")
-		assert.Contains(t, out, "\n1 passed, 0 failed, 2 skipped\n")
+		assert.Contains(t, out, "    status-unknown  PASS\n    apex            SKIPPED\n")
+		assert.Contains(t, out, "\n1 passed, 0 failed, 1 skipped\n")
 	})
 
 }

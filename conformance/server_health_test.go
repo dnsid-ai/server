@@ -67,11 +67,10 @@ func TestServerHealthFails(t *testing.T) {
 		"health not json": {jsonHandler(`ok`), jsonHandler(`{"version":"dev"}`), "GET /health body is not the expected JSON"},
 		"version empty":   {jsonHandler(`{"status":"ok"}`), jsonHandler(`{"version":""}`), "GET /version returned no version"},
 		"version missing": {jsonHandler(`{"status":"ok"}`), nil, "GET /version returned HTTP 404"},
-		// The code that skips a registration means nothing here.
-		"health claims self_managed_disabled": {func(w http.ResponseWriter, _ *http.Request) {
+		"health refused": {func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = w.Write([]byte(`{"error":"self_managed_disabled","message":"nonsense"}`))
-		}, jsonHandler(`{"version":"dev"}`), "GET /health returned HTTP 503 self_managed_disabled: nonsense, want 200"},
+			_, _ = w.Write([]byte(`{"error":"tlog_unavailable","message":"no log"}`))
+		}, jsonHandler(`{"version":"dev"}`), "GET /health returned HTTP 503 tlog_unavailable: no log, want 200"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

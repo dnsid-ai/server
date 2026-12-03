@@ -87,7 +87,7 @@ func PrincipalFrom(ctx context.Context) (p Principal, ok bool) {
 // that it runs before the request validator: a request that is both
 // unauthenticated and malformed gets 401, not a description of what the
 // document expects.
-func requireAuth(auth Authenticator, codes ErrorCodes, next http.Handler) http.Handler {
+func requireAuth(auth Authenticator, errs errorLog, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !underAPI(r.URL.Path) && r.URL.Path != metricsPath {
 			next.ServeHTTP(w, r)
@@ -98,12 +98,12 @@ func requireAuth(auth Authenticator, codes ErrorCodes, next http.Handler) http.H
 		}
 		p, err := auth.Authenticate(r)
 		if err != nil {
-			codes.responseError(w, r, err)
+			errs.responseError(w, r, err)
 			return
 		}
 		if p == nil {
 			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeJSON(w, http.StatusUnauthorized, codes.body(keyUnauthorized,
+			writeJSON(w, http.StatusUnauthorized, apiError(codeUnauthorized,
 				"the request carries no credential this server accepts"))
 			return
 		}

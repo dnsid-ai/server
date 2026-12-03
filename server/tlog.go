@@ -73,12 +73,12 @@ func (s *server) mountTLog() {
 func (s *server) tlogRead(w http.ResponseWriter, r *http.Request, what string) TransparencyLogReader {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
-		writeJSON(w, http.StatusMethodNotAllowed, s.codes.body(keyMethodNotAllowed,
+		writeJSON(w, http.StatusMethodNotAllowed, apiError(codeMethodNotAllowed,
 			"the log's "+what+" is read with GET"))
 		return nil
 	}
 	if s.deps.TransparencyLog == nil {
-		writeJSON(w, http.StatusServiceUnavailable, s.codes.body(keyTLogUnavailable,
+		writeJSON(w, http.StatusServiceUnavailable, apiError(codeTLogUnavailable,
 			"this server serves no transparency log"))
 		return nil
 	}
@@ -95,11 +95,11 @@ func (s *server) tlogCheckpoint(w http.ResponseWriter, r *http.Request) {
 	cp, err := l.Checkpoint(r.Context())
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		writeJSON(w, http.StatusServiceUnavailable, s.codes.body(keyTLogUnavailable,
+		writeJSON(w, http.StatusServiceUnavailable, apiError(codeTLogUnavailable,
 			"the log has not published a checkpoint yet"))
 		return
 	case err != nil:
-		s.codes.responseError(w, r, err)
+		s.errs.responseError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -160,7 +160,7 @@ func (s *server) writeTile(w http.ResponseWriter, r *http.Request, read func(con
 		s.noTile(w, r)
 		return
 	case err != nil:
-		s.codes.responseError(w, r, err)
+		s.errs.responseError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -170,5 +170,5 @@ func (s *server) writeTile(w http.ResponseWriter, r *http.Request, read func(con
 
 // noTile answers a tile or entry bundle path the log does not serve.
 func (s *server) noTile(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusNotFound, s.codes.body(keyNotFound, "the log has no tile at "+r.URL.Path))
+	writeJSON(w, http.StatusNotFound, apiError(codeNotFound, "the log has no tile at "+r.URL.Path))
 }

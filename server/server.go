@@ -45,9 +45,6 @@ type Deps struct {
 	// TransparencyLog is the log the read surface under the log path
 	// serves. A server built without one answers those routes 503.
 	TransparencyLog TransparencyLogReader
-	// ErrorCodes is the error code the server answers for each kind of
-	// refusal. The zero value is the default profile.
-	ErrorCodes ErrorCodes
 	// Logger receives one line for each request answered 500, and for a
 	// submit answered 503 because the log did not answer. Nil means
 	// slog.Default.
@@ -89,7 +86,7 @@ func WithHandler(pattern string, handler http.Handler) Option {
 // handlers are its methods.
 type server struct {
 	deps   Deps
-	codes  ErrorCodes
+	errs   errorLog
 	mux    *http.ServeMux
 	agents *http.ServeMux
 }
@@ -108,22 +105,21 @@ func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
 	}
-	codes := deps.ErrorCodes
-	codes.logger = cmp.Or(deps.Logger, slog.Default())
+	errs := errorLog{logger: cmp.Or(deps.Logger, slog.Default())}
 	s := &server{
-		deps:  deps,
-		codes: codes,
-		mux:   http.NewServeMux(),
+		deps: deps,
+		errs: errs,
+		mux:  http.NewServeMux(),
 	}
 	s.agents = s.newAgentMux()
 	strict := generated.NewStrictHandlerWithOptions(s, []generated.StrictMiddlewareFunc{withRequest}, generated.StrictHTTPServerOptions{
-		RequestErrorHandlerFunc:  codes.requestError,
-		ResponseErrorHandlerFunc: codes.responseError,
+		RequestErrorHandlerFunc:  requestError,
+		ResponseErrorHandlerFunc: errs.responseError,
 	})
 	generated.HandlerWithOptions(strict, generated.StdHTTPServerOptions{
 		BaseRouter:       s.mux,
-		Middlewares:      []generated.MiddlewareFunc{requestValidator(codes)},
-		ErrorHandlerFunc: codes.requestError,
+		Middlewares:      []generated.MiddlewareFunc{requestValidator()},
+		ErrorHandlerFunc: requestError,
 	})
 	// The entity key and status documents are spec surface, hand-written
 	// and outside /v2, so they are mounted here rather than generated,
@@ -140,9 +136,9 @@ func New(deps Deps, opts ...Option) http.Handler {
 	for _, opt := range opts {
 		opt(s)
 	}
-	h := requireAuth(deps.Authenticator, codes, s.mux)
+	h := requireAuth(deps.Authenticator, errs, s.mux)
 	if deps.Registry != nil {
-		h = &hostRouter{registry: deps.Registry, codes: codes, api: h, agent: s.agents}
+		h = &hostRouter{registry: deps.Registry, errs: errs, api: h, agent: s.agents}
 	}
 	if deps.Metrics != nil {
 		h = newRequestMetrics(deps.Metrics).wrap(h)
@@ -180,11 +176,11 @@ func (s *server) noRoute(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(allow) == 0 {
-		writeJSON(w, http.StatusNotFound, s.codes.body(keyNotFound, fmt.Sprintf("no route at %s", r.URL.Path)))
+		writeJSON(w, http.StatusNotFound, apiError(codeNotFound, fmt.Sprintf("no route at %s", r.URL.Path)))
 		return
 	}
 	slices.Sort(allow)
 	w.Header().Set("Allow", strings.Join(allow, ", "))
-	writeJSON(w, http.StatusMethodNotAllowed, s.codes.body(keyMethodNotAllowed,
+	writeJSON(w, http.StatusMethodNotAllowed, apiError(codeMethodNotAllowed,
 		fmt.Sprintf("%s does not answer %s", r.URL.Path, r.Method)))
 }

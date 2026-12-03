@@ -859,18 +859,6 @@ func proxyQuery(t *testing.T, upstream string, edit func(url.Values)) string {
 	return srv.URL
 }
 
-// TestAgentRegisterPrecondition checks that a registry refusing with
-// self_managed_disabled skips the rest of the scenario that registers
-// and of the one whose Given registers, and fails neither. godog counts
-// a scenario with skipped steps as passed; the steps line shows them.
-func TestAgentRegisterPrecondition(t *testing.T) {
-	stub := &stubRegistrar{create: answer{http.StatusForbidden, `{"error":"self_managed_disabled","message":"managed agents only"}`}}
-	status, out := runCore(t, stub.target(t), registerTags)
-	assert.Equalf(t, 0, status, "report:\n%s", out)
-	assert.Contains(t, out, "3 scenarios (3 passed)")
-	assert.Contains(t, out, "10 steps (6 passed, 4 skipped)")
-}
-
 // stubIssuance is the stub's one preparation: the entry as prepared, and
 // the countersigned entry once accepted with its index in the stub's log.
 type stubIssuance struct {

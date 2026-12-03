@@ -17,7 +17,6 @@
 // each replaceable part, a block naming the plugin that implements it and
 // carrying the plugin's settings. The loader does not interpret those;
 // the composition root decodes them into the struct the plugin exports.
-// It imports the YAML library, as server does for its error code profiles.
 //
 // The file is named by --config or DNSID_CONFIG. Without one the server
 // runs the local profile, which the composition root builds itself.
@@ -29,7 +28,6 @@
 //	external_url: https://registry.example.com
 //	zone_cache_ttl: 1m
 //	resume_interval: 1m
-//	error_codes: default
 //	log_format: json
 //	max_request_bytes: 1048576
 //	store:
@@ -66,12 +64,10 @@ import (
 // Defaults for the server's own settings, applied when the file leaves
 // them out. Listen binds every interface because the container does not
 // terminate TLS and sits behind the operator's ingress or the local
-// harness. DataDir is the one persistent volume. DefaultErrorCodes is
-// the server's own error code profile.
+// harness. DataDir is the one persistent volume.
 const (
-	DefaultListen     = ":8080"
-	DefaultDataDir    = "/data"
-	DefaultErrorCodes = "default"
+	DefaultListen  = ":8080"
+	DefaultDataDir = "/data"
 )
 
 // File is the configuration document. The top level is closed: a field
@@ -103,10 +99,6 @@ type File struct {
 	// ResumeInterval is the time between two runs of the resume pending
 	// process. Zero means DefaultResumeInterval.
 	ResumeInterval time.Duration `yaml:"resume_interval"`
-	// ErrorCodes names the error code profile the server answers with: a
-	// built-in profile, default or legacy, or the path of a YAML file
-	// mapping keys to error codes, relative to DataDir unless absolute.
-	ErrorCodes string `yaml:"error_codes"`
 	// LogFormat is how the server writes its log: LogFormatJSON, one JSON
 	// object per line, or LogFormatText. Empty means LogFormatJSON.
 	LogFormat string `yaml:"log_format"`
@@ -196,7 +188,6 @@ func Parse(r io.Reader) (*File, error) {
 	file.Listen = cmp.Or(file.Listen, DefaultListen)
 	file.DataDir = cmp.Or(file.DataDir, DefaultDataDir)
 	file.Entity = cmp.Or(file.Entity, file.Zone)
-	file.ErrorCodes = cmp.Or(file.ErrorCodes, DefaultErrorCodes)
 	if file.ResumeInterval < 0 {
 		return nil, fmt.Errorf("resume_interval %s is negative", file.ResumeInterval)
 	}

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Open DNSid Server reference contract
-  version: 0.3.0
+  version: 0.4.0
   description: |
     The HTTP API this server defines beyond the spec surface: agent
     registration and lifecycle under `/v2`, and the health, version and
@@ -774,8 +774,7 @@ components:
         public_key:
           type: object
           description: |
-            The operational public key as a JWK. A request without one is
-            400 `invalid_public_key`.
+            The operational public key as a JWK.
 
             This server accepts a public Ed25519 key (`kty` OKP, `crv`
             Ed25519) whose point is canonical and not of small order. The
@@ -790,6 +789,7 @@ components:
             published in the record's `cu` tag. It must be absolute, with no
             userinfo and no fragment, in printable ASCII without `;`. It is
             stored as sent and never fetched.
+      required: [public_key]
 
     Agent:
       type: object

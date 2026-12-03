@@ -43,7 +43,7 @@ import (
 //
 // It panics when the embedded document does not parse, which only a broken
 // generated file can cause.
-func requestValidator(codes ErrorCodes) generated.MiddlewareFunc {
+func requestValidator() generated.MiddlewareFunc {
 	spec, err := generated.GetSpec()
 	if err != nil {
 		panic(fmt.Sprintf("server: embedded OpenAPI document: %v", err))
@@ -52,26 +52,26 @@ func requestValidator(codes ErrorCodes) generated.MiddlewareFunc {
 		Options: openapi3filter.Options{
 			AuthenticationFunc: openapi3filter.NoopAuthenticationFunc,
 		},
-		ErrorHandlerWithOpts: codes.validationError,
+		ErrorHandlerWithOpts: validationError,
 	})
 	router, err := gorillamux.NewRouter(spec)
 	if err != nil {
 		panic(fmt.Sprintf("server: embedded OpenAPI document: %v", err))
 	}
 	return func(next http.Handler) http.Handler {
-		return codes.knownQuery(router, assumeJSON(validate(next)))
+		return knownQuery(router, assumeJSON(validate(next)))
 	}
 }
 
 // knownQuery answers 400 bad_request for a query parameter the operation
 // does not declare. A request with no route is left to the validator.
-func (c ErrorCodes) knownQuery(router routers.Router, next http.Handler) http.Handler {
+func knownQuery(router routers.Router, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		route, _, err := router.FindRoute(r)
 		if err == nil {
 			for name := range r.URL.Query() {
 				if !declared(route, name) {
-					writeJSON(w, http.StatusBadRequest, c.body(keyBadRequest, fmt.Sprintf("query parameter %q is not one this route takes", name)))
+					writeJSON(w, http.StatusBadRequest, apiError(codeBadRequest, fmt.Sprintf("query parameter %q is not one this route takes", name)))
 					return
 				}
 			}
@@ -108,38 +108,38 @@ func assumeJSON(next http.Handler) http.Handler {
 // here; a body over the limit is 413 whatever it suggests. The message
 // is the first line of the validator's error; the remaining lines repeat
 // the schema and the value.
-func (c ErrorCodes) validationError(_ context.Context, err error, w http.ResponseWriter, _ *http.Request, opts nethttpmiddleware.ErrorHandlerOpts) {
-	if c.tooLarge(w, err) {
+func validationError(_ context.Context, err error, w http.ResponseWriter, _ *http.Request, opts nethttpmiddleware.ErrorHandlerOpts) {
+	if tooLarge(w, err) {
 		return
 	}
 	message, _, _ := strings.Cut(err.Error(), "\n")
-	writeJSON(w, opts.StatusCode, c.body(validationKey(opts.StatusCode), message))
+	writeJSON(w, opts.StatusCode, apiError(validationCode(opts.StatusCode), message))
 }
 
-// validationKey is the key for a status the validator suggests. Its 500,
-// for an embedded document it cannot use, keeps the code it has always had.
-func validationKey(status int) errorKey {
+// validationCode is the code for a status the validator suggests. Its 500
+// is for an embedded document it cannot use.
+func validationCode(status int) errorCode {
 	switch status {
 	case http.StatusBadRequest:
-		return keyBadRequest
+		return codeBadRequest
 	case http.StatusUnauthorized:
-		return keyUnauthorized
+		return codeUnauthorized
 	case http.StatusNotFound:
-		return keyNotFound
+		return codeNotFound
 	case http.StatusMethodNotAllowed:
-		return keyMethodNotAllowed
+		return codeMethodNotAllowed
 	default:
-		return keyInternalServerError
+		return codeInternalServerError
 	}
 }
 
 // tooLarge answers 413 and reports true when err is a read past the
 // request body limit.
-func (c ErrorCodes) tooLarge(w http.ResponseWriter, err error) bool {
+func tooLarge(w http.ResponseWriter, err error) bool {
 	var maxErr *http.MaxBytesError
 	if !errors.As(err, &maxErr) {
 		return false
 	}
-	writeJSON(w, http.StatusRequestEntityTooLarge, c.body(keyRequestTooLarge, fmt.Sprintf("the request body is larger than %d bytes", maxErr.Limit)))
+	writeJSON(w, http.StatusRequestEntityTooLarge, apiError(codeRequestTooLarge, fmt.Sprintf("the request body is larger than %d bytes", maxErr.Limit)))
 	return true
 }
