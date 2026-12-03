@@ -53,8 +53,8 @@ type Event struct {
 	// To is empty for a cancel, which deletes the agent.
 	From, To dnsidlog.AgentState
 
-	// At is when the transition happened: the agent's LastTransitionAt
-	// as it was set.
+	// At is when the event happened: for a transition, the agent's
+	// LastTransitionAt as it was set.
 	At time.Time
 
 	// RevocationReason is the specification's reason code when To is

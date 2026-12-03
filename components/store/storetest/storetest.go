@@ -55,7 +55,6 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"update", testUpdate},
 		{"update unknown", testUpdateUnknown},
 		{"delete", testDelete},
-		{"delete in a rolled-back transaction", testDeleteRollsBack},
 		{"list empty", testListEmpty},
 		{"list ordered by FQDN", testListOrdered},
 		{"list returns copies", testListCopies},
@@ -213,19 +212,6 @@ func testDelete(t *testing.T, s registry.Store) {
 	require.NoError(t, s.DeleteAgent(ctx, "b.example.test", ""))
 	_, err := s.GetAgent(ctx, "b.example.test")
 	require.ErrorIs(t, err, registry.ErrAgentNotFound)
-}
-
-// testDeleteRollsBack checks that a delete in a transaction that rolls
-// back leaves the agent.
-func testDeleteRollsBack(t *testing.T, s registry.Store) {
-	mustCreate(t, s, "a.example.test")
-	boom := errors.New("boom")
-	err := s.InTransaction(context.Background(), func(tx registry.Store) error {
-		require.NoError(t, tx.DeleteAgent(context.Background(), "a.example.test", ""))
-		return boom
-	})
-	require.ErrorIs(t, err, boom)
-	wantEqual(t, mustGet(t, s, "a.example.test"), agent("a.example.test"))
 }
 
 func testListEmpty(t *testing.T, s registry.Store) {

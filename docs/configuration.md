@@ -269,7 +269,7 @@ tlog:
 | `log` | none | |
 | `none` | none | |
 
-Every transition of an agent has an event, registration included: `CREATED` for the registration, `ACTIVE` for activation, `REVOKED` and `RETIRED`. The registry hands each one to the plugin this block selects after the transition commits, so an event always describes a change that happened. The server stores no events, and no route serves them (ADR 0006). The transparency log keeps the signed history a relying party reads.
+Every transition of an agent has an event, registration included: `CREATED` for the registration, `ACTIVE` for activation, `REVOKED` and `RETIRED`, and `CANCELLED` for a cancel, which deletes the agent and so names no state entered. The registry hands each one to the plugin this block selects after the transition or the delete commits, so an event always describes a change that happened. The server stores no events, and no route serves them (ADR 0006). The transparency log keeps the signed history a relying party reads.
 
 The `log` plugin writes one line per event to the server's log, beside the start line, in the format `log_format` selects. A file with no `events` block, and the no-file profile, run it. The line's `msg` is `event` and the type, and its keys are the agent, the two spec states, the time, and the revocation reason when the transition has one:
 
