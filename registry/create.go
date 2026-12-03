@@ -163,31 +163,28 @@ func (r *Registry) newAgent(ctx context.Context, req CreateRequest) (*Agent, err
 // returns the stored agent and whether it stored agent, false for a replay,
 // which emits nothing.
 func (r *Registry) register(ctx context.Context, agent *Agent) (*Agent, bool, error) {
-	stored, err := r.insert(ctx, agent)
-	if err != nil {
-		return nil, false, err
-	}
-	if stored != agent {
-		return stored, false, nil
+	stored, created, err := r.insert(ctx, agent)
+	if err != nil || !created {
+		return stored, false, err
 	}
 	r.emit(ctx, eventFor(agent, dnsidlog.AgentStatePending))
 	return agent, true, nil
 }
 
-// insert stores agent if its name is free and returns it, or returns the
-// name's agent when agent replays it. It holds the name's claim, so no
-// resume of the ended agent's rows runs between the journal read and the
-// insert.
-func (r *Registry) insert(ctx context.Context, agent *Agent) (*Agent, error) {
+// insert stores agent if its name is free, or returns the name's agent
+// with created false when agent replays it. It holds the name's claim, so
+// no resume of the ended agent's rows runs between the journal read and
+// the insert.
+func (r *Registry) insert(ctx context.Context, agent *Agent) (stored *Agent, created bool, err error) {
 	if err := r.claimWait(ctx, agent.FQDN); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer r.release(agent.FQDN)
 	queue, err := r.journal.Pending(ctx, agent.FQDN)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	stored := agent
+	stored, created = agent, true
 	err = r.store.InTransaction(ctx, func(tx Store) error {
 		current, err := tx.GetAgent(ctx, agent.FQDN)
 		switch {
@@ -195,7 +192,7 @@ func (r *Registry) insert(ctx context.Context, agent *Agent) (*Agent, error) {
 		case err != nil:
 			return err
 		case replays(agent, current, queue):
-			stored = current
+			stored, created = current, false
 			return nil
 		case !ended(current.State):
 			return fmt.Errorf("%w: an agent named %s already exists", ErrAgentExists, agent.FQDN)
@@ -205,9 +202,9 @@ func (r *Registry) insert(ctx context.Context, agent *Agent) (*Agent, error) {
 		return tx.CreateAgent(ctx, agent)
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return stored, nil
+	return stored, created, nil
 }
 
 // replays reports whether agent is the same registration as current sent

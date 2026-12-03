@@ -23,8 +23,7 @@
 # a curl smoke test and posts the Markdown report on the pull request.
 #
 # With DNSID_CONFORMANCE_CONFIG naming a configuration file, the file is
-# mounted into the container and the server runs with it, the runner
-# registers under the file's zone, and when the
+# mounted into the container and the server runs with it, and when the
 # file selects the token authenticator the runner gets the tokens the
 # server wrote under /data; otherwise the server runs the local profile.
 # With DNSID_CONFORMANCE_COMPOSE set, the image runs under compose.yaml
@@ -47,6 +46,11 @@ cd "$REPO_ROOT"
 go build -o bin/dnsid-conformance ./cmd/dnsid-conformance
 
 runner_args=(--base-url "http://localhost:$PORT" --no-colors --format "dnsid-pretty,dnsid-markdown:$REPORT")
+# DNSID_CONFORMANCE_ZONE is the zone the runner registers under, the
+# runner's default when unset; it must match the server's zone.
+if [ -n "${DNSID_CONFORMANCE_ZONE:-}" ]; then
+  runner_args+=(--zone "$DNSID_CONFORMANCE_ZONE")
+fi
 if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
   export DNSID_SERVER_IMAGE="$IMAGE" DNSID_PORT="$PORT" DNSID_DNS_PORT="${DNSID_CONFORMANCE_DNS_PORT:-15353}"
   # The compose server holds a second zone, apex.example.test, and its
@@ -60,7 +64,6 @@ else
   if [ -n "${DNSID_CONFORMANCE_CONFIG:-}" ]; then
     config="$(cd "$(dirname "$DNSID_CONFORMANCE_CONFIG")" && pwd)/$(basename "$DNSID_CONFORMANCE_CONFIG")"
     run_args+=(-v "$config:/etc/dnsid/config.yaml:ro" -e DNSID_CONFIG=/etc/dnsid/config.yaml)
-    runner_args+=(--zone "$(sed -n 's/^zone: *//p' "$config")")
   fi
   docker run "${run_args[@]}" "$IMAGE" >/dev/null
   trap 'docker stop "$NAME" >/dev/null 2>&1 || true' EXIT

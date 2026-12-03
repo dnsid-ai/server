@@ -64,8 +64,8 @@ type agent struct {
 	// logRef is the record.lr its registration answered.
 	logRef string
 	// registration is the body its registration sent, which a retry
-	// sends again.
-	registration map[string]any
+	// sends again, and registered the 201 it got, decoded.
+	registration, registered map[string]any
 }
 
 // newAgent generates a fresh operational key. Every scenario registers a

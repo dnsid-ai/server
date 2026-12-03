@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"reflect"
 	"strings"
 	"time"
 
@@ -189,28 +190,22 @@ func (w *world) postRegistration(ctx context.Context, body map[string]any) error
 	}
 	if status == http.StatusCreated {
 		w.keepRegistration()
+		w.agent.registered = w.body
 	}
 	return nil
 }
 
 // answersSameRegistration checks a retried registration's answer: want,
-// with the name, the stream and the exact ISSUANCE entry bytes the first
-// registration answered.
+// with the body the first registration's 201 carried, member for member.
 func (w *world) answersSameRegistration(want int) error {
 	if err := w.answers(want); err != nil {
 		return err
 	}
-	for path, first := range map[string]string{"fqdn": w.agent.fqdn, "stream_id": w.agent.streamID} {
-		if got, _ := w.body[path].(string); got != first {
-			return fmt.Errorf("%s returned %s %q, want %q as first registered", w.what, path, got, first)
-		}
+	if w.agent.registered == nil {
+		return errors.New("no registration answered 201 to compare the retry with")
 	}
-	entry, err := carriedEntry(w.body)
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(entry, w.carried) {
-		return fmt.Errorf("%s returned an issuance_entry that differs from the one the registration carried", w.what)
+	if !reflect.DeepEqual(w.body, w.agent.registered) {
+		return fmt.Errorf("%s returned a body that differs from the registration's 201", w.what)
 	}
 	return nil
 }
