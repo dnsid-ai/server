@@ -22,7 +22,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -66,7 +65,6 @@ func newRegistryWithSigner(t *testing.T, zone, entity, externalURL string, signe
 		ExternalURL: externalURL,
 		Signer:      signer,
 		Now:         func() time.Time { return t0 },
-		Rand:        strings.NewReader(strings.Repeat("\xab", 1024)),
 	})
 	require.NoError(t, err)
 	return r
@@ -142,7 +140,7 @@ func TestEntityKeyDocument(t *testing.T) {
 
 	t.Run("not on an agent host", func(t *testing.T) {
 		// The agent's key is the ed25519-b fixture, since the entity key is ed25519-a.
-		created := create(t, h, `{"public_key":`+string(testkeys.JWK(t, "ed25519-b"))+`}`)
+		created := create(t, h, `{"fqdn":"abababababababab.agents.example.test","public_key":`+string(testkeys.JWK(t, "ed25519-b"))+`}`)
 		created.Body.Close()
 		require.Equal(t, http.StatusCreated, created.StatusCode)
 		fqdn := "abababababababab.agents.example.test"

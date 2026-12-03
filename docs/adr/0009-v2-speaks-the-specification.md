@@ -21,7 +21,7 @@ From `/v2`, the reference contract uses the specification's words and says each 
 
 - **State.** An agent has one `state`, the specification's lifecycle state. A registration cancelled before its ISSUANCE was submitted is deleted, since the log holds nothing of it (#249 replaced the `cancelled` flag this ADR first named). The SDK's status enum goes. The fields under `protocolStatus` move to the top level as `state`, `last_transition_at` and `revocation_reason`, and `revoked_at` and `updated_at` go, since both repeat `last_transition_at`.
 - **Name and registration.**
-  - An agent is identified by `fqdn`. Registration may leave it out, and the registry then assigns a name under the default zone, which every answer carries as `fqdn`. `id` and `domain` go, `name` becomes `display_name`, and `domain_display` becomes `fqdn_display`.
+  - An agent is identified by `fqdn`, which registration requires; a caller that wants a random name generates the label. The same registration sent again before its ISSUANCE is submitted answers 200 with the first answer. `id` and `domain` go, `name` becomes `display_name`, and `domain_display` becomes `fqdn_display`.
   - A name can be registered again after its agent ends, so every agent shape carries `stream_id`, the registration's stream.
   - Revoke, cancel and retire take an optional `stream_id` query parameter. A request whose stream is no longer the name's current one is refused with 409, so a retry cannot end a newer registration of the same name.
 - **The record.**
@@ -47,6 +47,7 @@ AGENTS.md's rule that a shape shared with dnsid-go takes dnsid-go's name is repl
 
 - **Keep dnsid-go's and the hosted registry's names on `/v2`, so one client shape serves both registries.** Rejected. It keeps every duplicate above, and with them the mapping tables a reader of the contract has to learn. It saves nothing either: dnsid-go needs a `/v2` client in any case and can map the hosted registry's names on its own side.
 - **Address agents by `stream_id` in the path.** Rejected. Callers and the specification's documents know an agent by its name, and every call would first need a lookup. The optional precondition gives the same safety.
+- **Let registration leave `fqdn` out and assign a random name** (#236). Dropped after it shipped in this ADR's first form: a client that lost the 201 could not recognise its agent, so a retry registered a second one and left the first PROVISIONING for good. Recognising the retry would have needed an idempotency key, while a named registration is recognised by its name and its request.
 - **Answer 200 for the bytes of any logged entry, not only the head.** Rejected for now. It needs a log read on a retry that only a client that went offline makes, and the log already answers it.
 
 ## Consequences

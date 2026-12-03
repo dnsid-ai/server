@@ -1,6 +1,6 @@
 # Conformance corpus
 
-Fixtures the conformance runner and its tests load by file name. `requests/` holds registration bodies that the step `it registers with the payload "<file>"` posts exactly as the file holds them. A body the runner does not build itself, such as one that is not JSON or that carries a private key, therefore reaches the registry unchanged. The outline in `features/core/agent-register.feature` says what each one must get. `keys/` mirrors `testkeys/keys/`, since the runner imports nothing of the server's; `TestCorpusKeysMirrorTestkeys` keeps the two directories identical, and `TestCorpusRequestsCarryTheirKeys` checks that each request carries the key its row here names.
+Fixtures the conformance runner and its tests load by file name. `requests/` holds registration bodies that the step `it registers with the payload "<file>"` posts exactly as the file holds them, except that `{name}` becomes a random name under the runner's `--zone`, so a refusal is for the case the file holds rather than for a missing or foreign `fqdn`. A body the runner does not build itself, such as one that is not JSON or that carries a private key, therefore reaches the registry unchanged. The outline in `features/core/agent-register.feature` says what each one must get. `keys/` mirrors `testkeys/keys/`, since the runner imports nothing of the server's; `TestCorpusKeysMirrorTestkeys` keeps the two directories identical, and `TestCorpusRequestsCarryTheirKeys` checks that each request carries the key its row here names.
 
 To add a request, put the file here, describe it in the table, and give it a row in the outline. A file nobody posts fails `TestAgentRegisterCorpusPasses`.
 
@@ -16,7 +16,8 @@ To add a request, put the file here, describe it in the table, and give it a row
 | `register-bad-base64.json` | An Ed25519 key whose `x` is not base64url. |
 | `register-no-x.json` | An Ed25519 key with `kty` and `crv` but no `x`. |
 | `register-use-enc.json` | `keys/ed25519-a.json` with `use` set to `enc`: a key declared for something other than signing. |
-| `register-no-key.json` | An empty object: no key. |
+| `register-no-key.json` | An `fqdn` and no key. |
+| `register-no-fqdn.json` | `keys/ed25519-a.json` and no `fqdn`, which a registration requires. |
 | `register-outside-zone.json` | `keys/ed25519-a.json` with an `fqdn` under `example.invalid`, which no registry's zone contains. |
 | `register-invalid-domain.json` | `keys/ed25519-a.json` with an `fqdn` that is not a DNS name. |
 | `register-capabilities-fragment.json` | `keys/ed25519-a.json` with a capabilities URL that carries a fragment. |

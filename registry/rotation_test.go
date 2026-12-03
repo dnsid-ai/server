@@ -178,7 +178,7 @@ func TestPrepareKeyRotationKID(t *testing.T) {
 	public := renamed(t, "ed25519-a", "agent-key-1")
 	key, err := registry.ParseOperationalKey(public)
 	require.NoError(t, err)
-	agent, err := r.Create(ctx, registry.CreateRequest{OperationalKey: key})
+	agent, err := r.Create(ctx, registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
 	require.NoError(t, err)
 	prepared, err := r.PreparedIssuance(ctx, agent.FQDN)
 	require.NoError(t, err)

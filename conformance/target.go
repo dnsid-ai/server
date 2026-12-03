@@ -48,6 +48,9 @@ type Target struct {
 	// AdminToken is the registry's admin token, from --admin-token, which
 	// only a scenario that needs admin sends in place of Token.
 	AdminToken string
+	// Zone is a zone the registry holds, from --zone, under which the
+	// runner registers its agents at random names.
+	Zone string
 	// ApexZone is a zone the registry holds whose own name the apex
 	// scenario registers, from --apex-zone. Empty skips it, since the
 	// runner cannot name a zone it was not told.

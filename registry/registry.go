@@ -26,10 +26,8 @@ package registry
 import (
 	"cmp"
 	"crypto/ed25519"
-	"crypto/rand"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -41,10 +39,10 @@ import (
 )
 
 // Options is what a Registry needs from its operator and, for tests, the
-// clock and the randomness it would otherwise take from the system.
+// clock it would otherwise take from the system.
 type Options struct {
-	// Zone is the default managed zone: the one an agent that requested
-	// no name is named under. Required; stored in its normalised form.
+	// Zone is the configured managed zone, the default for the entity and
+	// the external URL. Required; stored in its normalised form.
 	Zone string
 	// Entity is the accountable entity, the gi of every record this
 	// registry publishes. Empty means the zone.
@@ -74,8 +72,6 @@ type Options struct {
 	Events EventSink
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
-	// Rand is the source of assigned names. Nil means crypto/rand.
-	Rand io.Reader
 }
 
 // Registry plays the registry role over a Store: it registers agents and
@@ -95,7 +91,6 @@ type Registry struct {
 	logger      *slog.Logger
 	metrics     *metrics
 	now         func() time.Time
-	rand        io.Reader
 	journal     Journal
 	// running holds each agent whose log entry a call is journaling or
 	// resuming, so two never run for one agent; release closes its channel.
@@ -172,7 +167,6 @@ func New(store Store, opts Options) (*Registry, error) {
 		logger:      slog.Default(),
 		metrics:     newMetrics(),
 		now:         opts.Now,
-		rand:        opts.Rand,
 		journal:     opts.Journal,
 		running:     map[string]chan struct{}{},
 		// tessera's batch size, so one batch of acknowledgements fits.
@@ -186,9 +180,6 @@ func New(store Store, opts Options) (*Registry, error) {
 		r.now = time.Now
 	}
 	r.metrics.setLastRun(r.now())
-	if r.rand == nil {
-		r.rand = rand.Reader
-	}
 	if opts.ZoneCacheTTL < 0 {
 		return nil, fmt.Errorf("registry: zone cache TTL %s is negative", opts.ZoneCacheTTL)
 	}
@@ -202,8 +193,8 @@ func New(store Store, opts Options) (*Registry, error) {
 // seconds, as the log entries and the contract carry them.
 func (r *Registry) stamp() time.Time { return r.now().UTC().Truncate(time.Second) }
 
-// Zone is the default managed zone, normalised: the one an assigned name
-// goes under. A requested name may be under any zone the provider holds.
+// Zone is the configured managed zone, normalised, which the DNS provider
+// must hold. An agent may be under any zone the provider holds.
 func (r *Registry) Zone() string { return r.zone }
 
 // Entity is the accountable entity, normalised.

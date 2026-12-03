@@ -279,9 +279,9 @@ type CreateAgentRequest struct {
 	// DisplayName An optional display name. Metadata only; it is not published.
 	DisplayName *string `json:"display_name,omitempty"`
 
-	// Fqdn The name to register, at or under a zone the registry holds.
-	// Without it the registry assigns a name under its default zone.
-	Fqdn *string `json:"fqdn,omitempty"`
+	// Fqdn The name to register, at or under a zone the registry holds. A
+	// caller that wants a random name generates the label itself.
+	Fqdn string `json:"fqdn"`
 
 	// PublicKey The operational public key as a JWK.
 	//

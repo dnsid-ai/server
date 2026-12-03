@@ -120,7 +120,7 @@ func TestRequestValidation(t *testing.T) {
 		wantStatus  int
 		wantMessage string
 	}{
-		{"unknown field in a registration", http.MethodPost, "/v2/agent", "application/json", `{"public_key":` + key + `,"managed":true}`, http.StatusBadRequest, "managed"},
+		{"unknown field in a registration", http.MethodPost, "/v2/agent", "application/json", `{"fqdn":"abababababababab.agents.example.test","public_key":` + key + `,"managed":true}`, http.StatusBadRequest, "managed"},
 		{"unknown field in a rotation", http.MethodPost, "/v2/agent/nobody.agents.example.test/prepare/key-rotation", "application/json", `{"previous_key_id":"k","public_key":` + key + `,"bogus":1}`, http.StatusBadRequest, "bogus"},
 		{"unknown member of a key is allowed", http.MethodPost, "/v2/agent/nobody.agents.example.test/prepare/key-rotation", "application/json", `{"previous_key_id":"k","public_key":` + strings.Replace(key, "{", `{"bogus":1,`, 1) + `}`, http.StatusNotFound, "no agent is registered"},
 	}...)

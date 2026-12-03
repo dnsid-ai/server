@@ -88,7 +88,7 @@ func issuanceServer(t *testing.T, l issuanceLog, journals ...registry.Journal) (
 	t.Cleanup(func() { _ = store.Close() })
 	opts := registry.Options{
 		Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test",
-		Now: func() time.Time { return t0 }, Rand: strings.NewReader(strings.Repeat("\xab", 1024)),
+		Now:             func() time.Time { return t0 },
 		TransparencyLog: l,
 	}
 	if len(journals) > 0 {

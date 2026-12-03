@@ -294,8 +294,8 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 			}
 		}
 	}
-	// Assigned names go under the configured zone, so the provider must
-	// hold it; registry.New takes no context, so the check is here.
+	// The provider must hold the configured zone; registry.New takes no
+	// context, so the check is here.
 	checkCtx, cancel := context.WithTimeout(context.Background(), startupTimeout)
 	held, err := dns.HasZone(checkCtx, reg.Zone())
 	cancel()

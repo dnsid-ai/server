@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -67,6 +68,7 @@ func TestCorpusRequestsCarryTheirKeys(t *testing.T) {
 		{"register-capabilities-fragment.json", "ed25519-a", nil},
 		{"register-capabilities-http.json", "ed25519-a", nil},
 		{"register-unknown-member.json", "ed25519-a", nil},
+		{"register-no-fqdn.json", "ed25519-a", nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.file, func(t *testing.T) {
@@ -86,9 +88,13 @@ func TestCorpusRequestsCarryTheirKeys(t *testing.T) {
 	}
 }
 
+// randomName matches the names the runner generates under the stub's zone.
+var randomName = regexp.MustCompile(`[0-9a-f]{16}\.` + regexp.QuoteMeta(stubZone))
+
 // TestAgentRegisterCorpusPasses checks that every row of the outline
 // passes against a registry that refuses what the registry refuses, and
-// that each file of the corpus reached it exactly once, byte for byte.
+// that each file of the corpus reached it exactly once, byte for byte but
+// for {name}, which the runner fills with a random name under --zone.
 func TestAgentRegisterCorpusPasses(t *testing.T) {
 	stub := &stubRegistrar{}
 	status, out := runCore(t, stub.target(t), "@register-malformed")
@@ -102,7 +108,7 @@ func TestAgentRegisterCorpusPasses(t *testing.T) {
 		require.NoError(t, err)
 		n := 0
 		for _, got := range stub.bodies {
-			if string(got) == string(want) {
+			if randomName.ReplaceAllString(string(got), "{name}") == string(want) {
 				n++
 			}
 		}
@@ -129,7 +135,7 @@ func TestAgentRegisterCorpusFails(t *testing.T) {
 			status, out := runCore(t, tc.stub.target(t), "@register-malformed")
 			assert.Equalf(t, 1, status, "report:\n%s", out)
 			assert.Contains(t, out, tc.detail)
-			assert.Contains(t, out, "16 scenarios (16 failed)")
+			assert.Contains(t, out, "17 scenarios (17 failed)")
 		})
 	}
 }

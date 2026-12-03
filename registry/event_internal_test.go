@@ -25,6 +25,8 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dnsid-ai/server/testkeys"
 )
 
 // TestEventTypesForEveryTransition walks the transition table: the
@@ -81,8 +83,12 @@ func TestEventsEmittedAfterCommit(t *testing.T) {
 	_, err = r.transition(t.Context(), fqdn, func(*Agent) error { return moveErr })
 	require.ErrorIs(t, err, moveErr)
 	_, err = r.Create(t.Context(), CreateRequest{FQDN: fqdn, OperationalKey: key})
+	require.NoError(t, err, "the same registration again is a replay")
+	other, err := ParseOperationalKey(testkeys.JWK(t, "ed25519-b"))
+	require.NoError(t, err)
+	_, err = r.Create(t.Context(), CreateRequest{FQDN: fqdn, OperationalKey: other})
 	require.ErrorIs(t, err, ErrAgentExists)
-	assert.Len(t, sink.events, 1, "a rolled-back transition or registration emits nothing")
+	assert.Len(t, sink.events, 1, "a rolled-back transition, a replay or a refused registration emits nothing")
 
 	_, err = r.transition(t.Context(), fqdn, activate)
 	require.NoError(t, err)

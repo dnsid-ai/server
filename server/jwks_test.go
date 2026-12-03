@@ -74,7 +74,7 @@ func TestOperationalKeyDocument(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
 	sent := publicJWK(t)
-	resp := create(t, h, `{"public_key":`+string(sent)+`}`)
+	resp := create(t, h, `{"fqdn":"abababababababab.agents.example.test","public_key":`+string(sent)+`}`)
 	resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	const fqdn = "abababababababab.agents.example.test"

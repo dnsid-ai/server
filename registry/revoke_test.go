@@ -82,7 +82,7 @@ func newRevokingOn(t *testing.T, store registry.Store, l registry.TransparencyLo
 		DNSProvider: s.provider, TransparencyLog: l, Journal: j, Events: s.sink,
 		Now: func() time.Time { return t0.Add(time.Duration(s.elapsed.Load())) }})
 	key, _ := publicJWK(t)
-	_, err := s.r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	_, err := s.r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
 	require.NoError(t, err)
 	if l != nil {
 		prepared, err := s.r.PreparedIssuance(context.Background(), recordFQDN)

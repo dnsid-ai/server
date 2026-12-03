@@ -16,6 +16,8 @@ package conformance
 
 import (
 	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,6 +63,9 @@ type agent struct {
 	streamID string
 	// logRef is the record.lr its registration answered.
 	logRef string
+	// registration is the body its registration sent, which a retry
+	// sends again.
+	registration map[string]any
 }
 
 // newAgent generates a fresh operational key. Every scenario registers a
@@ -112,9 +117,16 @@ func jwkThumbprint(kp *dnsid.LocalKeyProvider) (string, error) {
 // thumbprint is the RFC 7638 thumbprint of the agent's operational key.
 func (a *agent) thumbprint() (string, error) { return jwkThumbprint(a.keys) }
 
+// randomName is a fresh name under zone: a random 16-hex-character label,
+// as a caller that wants no name of its own generates one.
+func randomName(zone string) string {
+	var label [8]byte
+	_, _ = rand.Read(label[:])
+	return hex.EncodeToString(label[:]) + "." + zone
+}
+
 // registerBody is the registration request: the operational public key
-// and a display name, and no fqdn, so the registry assigns a name under
-// its zone.
+// and a display name, with no fqdn, which the caller adds.
 func (a *agent) registerBody() (map[string]any, error) {
 	key, err := a.publicJWK()
 	if err != nil {

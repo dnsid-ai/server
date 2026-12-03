@@ -17,7 +17,6 @@ package server
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -45,7 +44,6 @@ func apexRegistry(t *testing.T, externalURL string) *registry.Registry {
 		ExternalURL: externalURL,
 		DNSProvider: dnsmemory.New("agents.example.test", "other.example.test", "example.test", "registry.example.test"),
 		Now:         func() time.Time { return t0 },
-		Rand:        strings.NewReader(strings.Repeat("\xab", 1024)),
 	})
 	require.NoError(t, err)
 	return r

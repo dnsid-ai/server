@@ -818,6 +818,20 @@ type CreateAgentResponseObject interface {
 	VisitCreateAgentResponse(w http.ResponseWriter) error
 }
 
+type CreateAgent200JSONResponse RegisteredAgent
+
+func (response CreateAgent200JSONResponse) VisitCreateAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateAgent201JSONResponse RegisteredAgent
 
 func (response CreateAgent201JSONResponse) VisitCreateAgentResponse(w http.ResponseWriter) error {

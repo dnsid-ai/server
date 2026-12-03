@@ -81,7 +81,6 @@ func newRegistryWithClock(t *testing.T, zone, entity string, now func() time.Tim
 		Zone:   zone,
 		Entity: entity,
 		Now:    now,
-		Rand:   strings.NewReader(strings.Repeat("\xab", 1024)),
 	})
 	require.NoError(t, err)
 	return r, store
@@ -124,7 +123,7 @@ func TestCreateAgent(t *testing.T) {
 	h := New(Deps{Authenticator: anonymous, Registry: r})
 	key := publicJWK(t)
 
-	resp := create(t, h, `{"display_name":"Alice's agent","public_key":`+string(key)+`,"capabilities_url":"https://alice.example.test/caps"}`)
+	resp := create(t, h, `{"fqdn":"abababababababab.agents.example.test","display_name":"Alice's agent","public_key":`+string(key)+`,"capabilities_url":"https://alice.example.test/caps"}`)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	raw, err := io.ReadAll(resp.Body)
@@ -278,7 +277,7 @@ func TestCreateAgentPublicationWithExternalURL(t *testing.T) {
 func TestRecordMatchesPublished(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "example.test")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
-	resp := create(t, h, `{"public_key":`+string(publicJWK(t))+`,"capabilities_url":"https://alice.example.test/caps"}`)
+	resp := create(t, h, `{"fqdn":"abababababababab.agents.example.test","public_key":`+string(publicJWK(t))+`,"capabilities_url":"https://alice.example.test/caps"}`)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	var created generated.RegisteredAgent
@@ -300,12 +299,12 @@ func TestRecordMatchesPublished(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
-// TestCreateAgentMinimal sends a key alone. The display name is absent
-// from the answer, not empty.
+// TestCreateAgentMinimal sends a name and a key alone. The display name
+// is absent from the answer, not empty.
 func TestCreateAgentMinimal(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
-	resp := create(t, h, `{"public_key":`+string(publicJWK(t))+`}`)
+	resp := create(t, h, `{"fqdn":"abababababababab.agents.example.test","public_key":`+string(publicJWK(t))+`}`)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	var raw map[string]any
@@ -313,6 +312,40 @@ func TestCreateAgentMinimal(t *testing.T) {
 	assert.NotContains(t, raw, "display_name")
 	assert.Equal(t, "agents.example.test", raw["record"].(map[string]any)["gi"], "the entity defaults to the zone")
 	assert.NotContains(t, raw["record"], "cu")
+}
+
+// TestCreateAgentReplay: the same registration sent again, an hour later,
+// answers 200 with the 201's body byte for byte and stores nothing; another
+// display name is 409 agent_exists.
+func TestCreateAgentReplay(t *testing.T) {
+	clock := t0
+	r, store := newRegistryWithClock(t, "agents.example.test", "", func() time.Time { return clock })
+	h := New(Deps{Authenticator: anonymous, Registry: r})
+	body := `{"fqdn":"abababababababab.agents.example.test","display_name":"Alice's agent","public_key":` + string(publicJWK(t)) + `}`
+	read := func(resp *http.Response) []byte {
+		t.Helper()
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return raw
+	}
+
+	first := create(t, h, body)
+	require.Equal(t, http.StatusCreated, first.StatusCode)
+	want := read(first)
+	clock = t0.Add(time.Hour)
+	again := create(t, h, body)
+	require.Equal(t, http.StatusOK, again.StatusCode)
+	assert.Equal(t, string(want), string(read(again)), "the first answer again")
+
+	all, err := store.ListAgents(t.Context(), registry.ListQuery{})
+	require.NoError(t, err)
+	assert.Len(t, all, 1, "nothing stored")
+
+	changed := create(t, h, strings.Replace(body, "Alice's agent", "Bob's agent", 1))
+	defer changed.Body.Close()
+	assert.Equal(t, http.StatusConflict, changed.StatusCode)
+	assert.Equal(t, "agent_exists", decodeError(t, changed).Error)
 }
 
 func TestCreateAgentRefusals(t *testing.T) {
@@ -332,16 +365,17 @@ func TestCreateAgentRefusals(t *testing.T) {
 		wantMessage string
 	}{
 		{"missing key", `{"fqdn":"alice.agents.example.test"}`, http.StatusBadRequest, "bad_request", `property "public_key" is missing`},
-		{"empty body", `{}`, http.StatusBadRequest, "bad_request", `property "public_key" is missing`},
-		{"null key", `{"public_key":null}`, http.StatusBadRequest, "bad_request", "public_key"},
-		{"key is not a JWK", `{"public_key":{"hello":"world"}}`, http.StatusBadRequest, "invalid_public_key", "invalid operational key"},
-		{"key is ES256", `{"public_key":` + p256 + `}`, http.StatusBadRequest, "invalid_public_key", "not OKP"},
+		{"missing fqdn", `{"public_key":` + key + `}`, http.StatusBadRequest, "bad_request", `property "fqdn" is missing`},
+		{"empty body", `{}`, http.StatusBadRequest, "bad_request", `property "fqdn" is missing`},
+		{"null key", `{"fqdn":"abababababababab.agents.example.test","public_key":null}`, http.StatusBadRequest, "bad_request", "public_key"},
+		{"key is not a JWK", `{"fqdn":"abababababababab.agents.example.test","public_key":{"hello":"world"}}`, http.StatusBadRequest, "invalid_public_key", "invalid operational key"},
+		{"key is ES256", `{"fqdn":"abababababababab.agents.example.test","public_key":` + p256 + `}`, http.StatusBadRequest, "invalid_public_key", "not OKP"},
 		{"fqdn outside the zone", `{"fqdn":"alice.example.test","public_key":` + key + `}`, http.StatusBadRequest, "domain_outside_zone", "no zone this registry holds covers alice.example.test"},
 		{"fqdn is the zone, the entity and the API's host", `{"fqdn":"agents.example.test","public_key":` + key + `}`, http.StatusBadRequest, "domain_reserved", "agents.example.test is the entity"},
 		{"fqdn is not a name", `{"fqdn":"not a name.agents.example.test","public_key":` + key + `}`, http.StatusBadRequest, "invalid_domain", "invalid"},
-		{"capabilities not https", `{"capabilities_url":"http://alice.example.test/caps","public_key":` + key + `}`, http.StatusBadRequest, "invalid_capabilities_url", "https"},
-		{"capabilities with fragment", `{"capabilities_url":"https://alice.example.test/caps#x","public_key":` + key + `}`, http.StatusBadRequest, "invalid_capabilities_url", "fragment"},
-		{"name taken", `{"fqdn":"Taken.agents.example.test","public_key":` + key + `}`, http.StatusConflict, "agent_exists", "already exists"},
+		{"capabilities not https", `{"fqdn":"abababababababab.agents.example.test","capabilities_url":"http://alice.example.test/caps","public_key":` + key + `}`, http.StatusBadRequest, "invalid_capabilities_url", "https"},
+		{"capabilities with fragment", `{"fqdn":"abababababababab.agents.example.test","capabilities_url":"https://alice.example.test/caps#x","public_key":` + key + `}`, http.StatusBadRequest, "invalid_capabilities_url", "fragment"},
+		{"name taken", `{"fqdn":"Taken.agents.example.test","public_key":` + string(testkeys.JWK(t, "ed25519-b")) + `}`, http.StatusConflict, "agent_exists", "already exists"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -359,18 +393,18 @@ func TestCreateAgentRefusals(t *testing.T) {
 	assert.Len(t, all, 1, "a refused registration stored nothing")
 
 	t.Run("public_key must be an object", func(t *testing.T) {
-		resp := create(t, h, `{"public_key":"not an object"}`)
+		resp := create(t, h, `{"fqdn":"abababababababab.agents.example.test","public_key":"not an object"}`)
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "the validator refuses it before the handler")
 		assert.Equal(t, "bad_request", decodeError(t, resp).Error)
 	})
 	t.Run("no authenticator", func(t *testing.T) {
-		resp := create(t, New(Deps{Registry: r}), `{"public_key":`+key+`}`)
+		resp := create(t, New(Deps{Registry: r}), `{"fqdn":"abababababababab.agents.example.test","public_key":`+key+`}`)
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	})
 	t.Run("no registry", func(t *testing.T) {
-		resp := create(t, New(Deps{Authenticator: anonymous}), `{"public_key":`+key+`}`)
+		resp := create(t, New(Deps{Authenticator: anonymous}), `{"fqdn":"abababababababab.agents.example.test","public_key":`+key+`}`)
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 		assert.Equal(t, "internal", decodeError(t, resp).Error)
@@ -452,7 +486,7 @@ func decodeAgent(t *testing.T, resp *http.Response) (generated.Agent, map[string
 func TestGetAgent(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
-	created := create(t, h, `{"display_name":"Alice's agent","public_key":`+string(publicJWK(t))+`,"capabilities_url":"https://alice.example.test/caps"}`)
+	created := create(t, h, `{"fqdn":"abababababababab.agents.example.test","display_name":"Alice's agent","public_key":`+string(publicJWK(t))+`,"capabilities_url":"https://alice.example.test/caps"}`)
 	defer created.Body.Close()
 	require.Equal(t, http.StatusCreated, created.StatusCode)
 	var registered map[string]any

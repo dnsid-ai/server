@@ -54,7 +54,7 @@ func logRegistry(t *testing.T, l registry.TransparencyLog) (*registry.Registry, 
 	store := memoryStore(t)
 	r := newRegistry(t, store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: provider, TransparencyLog: l})
 	key, _ := publicJWK(t)
-	agent, err := r.Create(context.Background(), registry.CreateRequest{OperationalKey: key})
+	agent, err := r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
 	require.NoError(t, err)
 	return r, provider, store, agent
 }
