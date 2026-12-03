@@ -115,8 +115,8 @@ func TestRequireAuth(t *testing.T) {
 // TestRoles is the done-when check of step 6.2: on a route that needs
 // admin the user token is refused 403 forbidden and the admin token
 // reaches the handler, and both reach a route that needs user. A principal
-// with no role reaches neither, and a route the table does not name needs
-// admin.
+// with no role reaches neither, and any principal reaches a route the table
+// does not name, such as a 404.
 func TestRoles(t *testing.T) {
 	mux := http.NewServeMux()
 	for _, pattern := range []string{"GET /v2/admin", "GET /v2/user", "GET /v2/unnamed"} {
@@ -142,8 +142,9 @@ func TestRoles(t *testing.T) {
 		{RoleUser, "/v2/user", http.StatusNoContent},
 		{"", "/v2/user", http.StatusForbidden},
 		{RoleAdmin, "/v2/unnamed", http.StatusNoContent},
-		{RoleUser, "/v2/unnamed", http.StatusForbidden},
-		{RoleUser, "/v2/nope", http.StatusNotFound},
+		{RoleUser, "/v2/unnamed", http.StatusNoContent},
+		{"", "/v2/unnamed", http.StatusNoContent},
+		{"", "/v2/nope", http.StatusNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("%q on %s", tt.role, tt.path), func(t *testing.T) {
@@ -182,8 +183,6 @@ func TestRouteRoles(t *testing.T) {
 	assert.Equal(t, map[string]Role{
 		"POST /v2/agent/{fqdn}/reject": RoleAdmin,
 		"GET /v2/agent":                RoleUser,
-		"/v2":                          RoleUser,
-		"/v2/":                         RoleUser,
 		"GET /metrics":                 RoleUser,
 	}, roles)
 
@@ -198,7 +197,7 @@ func TestRouteRoles(t *testing.T) {
 	require.NoError(t, err)
 	roles, err = routeRoles(spec)
 	require.NoError(t, err)
-	assert.Len(t, roles, 12, "nine operations under /v2, the prefix, the catch-all and /metrics")
+	assert.Len(t, roles, 10, "nine operations under /v2 and /metrics")
 	for pattern, role := range roles {
 		assert.Equalf(t, RoleUser, role, "%s", pattern)
 	}

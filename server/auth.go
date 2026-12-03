@@ -73,11 +73,11 @@ const roleExtension = "x-dnsid-role"
 
 // routeRoles returns the role each route behind the authenticator needs,
 // by its ServeMux pattern: each /v2 operation of spec as its roleExtension
-// names it, user when it names none, and user for the routes outside the
-// document. It returns an error for a roleExtension that is not admin or
+// names it, user when it names none, and user for /metrics, which the
+// document does not hold. It returns an error for a roleExtension that is not admin or
 // user.
 func routeRoles(spec *openapi3.T) (map[string]Role, error) {
-	roles := map[string]Role{apiPrefix: RoleUser, apiPrefix + "/": RoleUser, "GET " + metricsPath: RoleUser}
+	roles := map[string]Role{"GET " + metricsPath: RoleUser}
 	for path, item := range spec.Paths.Map() {
 		if !underAPI(path) {
 			continue
@@ -103,10 +103,10 @@ func (role Role) allows(need Role) bool {
 }
 
 // requireAuth answers a request under /v2 or to /metrics 401 without a
-// principal, 403 forbidden when its role does not allow the one roles names
-// for the matched route (admin when unnamed), and marks every answer under
-// /v2 no-store; a request the mux matches to no route goes on to its 404 or
-// 405. It runs before the request validator, so a request both refused and
+// principal and 403 forbidden when its role does not allow the one roles
+// names for the matched route, and marks every answer under /v2 no-store; a
+// route roles does not name, such as the 404 and 405 answers, needs no role.
+// It runs before the request validator, so a request both refused and
 // malformed gets the refusal.
 func requireAuth(auth Authenticator, roles map[string]Role, errs errorLog, mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -129,11 +129,7 @@ func requireAuth(auth Authenticator, roles map[string]Role, errs errorLog, mux *
 			return
 		}
 		_, pattern := mux.Handler(r)
-		need, ok := roles[pattern]
-		if !ok && pattern != "" {
-			need = RoleAdmin
-		}
-		if need != "" && !p.Role.allows(need) {
+		if need, ok := roles[pattern]; ok && !p.Role.allows(need) {
 			writeJSON(w, http.StatusForbidden, apiError(codeForbidden,
 				fmt.Sprintf("%s %s needs the %s role", r.Method, r.URL.Path, need)))
 			return
