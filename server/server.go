@@ -58,28 +58,13 @@ type Deps struct {
 	Metrics *prometheus.Registry
 	// MaxRequestBytes is the largest request body the server reads, on
 	// every route. Zero means DefaultMaxRequestBytes. Past it, an
-	// authenticated request on a contract route is answered 413, and a
-	// handler WithHandler mounts gets *http.MaxBytesError from its read and
-	// chooses its own answer.
+	// authenticated request on a contract route is answered 413.
 	MaxRequestBytes int64
 }
 
 // DefaultMaxRequestBytes is the largest request body read when Deps sets
 // none, far above any request the contract defines.
 const DefaultMaxRequestBytes = 1 << 20
-
-// Option adjusts the handler New builds.
-type Option func(*server)
-
-// WithHandler mounts handler on the API's ServeMux under pattern, using
-// the ServeMux pattern syntax ("GET /path"), so a program that imports
-// the module can add routes beside the registry's. Agent hosts never
-// serve it.
-func WithHandler(pattern string, handler http.Handler) Option {
-	return func(s *server) {
-		s.mux.Handle(pattern, handler)
-	}
-}
 
 // server holds the dependencies the handlers call and the two muxes they
 // are registered on: mux for the API and agents for an agent's host. The
@@ -96,14 +81,23 @@ var _ generated.StrictServerInterface = (*server)(nil)
 // New returns the server's handler: a registered agent's host reaches
 // the agent's handlers, and every other host reaches the API, a ServeMux
 // with every contract route, the entity key and status documents, the
-// log's read surface, the metrics route, and whatever the options mount.
-// Under /v2 and at /metrics a request needs a principal first, and a
-// contract route is validated against the document before its handler
-// runs. Every request body is capped at MaxRequestBytes, and with
-// Metrics set, the whole handler counts every request.
-func New(deps Deps, opts ...Option) http.Handler {
+// log's read surface and the metrics route. Under /v2 and at /metrics a
+// request needs a principal whose role the route allows, and a contract
+// route is validated against the document before its handler runs. Every
+// request body is capped at MaxRequestBytes, and with Metrics set, the
+// whole handler counts every request.
+//
+// A program that serves routes of its own mounts the handler at the root
+// of its own router, with no prefix stripped, since every URL the server
+// publishes derives from its configuration and agent hosts are routed by
+// Host.
+func New(deps Deps) http.Handler {
 	if deps.Authenticator == nil {
 		deps.Authenticator = denyAll{}
+	}
+	spec, err := generated.GetSpec()
+	if err != nil {
+		panic(fmt.Sprintf("server: embedded OpenAPI document: %v", err))
 	}
 	errs := errorLog{logger: cmp.Or(deps.Logger, slog.Default())}
 	s := &server{
@@ -118,7 +112,7 @@ func New(deps Deps, opts ...Option) http.Handler {
 	})
 	generated.HandlerWithOptions(strict, generated.StdHTTPServerOptions{
 		BaseRouter:       s.mux,
-		Middlewares:      []generated.MiddlewareFunc{requestValidator()},
+		Middlewares:      []generated.MiddlewareFunc{requestValidator(spec)},
 		ErrorHandlerFunc: requestError,
 	})
 	// The entity key and status documents are spec surface, hand-written
@@ -133,10 +127,7 @@ func New(deps Deps, opts ...Option) http.Handler {
 	if deps.Metrics != nil {
 		s.mux.Handle("GET "+metricsPath, metricsHandler(deps.Metrics))
 	}
-	for _, opt := range opts {
-		opt(s)
-	}
-	h := requireAuth(deps.Authenticator, errs, s.mux)
+	h := requireAuth(deps.Authenticator, routeRoles(spec), errs, s.mux)
 	if deps.Registry != nil {
 		h = &hostRouter{registry: deps.Registry, errs: errs, api: h, agent: s.agents}
 	}

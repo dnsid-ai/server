@@ -15,14 +15,16 @@
 package server
 
 import (
-	"context"
+	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/getkin/kin-openapi/openapi3"
 )
 
 // Role is what a Principal may do. There is one tenant, so a role is the
-// whole of a principal's authority: RoleAdmin or RoleUser from the token
-// authenticator, or none from the anonymous one.
+// whole of a principal's authority: RoleAdmin reaches every route and
+// RoleUser every route that does not need admin (see routeRoles).
 type Role string
 
 // The roles of the token authenticator's two tokens.
@@ -32,7 +34,7 @@ const (
 )
 
 // Principal is who a request comes from, as the Authenticator established
-// it. Every handler under /v2 runs with one in its context.
+// it.
 type Principal struct {
 	// Name says who the principal is in a log line, such as "admin" or
 	// "anonymous". It is not a secret.
@@ -65,32 +67,47 @@ func (denyAll) Authenticate(*http.Request) (*Principal, error) { return nil, nil
 // apiPrefix is the path under which every request needs a principal.
 const apiPrefix = "/v2"
 
-// principalKey is the context key the middleware stores the Principal
-// under.
-type principalKey struct{}
+// roleExtension is the member of an operation in api/openapi.yaml that
+// names a role other than user, such as "x-dnsid-role: admin".
+const roleExtension = "x-dnsid-role"
 
-// PrincipalFrom returns the Principal the auth middleware put in ctx. ok
-// is false outside /v2 and /metrics, where no principal is
-// established.
-func PrincipalFrom(ctx context.Context) (p Principal, ok bool) {
-	p, ok = ctx.Value(principalKey{}).(Principal)
-	return p, ok
+// routeRoles returns the role each route behind the authenticator needs,
+// by its ServeMux pattern: each /v2 operation of spec as its roleExtension
+// names it, user when it names none, and user for /metrics, which the
+// document does not hold.
+func routeRoles(spec *openapi3.T) map[string]Role {
+	roles := map[string]Role{"GET " + metricsPath: RoleUser}
+	for path, item := range spec.Paths.Map() {
+		if !underAPI(path) {
+			continue
+		}
+		for method, op := range item.Operations() {
+			role := RoleUser
+			if s, ok := op.Extensions[roleExtension].(string); ok {
+				role = Role(s)
+			}
+			roles[method+" "+path] = role
+		}
+	}
+	return roles
 }
 
-// requireAuth guards the part of next under /v2 and the metrics
-// route. A request there is passed on with its principal in the context
-// or answered 401 in the contract's error shape, and every answer under
-// /v2 is marked Cache-Control no-store; a request anywhere else,
-// such as health and version, passes through untouched. It wraps the
-// whole mux rather than each generated route so that it covers every
-// route under the prefix, including the ones an option mounts, and so
-// that it runs before the request validator: a request that is both
-// unauthenticated and malformed gets 401, not a description of what the
-// document expects.
-func requireAuth(auth Authenticator, errs errorLog, next http.Handler) http.Handler {
+// allows reports whether a principal with role may use a route that
+// needs need. Admin may use every route.
+func (role Role) allows(need Role) bool {
+	return role == RoleAdmin || (role == RoleUser && need == RoleUser)
+}
+
+// requireAuth answers a request under /v2 or to /metrics 401 without a
+// principal and 403 forbidden when its role does not allow the one roles
+// names for the matched route, and marks every answer under /v2 no-store; a
+// route roles does not name, such as the 404 and 405 answers, needs no role.
+// It runs before the request validator, so a request both refused and
+// malformed gets the refusal.
+func requireAuth(auth Authenticator, roles map[string]Role, errs errorLog, mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !underAPI(r.URL.Path) && r.URL.Path != metricsPath {
-			next.ServeHTTP(w, r)
+			mux.ServeHTTP(w, r)
 			return
 		}
 		if underAPI(r.URL.Path) {
@@ -107,11 +124,13 @@ func requireAuth(auth Authenticator, errs errorLog, next http.Handler) http.Hand
 				"the request carries no credential this server accepts"))
 			return
 		}
-		authed := r.WithContext(context.WithValue(r.Context(), principalKey{}, *p))
-		next.ServeHTTP(w, authed)
-		// The mux sets the pattern on the request it is given; the request
-		// metrics read it from the one they were given.
-		r.Pattern = authed.Pattern
+		_, pattern := mux.Handler(r)
+		if need, ok := roles[pattern]; ok && !p.Role.allows(need) {
+			writeJSON(w, http.StatusForbidden, apiError(codeForbidden,
+				fmt.Sprintf("%s %s needs the %s role", r.Method, r.URL.Path, need)))
+			return
+		}
+		mux.ServeHTTP(w, r)
 	})
 }
 

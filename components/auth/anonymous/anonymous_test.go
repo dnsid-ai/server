@@ -30,7 +30,7 @@ import (
 func TestAnonymous(t *testing.T) {
 	p, err := Anonymous{}.Authenticate(httptest.NewRequest(http.MethodGet, "/v2/agent", nil))
 	require.NoError(t, err)
-	assert.Equal(t, &server.Principal{Name: "anonymous"}, p)
+	assert.Equal(t, &server.Principal{Name: "anonymous", Role: server.RoleAdmin}, p)
 
 	var logs bytes.Buffer
 	Anonymous{}.ApplyLogger(slog.New(slog.NewTextHandler(&logs, nil)))

@@ -16,7 +16,6 @@ package server
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -141,20 +140,6 @@ func TestRequestValidation(t *testing.T) {
 			assert.Contains(t, body.Message, tt.wantMessage)
 		})
 	}
-}
-
-func TestWithHandler(t *testing.T) {
-	extra := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "extra")
-	})
-	h := New(Deps{}, WithHandler("GET /extra", extra))
-
-	resp := serve(t, h, httptest.NewRequest(http.MethodGet, "/extra", nil))
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	assert.Equal(t, "extra", string(body))
 }
 
 // TestNoRoute: under /v2 a path no route takes is 404 not_found and a

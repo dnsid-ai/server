@@ -24,9 +24,9 @@ import (
 )
 
 // Anonymous is the authenticator that accepts every request as the
-// principal named "anonymous". It is the plugin selected by
-// auth: {name: anonymous} in the configuration file and what the local
-// profile runs with. It gives everyone who can reach the server the whole
+// principal named "anonymous", with the admin role. It is the plugin
+// selected by auth: {name: anonymous} in the configuration file and what
+// the local profile runs with. It gives everyone who can reach the server the whole
 // of /v2, so a deployment selects it only behind something that has
 // already decided who can reach the server.
 type Anonymous struct{}
@@ -38,10 +38,10 @@ type Config struct{}
 
 // ApplyLogger warns on logger that every request is accepted.
 func (Anonymous) ApplyLogger(logger *slog.Logger) {
-	logger.Warn("auth is anonymous: every request under /v2 or to /metrics is accepted without a credential")
+	logger.Warn("auth is anonymous: every request under /v2 or to /metrics is accepted as an admin without a credential")
 }
 
 // Authenticate implements server.Authenticator.
 func (Anonymous) Authenticate(*http.Request) (*server.Principal, error) {
-	return &server.Principal{Name: "anonymous"}, nil
+	return &server.Principal{Name: "anonymous", Role: server.RoleAdmin}, nil
 }

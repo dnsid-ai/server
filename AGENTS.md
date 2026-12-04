@@ -10,7 +10,7 @@ The open-source server half of the DNSid protocol. Module path `github.com/dnsid
 - `docs/architecture.md` is the package map and import graph.
 - `docs/configuration.md` is the operator's reference for the configuration file; `docs/plugins.md` is how to add a plugin, an implementation of a replaceable part.
 - `docs/adr/` records a surprising, hard-to-reverse choice; nothing else needs one.
-- `docs/design.md` is the design as written before the code: the audiences, the seams an importer attaches through, and the trade-offs. The documents above are current where they disagree with it.
+- `docs/design.md` is the design as written before the code, kept as history: don't read it unless a task asks about the original intent. The documents above are current where they disagree with it, and it is not updated to match them.
 - `GLOSSARY.md` fixes the vocabulary. Use its terms in code, comments and docs.
 
 ## Conventions

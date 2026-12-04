@@ -29,8 +29,8 @@ import (
 const metricsPath = "/metrics"
 
 // unmatchedRoute is the route label of a request no ServeMux pattern
-// served: a 404, a 405 from the mux, a 401 from requireAuth, which runs
-// before routing, or a CONNECT.
+// served: a 404, a 405 from the mux, a 401 or 403 from requireAuth, which
+// answers before routing, or a CONNECT.
 const unmatchedRoute = "unmatched"
 
 // metricsHandler serves reg's exposition.

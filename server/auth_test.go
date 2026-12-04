@@ -17,11 +17,14 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -33,11 +36,11 @@ type authenticatorFunc func(*http.Request) (*Principal, error)
 
 func (f authenticatorFunc) Authenticate(r *http.Request) (*Principal, error) { return f(r) }
 
-// anonymous accepts every request as the principal named "anonymous", as
-// the plugin in components/auth/anonymous does, which these tests cannot
+// anonymous accepts every request as the admin named "anonymous", as the
+// plugin in components/auth/anonymous does, which these tests cannot
 // import since it imports this package.
 var anonymous = authenticatorFunc(func(*http.Request) (*Principal, error) {
-	return &Principal{Name: "anonymous"}, nil
+	return &Principal{Name: "anonymous", Role: RoleAdmin}, nil
 })
 
 // TestRequireAuth is the done-when check of step 2.1: without an
@@ -109,28 +112,90 @@ func TestRequireAuth(t *testing.T) {
 	assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"), "a success under /v2 too")
 }
 
-// TestPrincipalReachesHandler mounts a route under /v2 and reads the
-// principal the middleware put in the context: a mounted route is guarded
-// like a contract route, and a handler sees who called it.
-func TestPrincipalReachesHandler(t *testing.T) {
-	var seen Principal
-	var ok bool
-	extra := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen, ok = PrincipalFrom(r.Context())
-		w.WriteHeader(http.StatusNoContent)
-	})
+// TestRoles is the done-when check of step 6.2: on a route that needs
+// admin the user token is refused 403 forbidden and the admin token
+// reaches the handler, and both reach a route that needs user. A principal
+// with no role reaches neither, and any principal reaches a route the table
+// does not name, such as a 404.
+func TestRoles(t *testing.T) {
+	mux := http.NewServeMux()
+	for _, pattern := range []string{"GET /v2/admin", "GET /v2/admin/{fqdn}", "GET /v2/user", "GET /v2/unnamed"} {
+		mux.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}))
+	}
+	roles := map[string]Role{"GET /v2/admin": RoleAdmin, "GET /v2/admin/{fqdn}": RoleAdmin, "GET /v2/user": RoleUser}
+	as := func(role Role) Authenticator {
+		return authenticatorFunc(func(*http.Request) (*Principal, error) {
+			return &Principal{Name: string(role), Role: role}, nil
+		})
+	}
+	tests := []struct {
+		role       Role
+		path       string
+		wantStatus int
+	}{
+		{RoleAdmin, "/v2/admin", http.StatusNoContent},
+		{RoleUser, "/v2/admin", http.StatusForbidden},
+		{"", "/v2/admin", http.StatusForbidden},
+		{RoleUser, "/v2/admin/a.example.test", http.StatusForbidden},
+		{RoleAdmin, "/v2/admin/a.example.test", http.StatusNoContent},
+		{RoleAdmin, "/v2/user", http.StatusNoContent},
+		{RoleUser, "/v2/user", http.StatusNoContent},
+		{"", "/v2/user", http.StatusForbidden},
+		{RoleAdmin, "/v2/unnamed", http.StatusNoContent},
+		{RoleUser, "/v2/unnamed", http.StatusNoContent},
+		{"", "/v2/unnamed", http.StatusNoContent},
+		{"", "/v2/nope", http.StatusNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%q on %s", tt.role, tt.path), func(t *testing.T) {
+			h := requireAuth(as(tt.role), roles, errorLog{logger: slog.New(slog.DiscardHandler)}, mux)
+			resp := serve(t, h, httptest.NewRequest(http.MethodGet, tt.path, nil))
+			defer resp.Body.Close()
+			require.Equal(t, tt.wantStatus, resp.StatusCode)
+			assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+			if tt.wantStatus == http.StatusForbidden {
+				var body generated.ErrorResponse
+				require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+				assert.Equal(t, "forbidden", body.Error)
+				assert.NotEmpty(t, body.Message)
+			}
+		})
+	}
+}
 
-	resp := serve(t, New(Deps{}, WithHandler("GET /v2/extra", extra)), httptest.NewRequest(http.MethodGet, "/v2/extra", nil))
-	resp.Body.Close()
-	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "a mounted route under the prefix is guarded")
-	assert.False(t, ok)
+// TestRouteRoles reads the roles from a document: an operation under /v2
+// needs the role its x-dnsid-role names, or user when it names none. In the
+// embedded document every role is admin or user, and every key is the
+// pattern the mux matches for its route, since a key it never matches would
+// leave the route without a role check.
+func TestRouteRoles(t *testing.T) {
+	load := func(role string) *openapi3.T {
+		doc := `{"openapi": "3.0.3", "info": {"title": "t", "version": "0"}, "paths": {
+			"/health": {"get": {"responses": {"200": {"description": "ok"}}}},
+			"/v2/agent/{fqdn}/reject": {"post": {` + role + `"responses": {"200": {"description": "ok"}}}},
+			"/v2/agent": {"get": {"responses": {"200": {"description": "ok"}}}}}}`
+		spec, err := openapi3.NewLoader().LoadFromData([]byte(doc))
+		require.NoError(t, err)
+		return spec
+	}
 
-	resp = serve(t, New(Deps{Authenticator: anonymous}, WithHandler("GET /v2/extra", extra)), httptest.NewRequest(http.MethodGet, "/v2/extra", nil))
-	resp.Body.Close()
-	require.Equal(t, http.StatusNoContent, resp.StatusCode)
-	assert.True(t, ok)
-	assert.Equal(t, Principal{Name: "anonymous"}, seen)
+	assert.Equal(t, map[string]Role{
+		"POST /v2/agent/{fqdn}/reject": RoleAdmin,
+		"GET /v2/agent":                RoleUser,
+		"GET /metrics":                 RoleUser,
+	}, routeRoles(load(`"x-dnsid-role": "admin", `)))
 
-	_, ok = PrincipalFrom(t.Context())
-	assert.False(t, ok, "no principal outside the middleware")
+	spec, err := generated.GetSpec()
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	generated.HandlerWithOptions(generated.NewStrictHandler(&server{}, nil), generated.StdHTTPServerOptions{BaseRouter: mux})
+	mux.HandleFunc("GET "+metricsPath, http.NotFound)
+	for key, role := range routeRoles(spec) {
+		assert.Containsf(t, []Role{RoleAdmin, RoleUser}, role, "%s", key)
+		method, path, _ := strings.Cut(key, " ")
+		_, pattern := mux.Handler(httptest.NewRequest(method, strings.ReplaceAll(path, "{fqdn}", "a.example.test"), nil))
+		assert.Equal(t, key, pattern)
+	}
 }

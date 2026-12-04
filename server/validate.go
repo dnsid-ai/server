@@ -40,14 +40,7 @@ import (
 // with a body and no Content-Type is taken as JSON, since the contract has
 // no other body type; a body declared as something else is refused. A
 // query parameter the operation does not declare is refused too.
-//
-// It panics when the embedded document does not parse, which only a broken
-// generated file can cause.
-func requestValidator() generated.MiddlewareFunc {
-	spec, err := generated.GetSpec()
-	if err != nil {
-		panic(fmt.Sprintf("server: embedded OpenAPI document: %v", err))
-	}
+func requestValidator(spec *openapi3.T) generated.MiddlewareFunc {
 	validate := nethttpmiddleware.OapiRequestValidatorWithOptions(spec, &nethttpmiddleware.Options{
 		Options: openapi3filter.Options{
 			AuthenticationFunc: openapi3filter.NoopAuthenticationFunc,

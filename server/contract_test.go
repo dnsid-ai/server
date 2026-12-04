@@ -47,7 +47,7 @@ var contractRouter = func() routers.Router {
 // request is on a contract route, the response is checked against the
 // document first: its status must be one the operation declares and its
 // body must match that response's schema. A route the document does not
-// know, such as one an option mounted, is served without the check.
+// know, such as the status document, is served without the check.
 func serve(t *testing.T, handler http.Handler, req *http.Request) *http.Response {
 	t.Helper()
 	rec := httptest.NewRecorder()

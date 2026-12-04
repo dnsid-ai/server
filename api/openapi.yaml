@@ -616,7 +616,11 @@ components:
         One of the server's two tokens, the admin token or the user token,
         passed as a bearer token in the Authorization header. The token
         authenticator writes them to files under the data directory on its
-        first start.
+        first start. The admin token reaches every route, and the user token
+        every route that does not need admin. An operation that needs admin
+        says so with `x-dnsid-role: admin`; every other operation needs the
+        user role. A principal whose role the route does not allow is
+        answered 403 `forbidden`.
 
   parameters:
     fqdn:

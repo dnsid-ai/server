@@ -122,6 +122,18 @@ func TestMetrics(t *testing.T) {
 		resp, _ := scrape(t, New(Deps{Registry: r, Authenticator: anonymous}))
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
+
+	t.Run("the user role gets the mux's 404 and 405", func(t *testing.T) {
+		user := authenticatorFunc(func(*http.Request) (*Principal, error) {
+			return &Principal{Name: "user", Role: RoleUser}, nil
+		})
+		resp, _ := scrape(t, New(Deps{Registry: r, Authenticator: user}))
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode, "no metrics route")
+		resp, _ = read(t, New(Deps{Metrics: prometheus.NewRegistry(), Registry: r, Authenticator: user}), http.MethodPost, "/metrics")
+		resp.Body.Close()
+		assert.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode)
+		assert.Equal(t, "GET, HEAD", resp.Header.Get("Allow"))
+	})
 }
 
 // TestStatusWriterUnwraps: the writer that captures the status code
