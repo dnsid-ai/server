@@ -25,7 +25,6 @@ import (
 	"testing"
 	"time"
 
-	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -261,7 +260,8 @@ func TestRevokeRoutesRefuse(t *testing.T) {
 		close(l.release)
 		assert.Equal(t, http.StatusOK, <-waited, "a revoke waits for the append and goes on")
 		assert.Equal(t, generated.AgentStateREVOKED, agentStatus(t, h).State)
-		assertRetrySame(t, sdkError(t, resp.StatusCode, body), http.StatusServiceUnavailable, "submission_busy", dnsid.SubmissionStatePending)
+		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+		assert.Equal(t, "submission_busy", codeOf(t, body))
 	})
 	t.Run("pending ISSUANCE the log cannot append", func(t *testing.T) {
 		l := &flakyLog{Log: openTLog(t), appendErr: assert.AnError}

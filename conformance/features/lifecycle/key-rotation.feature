@@ -6,8 +6,8 @@ Feature: key-rotation
   the log and fresh DNS, document and log evidence verifies its publication.
   The client learns the key it signs as the previous one from
   the agent's verified history in the log, and it resumes after the
-  status shows the rotation as the chain head by sending the same bytes,
-  which the registry answers with the entry's place in the log.
+  status shows the rotation as the chain head, taking the entry's place
+  in the log from the status without sending the bytes again.
 
   Afterwards a relying party sees what it saw before, with the new key:
   the operational key document holds exactly one key, the status

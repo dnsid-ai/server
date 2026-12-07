@@ -25,6 +25,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/cucumber/godog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -107,4 +108,28 @@ func TestNotTheToken(t *testing.T) {
 	assert.Equal(t, "abcd-efgh-aaaa", notTheToken("abcd-efgh-ijkl", ""))
 	assert.Equal(t, "abcd-efgh-bbba", notTheToken("abcd-efgh-aaab", ""))
 	assert.Equal(t, "abcd-efgh-bbbb", notTheToken("abcd-efgh-ijkl", "abcd-efgh-aaaa"), "the admin token is skipped")
+}
+
+// TestSDKRegistrySkips checks that the key-rotation scenario skips a
+// target dnsid-go refuses to call, and builds a client for the others.
+func TestSDKRegistrySkips(t *testing.T) {
+	for name, tc := range map[string]struct {
+		target Target
+		skip   bool
+	}{
+		"loopback, no token":         {target: Target{BaseURL: "http://localhost:8080"}},
+		"https with a token":         {target: Target{BaseURL: "https://registry.test", Token: "t"}},
+		"https, no token":            {target: Target{BaseURL: "https://registry.test"}, skip: true},
+		"http off loopback, a token": {target: Target{BaseURL: "http://registry.test", Token: "t"}, skip: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, err := sdkRegistry(WithTarget(context.Background(), &tc.target))
+			if tc.skip {
+				assert.ErrorIs(t, err, godog.ErrSkip)
+				return
+			}
+			require.NoError(t, err)
+			assert.NotNil(t, client)
+		})
+	}
 }
