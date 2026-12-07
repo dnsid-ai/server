@@ -274,8 +274,7 @@ type CreateAgentRequest struct {
 	// CapabilitiesUrl An optional HTTPS URL to the agent's capabilities document,
 	// published in the record's `cu` tag. It must be absolute, with no
 	// userinfo and no fragment, in printable ASCII without `;`. It is
-	// stored as sent and never fetched. The limit keeps a full page of
-	// the agent list under 1 MiB.
+	// stored as sent and never fetched.
 	CapabilitiesUrl *string `json:"capabilities_url,omitempty"`
 
 	// DisplayName An optional display name. Metadata only; it is not published.

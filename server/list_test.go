@@ -15,6 +15,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -486,4 +487,25 @@ func hashOf(t *testing.T, values url.Values) string {
 	q, err := listQuery(params)
 	require.NoError(t, err)
 	return queryHash(q)
+}
+
+// TestFitPage: a page ends before the row that takes its agents past the
+// budget, and holds one row however large.
+func TestFitPage(t *testing.T) {
+	rows := []generated.Agent{{Fqdn: "a.example.test"}, {Fqdn: "b.example.test"}, {Fqdn: "c.example.test"}}
+	var buf bytes.Buffer
+	require.NoError(t, unescaped(&buf).Encode(rows[0]))
+	one := buf.Len()
+	for _, tc := range []struct {
+		budget, want int
+	}{
+		{budget: 3 * one, want: 3},
+		{budget: 3*one - 1, want: 2},
+		{budget: 2 * one, want: 2},
+		{budget: one, want: 1},
+		{budget: 0, want: 1},
+	} {
+		assert.Equal(t, tc.want, fitPage(rows, tc.budget), "budget %d", tc.budget)
+	}
+	assert.Zero(t, fitPage(nil, 0))
 }

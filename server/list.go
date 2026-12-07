@@ -15,6 +15,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -22,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"slices"
@@ -42,6 +44,10 @@ const defaultListLimit = 50
 
 // maxListLimit is the largest page the document allows.
 const maxListLimit = 200
+
+// listPageBytes is the most a page's agents take: dnsid-go reads at most
+// 1 MiB of an answer, and 1 KiB of that holds the envelope and next_token.
+const listPageBytes = 1<<20 - 1<<10
 
 // earliest and latest are the times a nanosecond count can hold; a time
 // bound past them is clamped, so it still matches every stored row.
@@ -86,24 +92,52 @@ func (s *server) ListAgents(ctx context.Context, req generated.ListAgentsRequest
 	if err != nil {
 		return nil, err
 	}
-	page := generated.AgentListResponse{Agents: make([]generated.Agent, 0, min(len(agents), limit))}
+	rows := make([]generated.Agent, 0, min(len(agents), limit))
 	for _, agent := range agents[:min(len(agents), limit)] {
-		page.Agents = append(page.Agents, s.agent(agent))
+		rows = append(rows, s.agent(agent))
 	}
-	if len(agents) > limit {
-		next := encodeNext(agents[limit-1].Agent.Position(q.Sort), q.Sort, hash)
+	page := generated.AgentListResponse{Agents: rows[:fitPage(rows, listPageBytes)]}
+	if n := len(page.Agents); len(agents) > n {
+		next := encodeNext(agents[n-1].Agent.Position(q.Sort), q.Sort, hash)
 		page.NextToken = &next
 	}
 	return agentPage(page), nil
 }
 
-// agentPage is the list's 200, written by writeJSON so that a full page
-// of agents stays under 1 MiB (see capabilities_url in the contract).
+// fitPage returns how many of rows a page holds: the longest run from the
+// first whose encodings take at most budget bytes, and never fewer than one.
+func fitPage(rows []generated.Agent, budget int) int {
+	size := 0
+	for i, row := range rows {
+		var buf bytes.Buffer
+		_ = unescaped(&buf).Encode(row)
+		if size += buf.Len(); i > 0 && size > budget {
+			return i
+		}
+	}
+	return len(rows)
+}
+
+// unescaped is an encoder that writes &, < and > as they are rather than
+// escaped for HTML, so a character of a capabilities_url costs a page one byte.
+func unescaped(w io.Writer) *json.Encoder {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	return enc
+}
+
+// agentPage is the list's 200, encoded the way fitPage measured it.
 type agentPage generated.AgentListResponse
 
 func (p agentPage) VisitListAgentsResponse(w http.ResponseWriter) error {
-	writeJSON(w, http.StatusOK, generated.AgentListResponse(p))
-	return nil
+	var buf bytes.Buffer
+	if err := unescaped(&buf).Encode(generated.AgentListResponse(p)); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 // listQuery is the registry query the parameters ask for, defaults

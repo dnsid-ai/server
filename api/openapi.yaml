@@ -118,7 +118,10 @@ paths:
         the first row's `fqdn` before reading it as a lookup. It applies
         only with `sort=fqdn`, and must be a whole DNS name, not a prefix.
 
-        A page that is not the last carries `next_token`. The next page
+        A page holds at most `limit` rows, and fewer when the next row
+        would take the body past 1 MiB, the most dnsid-go reads of an
+        answer; a row that alone takes it past is a page of its own. A
+        page that is not the last carries `next_token`. The next page
         sends the same `sort`, `order` and filters, without `fqdn`, with
         `next` set to the token, which the client passes back unread;
         `limit` may change. Each page is a fresh query starting after the
@@ -808,8 +811,7 @@ components:
             An optional HTTPS URL to the agent's capabilities document,
             published in the record's `cu` tag. It must be absolute, with no
             userinfo and no fragment, in printable ASCII without `;`. It is
-            stored as sent and never fetched. The limit keeps a full page of
-            the agent list under 1 MiB.
+            stored as sent and never fetched.
       required: [fqdn, public_key]
 
     Agent:
