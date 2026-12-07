@@ -19,7 +19,9 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"slices"
 
 	"github.com/cucumber/godog"
@@ -33,11 +35,6 @@ import (
 // with dnsid-go's managed rotation, as an operator's client does, and
 // checks what a relying party sees afterwards.
 
-// skipSDK skips the scenario while dnsid-go calls /api/v1 and this server
-// serves /v2. It is a variable so that vet does not report the rest of
-// rotateWithSDK as unreachable.
-var skipSDK = true
-
 // rotationPayload is what the agent signs with its new key.
 var rotationPayload = []byte("dnsid conformance: signed with the rotated key")
 
@@ -48,13 +45,36 @@ func (w *world) hasResolver(ctx context.Context) error {
 	return nil
 }
 
-// sdkRegistry is dnsid-go's registry client on the target's base URL.
+// sdkRegistry is dnsid-go's /v2 registry client on the target's base URL.
+// dnsid-go reaches /v2 off loopback only over HTTPS and with a token, so
+// the scenario skips a target it cannot reach.
 func sdkRegistry(ctx context.Context) (*dnsid.HTTPRegistryClient, error) {
 	target := TargetFrom(ctx)
 	if target.BaseURL == "" {
 		return nil, errors.New("the scenario needs --base-url")
 	}
-	return dnsid.NewRegistryClientWithOptions(target.BaseURL, dnsid.WithRegistryHTTPClient(target.client()))
+	client, err := dnsid.NewRegistryClientWithOptions(target.BaseURL, dnsid.WithRegistryAPI(dnsid.RegistryAPIV2), dnsid.WithRegistryHTTPClient(target.client()), dnsid.WithAuthToken(target.Token))
+	var refused *dnsid.ArgumentError
+	if errors.As(err, &refused) {
+		return nil, fmt.Errorf("%w: dnsid-go cannot reach %s: %w", godog.ErrSkip, target.BaseURL, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if target.Token == "" && !loopback(target.BaseURL) {
+		return nil, fmt.Errorf("%w: dnsid-go calls /v2 off loopback only with --token", godog.ErrSkip)
+	}
+	return client, nil
+}
+
+// loopback reports whether rawURL's host is localhost or a loopback IP.
+func loopback(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
 }
 
 // VerifyLocalPublication verifies fresh DNS, documents and log evidence before
@@ -93,9 +113,6 @@ func signingPaused(context.Context, bool) error { return nil }
 // readStream builds one, to learn the key it signs as the previous one.
 // dnsid-go generates the new key inside the agent's provider.
 func (w *world) rotateWithSDK(ctx context.Context) error {
-	if skipSDK {
-		return fmt.Errorf("%w: dnsid-go v0.49.0 calls /api/v1; unskip when it has a /v2 client (#245)", godog.ErrSkip)
-	}
 	lr, err := w.publishedURL(ctx, "record.lr")
 	if err != nil {
 		return err

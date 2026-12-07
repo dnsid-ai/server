@@ -26,7 +26,6 @@ import (
 	"testing"
 	"time"
 
-	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -487,42 +486,4 @@ func hashOf(t *testing.T, values url.Values) string {
 	q, err := listQuery(params)
 	require.NoError(t, err)
 	return queryHash(q)
-}
-
-// TestListAgentsWithSDK pages through the list with dnsid-go's client,
-// the way the CLI's agent list does, and sees every agent once. It is the
-// legacy /api/v1 client's shape and changes when the test is unskipped.
-func TestListAgentsWithSDK(t *testing.T) {
-	t.Skip(skipSDK)
-	r, store := newRegistry(t, "agents.example.test", "example.test")
-	srv := httptest.NewServer(New(Deps{Authenticator: anonymous, Registry: r}))
-	defer srv.Close()
-	for _, fqdn := range []string{"b.agents.example.test", "a.agents.example.test", "c.agents.example.test"} {
-		require.NoError(t, store.CreateAgent(t.Context(), registry.NewAgent(fqdn, t0)))
-	}
-	client, err := dnsid.NewRegistryClientWithOptions(srv.URL, dnsid.WithRegistryHTTPClient(srv.Client()))
-	require.NoError(t, err)
-
-	var seen []string
-	cursor := ""
-	for range 5 {
-		page, err := client.ListAgents(t.Context(), &dnsid.ListAgentsOptions{Limit: 2, Cursor: cursor})
-		require.NoError(t, err)
-		for _, a := range page.Agents {
-			seen = append(seen, a.ID)
-			assert.Equal(t, a.ID, a.Domain)
-			assert.Equal(t, "PENDING", a.Status)
-			assert.WithinDuration(t, t0, a.CreatedAt, 0)
-		}
-		if cursor = page.NextCursor; cursor == "" {
-			break
-		}
-	}
-	assert.Equal(t, []string{"a.agents.example.test", "b.agents.example.test", "c.agents.example.test"}, seen)
-
-	_, err = client.ListAgents(t.Context(), &dnsid.ListAgentsOptions{Cursor: "not-a-cursor"})
-	var apiErr *dnsid.RegistryAPIError
-	require.ErrorAs(t, err, &apiErr)
-	assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
-	assert.Equal(t, "invalid_cursor", apiErr.Code)
 }

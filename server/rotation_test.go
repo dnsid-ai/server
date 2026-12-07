@@ -134,13 +134,19 @@ func fixtureProvider(t *testing.T, name string) *dnsid.LocalKeyProvider {
 }
 
 // signedRotation prepares the active agent's rotation from ed25519-a to
-// ed25519-c through the route and signs it with the private fixtures
-// named, an empty name leaving its role out, after edit changes the event
-// and chain.
+// ed25519-c through the route and signs it with signRotation.
 func signedRotation(t *testing.T, h http.Handler, previous, next string, edit func(*dnsidlog.LogEvent, *c2sptlog.Chain)) []byte {
 	t.Helper()
 	resp, prepared := postRotation(t, h, issuanceFQDN, rotationBody(t, testkeys.Thumbprint(t, "ed25519-a"), "ed25519-c"))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", prepared)
+	return signRotation(t, prepared, previous, next, edit)
+}
+
+// signRotation signs a prepared KEY_ROTATION with the private fixtures
+// named, an empty name leaving its role out, after edit changes the event
+// and chain.
+func signRotation(t *testing.T, prepared []byte, previous, next string, edit func(*dnsidlog.LogEvent, *c2sptlog.Chain)) []byte {
+	t.Helper()
 	client, err := c2sptlog.New(entryLR(t, prepared))
 	require.NoError(t, err)
 	parsed, err := client.ParsePreparedEvent(prepared)
