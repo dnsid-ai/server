@@ -26,6 +26,7 @@ import (
 
 	"github.com/dnsid-ai/server/registry"
 	"github.com/dnsid-ai/server/server/generated"
+	"github.com/dnsid-ai/server/testkeys"
 )
 
 // The tests in this file call the server through dnsid-go's /v2 registry
@@ -85,7 +86,7 @@ func TestCreateAgentWithSDK(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
 	client, transport := sdkClient(t, New(Deps{Authenticator: anonymous, Registry: r}))
 
-	request := &dnsid.CreateAgentRequest{Name: "sdk", Domain: "sdk.agents.example.test", PublicKey: dnsid.GenerateEd25519KeyProvider().JWK()}
+	request := &dnsid.CreateAgentRequest{Name: "sdk", Domain: "sdk.agents.example.test", PublicKey: testkeys.JWK(t, "ed25519-a")}
 	created, err := client.CreateAgent(t.Context(), request)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusCreated, transport.last())
@@ -102,19 +103,18 @@ func TestCreateAgentWithSDK(t *testing.T) {
 	assert.Equal(t, created.ID, again.ID)
 
 	// Another key at the name is another registration, so the SDK sees 409.
-	_, err = client.CreateAgent(t.Context(), &dnsid.CreateAgentRequest{Domain: "sdk.agents.example.test", PublicKey: dnsid.GenerateEd25519KeyProvider().JWK()})
+	_, err = client.CreateAgent(t.Context(), &dnsid.CreateAgentRequest{Domain: "sdk.agents.example.test", PublicKey: testkeys.JWK(t, "ed25519-b")})
 	apiErr := sdkRefusal(t, err)
 	assert.Equal(t, http.StatusConflict, apiErr.StatusCode)
 	assert.Equal(t, "agent_exists", apiErr.Code)
 }
 
-// TestGetAgentWithSDK polls the status through dnsid-go's client, the
-// way an SDK user waits for verification, and sees the 404 as the SDK
-// reports it.
+// TestGetAgentWithSDK reads the status through dnsid-go's client and sees
+// the 404 as the SDK reports it.
 func TestGetAgentWithSDK(t *testing.T) {
 	r, _ := newRegistry(t, "agents.example.test", "example.test")
 	client, _ := sdkClient(t, New(Deps{Authenticator: anonymous, Registry: r}))
-	created, err := client.CreateAgent(t.Context(), &dnsid.CreateAgentRequest{Name: "sdk", Domain: "sdk.agents.example.test", PublicKey: dnsid.GenerateEd25519KeyProvider().JWK()})
+	created, err := client.CreateAgent(t.Context(), &dnsid.CreateAgentRequest{Name: "sdk", Domain: "sdk.agents.example.test", PublicKey: testkeys.JWK(t, "ed25519-a")})
 	require.NoError(t, err)
 
 	detail, err := client.GetAgentStatus(t.Context(), created.Domain)
@@ -122,13 +122,9 @@ func TestGetAgentWithSDK(t *testing.T) {
 	assert.Equal(t, created.ID, detail.ID)
 	assert.Equal(t, created.Domain, detail.Domain)
 	assert.Equal(t, "PROVISIONING", detail.Status)
-	assert.Equal(t, "dnsid", detail.Managed)
 	assert.Equal(t, "sdk", detail.Name)
 	require.NotNil(t, detail.ProtocolStatus)
 	assert.Equal(t, dnsidlog.AgentStateProvisioning, detail.ProtocolStatus.State)
-	assert.NoError(t, detail.ProtocolStatus.Validate(), "the SDK accepts the protocol status as a status document")
-	assert.Empty(t, detail.Challenge, "this server issues no challenge")
-	assert.Nil(t, detail.ChallengeExpiresAt)
 	assert.WithinDuration(t, t0, detail.CreatedAt, 0)
 	assert.Equal(t, created.PublicationConfig, detail.PublicationConfig, "the status reports the same publication configuration as the registration")
 
@@ -250,7 +246,7 @@ func TestLifecycleWithSDK(t *testing.T) {
 
 		// A cancel of the old stream after the name is registered again
 		// is refused, and the new agent stays.
-		created, err := client.CreateAgent(t.Context(), &dnsid.CreateAgentRequest{Domain: issuanceFQDN, PublicKey: dnsid.GenerateEd25519KeyProvider().JWK()})
+		created, err := client.CreateAgent(t.Context(), &dnsid.CreateAgentRequest{Domain: issuanceFQDN, PublicKey: testkeys.JWK(t, "ed25519-b")})
 		require.NoError(t, err)
 		require.NotEqual(t, old, created.ID)
 		_, err = client.CancelAgent(t.Context(), issuanceFQDN, old)

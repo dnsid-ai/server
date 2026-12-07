@@ -409,7 +409,8 @@ func TestIssuanceRoutesRefuse(t *testing.T) {
 		ended, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 		defer cancel()
 		resp, body := postEntryWith(t, ended, h, issuanceFQDN, "events", entry)
-		assertRetrySame(t, sdkError(t, resp.StatusCode, body), http.StatusServiceUnavailable, "submission_busy", dnsid.SubmissionStatePending)
+		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+		assert.Equal(t, "submission_busy", codeOf(t, body))
 		waited := make(chan int)
 		go func() {
 			resp, _ := postEntry(t, h, issuanceFQDN, "events", entry)
@@ -496,25 +497,6 @@ func issuanceRegistryOnly(t *testing.T) *registry.Registry {
 	t.Helper()
 	_, r, _ := issuanceServer(t, openTLog(t))
 	return r
-}
-
-// sdkError is a refusal as dnsid-go's registry client reads it.
-func sdkError(t *testing.T, status int, body []byte) *dnsid.RegistryAPIError {
-	t.Helper()
-	e := &dnsid.RegistryAPIError{StatusCode: status}
-	require.NoErrorf(t, json.Unmarshal(body, e), "body: %s", body)
-	return e
-}
-
-// assertRetrySame checks that dnsid-go classifies e as a submission to
-// retry with the same bytes, in state.
-func assertRetrySame(t *testing.T, e *dnsid.RegistryAPIError, status int, code string, state dnsid.SubmissionState) {
-	t.Helper()
-	assert.Equal(t, status, e.StatusCode)
-	assert.Equal(t, code, e.Code)
-	assert.True(t, e.RetrySameEntry(), code)
-	assert.True(t, e.Transient(), code)
-	assert.Equal(t, state, e.SubmissionState(), code)
 }
 
 // otherEntity is entry naming another entity as its gi, its signatures

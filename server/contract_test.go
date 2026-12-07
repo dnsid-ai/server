@@ -66,6 +66,7 @@ func checkContract(t *testing.T, req *http.Request, resp *http.Response) {
 		return
 	}
 	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, resp.Body.Close())
 	require.NoError(t, err)
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 
