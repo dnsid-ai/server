@@ -1,7 +1,7 @@
 name: Image
 
 # Builds the default target, the shipped image, to catch a break in its
-# builder stage, and pushes it to GHCR as sha-<commit>, and from main also as main.
+# builder stage, and pushes it to GHCR as sha-<commit>, and from main also as dev.
 
 on:
   push:
@@ -41,7 +41,7 @@ jobs:
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE:sha-${GITHUB_SHA::7}"
           if [ "$GITHUB_REF" = refs/heads/main ]; then
-            docker tag "$IMAGE:sha-${GITHUB_SHA::7}" "$IMAGE:main"
-            docker push "$IMAGE:main"
+            docker tag "$IMAGE:sha-${GITHUB_SHA::7}" "$IMAGE:dev"
+            docker push "$IMAGE:dev"
           fi
           docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:sha-${GITHUB_SHA::7}" >> "$GITHUB_STEP_SUMMARY"
