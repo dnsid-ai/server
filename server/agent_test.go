@@ -375,6 +375,7 @@ func TestCreateAgentRefusals(t *testing.T) {
 		{"fqdn is not a name", `{"fqdn":"not a name.agents.example.test","public_key":` + key + `}`, http.StatusBadRequest, "invalid_domain", "invalid"},
 		{"capabilities not https", `{"fqdn":"abababababababab.agents.example.test","capabilities_url":"http://alice.example.test/caps","public_key":` + key + `}`, http.StatusBadRequest, "invalid_capabilities_url", "https"},
 		{"capabilities with fragment", `{"fqdn":"abababababababab.agents.example.test","capabilities_url":"https://alice.example.test/caps#x","public_key":` + key + `}`, http.StatusBadRequest, "invalid_capabilities_url", "fragment"},
+		{"capabilities over 256 characters", `{"fqdn":"abababababababab.agents.example.test","capabilities_url":"https://alice.example.test/` + strings.Repeat("c", 231) + `","public_key":` + key + `}`, http.StatusBadRequest, "bad_request", "256"},
 		{"name taken", `{"fqdn":"Taken.agents.example.test","public_key":` + string(testkeys.JWK(t, "ed25519-b")) + `}`, http.StatusConflict, "agent_exists", "already exists"},
 	}
 	for _, tt := range tests {
@@ -552,8 +553,7 @@ func TestGetAgentChainHead(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &accepted))
 	require.NotNil(t, accepted.Index)
 	require.NotNil(t, accepted.EventRef)
-	hash := queued.EntryHash
-	assert.Equal(t, generated.ChainHead{Type: generated.LogEventTypeISSUANCE, Seq: 0, Index: *accepted.Index, EventId: eventID(t, lr, entry), EntryHash: &hash, EventRef: *accepted.EventRef}, *detail.ChainHead, "what a resubmit answers")
+	assert.Equal(t, generated.ChainHead{Type: generated.LogEventTypeISSUANCE, Seq: 0, Index: *accepted.Index, EventId: eventID(t, lr, entry), EntryHash: queued.EntryHash, EventRef: *accepted.EventRef}, *detail.ChainHead, "what a resubmit answers")
 
 	t.Run("revoked after the 202", func(t *testing.T) {
 		h, _, _ := issuanceServer(t, openTLog(t))

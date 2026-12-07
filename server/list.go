@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -93,7 +94,16 @@ func (s *server) ListAgents(ctx context.Context, req generated.ListAgentsRequest
 		next := encodeNext(agents[limit-1].Agent.Position(q.Sort), q.Sort, hash)
 		page.NextToken = &next
 	}
-	return generated.ListAgents200JSONResponse(page), nil
+	return agentPage(page), nil
+}
+
+// agentPage is the list's 200, written by writeJSON so that a full page
+// of agents stays under 1 MiB (see capabilities_url in the contract).
+type agentPage generated.AgentListResponse
+
+func (p agentPage) VisitListAgentsResponse(w http.ResponseWriter) error {
+	writeJSON(w, http.StatusOK, generated.AgentListResponse(p))
+	return nil
 }
 
 // listQuery is the registry query the parameters ask for, defaults

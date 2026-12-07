@@ -37,7 +37,8 @@ Feature: tlog-issuance
   it, or one the agent built itself, which lacks the entity's signature;
   422 preparation_mismatch for an entry whose fields name another agent
   or key; 422 invalid_entry for a body that is not a log entry of the
-  agent's stream at all.
+  agent's stream at all; 409 stream_moved for the entry of an earlier
+  registration of the name, whose lr names that registration's stream.
 
   Background:
     Given the runner holds a fresh operational key
@@ -98,6 +99,21 @@ Feature: tlog-issuance
     Given it holds the ISSUANCE entry its registration carried
     When it countersigns the entry with its timestamp changed and submits it
     Then the registry refuses with 422 "signature_invalid"
+
+  @submit-stream-moved
+  Scenario: an earlier registration's ISSUANCE is refused for its stream
+    Given it holds the ISSUANCE entry its registration carried
+    And it has cancelled that agent
+    When it registers that agent's domain again with a fresh key
+    Then the registry answers 201 with:
+      | state | PROVISIONING |
+    When it countersigns the previous registration's entry and submits it
+    Then the registry refuses with 409 "stream_moved"
+    When it reads the status of that agent
+    Then the registry answers 200 with:
+      | stream_id       | <as registered> |
+      | state           | PROVISIONING    |
+      | pending_entries | <empty>         |
 
   @tlog-issuance-not-an-entry
   Scenario: a body that is not a log entry is refused

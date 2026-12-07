@@ -215,7 +215,8 @@ type Agent struct {
 	// when the entry also reached the head between the journal read
 	// and the agent read while its DNS write failed, with `dns`
 	// settled; a later
-	// read shows the entry here or at the head.
+	// read shows the entry here or at the head. An accepted entry
+	// leaves this list only for the log (see the events route).
 	PendingEntries []PendingEntry `json:"pending_entries"`
 
 	// Record The values of the agent's `_dnsid` record, keyed by the tag each fills.
@@ -247,8 +248,8 @@ type AgentState string
 
 // ChainHead The last entry of the agent's stream the registry finished, which the next entry chains from; absent before the agent's ISSUANCE is in the log.
 type ChainHead struct {
-	// EntryHash The lowercase hex SHA-256 of the entry's exact bytes; absent on a head finished before the registry kept it.
-	EntryHash *string `json:"entry_hash,omitempty"`
+	// EntryHash The lowercase hex SHA-256 of the entry's exact bytes, which a client compares with its own entry's.
+	EntryHash string `json:"entry_hash"`
 
 	// EventId The entry's logical event ID as the c2sp-tlog log method defines
 	// it: the base64url, unpadded, SHA-256 of `dnsid-c2sp-event-v1`, a
@@ -273,7 +274,8 @@ type CreateAgentRequest struct {
 	// CapabilitiesUrl An optional HTTPS URL to the agent's capabilities document,
 	// published in the record's `cu` tag. It must be absolute, with no
 	// userinfo and no fragment, in printable ASCII without `;`. It is
-	// stored as sent and never fetched.
+	// stored as sent and never fetched. The limit keeps a full page of
+	// the agent list under 1 MiB.
 	CapabilitiesUrl *string `json:"capabilities_url,omitempty"`
 
 	// DisplayName An optional display name. Metadata only; it is not published.
@@ -354,13 +356,11 @@ type PrepareKeyRotationRequest struct {
 	PublicKey map[string]interface{} `json:"public_key"`
 }
 
-// PreparedEntry A lifecycle log entry as an opaque byte string the registry
-// encodes, which the log appends as it is. A client signs and returns
-// exactly these bytes with only its signatures added, as the log
-// method adds them, and must not re-encode them. Today the encoding
-// is the c2sp-tlog method's canonical (JCS) JSON envelope; that is an
-// implementation detail of this registry, not a promise of the
-// contract.
+// PreparedEntry A lifecycle log entry of the c2sp-tlog log method: its canonical
+// (JCS) JSON envelope, which the log appends as it is and every
+// signing client parses by the method's rules. A client signs and
+// returns exactly these bytes with only its signatures added, as the
+// log method adds them, and must not re-encode them.
 type PreparedEntry = json.RawMessage
 
 // Record The values of the agent's `_dnsid` record, keyed by the tag each fills.
@@ -424,7 +424,8 @@ type RegisteredAgent struct {
 	// when the entry also reached the head between the journal read
 	// and the agent read while its DNS write failed, with `dns`
 	// settled; a later
-	// read shows the entry here or at the head.
+	// read shows the entry here or at the head. An accepted entry
+	// leaves this list only for the log (see the events route).
 	PendingEntries []PendingEntry `json:"pending_entries"`
 
 	// Record The values of the agent's `_dnsid` record, keyed by the tag each fills.
@@ -552,7 +553,7 @@ type ListAgentsParamsOrder string
 type CancelAgentParams struct {
 	// StreamId The registration the request means. When given and not the
 	// name's current agent's `stream_id`, the request is refused with
-	// 409 `wrong_state` and changes nothing, so a retry cannot end a
+	// 409 `stream_moved` and changes nothing, so a retry cannot end a
 	// newer registration of the same name.
 	StreamId *StreamId `form:"stream_id,omitempty" json:"stream_id,omitempty"`
 }
@@ -561,7 +562,7 @@ type CancelAgentParams struct {
 type RetireAgentParams struct {
 	// StreamId The registration the request means. When given and not the
 	// name's current agent's `stream_id`, the request is refused with
-	// 409 `wrong_state` and changes nothing, so a retry cannot end a
+	// 409 `stream_moved` and changes nothing, so a retry cannot end a
 	// newer registration of the same name.
 	StreamId *StreamId `form:"stream_id,omitempty" json:"stream_id,omitempty"`
 }
@@ -570,7 +571,7 @@ type RetireAgentParams struct {
 type RevokeAgentParams struct {
 	// StreamId The registration the request means. When given and not the
 	// name's current agent's `stream_id`, the request is refused with
-	// 409 `wrong_state` and changes nothing, so a retry cannot end a
+	// 409 `stream_moved` and changes nothing, so a retry cannot end a
 	// newer registration of the same name.
 	StreamId *StreamId `form:"stream_id,omitempty" json:"stream_id,omitempty"`
 }

@@ -153,6 +153,9 @@ func (r *Registry) rotateClaimed(ctx context.Context, name string, entry []byte)
 	if err != nil {
 		return nil, err
 	}
+	if err := checkStream(stored, entry); err != nil {
+		return nil, err
+	}
 	queue = ownRows(stored, queue)
 	for _, e := range queue {
 		if bytes.Equal(e.Entry, entry) {

@@ -360,6 +360,22 @@ func TestListAgentsItem(t *testing.T) {
 	assert.WithinDuration(t, t1, page.Agents[0].LastTransitionAt, 0)
 }
 
+// TestListAgentsUnescaped: the list writes &, < and > as they are, so a
+// capabilities_url costs a page one byte a character.
+func TestListAgentsUnescaped(t *testing.T) {
+	r, _ := newRegistry(t, "agents.example.test", "example.test")
+	h := New(Deps{Authenticator: anonymous, Registry: r})
+	const cu = "https://alice.example.test/caps?a=<1>&b=2"
+	created := create(t, h, `{"fqdn":"abababababababab.agents.example.test","public_key":`+string(publicJWK(t))+`,"capabilities_url":"`+cu+`"}`)
+	created.Body.Close()
+	require.Equal(t, http.StatusCreated, created.StatusCode)
+	resp := list(t, h, nil)
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"cu":"`+cu+`"`)
+}
+
 func TestListAgentsRefusals(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: anonymous, Registry: r})

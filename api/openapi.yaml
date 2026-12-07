@@ -384,7 +384,7 @@ paths:
         submitted, and answers the agent as it was. Nothing of it is in the
         log, so nothing is kept: the name then answers 404, or for an earlier
         registration of it. Cancelling again with its `stream_id` is 404, or
-        409 `wrong_state` when another registration holds the name; without
+        409 `stream_moved` when another registration holds the name; without
         one, it acts on whichever registration holds the name then, as revoke
         and retire do. An agent whose ISSUANCE is
         submitted is 409 `wrong_state` and is revoked or retired instead, so
@@ -556,6 +556,12 @@ paths:
         The same KEY_ROTATION bytes answer 202 while the entry is queued,
         200 once it is the head, and 409 `wrong_state` once a later entry
         is the head. A retry sends an identical body.
+
+        An entry the registry accepted, with a 202 or a 200, is never
+        dropped before it is in the log, and a name registers again only
+        once every entry of its earlier registration is in the log. So
+        bytes that are neither in the agent's `pending_entries` nor in its
+        stream in the log were never accepted.
       tags: [log]
       parameters:
         - $ref: "#/components/parameters/fqdn"
@@ -587,7 +593,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: The agent's state does not allow this entry (`wrong_state`).
+          description: The agent's state does not allow this entry (`wrong_state`), or the entry's `lr` names a stream other than the name's current agent's, such as an earlier registration's (`stream_moved`).
           content:
             application/json:
               schema:
@@ -639,7 +645,7 @@ components:
       description: |
         The registration the request means. When given and not the
         name's current agent's `stream_id`, the request is refused with
-        409 `wrong_state` and changes nothing, so a retry cannot end a
+        409 `stream_moved` and changes nothing, so a retry cannot end a
         newer registration of the same name.
 
   responses:
@@ -674,7 +680,7 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     LifecycleConflict:
-      description: The agent's state does not allow this transition, or `stream_id` is not the name's current agent's stream (`wrong_state`).
+      description: The agent's state does not allow this transition (`wrong_state`), or `stream_id` is not the name's current agent's stream (`stream_moved`).
       content:
         application/json:
           schema:
@@ -797,11 +803,13 @@ components:
             and the rest of its members.
         capabilities_url:
           type: string
+          maxLength: 256
           description: |
             An optional HTTPS URL to the agent's capabilities document,
             published in the record's `cu` tag. It must be absolute, with no
             userinfo and no fragment, in printable ASCII without `;`. It is
-            stored as sent and never fetched.
+            stored as sent and never fetched. The limit keeps a full page of
+            the agent list under 1 MiB.
       required: [fqdn, public_key]
 
     Agent:
@@ -854,7 +862,8 @@ components:
             when the entry also reached the head between the journal read
             and the agent read while its DNS write failed, with `dns`
             settled; a later
-            read shows the entry here or at the head.
+            read shows the entry here or at the head. An accepted entry
+            leaves this list only for the log (see the events route).
           items:
             $ref: "#/components/schemas/PendingEntry"
       required:
@@ -982,7 +991,7 @@ components:
           description: The entry's index in the log.
         entry_hash:
           type: string
-          description: The lowercase hex SHA-256 of the entry's exact bytes; absent on a head finished before the registry kept it.
+          description: The lowercase hex SHA-256 of the entry's exact bytes, which a client compares with its own entry's.
         event_id:
           type: string
           description: |
@@ -994,19 +1003,17 @@ components:
         event_ref:
           type: string
           description: The entry's final event reference, `<lr>@<index>`.
-      required: [type, seq, index, event_id, event_ref]
+      required: [type, seq, index, entry_hash, event_id, event_ref]
 
     PreparedEntry:
       type: string
       format: binary
       description: |
-        A lifecycle log entry as an opaque byte string the registry
-        encodes, which the log appends as it is. A client signs and returns
-        exactly these bytes with only its signatures added, as the log
-        method adds them, and must not re-encode them. Today the encoding
-        is the c2sp-tlog method's canonical (JCS) JSON envelope; that is an
-        implementation detail of this registry, not a promise of the
-        contract.
+        A lifecycle log entry of the c2sp-tlog log method: its canonical
+        (JCS) JSON envelope, which the log appends as it is and every
+        signing client parses by the method's rules. A client signs and
+        returns exactly these bytes with only its signatures added, as the
+        log method adds them, and must not re-encode them.
       x-go-type: json.RawMessage
 
     SubmissionResult:

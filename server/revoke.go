@@ -70,7 +70,7 @@ func (s *server) refuseLifecycle(err error, fqdn, what string) (generated.Revoke
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
 		return generated.RevokeAgent404JSONResponse{NotFoundJSONResponse: s.noAgent(fqdn)}, nil
 	case errors.Is(err, registry.ErrStreamMoved):
-		return wrongState(err.Error())
+		return generated.RevokeAgent409JSONResponse{LifecycleConflictJSONResponse: generated.LifecycleConflictJSONResponse(apiError(codeStreamMoved, err.Error()))}, nil
 	case errors.Is(err, registry.ErrRevokedForAnotherReason):
 		return wrongState("the agent is revoked for another reason; its log stream records one revocation")
 	case errors.Is(err, registry.ErrNothingSubmitted):

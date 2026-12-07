@@ -204,6 +204,11 @@ func (w *world) checkPrepared(what string, raw []byte) (dnsidlog.LogEvent, strin
 // countersign adds the agent's countersignature to the prepared entry
 // the way dnsid-go's client does and returns the bytes to submit.
 func (w *world) countersign(ctx context.Context) ([]byte, error) {
+	return w.countersignWith(ctx, w.agent.keys)
+}
+
+// countersignWith is countersign with keys in place of the agent's.
+func (w *world) countersignWith(ctx context.Context, keys *dnsid.LocalKeyProvider) ([]byte, error) {
 	if w.prepared == nil {
 		return nil, errors.New("the runner holds no prepared entry: the scenario takes the one its registration carried first")
 	}
@@ -215,7 +220,7 @@ func (w *world) countersign(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parsing the prepared entry: %w", err)
 	}
-	if prepared, err = client.SignPreparedEvent(ctx, prepared, c2sptlog.SignerOperationalCountersignature, w.agent.keys); err != nil {
+	if prepared, err = client.SignPreparedEvent(ctx, prepared, c2sptlog.SignerOperationalCountersignature, keys); err != nil {
 		return nil, fmt.Errorf("countersigning the prepared entry: %w", err)
 	}
 	entry, err := client.PreparedEntryBytes(ctx, prepared)
@@ -238,6 +243,20 @@ func (w *world) countersignAndSubmit(ctx context.Context) error {
 		return err
 	}
 	w.entry = entry
+	return w.submit(ctx, entry)
+}
+
+// countersignPreviousAndSubmit countersigns the ISSUANCE entry held from
+// the registration the agent replaced with that registration's key, and
+// submits it for the name.
+func (w *world) countersignPreviousAndSubmit(ctx context.Context) error {
+	if w.previous == nil {
+		return errors.New("no registration replaced an agent: the scenario registers its domain again first")
+	}
+	entry, err := w.countersignWith(ctx, w.previous.keys)
+	if err != nil {
+		return err
+	}
 	return w.submit(ctx, entry)
 }
 

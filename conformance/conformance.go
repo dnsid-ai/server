@@ -132,6 +132,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it reads its prepared ISSUANCE entry$`, w.readPrepared)
 	sc.When(`^it countersigns the entry and submits it$`, w.countersignAndSubmit)
 	sc.When(`^it countersigns the entry with its timestamp changed and submits it$`, w.countersignTamperedAndSubmit)
+	sc.When(`^it countersigns the previous registration's entry and submits it$`, w.countersignPreviousAndSubmit)
 	sc.When(`^it submits the same entry again$`, w.submitAgain)
 	sc.When(`^it submits an entry it prepared itself$`, w.submitSelfPrepared)
 	sc.When(`^it submits a body that is not a log entry$`, w.submitNotAnEntry)

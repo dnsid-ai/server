@@ -648,3 +648,34 @@ func putInState(t *testing.T, r *registry.Registry, store *sqlite.Store, fqdn st
 	}
 	require.NoError(t, store.UpdateAgent(context.Background(), agent))
 }
+
+// TestSubmitStreamMoved: an ISSUANCE or a KEY_ROTATION of an earlier
+// registration of the name is 409 stream_moved, before and after the
+// newer registration's ISSUANCE is in the log.
+func TestSubmitStreamMoved(t *testing.T) {
+	h, r, _ := issuanceServer(t, openTLog(t))
+	issuance := activateAgent(t, h, r)
+	rotation := signedRotation(t, h, "ed25519-a-private", "ed25519-c-private", nil)
+	status, body := lifecycle(t, h, "retire", "")
+	require.Equalf(t, http.StatusOK, status, "body: %s", body)
+	require.Eventually(t, func() bool {
+		resp := create(t, h, `{"fqdn":"`+issuanceFQDN+`","public_key":`+string(publicJWK(t))+`}`)
+		resp.Body.Close()
+		return resp.StatusCode == http.StatusCreated
+	}, 5*time.Second, 10*time.Millisecond, "the name frees once the RETIREMENT is logged")
+
+	refused := func(when string) {
+		t.Helper()
+		for name, entry := range map[string][]byte{"ISSUANCE": issuance, "KEY_ROTATION": rotation} {
+			resp, body := postEntry(t, h, issuanceFQDN, "events", entry)
+			assert.Equalf(t, http.StatusConflict, resp.StatusCode, "%s %s: %s", name, when, body)
+			assert.Equal(t, "stream_moved", codeOf(t, body), name, when)
+		}
+	}
+	refused("while the newer agent is PROVISIONING")
+	prepared, lr := prepare(t, h)
+	resp, body := postEntry(t, h, issuanceFQDN, "events", countersign(t, lr, prepared))
+	require.Equalf(t, http.StatusAccepted, resp.StatusCode, "body: %s", body)
+	waitLogged(t, h)
+	refused("once the newer agent is ACTIVE")
+}

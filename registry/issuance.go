@@ -137,8 +137,9 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent, at time.Ti
 // the same bytes sent again answer whichever holds, until a later entry
 // is the agent's head.
 //
-// For either type it returns ErrInvalidDomain, ErrAgentNotFound, and the
-// journal's or the store's error. For an ISSUANCE it also returns
+// For either type it returns ErrInvalidDomain, ErrAgentNotFound,
+// ErrStreamMoved for an entry whose lr names another stream than the
+// agent's, and the journal's or the store's error. For an ISSUANCE it also returns
 // ErrEntryBusy when ctx ends while it waits for another call on the
 // agent, ErrLogUnavailable when an accepted ISSUANCE cannot be read
 // back, a *TransitionError for an agent that left PROVISIONING other than
@@ -214,6 +215,9 @@ func (r *Registry) activateEntry(ctx context.Context, name string, entry []byte,
 	}
 	agent, err := r.store.GetAgent(ctx, name)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkStream(agent, entry); err != nil {
 		return nil, err
 	}
 	if claimed && agent.Head != nil {

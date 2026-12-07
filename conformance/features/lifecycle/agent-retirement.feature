@@ -20,8 +20,8 @@ Feature: agent-retirement
   A stream holds one RETIREMENT, so retiring again answers the same and
   changes nothing. The route is this server's reference contract, so
   the statuses and codes are its choices: 409 wrong_state for an agent
-  that cannot retire, or for a retire naming a stream that is no longer
-  the name's current one.
+  that cannot retire, and 409 stream_moved for a retire naming a stream
+  that is no longer the name's current one.
 
   Background:
     Given the runner holds a fresh operational key
@@ -114,7 +114,7 @@ Feature: agent-retirement
     When it fetches the operational key document its status names
     Then the registry answers 200 with a JWKS holding exactly the key it registered
     When it retires the previous registration's stream
-    Then the registry refuses with 409 "wrong_state"
+    Then the registry refuses with 409 "stream_moved"
     When it reads the status of that agent
     Then the registry answers 200 with:
       | stream_id | <as registered> |

@@ -75,8 +75,7 @@ type LogPosition struct {
 	// EventID is the entry's logical event ID, which a client compares
 	// with its own entry's.
 	EventID string
-	// EntryHash is the hex SHA-256 of the entry's bytes, empty on a head
-	// finished before heads kept it.
+	// EntryHash is the hex SHA-256 of the entry's bytes.
 	EntryHash string
 	// LogRef is the final event reference, <lr>@<index>.
 	LogRef string

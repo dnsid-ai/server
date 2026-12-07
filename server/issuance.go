@@ -67,7 +67,8 @@ func (e issuanceEntry) VisitPrepareIssuanceResponse(w http.ResponseWriter) error
 // log, and 200 logged with its index and reference after; the client
 // reads the index from the status route's chain_head, or gets it by
 // sending the same bytes again. A body over the entry size is 400; what
-// the registry refuses is 404 not_found, 409 wrong_state, 422
+// the registry refuses is 404 not_found, 409 wrong_state or
+// stream_moved, 422
 // invalid_entry, preparation_mismatch or signature_invalid, 503
 // tlog_unavailable when an accepted ISSUANCE cannot be read back, and 503
 // submission_busy when the request ends while another call holds the
@@ -117,6 +118,8 @@ func (s *server) refuseSubmit(ctx context.Context, err error, fqdn string) (gene
 	switch {
 	case errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
 		return generated.SubmitEntry404JSONResponse{NotFoundJSONResponse: s.noAgent(fqdn)}, nil
+	case errors.Is(err, registry.ErrStreamMoved):
+		return generated.SubmitEntry409JSONResponse(apiError(codeStreamMoved, err.Error())), nil
 	case errors.As(err, &transition) && transition.From == transition.To:
 		// An ACTIVE agent refuses only an ISSUANCE whose stream moved on.
 		return wrongState("the agent's stream has moved past this entry; read the status route's chain_head")
