@@ -55,7 +55,7 @@ Every refusal the server answers has an error code, the `error` member of the bo
 | `bad_request` | 400 | A request the document or the route refuses, such as an entry over the size limit or an unknown revocation reason. |
 | `invalid_cursor` | 400 | An agent list `next` that is not a token or was issued for another sort, order or filters. |
 | `wrong_state` | 409 | A request the agent's state does not allow. |
-| `stream_moved` | 409 | A revoke, cancel or retire whose `stream_id`, or a submitted entry whose `lr`, names a stream other than the name's current agent's: the name was registered again since. |
+| `stream_moved` | 409 | A revoke, cancel or retire whose `stream_id`, or a submitted entry whose `lr`, names a stream other than the name's current agent's, such as an earlier registration's. |
 | `invalid_entry` | 422 | A submitted body that is not a log entry the route takes. |
 | `preparation_mismatch` | 422 | An entry whose domain, `gi`, `ek` or `ku` is not the agent's, the entity's, the entity key or the registered key, or other bytes than the entry already submitted. |
 | `signature_invalid` | 422 | An entry without a valid operational countersignature. |

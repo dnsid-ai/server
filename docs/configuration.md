@@ -186,6 +186,8 @@ store:
 
 A file with no `store` block runs sqlite on `registry.db` under `data`. This differs from the no-file profile on purpose: a file means a deployment, and a deployment keeps its store.
 
+A store written before #194 is not supported. Its chain heads lack `entry_hash` and `ts`, so the status route answers an empty `entry_hash` for them; nothing refuses the store at start.
+
 ### The `auth` block
 
 | Plugin | `config` keys | Default |
