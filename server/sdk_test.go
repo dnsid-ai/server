@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -33,10 +34,11 @@ import (
 // client, and check what the client makes of each answer.
 
 // contractTransport checks each answer dnsid-go receives against the
-// contract with checkContract and records its status code.
+// contract with checkContract, and records each request and status code.
 type contractTransport struct {
 	t        *testing.T
 	next     http.RoundTripper
+	requests []string
 	statuses []int
 }
 
@@ -46,6 +48,7 @@ func (c *contractTransport) RoundTrip(req *http.Request) (*http.Response, error)
 		return nil, err
 	}
 	checkContract(c.t, req, resp)
+	c.requests = append(c.requests, req.Method+" "+req.URL.Path)
 	c.statuses = append(c.statuses, resp.StatusCode)
 	return resp, nil
 }
@@ -55,6 +58,11 @@ func (c *contractTransport) last() int {
 	c.t.Helper()
 	require.NotEmpty(c.t, c.statuses, "dnsid-go sent no request")
 	return c.statuses[len(c.statuses)-1]
+}
+
+// since is the requests dnsid-go sent after the first n.
+func (c *contractTransport) since(n int) []string {
+	return append([]string(nil), c.requests[n:]...)
 }
 
 // sdkClient is dnsid-go's /v2 client of h, served on loopback, where
@@ -176,20 +184,104 @@ func TestIssuanceWithSDK(t *testing.T) {
 	require.NoError(t, err)
 	entry := countersign(t, entryLR(t, prepared.EntryBytes), prepared.EntryBytes)
 
+	read, post := "GET /v2/agent/"+issuanceFQDN+"/status", "POST /v2/agent/"+issuanceFQDN+"/events"
+	sent := len(transport.requests)
+	queued, err := client.SubmitPreparedEvent(t.Context(), issuanceFQDN, entry, "", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{read, post}, transport.since(sent), "dnsid-go reads the status, then posts")
+	assert.Equal(t, http.StatusAccepted, transport.last())
+	assert.Equal(t, dnsid.SubmissionStateSubmitting, queued.State)
+
+	// While the entry is queued, the status names it, so dnsid-go sends nothing again.
+	sent = len(transport.requests)
+	again, err := client.SubmitPreparedEvent(t.Context(), issuanceFQDN, entry, "", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{read}, transport.since(sent))
+	assert.Equal(t, dnsid.SubmissionStateSubmitting, again.State)
+
+	runRegistry(t, r)
+	waitLogged(t, h)
+	sent = len(transport.requests)
+	accepted, err := client.SubmitPreparedEvent(t.Context(), issuanceFQDN, entry, "", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{read}, transport.since(sent), "dnsid-go reads the entry at the chain head")
+	assert.Equal(t, dnsid.SubmissionStateAccepted, accepted.State)
+	require.NotNil(t, accepted.Index)
+	status := agentStatus(t, h)
+	assert.Equal(t, status.ChainHead.Index, *accepted.Index)
+	assert.Equal(t, generated.AgentStateACTIVE, status.State)
+}
+
+// TestRefusedSubmissionWithSDK submits bytes the server refuses, and sees
+// dnsid-go report them as rejected with the server's code.
+func TestRefusedSubmissionWithSDK(t *testing.T) {
+	t.Run("an entry the agent did not countersign", func(t *testing.T) {
+		h, _, _ := issuanceServer(t, openTLog(t))
+		client, transport := sdkClient(t, h)
+		prepared, err := client.PrepareIssuance(t.Context(), issuanceFQDN, "")
+		require.NoError(t, err)
+
+		result, err := client.SubmitPreparedEvent(t.Context(), issuanceFQDN, prepared.EntryBytes, "", nil)
+		require.NoError(t, err)
+		assert.Contains(t, transport.statuses, http.StatusUnprocessableEntity)
+		assert.Equal(t, dnsid.SubmissionStateRejected, result.State)
+		assert.Equal(t, "signature_invalid", result.ErrorCode)
+	})
+	t.Run("an entry of a cancelled agent", func(t *testing.T) {
+		h, _, _ := issuanceServer(t, openTLog(t))
+		client, transport := sdkClient(t, h)
+		prepared, err := client.PrepareIssuance(t.Context(), issuanceFQDN, "")
+		require.NoError(t, err)
+		entry := countersign(t, entryLR(t, prepared.EntryBytes), prepared.EntryBytes)
+		_, err = client.CancelAgent(t.Context(), issuanceFQDN, agentStatusID(t, client))
+		require.NoError(t, err)
+
+		sent := len(transport.requests)
+		result, err := client.SubmitPreparedEvent(t.Context(), issuanceFQDN, entry, "", nil)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"GET /v2/agent/" + issuanceFQDN + "/status"}, transport.since(sent), "dnsid-go posts nothing for a name that is gone")
+		assert.Equal(t, dnsid.SubmissionStateRejected, result.State)
+		assert.Equal(t, "not_found", result.ErrorCode)
+	})
+}
+
+// agentStatusID is the stream_id dnsid-go reads for the issuance agent.
+func agentStatusID(t *testing.T, client *dnsid.HTTPRegistryClient) string {
+	t.Helper()
+	detail, err := client.GetAgentStatus(t.Context(), issuanceFQDN)
+	require.NoError(t, err)
+	return detail.ID
+}
+
+// TestKeyRotationWithSDK rotates an active agent's key through dnsid-go: it
+// prepares the KEY_ROTATION, both keys sign it, and dnsid-go submits it and
+// reads it as accepted, naming the new key.
+func TestKeyRotationWithSDK(t *testing.T) {
+	h, r, _ := issuanceServer(t, openTLog(t))
+	activateAgent(t, h, r)
+	client, transport := sdkClient(t, h)
+
+	prepared, err := client.PrepareKeyRotation(t.Context(), issuanceFQDN, &dnsid.KeyRotationPreparationRequest{
+		PreviousKeyID: testkeys.Thumbprint(t, "ed25519-a"), PublicKey: testkeys.JWK(t, "ed25519-c"),
+	}, "")
+	require.NoError(t, err)
+	entry := signRotation(t, prepared.EntryBytes, "ed25519-a-private", "ed25519-c-private", nil)
+
 	queued, err := client.SubmitPreparedEvent(t.Context(), issuanceFQDN, entry, "", nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusAccepted, transport.last())
 	assert.Equal(t, dnsid.SubmissionStateSubmitting, queued.State)
 
-	runRegistry(t, r)
-	waitLogged(t, h)
+	require.Eventually(t, func() bool {
+		head := agentStatus(t, h).ChainHead
+		return head != nil && head.Type == generated.LogEventTypeKEYROTATION
+	}, 5*time.Second, 10*time.Millisecond)
 	accepted, err := client.SubmitPreparedEvent(t.Context(), issuanceFQDN, entry, "", nil)
 	require.NoError(t, err)
-	assert.Equal(t, dnsid.SubmissionStateAccepted, accepted.State, "dnsid-go reads the entry at the chain head")
+	assert.Equal(t, dnsid.SubmissionStateAccepted, accepted.State)
+	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), accepted.KeyID, "the new key's kid")
 	require.NotNil(t, accepted.Index)
-	status := agentStatus(t, h)
-	assert.Equal(t, status.ChainHead.Index, *accepted.Index)
-	assert.Equal(t, generated.AgentStateACTIVE, status.State)
+	assert.Equal(t, agentStatus(t, h).ChainHead.Index, *accepted.Index)
 }
 
 // TestLifecycleWithSDK revokes, retires and cancels through dnsid-go,
