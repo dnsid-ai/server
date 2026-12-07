@@ -40,16 +40,16 @@ type ChainHead struct {
 	// EventID is the entry's logical event ID (log method Section 8.1).
 	EventID string `json:"event_id"`
 	// EntryHash is the SHA-256 of the entry's exact bytes in hex, which a
-	// resend must match; empty on a head finished before heads kept it.
-	EntryHash string `json:"entry_hash,omitempty"`
+	// resend must match.
+	EntryHash string `json:"entry_hash"`
 	// StateHash is the hash of the state after the entry, the next
 	// entry's prev_state_hash (log method Section 13.1).
 	StateHash string `json:"state_hash"`
 	// Index is the entry's index in the log.
 	Index uint64 `json:"index"`
 	// Timestamp is the entry's ts, which the next entry's may not
-	// precede; zero on a head finished before heads kept it.
-	Timestamp time.Time `json:"ts,omitzero"`
+	// precede.
+	Timestamp time.Time `json:"ts"`
 }
 
 // entryChain reads an entry as the registry built it: its logical event

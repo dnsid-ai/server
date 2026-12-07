@@ -153,6 +153,9 @@ func (r *Registry) rotateClaimed(ctx context.Context, name string, entry []byte)
 	if err != nil {
 		return nil, err
 	}
+	if err := checkStream(stored, entry); err != nil {
+		return nil, err
+	}
 	queue = ownRows(stored, queue)
 	for _, e := range queue {
 		if bytes.Equal(e.Entry, entry) {
@@ -242,16 +245,10 @@ func (r *Registry) validateRotation(agent *Agent, state dnsidlog.AgentState, tai
 	if chain.Seq != tail.Sequence+1 || chain.Prev != tail.EventID || chain.Hash != tail.StateHash {
 		return fmt.Errorf("%w; it might already be in the log, so read the status route's chain_head before preparing it again", ErrStaleChain)
 	}
-	// A head finished before heads kept ts is the ISSUANCE, which is
-	// timestamped at the registration.
-	after := tail.Timestamp
-	if after.IsZero() {
-		after = agent.CreatedAt.UTC().Truncate(time.Second)
-	}
 	switch {
 	case event.Timestamp.After(r.now()):
 		return fmt.Errorf("%w: the entry is timestamped %s, after the registry's clock", ErrInvalidEntry, event.Timestamp.UTC().Format(time.RFC3339))
-	case event.Timestamp.Before(after):
+	case event.Timestamp.Before(tail.Timestamp):
 		return fmt.Errorf("%w: the entry is timestamped %s, before the entry it follows", ErrInvalidEntry, event.Timestamp.UTC().Format(time.RFC3339))
 	}
 	key, err := eventKey(event)

@@ -150,14 +150,12 @@ func (s *server) agent(status *registry.AgentStatus) generated.Agent {
 	}
 	if h := status.Head; h != nil {
 		a.ChainHead = &generated.ChainHead{
-			Type:     generated.LogEventType(h.Type),
-			Seq:      h.Sequence,
-			Index:    h.Index,
-			EventId:  h.EventID,
-			EventRef: h.LogRef,
-		}
-		if h.EntryHash != "" {
-			a.ChainHead.EntryHash = &h.EntryHash
+			Type:      generated.LogEventType(h.Type),
+			Seq:       h.Sequence,
+			Index:     h.Index,
+			EntryHash: h.EntryHash,
+			EventId:   h.EventID,
+			EventRef:  h.LogRef,
 		}
 	}
 	for _, p := range status.Pending {

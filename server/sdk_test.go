@@ -344,7 +344,7 @@ func TestLifecycleWithSDK(t *testing.T) {
 		_, err = client.CancelAgent(t.Context(), issuanceFQDN, old)
 		apiErr := sdkRefusal(t, err)
 		assert.Equal(t, http.StatusConflict, apiErr.StatusCode)
-		assert.Equal(t, "wrong_state", apiErr.Code)
+		assert.Equal(t, "stream_moved", apiErr.Code)
 		assert.Equal(t, created.ID, agentStatus(t, h).StreamId)
 	})
 }

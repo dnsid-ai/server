@@ -20,7 +20,7 @@ Feature: agent-revoke
   A name can be registered again once its agent ends, so a revoke or a
   cancel may name the registration it means by its stream_id. One whose
   stream is no longer the name's current one is refused with 409
-  wrong_state and leaves the newer registration as it was.
+  stream_moved and leaves the newer registration as it was.
 
   The status route's dns reads withdrawn once the REVOCATION is the
   chain head and nothing is pending.
@@ -174,7 +174,7 @@ Feature: agent-revoke
     Then the registry answers 201 with:
       | state | PROVISIONING |
     When it revokes the previous registration's stream with the reason "keyCompromise"
-    Then the registry refuses with 409 "wrong_state"
+    Then the registry refuses with 409 "stream_moved"
     When it reads the status of that agent
     Then the registry answers 200 with:
       | stream_id | <as registered> |
@@ -187,7 +187,7 @@ Feature: agent-revoke
     Then the registry answers 201 with:
       | state | PROVISIONING |
     When it cancels the previous registration's stream
-    Then the registry refuses with 409 "wrong_state"
+    Then the registry refuses with 409 "stream_moved"
     When it reads the status of that agent
     Then the registry answers 200 with:
       | stream_id | <as registered> |

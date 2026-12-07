@@ -15,6 +15,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -359,6 +360,22 @@ func TestListAgentsItem(t *testing.T) {
 	assert.WithinDuration(t, t1, page.Agents[0].LastTransitionAt, 0)
 }
 
+// TestListAgentsUnescaped: the list writes &, < and > as they are, so a
+// capabilities_url costs a page one byte a character.
+func TestListAgentsUnescaped(t *testing.T) {
+	r, _ := newRegistry(t, "agents.example.test", "example.test")
+	h := New(Deps{Authenticator: anonymous, Registry: r})
+	const cu = "https://alice.example.test/caps?a=<1>&b=2"
+	created := create(t, h, `{"fqdn":"abababababababab.agents.example.test","public_key":`+string(publicJWK(t))+`,"capabilities_url":"`+cu+`"}`)
+	created.Body.Close()
+	require.Equal(t, http.StatusCreated, created.StatusCode)
+	resp := list(t, h, nil)
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"cu":"`+cu+`"`)
+}
+
 func TestListAgentsRefusals(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
@@ -470,4 +487,25 @@ func hashOf(t *testing.T, values url.Values) string {
 	q, err := listQuery(params)
 	require.NoError(t, err)
 	return queryHash(q)
+}
+
+// TestFitPage: a page ends before the row that takes its agents past the
+// budget, and holds one row however large.
+func TestFitPage(t *testing.T) {
+	rows := []generated.Agent{{Fqdn: "a.example.test"}, {Fqdn: "b.example.test"}, {Fqdn: "c.example.test"}}
+	var buf bytes.Buffer
+	require.NoError(t, unescaped(&buf).Encode(rows[0]))
+	one := buf.Len()
+	for _, tc := range []struct {
+		budget, want int
+	}{
+		{budget: 3 * one, want: 3},
+		{budget: 3*one - 1, want: 2},
+		{budget: 2 * one, want: 2},
+		{budget: one, want: 1},
+		{budget: 0, want: 1},
+	} {
+		assert.Equal(t, tc.want, fitPage(rows, tc.budget), "budget %d", tc.budget)
+	}
+	assert.Zero(t, fitPage(nil, 0))
 }

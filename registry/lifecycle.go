@@ -23,9 +23,19 @@ import (
 )
 
 // ErrStreamMoved reports a revoke, cancel or retire that names a stream
-// other than the current agent's: the name was registered again, so the
-// call would end a newer registration. Nothing is changed.
+// other than the current agent's, or a submitted entry whose lr does, such
+// as an earlier registration's. Nothing is changed.
 var ErrStreamMoved = errors.New("registry: the stream is not the name's current one")
+
+// checkStream is ErrStreamMoved for an entry whose lr names a stream other
+// than agent's, and nil for one whose lr does not parse, which the entry's
+// own checks refuse.
+func checkStream(agent *Agent, entry []byte) error {
+	if stream, ok := entryStream(entry); ok && stream != agent.StreamID {
+		return fmt.Errorf("%w: the stream of %s is %s, and the entry names stream %s", ErrStreamMoved, agent.FQDN, agent.StreamID, stream)
+	}
+	return nil
+}
 
 // withProjectedAgent claims the agent at fqdn, waiting for a call that
 // holds it, such as the background append of its ISSUANCE; reads it and
@@ -55,7 +65,7 @@ func (r *Registry) withProjectedAgent(ctx context.Context, fqdn, streamID string
 		return nil, err
 	}
 	if streamID != "" && streamID != agent.StreamID {
-		return nil, fmt.Errorf("%w: %s is stream %s now, not stream %s", ErrStreamMoved, name, agent.StreamID, streamID)
+		return nil, fmt.Errorf("%w: the stream of %s is %s, not %s", ErrStreamMoved, name, agent.StreamID, streamID)
 	}
 	projected, err := project(agent, queue)
 	if err != nil {

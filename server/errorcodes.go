@@ -42,6 +42,7 @@ const (
 	codeBadRequest          errorCode = "bad_request"
 	codeInvalidCursor       errorCode = "invalid_cursor"
 	codeWrongState          errorCode = "wrong_state"
+	codeStreamMoved         errorCode = "stream_moved"
 	codeInvalidEntry        errorCode = "invalid_entry"
 	codePreparationMismatch errorCode = "preparation_mismatch"
 	codeSignatureInvalid    errorCode = "signature_invalid"

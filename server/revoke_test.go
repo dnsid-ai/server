@@ -322,7 +322,7 @@ func TestRevokePending(t *testing.T) {
 
 // TestLifecycleStreamID: revoke, cancel and retire naming the agent's own
 // stream_id act as without one; naming an earlier registration's stream
-// is 409 wrong_state naming both streams, and the current agent is as it
+// is 409 stream_moved naming both streams, and the current agent is as it
 // was.
 func TestLifecycleStreamID(t *testing.T) {
 	t.Run("the agent's own stream", func(t *testing.T) {
@@ -354,7 +354,7 @@ func TestLifecycleStreamID(t *testing.T) {
 			status, body := lifecycle(t, h, call.route+"?stream_id="+old, call.body)
 			require.Equalf(t, http.StatusConflict, status, "%s: %s", call.route, body)
 			refused := errorBody(t, body)
-			assert.Equal(t, "wrong_state", refused.Error, call.route)
+			assert.Equal(t, "stream_moved", refused.Error, call.route)
 			assert.Contains(t, refused.Message, old, call.route)
 			assert.Contains(t, refused.Message, current.StreamId, call.route)
 		}
