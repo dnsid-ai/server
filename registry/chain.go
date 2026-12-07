@@ -48,8 +48,8 @@ type ChainHead struct {
 	// Index is the entry's index in the log.
 	Index uint64 `json:"index"`
 	// Timestamp is the entry's ts, which the next entry's may not
-	// precede; zero on a head finished before heads kept it.
-	Timestamp time.Time `json:"ts,omitzero"`
+	// precede.
+	Timestamp time.Time `json:"ts"`
 }
 
 // entryChain reads an entry as the registry built it: its logical event

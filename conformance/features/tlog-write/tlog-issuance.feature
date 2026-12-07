@@ -100,7 +100,7 @@ Feature: tlog-issuance
     When it countersigns the entry with its timestamp changed and submits it
     Then the registry refuses with 422 "signature_invalid"
 
-  @submit-stream-moved
+  @tlog-issuance-stream-moved
   Scenario: an earlier registration's ISSUANCE is refused for its stream
     Given it holds the ISSUANCE entry its registration carried
     And it has cancelled that agent
