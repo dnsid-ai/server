@@ -26,9 +26,9 @@ import (
 
 // RevokeAgent answers POST /v2/agent/{fqdn}/revoke with 200 and the
 // agent; the same reason again answers the same. Another reason, a RETIRED
-// agent, one with nothing submitted or a stream_id that is not the
-// agent's is 409 wrong_state, and the other refusals are as on the events
-// route.
+// agent or one with nothing submitted is 409 wrong_state, a stream_id that
+// is not the agent's is 409 stream_moved, and the other refusals are as on
+// the events route.
 func (s *server) RevokeAgent(ctx context.Context, req generated.RevokeAgentRequestObject) (generated.RevokeAgentResponseObject, error) {
 	if s.deps.Registry == nil {
 		return nil, errNoRegistry
