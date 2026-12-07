@@ -8,7 +8,7 @@ require (
 	github.com/charmbracelet/bubbletea v1.3.10
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/cucumber/godog v0.16.0
-	github.com/dnsid-ai/dnsid-go v0.49.0
+	github.com/dnsid-ai/dnsid-go v0.49.1-0.20261207135815-f329b31d7bde
 	github.com/elastic/go-freelru v0.16.0
 	github.com/getkin/kin-openapi v0.151.0
 	github.com/lestrrat-go/jwx/v3 v3.2.0

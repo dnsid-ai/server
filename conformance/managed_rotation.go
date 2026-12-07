@@ -33,11 +33,6 @@ import (
 // with dnsid-go's managed rotation, as an operator's client does, and
 // checks what a relying party sees afterwards.
 
-// skipSDK skips the scenario while dnsid-go calls /api/v1 and this server
-// serves /v2. It is a variable so that vet does not report the rest of
-// rotateWithSDK as unreachable.
-var skipSDK = true
-
 // rotationPayload is what the agent signs with its new key.
 var rotationPayload = []byte("dnsid conformance: signed with the rotated key")
 
@@ -48,13 +43,18 @@ func (w *world) hasResolver(ctx context.Context) error {
 	return nil
 }
 
-// sdkRegistry is dnsid-go's registry client on the target's base URL.
+// sdkRegistry is dnsid-go's /v2 registry client on the target's base URL.
+// dnsid-go refuses a /v2 call off loopback without its own token option.
 func sdkRegistry(ctx context.Context) (*dnsid.HTTPRegistryClient, error) {
 	target := TargetFrom(ctx)
 	if target.BaseURL == "" {
 		return nil, errors.New("the scenario needs --base-url")
 	}
-	return dnsid.NewRegistryClientWithOptions(target.BaseURL, dnsid.WithRegistryHTTPClient(target.client()))
+	opts := []dnsid.RegistryClientOption{dnsid.WithRegistryAPI(dnsid.RegistryAPIV2), dnsid.WithRegistryHTTPClient(target.client())}
+	if target.Token != "" {
+		opts = append(opts, dnsid.WithAuthToken(target.Token))
+	}
+	return dnsid.NewRegistryClientWithOptions(target.BaseURL, opts...)
 }
 
 // VerifyLocalPublication verifies fresh DNS, documents and log evidence before
@@ -93,24 +93,11 @@ func signingPaused(context.Context, bool) error { return nil }
 // readStream builds one, to learn the key it signs as the previous one.
 // dnsid-go generates the new key inside the agent's provider.
 func (w *world) rotateWithSDK(ctx context.Context) error {
-	if skipSDK {
-		return fmt.Errorf("%w: dnsid-go v0.49.0 calls /api/v1; unskip when it has a /v2 client (#245)", godog.ErrSkip)
-	}
-	lr, err := w.publishedURL(ctx, "record.lr")
+	client, err := w.streamClient(ctx)
 	if err != nil {
 		return err
 	}
-	if err := w.fetchPolicyAndCheckpointFor(ctx, lr); err != nil {
-		return err
-	}
-	source, _, err := w.scannerOver(ctx)
-	if err != nil {
-		return err
-	}
-	client, err := c2sptlog.New(w.tlog.String(), c2sptlog.WithSource(source), c2sptlog.WithPolicy(w.verifyingPolicy()))
-	if err != nil {
-		return fmt.Errorf("the record.lr %q: %w", lr, err)
-	}
+	w.managedLog = client
 	registry, err := sdkRegistry(ctx)
 	if err != nil {
 		return err
@@ -131,6 +118,26 @@ func (w *world) rotateWithSDK(ctx context.Context) error {
 	return nil
 }
 
+// streamClient is a c2sptlog client verifying the stream the status names.
+func (w *world) streamClient(ctx context.Context) (*c2sptlog.Client, error) {
+	lr, err := w.publishedURL(ctx, "record.lr")
+	if err != nil {
+		return nil, err
+	}
+	if err := w.fetchPolicyAndCheckpointFor(ctx, lr); err != nil {
+		return nil, err
+	}
+	source, _, err := w.scannerOver(ctx)
+	if err != nil {
+		return nil, err
+	}
+	client, err := c2sptlog.New(w.tlog.String(), c2sptlog.WithSource(source), c2sptlog.WithPolicy(w.verifyingPolicy()))
+	if err != nil {
+		return nil, fmt.Errorf("the record.lr %q: %w", lr, err)
+	}
+	return client, nil
+}
+
 // resumeWithSDK waits for the agent's record, then resumes the saved rotation.
 // Verification and activation failures are returned without retrying.
 func (w *world) resumeWithSDK(ctx context.Context) error {
@@ -147,6 +154,7 @@ func (w *world) resumeWithSDK(ctx context.Context) error {
 		return rec.Err
 	}
 	_, err = c2sptlog.ResumeManagedOperationalKeyRotation(ctx, c2sptlog.ResumeManagedKeyRotationOptions{
+		Client:             w.managedLog,
 		KeyProvider:        w.agent.keys,
 		RegistryClient:     registry,
 		Rotation:           w.managed,

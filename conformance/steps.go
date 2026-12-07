@@ -92,8 +92,10 @@ type world struct {
 	rotation       []byte
 	secondKeys     *dnsid.LocalKeyProvider
 	secondRotation []byte
-	// managed is the rotation dnsid-go last persisted.
-	managed *c2sptlog.ManagedKeyRotationState
+	// managed is the rotation dnsid-go last persisted, and managedLog the
+	// client verifying its stream, which the resume searches.
+	managed    *c2sptlog.ManagedKeyRotationState
+	managedLog *c2sptlog.Client
 	// pageIDs is the names of the last page checked, next its next_token,
 	// and listQuery the query and limit the list is being read with.
 	pageIDs   []string

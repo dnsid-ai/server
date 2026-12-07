@@ -43,20 +43,27 @@ var contractRouter = func() routers.Router {
 	return router
 }()
 
-// serve runs req through handler and returns the response. When the
-// request is on a contract route, the response is checked against the
-// document first: its status must be one the operation declares and its
-// body must match that response's schema. A route the document does not
-// know, such as the status document, is served without the check.
+// serve runs req through handler and returns the response, checked
+// against the document by checkContract.
 func serve(t *testing.T, handler http.Handler, req *http.Request) *http.Response {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	resp := rec.Result()
+	checkContract(t, req, resp)
+	return resp
+}
 
+// checkContract checks the answer resp to req against the document when
+// req is on a contract route: its status must be one the operation declares and its
+// body must match that response's schema. A route the document does not
+// know, such as the status document, is not checked; resp's body stays
+// readable either way.
+func checkContract(t *testing.T, req *http.Request, resp *http.Response) {
+	t.Helper()
 	route, pathParams, err := contractRouter.FindRoute(req)
 	if err != nil {
-		return resp
+		return
 	}
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
@@ -76,5 +83,4 @@ func serve(t *testing.T, handler http.Handler, req *http.Request) *http.Response
 	input.SetBodyBytes(body)
 	require.NoErrorf(t, openapi3filter.ValidateResponse(req.Context(), input),
 		"%s %s: response %d %s is not what the document declares", req.Method, req.URL.Path, resp.StatusCode, body)
-	return resp
 }

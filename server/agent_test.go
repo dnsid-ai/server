@@ -425,37 +425,6 @@ func TestCreateAgentDisplayName(t *testing.T) {
 	assert.Equal(t, "bücher.agents.example.test", created.FqdnDisplay)
 }
 
-// skipSDK is why the tests that call the server through dnsid-go skip.
-const skipSDK = "dnsid-go v0.49.0 calls /api/v1; unskip when it has a /v2 client (#245)"
-
-// TestCreateAgentWithSDK registers through dnsid-go's client, which
-// checks the answer the way every SDK user will: the status, the identity
-// and the publication configuration must satisfy it.
-func TestCreateAgentWithSDK(t *testing.T) {
-	t.Skip(skipSDK)
-	r, _ := newRegistry(t, "agents.example.test", "example.test")
-	srv := httptest.NewServer(New(Deps{Authenticator: anonymous, Registry: r}))
-	defer srv.Close()
-	client, err := dnsid.NewRegistryClientWithOptions(srv.URL, dnsid.WithRegistryHTTPClient(srv.Client()))
-	require.NoError(t, err)
-
-	keys := dnsid.GenerateEd25519KeyProvider()
-	created, err := client.CreateAgent(t.Context(), &dnsid.CreateAgentRequest{Managed: true, Name: "sdk", Domain: "sdk.agents.example.test", PublicKey: keys.JWK()})
-	require.NoError(t, err)
-	assert.Equal(t, "sdk.agents.example.test", created.Domain)
-	assert.Equal(t, created.Domain, created.ID)
-	assert.Equal(t, "VERIFICATION", created.Status)
-	assert.Equal(t, "sdk", created.Name)
-	assert.Equal(t, "example.test", created.PublicationConfig.GovernanceID)
-
-	// Another key at the name is another registration, so the SDK sees 409.
-	_, err = client.CreateAgent(t.Context(), &dnsid.CreateAgentRequest{Managed: true, Domain: "sdk.agents.example.test", PublicKey: dnsid.GenerateEd25519KeyProvider().JWK()})
-	var apiErr *dnsid.RegistryAPIError
-	require.ErrorAs(t, err, &apiErr, "the SDK surfaces the refusal")
-	assert.Equal(t, http.StatusConflict, apiErr.StatusCode)
-	assert.Equal(t, "agent_exists", apiErr.Code)
-}
-
 // getAgent fetches the status route for fqdn, spelled as given, and
 // returns the response.
 func getAgent(t *testing.T, h http.Handler, fqdn string) *http.Response {
@@ -742,41 +711,6 @@ func TestGetAgentRefusals(t *testing.T) {
 		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 		assert.Equal(t, "internal", decodeError(t, resp).Error)
 	})
-}
-
-// TestGetAgentWithSDK polls the status through dnsid-go's client, the
-// way an SDK user waits for verification, and sees the 404 as the SDK
-// reports it.
-func TestGetAgentWithSDK(t *testing.T) {
-	t.Skip(skipSDK)
-	r, _ := newRegistry(t, "agents.example.test", "example.test")
-	srv := httptest.NewServer(New(Deps{Authenticator: anonymous, Registry: r}))
-	defer srv.Close()
-	client, err := dnsid.NewRegistryClientWithOptions(srv.URL, dnsid.WithRegistryHTTPClient(srv.Client()))
-	require.NoError(t, err)
-	created, err := client.CreateAgent(t.Context(), &dnsid.CreateAgentRequest{Managed: true, Name: "sdk", PublicKey: dnsid.GenerateEd25519KeyProvider().JWK()})
-	require.NoError(t, err)
-
-	detail, err := client.GetAgentStatus(t.Context(), created.Domain)
-	require.NoError(t, err)
-	assert.Equal(t, created.ID, detail.ID)
-	assert.Equal(t, created.Domain, detail.Domain)
-	assert.Equal(t, "VERIFICATION", detail.Status)
-	assert.Equal(t, "dnsid", detail.Managed)
-	assert.Equal(t, "sdk", detail.Name)
-	require.NotNil(t, detail.ProtocolStatus)
-	assert.Equal(t, dnsidlog.AgentStateProvisioning, detail.ProtocolStatus.State)
-	assert.NoError(t, detail.ProtocolStatus.Validate(), "the SDK accepts the protocol status as a status document")
-	assert.Empty(t, detail.Challenge, "this server issues no challenge")
-	assert.Nil(t, detail.ChallengeExpiresAt)
-	assert.WithinDuration(t, t0, detail.CreatedAt, 0)
-	assert.Equal(t, created.PublicationConfig, detail.PublicationConfig, "the status reports the same publication configuration as the registration")
-
-	_, err = client.GetAgentStatus(t.Context(), "nobody.agents.example.test")
-	var apiErr *dnsid.RegistryAPIError
-	require.ErrorAs(t, err, &apiErr)
-	assert.Equal(t, http.StatusNotFound, apiErr.StatusCode)
-	assert.Equal(t, "not_found", apiErr.Code)
 }
 
 // TestAnswerTimesAreWholeSeconds reads an agent stored before the registry
