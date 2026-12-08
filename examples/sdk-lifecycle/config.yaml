@@ -1,0 +1,14 @@
+# The server for this example: agents under agents.test, published at
+# https://registry.test, which Caddy serves with TLS in front of the
+# server, and zone files under /data/zones for CoreDNS.
+zone: agents.test
+entity: registry.test
+external_url: https://registry.test
+store:
+  name: sqlite
+  config:
+    path: /data/registry.db
+auth:
+  name: anonymous
+dns:
+  name: zonefile

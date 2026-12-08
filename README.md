@@ -4,162 +4,35 @@ Open DNSid Server is a registry for issuing, publishing, and managing DNS-anchor
 
 ## Overview
 
-The server implements the DNSid protocol and provides:
+The server implements the DNSid protocol:
 
-- Managed agent lifecycles
-- Signed `_dnsid` TXT records and operational/entity key documents
-- A transparency log for issuance, key rotation, revocation, and retirement
-- HTTP APIs for registration, status, lifecycle operations, and key rotation
-- SQLite persistence and a retrying pending-entry journal
-- Prometheus metrics, structured logging, and health/version endpoints
-- Replaceable plugins for storage, authentication, signing, DNS, logging, and event handling
-- A local CoreDNS environment and black-box conformance runner
-
-## Feature Highlights
-
-### Protocol surfaces
-
-- Publishes canonical, signed `_dnsid` TXT records containing `v`, `gi`, `ek`, `ku`, `lr`, `su`, and `sg`.
-- Serves agent operational keys and the registry entity key through JWKS endpoints.
-- Exposes agent status documents and tiled transparency-log resources.
-- Supports agent states from `PENDING` through `ACTIVE`, `REVOKED`, and `RETIRED`.
-- Implements registration, cancellation, revocation, retirement, key rotation, and managed lifecycle operations.
-
-See [Surface](docs/surface.md) for the complete protocol and API surface.
-
-### Configurable components
-
-The server uses one YAML configuration file with a strict top-level schema. Plugin blocks select replaceable implementations:
-
-| Component | Built-in plugins |
-|---|---|
-| Store | `sqlite` |
-| Authentication | `anonymous`, `token` |
-| Entity signer | `file` |
-| DNS provider | `memory`, `zonefile` |
-| Transparency log | `tessera` |
-| Event sink | `log`, `none` |
-
-Example:
-
-```yaml
-listen: :8080
-data: /data
-zone: agents.example.com
-entity: example.com
-external_url: https://registry.example.com
-
-store:
-  name: sqlite
-  config:
-    path: /data/registry.db
-
-auth:
-  name: token
-
-signer:
-  name: file
-```
-
-Configuration is strict: unknown fields, plugin names, or plugin settings fail startup instead of silently falling back to defaults.
-
-See [Configuration](docs/configuration.md) for managed zones, request limits, logging, metrics, backups, containers, and plugin settings.
-
-### DNS publication
-
-- The DNS provider determines whether a managed zone exists.
-- The zonefile plugin emits RFC 1035 master files for BIND, NSD, Knot, and CoreDNS.
-- `_dnsid` TXT records are published once the issuance entry is in the pending-entry journal, before it is appended to the log.
-- Address records are published as `A`, `AAAA`, or `CNAME` entries according to the configured external URL.
-- Records are withdrawn after agent revocation or retirement.
-
-The server manages DNS records but does not run a DNS resolver itself.
-
-### Transparency and recovery
-
-- Uses Tessera as a C2SP tiled transparency log.
-- Persists pending entries in `journal.db` until store and DNS operations complete.
-- Automatically retries pending entries in the background.
-- Verifies that restored logs cover the highest completed journal index before listening.
-- Provides journal and recovery warnings that can trigger Prometheus alerts.
-
-Key material and `journal.db` must be backed up together with the store.
-
-### Authentication and security
-
-- Deployment files with no authenticator refuse every `/v2` request.
-- The `anonymous` plugin grants full API access and is primarily for local development.
-- The `token` plugin uses separate admin and API tokens stored under `data`.
-- Token files must be readable by the server and cannot permit group or other access.
-- Request bodies are limited using a configurable byte limit.
-- Error codes are stable, lower case and spelled the same on every route.
-
-### Observability
-
-- Structured JSON or text logs
-- Prometheus metrics at `/metrics`
-- `/health` for liveness, answered only after the start checks pass
-- HTTP request counters and latency histograms
-- Log-entry, journal, and pending-entry gauges
-- Prometheus scrape and alerting examples
-- One structured event per agent lifecycle transition
-
-### Plugin architecture
-
-Every replaceable component has an interface, working default, and a configuration struct; the store also has a contract test, `storetest`, and the others are planned. Plugins export only ordinary Go configuration and constructors; the composition root owns YAML loading and plugin selection.
-
-Additional implementations can also be built outside this repository. An external program may supply its own plugin table and reuse the same configuration loader.
-
-See [Add a plugin](docs/plugins.md) for implementation, metrics, logging, testing, and documentation requirements.
+- **Protocol surfaces**: signed `_dnsid` TXT records (`v`, `gi`, `ek`, `ku`, `lr`, `su`, `sg`), operational and entity key JWKS, status documents, and agent states from `PROVISIONING` through `ACTIVE`, `REVOKED` and `RETIRED`. See [Surface](docs/surface.md).
+- **Lifecycle API**: registration, cancellation, revocation, retirement and key rotation over HTTP, for managed agents.
+- **DNS publication**: records are published once the issuance entry is in the pending-entry journal, before it is appended to the log, and withdrawn after revocation or retirement; the `zonefile` plugin writes RFC 1035 master files for BIND, NSD, Knot or CoreDNS. The server does not run a resolver.
+- **Transparency log**: a C2SP tiled log (Tessera) of issuance, key rotation, revocation and retirement, fed by a pending-entry journal that is retried in the background. Back up the key material and `journal.db` together with the store.
+- **Configuration**: one YAML file, strict: an unknown field, plugin or setting fails startup. See [Configuration](docs/configuration.md).
+- **Plugins**: store (`sqlite`), authentication (`anonymous`, `token`), entity signer (`file`), DNS (`memory`, `zonefile`), log (`tessera`) and events (`log`, `none`), each replaceable. See [Add a plugin](docs/plugins.md).
+- **Security**: with no authenticator configured, `/v2` refuses every request; `anonymous` grants full access and is for local development; `token` uses separate admin and API tokens.
+- **Observability**: JSON or text logs, Prometheus metrics at `/metrics`, `/health` for liveness once the start checks pass, a version endpoint, and one event per lifecycle transition.
 
 ## Run
 
-### Docker
-
 ```bash
 docker build -t dnsid-server:dev .
-docker run --rm -p 8080:8080 dnsid-server:dev
+docker run --rm -p 127.0.0.1:8080:8080 dnsid-server:dev
 curl -f http://127.0.0.1:8080/health
 ```
 
-With no configuration file, the server runs the local development profile:
-
-- Listen on `:8080`
-- SQLite in memory
-- Anonymous authentication
-- Zone `test`
-- Entity `registry.test`
-- External URL `https://test`
-- A process-local entity key
-
-The generated local key is lost when the process exits.
-
-### From source
+With no configuration file the server runs the local development profile: zone `test`, entity `registry.test`, anonymous authentication, and SQLite and an entity key held in memory, lost when it exits. For a deployment, mount a configuration file and a volume at `/data`, writable by the image's user `10001`:
 
 ```bash
-make build
-bin/dnsid-server serve
-```
-
-Use a persistent deployment configuration:
-
-```bash
-bin/dnsid-server serve --config /path/to/dnsid.yaml
-```
-
-The configuration can also be supplied through `DNSID_CONFIG`.
-
-### Docker with persistent data
-
-```bash
-docker run --rm -p 8080:8080 \
-  -v "$PWD/dnsid.yaml:/etc/dnsid/config.yaml:ro" \
-  -e DNSID_CONFIG=/etc/dnsid/config.yaml \
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -v "$PWD/dnsid.yaml:/etc/dnsid/config.yaml:ro" -e DNSID_CONFIG=/etc/dnsid/config.yaml \
   -v dnsid-data:/data \
   dnsid-server:dev
 ```
 
-The image runs as user `10001`. `/data` must be writable by that user.
+From source: `make build && bin/dnsid-server serve`, with `--config FILE` or `DNSID_CONFIG` for a configuration file.
 
 ## Local zone development
 
@@ -183,6 +56,31 @@ go run ./cmd/dnsid-conformance \
 ```
 
 See [conformance/README.md](conformance/README.md) for suites, reports, filtering, and interactive mode.
+
+## Example
+
+The DNSid SDKs work with this server through their `/v2` registry clients. [`examples/sdk-lifecycle`](examples/sdk-lifecycle) uses [dnsid-go](https://github.com/dnsid-ai/dnsid-go) to take an agent through its lifecycle: create its identity, verify it, revoke it, and see verification fail. Its core, with error handling left out:
+
+```go
+registry, _ := dnsid.NewRegistryClientWithOptions("http://localhost:8080",
+	dnsid.WithRegistryAPI(dnsid.RegistryAPIV2))
+
+// 1. Create: register the name and key, countersign the ISSUANCE entry, submit it.
+created, _ := registry.CreateAgent(ctx, &dnsid.CreateAgentRequest{Domain: fqdn, PublicKey: keys.JWK()})
+prepared, _ := registry.PrepareIssuance(ctx, fqdn, "")
+// ... countersign prepared.EntryBytes with the agent's key (c2sptlog) ...
+registry.SubmitPreparedEvent(ctx, fqdn, entry, "", nil)
+registry.WaitForStatus(ctx, fqdn, []string{"ACTIVE"}, nil)
+
+// 2. Verify: resolve _dnsid and check the record, its keys, its status and the log.
+verified, _ := verifier.VerifyDomain(ctx, fqdn)
+
+// 3. Revoke, then 4. verify again: now it fails.
+registry.RevokeAgent(ctx, fqdn, &dnsid.RevokeAgentRequest{AgentID: created.ID, Reason: dnsid.RegistryRevocationReasonOwnerRequest})
+_, err := verifier.RefreshDomain(ctx, fqdn, dnsid.VerifyDomainOpts{})
+```
+
+Verification follows the HTTPS URLs in the agent's `_dnsid` record, and the container does not terminate TLS, so the example runs the server behind Caddy. `cd examples/sdk-lifecycle && ./run.sh` starts that stack, runs the program and removes the stack; [its README](examples/sdk-lifecycle/README.md) explains the setup.
 
 ## Develop
 

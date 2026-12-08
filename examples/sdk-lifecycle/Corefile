@@ -1,0 +1,14 @@
+# Answers registry.test with this machine, where Caddy listens, serves
+# the zone files the server writes, and forwards every other name.
+. {
+    hosts {
+        127.0.0.1 registry.test
+        fallthrough
+    }
+    auto {
+        directory /data/zones db\.(.*) {1}
+        reload 2s
+    }
+    forward . 1.1.1.1 8.8.8.8
+    errors
+}

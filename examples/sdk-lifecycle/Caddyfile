@@ -1,0 +1,6 @@
+# TLS for the registry and every agent's name, from Caddy's own local
+# certificate authority, in front of the server's plain HTTP port.
+registry.test, *.agents.test {
+    tls internal
+    reverse_proxy dnsid-server:8080
+}
