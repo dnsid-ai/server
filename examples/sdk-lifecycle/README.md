@@ -1,6 +1,14 @@
 # SDK lifecycle
 
-[`main.go`](main.go) uses [dnsid-go](https://github.com/dnsid-ai/dnsid-go)'s `/v2` registry client to take an agent through its lifecycle against this server:
+Each SDK's `/v2` registry client takes an agent through its lifecycle against this server:
+
+| SDK | Program | Needs |
+|---|---|---|
+| [dnsid-go](https://github.com/dnsid-ai/dnsid-go) | [`dnsid-go/main.go`](dnsid-go/main.go) | Go |
+| [dnsid-py](https://github.com/dnsid-ai/dnsid-py) | [`dnsid-py/main.py`](dnsid-py/main.py) | [uv](https://docs.astral.sh/uv/) |
+| [dnsid-ts](https://github.com/dnsid-ai/dnsid-ts) | [`dnsid-ts/main.ts`](dnsid-ts/main.ts) | Node.js and npm |
+
+Each one does the same four steps:
 
 1. Create the identity: register the agent's name and key, countersign its ISSUANCE entry and submit it. The agent becomes `ACTIVE` and its `_dnsid` record is published.
 2. Verify it: resolve `_dnsid` and check the record, its keys, its status and the log.
@@ -9,18 +17,15 @@
 
 ## Run it
 
-You need Docker and Go. From this directory:
+You need Docker and the SDK's toolchain. From this directory:
 
 ```bash
-./run.sh
+./run.sh       # dnsid-go
+./run.sh py    # dnsid-py
+./run.sh ts    # dnsid-ts
 ```
 
-It prints:
-
-```
-verified: ACTIVE
-refused: dnsid: fetching ku JWKS for my-agent.agents.test: dnsid: HTTPS fetch returned HTTP 410
-```
+It prints `verified: ACTIVE`, then `refused:` with the verifier's error, which names either the revoked status or the agent's withdrawn key document, whichever the verifier fetched first.
 
 The stack listens on `127.0.0.1` ports 8080, 15353 and 443, so stop the repository's own stack (`make down`) first. `run.sh` removes the stack and its volume when it exits.
 
@@ -40,11 +45,13 @@ A verifier follows the HTTPS URLs in an agent's `_dnsid` record, but the server 
 docker compose up -d --build
 docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt caddy-root.crt
 
+cd dnsid-go    # or dnsid-py, dnsid-ts
 DNSID_DNS_SERVER=127.0.0.1:15353 \
-DNSID_CA_BUNDLE=caddy-root.crt \
+DNSID_CA_BUNDLE=../caddy-root.crt \
 DNSID_PRIVATE_HOSTS=.test \
 DNSID_LOG_POLICY_URL=https://registry.test/tlog/dnsid-policy \
-go run .
+go run .       # or uv run main.py, npm ci && npm start
+cd ..
 
 docker compose down -v
 ```
@@ -56,4 +63,6 @@ The environment variables configure the verifier:
 - `DNSID_PRIVATE_HOSTS` allows the `.test` names, which resolve to a private address.
 - `DNSID_LOG_POLICY_URL` takes the log's policy from the registry itself. That suits local testing; a production verifier uses a trust profile it got independently (`DNSID_LOG_TRUST_PROFILE_FILE`).
 
-The registry client talks to the server directly on `http://localhost:8080`. The server's `anonymous` authenticator needs no token; with the `token` plugin, pass your API token to `WithAuthToken`.
+The registry client talks to the server directly on `http://localhost:8080`. The server's `anonymous` authenticator needs no token; with the `token` plugin, pass your API token to the registry client.
+
+The Python and TypeScript programs countersign with the registry's entity key, which they read from `ek_url`. That URL is on `registry.test`, which this machine does not resolve, so they read it from the server's port with the `Host` header set; a deployment fetches it directly.

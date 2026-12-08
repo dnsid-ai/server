@@ -59,7 +59,7 @@ See [conformance/README.md](conformance/README.md) for suites, reports, filterin
 
 ## Example
 
-The DNSid SDKs work with this server through their `/v2` registry clients. [`examples/sdk-lifecycle`](examples/sdk-lifecycle) uses [dnsid-go](https://github.com/dnsid-ai/dnsid-go) to take an agent through its lifecycle: create its identity, verify it, revoke it, and see verification fail. Its core, with error handling left out:
+The DNSid SDKs work with this server through their `/v2` registry clients. [`examples/sdk-lifecycle`](examples/sdk-lifecycle) takes an agent through its lifecycle with [dnsid-go](https://github.com/dnsid-ai/dnsid-go), [dnsid-py](https://github.com/dnsid-ai/dnsid-py) and [dnsid-ts](https://github.com/dnsid-ai/dnsid-ts): create its identity, verify it, revoke it, and see verification fail. The Go version's core, with error handling left out:
 
 ```go
 registry, _ := dnsid.NewRegistryClientWithOptions("http://localhost:8080",
@@ -80,7 +80,7 @@ registry.RevokeAgent(ctx, fqdn, &dnsid.RevokeAgentRequest{AgentID: created.ID, R
 _, err := verifier.RefreshDomain(ctx, fqdn, dnsid.VerifyDomainOpts{})
 ```
 
-Verification follows the HTTPS URLs in the agent's `_dnsid` record, and the container does not terminate TLS, so the example runs the server behind Caddy. `cd examples/sdk-lifecycle && ./run.sh` starts that stack, runs the program and removes the stack; [its README](examples/sdk-lifecycle/README.md) explains the setup.
+Verification follows the HTTPS URLs in the agent's `_dnsid` record, and the container does not terminate TLS, so the example runs the server behind Caddy. `cd examples/sdk-lifecycle && ./run.sh` starts that stack, runs the Go program and removes the stack (`./run.sh py` or `./run.sh ts` for the others); [its README](examples/sdk-lifecycle/README.md) explains the setup.
 
 ## Develop
 
