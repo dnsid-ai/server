@@ -1,0 +1,6 @@
+node_modules/
+caddy-root.crt
+*.jwk
+*-agent.json
+*-agent.json.lock
+.venv/

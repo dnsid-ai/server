@@ -27,4 +27,6 @@ go run github.com/google/addlicense@v1.2.0 \
   -l apache \
   -ignore '**/*.yaml' \
   -ignore '**/*.yml' \
+  -ignore '**/node_modules/**' \
+  -ignore '**/.venv/**' \
   "$@" .
