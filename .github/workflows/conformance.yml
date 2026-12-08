@@ -80,7 +80,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: dnsid-ai/tlog
-          ref: 694a4c9db1b90180899df7037e8a559c18f91b9d
+          ref: d4a58fc03b4423f96c6a0ee62a3e333be8bea40d
           path: bin/tlog
           token: ${{ secrets.TLOG_READ_TOKEN }}
           persist-credentials: false
