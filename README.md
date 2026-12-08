@@ -6,9 +6,9 @@ Open DNSid Server is a registry for issuing, publishing, and managing DNS-anchor
 
 The server implements the DNSid protocol and provides:
 
-- Managed and self-managed agent lifecycles
+- Managed agent lifecycles
 - Signed `_dnsid` TXT records and operational/entity key documents
-- A transparency log for issuance, key rotation, revocation, retirement, and migration
+- A transparency log for issuance, key rotation, revocation, and retirement
 - HTTP APIs for registration, status, lifecycle operations, and key rotation
 - SQLite persistence and a retrying pending-entry journal
 - Prometheus metrics, structured logging, and health/version endpoints
@@ -69,7 +69,7 @@ See [Configuration](docs/configuration.md) for managed zones, request limits, lo
 
 - The DNS provider determines whether a managed zone exists.
 - The zonefile plugin emits RFC 1035 master files for BIND, NSD, Knot, and CoreDNS.
-- `_dnsid` TXT records are published after issuance entries enter the transparency log.
+- `_dnsid` TXT records are published once the issuance entry is in the pending-entry journal, before it is appended to the log.
 - Address records are published as `A`, `AAAA`, or `CNAME` entries according to the configured external URL.
 - Records are withdrawn after agent revocation or retirement.
 
