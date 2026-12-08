@@ -32,7 +32,7 @@ func main() {
 	// The registry's /v2 API.
 	registry, err := dnsid.NewRegistryClientWithOptions("http://localhost:8080",
 		dnsid.WithRegistryAPI(dnsid.RegistryAPIV2),
-		dnsid.WithAuthToken(""), // your API token; a registry on loopback needs none
+		dnsid.WithAuthToken(""), // your API token; the anonymous authenticator needs none
 	)
 	if err != nil {
 		log.Fatal(err)
@@ -76,8 +76,8 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// Submit the countersigned entry. Once it is in the log the agent is ACTIVE,
-	// and the registry publishes its _dnsid record.
+	// Submit the countersigned entry. The registry publishes the agent's _dnsid
+	// record, appends the entry to the log, and the agent becomes ACTIVE.
 	_, err = registry.SubmitPreparedEvent(ctx, fqdn, entry, "", nil)
 	if err != nil {
 		log.Fatal(err)
@@ -88,7 +88,7 @@ func main() {
 	}
 
 	// 2. Verify: resolve _dnsid and check the record, its keys, its status and the log.
-	// The record reaches DNS shortly after activation, so retry while it does.
+	// The resolver picks up the new zone file within a few seconds, so retry until it does.
 	verifier, err := config.IdentityManagerFromEnvironment(ctx, nil, dnsid.Config{}, config.Dependencies{})
 	if err != nil {
 		log.Fatal(err)
