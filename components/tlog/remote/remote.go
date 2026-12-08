@@ -46,7 +46,7 @@ const (
 	maxBundle    = 256 * (65535 + 2)
 )
 
-// Config is the remote tlog block. Policy is a trusted local file, not discovery.
+// Config is the remote tlog block; Policy names a trusted local file.
 type Config struct {
 	Prefix string `yaml:"prefix"`
 	URL    string `yaml:"url"`
@@ -100,7 +100,7 @@ func (l *Log) Scope() string          { return l.scope }
 func (l *Log) Origin() string         { return l.origin }
 func (l *Log) PolicyDocument() []byte { return bytes.Clone(l.document) }
 
-// Close releases connections; accepted entries remain the remote service's work.
+// Close releases idle connections.
 func (l *Log) Close(context.Context) error { l.client.CloseIdleConnections(); return nil }
 
 func (l *Log) reference() c2sptlog.Reference {
@@ -115,8 +115,7 @@ type submission struct {
 	Proof   string `json:"proof"`
 }
 
-// Append retries exact bytes by their leaf hash and waits for verified inclusion.
-// A lost response or cancellation never causes the entry to be rebuilt.
+// Append submits exact bytes and waits for verified witnessed inclusion.
 func (l *Log) Append(ctx context.Context, entry []byte) (uint64, error) {
 	if len(entry) == 0 || len(entry) > 65535 {
 		return 0, errors.New("remote tlog: entry must contain 1 to 65535 bytes")
@@ -300,7 +299,7 @@ func (l *Log) proveEntry(ctx context.Context, checkpoint []byte, index, size uin
 	return nil
 }
 
-// HTTPError preserves the service's outcome and code; failures never delete a journal row.
+// HTTPError is a non-success response from the remote service.
 type HTTPError struct {
 	Status  int
 	Outcome string `json:"outcome"`

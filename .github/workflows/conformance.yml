@@ -49,15 +49,8 @@ jobs:
             ~/.cache/go-build
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
-      # Once per profile: the local profile with no configuration file,
-      # SQLite at :memory:; a file selecting the sqlite block on a path
-      # under the /data volume; and the compose stack, the server with the
-      # zonefile plugin writing under the volume and CoreDNS serving the
-      # files, as a developer runs it with make up. The first two publish
-      # into the memory provider, which no resolver serves, so they run the
-      # reference suites with SDK-managed rotation skipped; both compose
-      # profiles run the spec suite and SDK-managed key rotation, with
-      # CoreDNS as the runner's resolver, one using a separate tlog.
+      # Memory DNS profiles skip spec and SDK-managed rotation; both
+      # Compose profiles run them through CoreDNS, with local or remote tlog.
       - name: Run every suite against the image, local profile
         run: scripts/conformance-image.sh dnsid-server:dev bin/conformance-report-local.md
 
@@ -80,7 +73,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: dnsid-ai/tlog
-          ref: d4a58fc03b4423f96c6a0ee62a3e333be8bea40d
+          ref: e6ec23bf17c408d5a6774e8f9d47752601438c4e
           path: bin/tlog
           token: ${{ secrets.TLOG_READ_TOKEN }}
           persist-credentials: false

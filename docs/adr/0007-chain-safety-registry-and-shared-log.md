@@ -8,17 +8,13 @@ Every entry after an agent's ISSUANCE names its predecessor: its `seq`, the pred
 
 This server is strict and does its own book-keeping. Only `Registry.resume` calls `TransparencyLog.Append`. The running set (`claim`) and the pending-entry journal keep each agent's log writes serial. The journal holds one row per entry, each with its own `seq` and chained to the entry before it. The registry appends an agent's rows in order, so at most one entry per agent is on its way to the log at a time. The chain head on the agent records the last entry the registry finished. A new entry chains from the last entry in the journal, or from the chain head when the agent has none queued. Together they are the registry's reservation of the predecessor under Section 11.1; preparing the chain needs no lookup in the log.
 
-A shared log must independently enforce the same predecessor and admission rules. The remote service checks the predecessor carried in the signed entry and owns its durable submission identity. This does not require every `TransparencyLog` implementation to provide permanent leaf deduplication or a new compare-and-append interface.
-
-## HTTP adapter update
-
-The remote HTTP adapter uses its service's exact-byte submission identity and verifies inclusion evidence under the [HTTP adapter contract](../remote-tlog-api.md). Registry recovery retains a durable scan bound and looks for the original bytes before appending again. The method's Sections 8.1 and 13.2 treat copies of one signed payload as one logical event; duplicate leaves alone are not a chain fork. The predecessor is carried in the signed entry and checked by the service at admission. The registry still assumes it owns each stream: after a stale-predecessor refusal it retains the journal row for operator action instead of rebuilding and re-signing it. Automatic reconciliation between writers remains outside this adapter.
+The remote log checks predecessors at admission and deduplicates exact-byte retries under the [HTTP contract](../remote-tlog-api.md). Each registry still owns its streams: an admission conflict retains the journal row for operator action, without rebuilding or re-signing it. Copies of one signed payload are one logical event, not a chain fork (method Sections 8.1 and 13.2).
 
 ## The chain rules belong in dnsid-go
 
 The chain rules are the state hash, the check of a successor against its predecessor (`seq`, `prev_event_id`, `prev_state_hash`) and what makes two entries the same. The registry, the shared log and every verifier already depend on dnsid-go. Admission must apply exactly the rule verification applies, because a log that accepts what verifiers reject breaks the stream for good.
 
-dnsid-go v0.46.1 exports `LifecycleState.Hash` and `Client.CheckAppend`, sharing the state hash and append checks with verification. `registry/chain.go` uses the SDK's state hash, still checked against the method's vectors. The remote log applies the admission checks; the registry retains its journal and store sequencing.
+dnsid-go exports `LifecycleState.Hash` and `Client.CheckAppend` for these rules. The registry uses the state hash; the remote log checks admission.
 
 ## Considered options
 

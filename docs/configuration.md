@@ -277,13 +277,9 @@ tlog:
     scope: public
 ```
 
-`prefix` identifies the log on the wire. `url` is the trusted operator-configured transport URL and may point to an internal HTTP service; redirects are refused. TLS is required at the public ingress for a public prefix. The policy file supplies the trusted log key, witnesses and quorum; the adapter checks that its log key names the prefix's origin. It does not fetch keys from the service.
+`prefix` is the public log URL written into `lr`; it must serve the same log resources the server proxies under `/tlog`. `url` may be internal HTTP, but a public prefix requires HTTPS. Redirects are refused. The local policy file supplies the trusted log key and witness quorum; its log key must name the prefix's origin.
 
-The adapter posts canonical signed event bytes to `POST /submissions`, derives the leaf-hash submission ID locally, and polls `GET /submissions/<id>`. It returns an index only after verifying witnessed inclusion of the exact bytes and matching the returned index. Timeout and restart recovery reuse those bytes and ID. The server proxies the checkpoint, policy, tiles and entry bundles under its own `/tlog`; if the public prefix is elsewhere, that location must also serve the same log resources. Direct indexed readback uses one entry bundle and builds its inclusion proof from hash tiles at the verified checkpoint snapshot. It does not wait for a fresh stream bundle or the service's checkpoint archive, which can lag publication.
-
-Use one registry writer per stream. The remote service must enforce stream admission and permanent exact-byte deduplication. A permanent refusal, including a stale predecessor, leaves the local journal row for operator action; this adapter does not rebuild or re-sign accepted work. New-stream admission also requires the service's whitelist to bind this registry's governance ID and entity-key thumbprint. A local journal acknowledgement can precede remote refusal. `GET /v2/agent/<fqdn>` keeps the entry in `pending_entries`, with `attempts` counting failed recovery attempts. Backend diagnostics remain in pending-entry warnings. The [HTTP adapter contract](remote-tlog-api.md) defines the wire API and failure handling.
-
-The local Tessera plugin delegates append and publication waiting to Tessera without a dedup index or retained failed jobs. Its `Size` includes integrated entries before publication; the remote plugin reports a verified published size. Startup requires that size to cover the journal's highest completed index. Recovery does not require unique physical leaves.
+Use one registry writer per stream and authorize its `gi` and entity-key thumbprint in the remote service's whitelist. The adapter verifies witnessed inclusion before completing an append. Failures retain the journaled bytes for retry; permanent admission refusals require operator action. See the [HTTP contract](remote-tlog-api.md).
 
 ### The `events` block
 
@@ -325,26 +321,16 @@ The API is on `127.0.0.1:8080` and the resolver on `127.0.0.1:15353`, not 5353, 
 
 ### Test with a separate tlog
 
-The `compose.remote-tlog.yaml` overlay adds a separate tlog service and witness. It builds them from the sibling `../tlog` checkout; set `DNSID_TLOG_SOURCE` to use another checkout. The registry calls the service at `http://tlog:8080`, while records name `https://127.0.0.1:8080/tlog` and the registry proxies standard log reads there. This development stack uses HTTP at the host ports, as the default stack does; it is not a public TLS deployment.
+With a sibling `../tlog` checkout, run:
 
 ```sh
 make up-remote CONFORMANCE=1
 make down-remote
 ```
 
-The first run creates fresh entity, log, index and witness keys, policy documents, a matching whitelist and the registry configuration under ignored `dev/remote-tlog/state/`. Explicit initialization is `make remote-tlog-init`; it refuses to replace an existing directory. Set `DNSID_PORT` before initialization to put its value in the public prefix and origin; changing it later requires a new set of development keys and volumes. `DNSID_DNS_PORT` moves the resolver, and `DNSID_TLOG_PORT` moves the direct service port, which defaults to `8081`.
+Set `DNSID_TLOG_SOURCE` for another checkout. Initialization creates keys and configuration in ignored `dev/remote-tlog/state/` and refuses to overwrite them. Set `DNSID_PORT` before initialization; `DNSID_DNS_PORT` and `DNSID_TLOG_PORT` move the resolver and direct tlog ports.
 
-The Compose project is `dnsid-remote`, with volumes separate from the default stack. Both stacks use the same default host ports, so stop one before starting the other. The registry and tlog development containers run as root to read the host-owned mode-0600 keys; use a properly provisioned nonroot deployment outside this profile. Keep the generated keys with all three data volumes. Do not point an existing registry volume at a different log.
-
-As with the default stack, the apex scenario runs once per volume. For another run without deleting state:
-
-```sh
-go run ./cmd/dnsid-conformance --base-url http://localhost:8080 \
-  --resolver 127.0.0.1:15353 --tags '~@apex'
-docker compose -p dnsid-remote -f compose.yaml -f compose.remote-tlog.yaml logs dnsid-server tlog witness
-```
-
-For an intentional clean reset, stop the stack and remove its volumes with `docker compose -p dnsid-remote -f compose.yaml -f compose.remote-tlog.yaml down -v`. This deletes registry, log and witness data. Keep the keys for that empty stack, or remove `dev/remote-tlog/state/` as well to generate new ones. Never delete witness state while retaining logs it witnessed.
+The `dnsid-remote` project uses separate volumes but the default stack's host ports, so stop that stack first. This development profile uses HTTP and root containers to read host-owned keys; it is not a production deployment. Keep the generated keys with its volumes, and never delete witness state while retaining logs it witnessed. On repeated conformance runs, exclude the already registered apex with `--tags '~@apex'`.
 
 ## Secrets
 

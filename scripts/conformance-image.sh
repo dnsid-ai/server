@@ -17,24 +17,15 @@
 #
 # Usage: scripts/conformance-image.sh IMAGE [REPORT.md]
 #
-# Starts the image, waits for it to answer health, runs every suite,
-# prints the dnsid-pretty report, writes the dnsid-markdown one to the
-# report path and exits with the runner's code. CI calls this instead of
-# a curl smoke test and posts the Markdown report on the pull request.
+# Waits for health, runs the suites, writes a Markdown report and exits
+# with the runner's code. Containers and volumes are removed on exit.
 #
-# With DNSID_CONFORMANCE_CONFIG naming a configuration file, the file is
-# mounted into the container and the server runs with it, and when the
-# file selects the token authenticator the runner gets the tokens the
-# server wrote under /data; otherwise the server runs the local profile.
-# With DNSID_CONFORMANCE_COMPOSE set, the image runs under compose.yaml
-# instead, beside CoreDNS, with the zonefile plugin, and CoreDNS is the
-# runner's resolver, so the spec suite and SDK-managed key rotation run
-# too; the other profiles publish into the memory provider, which no resolver
-# serves, so they run the reference suites with SDK-managed rotation skipped.
-# CI runs each way, so every profile is exercised.
-# DNSID_CONFORMANCE_REMOTE_TLOG adds compose.remote-tlog.yaml, generates
-# fresh keys (refusing existing state), and builds tlog and witness from
-# DNSID_TLOG_SOURCE.
+# DNSID_CONFORMANCE_CONFIG mounts a server config; token auth is detected.
+# DNSID_CONFORMANCE_ZONE must match the server's registration zone.
+# DNSID_CONFORMANCE_COMPOSE selects compose.yaml with CoreDNS.
+# DNSID_CONFORMANCE_REMOTE_TLOG adds the remote tlog and witness overlay,
+# generating fresh keys and refusing existing dev/remote-tlog/state/.
+# DNSID_TLOG_SOURCE selects the tlog checkout (default ../tlog).
 
 set -euo pipefail
 
