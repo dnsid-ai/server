@@ -1,0 +1,35 @@
+# The server, CoreDNS and Caddy for this example, apart from the
+# repository's own stack. run.sh starts it, runs the example and removes it.
+name: dnsid-sdk-lifecycle
+
+services:
+  dnsid-server:
+    image: dnsid-server:dev
+    build: ../..
+    environment:
+      DNSID_CONFIG: /etc/dnsid/config.yaml
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - data:/data
+      - ./config.yaml:/etc/dnsid/config.yaml:ro
+
+  coredns:
+    image: coredns/coredns:1.13.1
+    command: ["-conf", "/etc/coredns/Corefile"]
+    ports:
+      - "127.0.0.1:15353:53/udp"
+      - "127.0.0.1:15353:53/tcp"
+    volumes:
+      - data:/data:ro
+      - ./Corefile:/etc/coredns/Corefile:ro
+
+  caddy:
+    image: caddy:2
+    ports:
+      - "127.0.0.1:443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+
+volumes:
+  data:

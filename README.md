@@ -59,132 +59,28 @@ See [conformance/README.md](conformance/README.md) for suites, reports, filterin
 
 ## Example
 
-The DNSid SDKs work with this server through their `/v2` registry clients. This example uses [dnsid-go](https://github.com/dnsid-ai/dnsid-go) to take an agent through its lifecycle: create its identity, verify it, revoke it, and see verification fail.
+The DNSid SDKs work with this server through their `/v2` registry clients. [`examples/sdk-lifecycle`](examples/sdk-lifecycle) uses [dnsid-go](https://github.com/dnsid-ai/dnsid-go) to take an agent through its lifecycle: create its identity, verify it, revoke it, and see verification fail. Its core, with error handling left out:
 
 ```go
-package main
+registry, _ := dnsid.NewRegistryClientWithOptions("http://localhost:8080",
+	dnsid.WithRegistryAPI(dnsid.RegistryAPIV2))
 
-import (
-	"context"
-	"fmt"
-	"log"
-	"time"
+// 1. Create: register the name and key, countersign the ISSUANCE entry, submit it.
+created, _ := registry.CreateAgent(ctx, &dnsid.CreateAgentRequest{Domain: fqdn, PublicKey: keys.JWK()})
+prepared, _ := registry.PrepareIssuance(ctx, fqdn, "")
+// ... countersign prepared.EntryBytes with the agent's key (c2sptlog) ...
+registry.SubmitPreparedEvent(ctx, fqdn, entry, "", nil)
+registry.WaitForStatus(ctx, fqdn, []string{"ACTIVE"}, nil)
 
-	dnsid "github.com/dnsid-ai/dnsid-go"
-	"github.com/dnsid-ai/dnsid-go/config"
-	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
-)
+// 2. Verify: resolve _dnsid and check the record, its keys, its status and the log.
+verified, _ := verifier.VerifyDomain(ctx, fqdn)
 
-func main() {
-	ctx := context.Background()
-	const fqdn = "my-agent.agents.test"
-
-	// The registry's /v2 API.
-	registry, err := dnsid.NewRegistryClientWithOptions("http://localhost:8080",
-		dnsid.WithRegistryAPI(dnsid.RegistryAPIV2),
-		dnsid.WithAuthToken(""), // your API token; a registry on loopback needs none
-	)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	// The agent's Ed25519 key, created on the first run and kept in my-agent.jwk.
-	keys, err := dnsid.LoadOrCreateLocalKeyProvider("my-agent.jwk", dnsid.JoseAlgEdDSA)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	// 1. Create the identity.
-	// Register the agent's name and public key; the agent starts PROVISIONING.
-	created, err := registry.CreateAgent(ctx, &dnsid.CreateAgentRequest{Domain: fqdn, PublicKey: keys.JWK()})
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	// The registry prepares the ISSUANCE log entry, signed with its entity key.
-	prepared, err := registry.PrepareIssuance(ctx, fqdn, "")
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	// Countersign the entry with the agent's key: open the agent's stream in the
-	// log, parse the entry, add the agent's signature and serialize it again.
-	tlog, err := c2sptlog.New(created.PublicationConfig.LogRef)
-	if err != nil {
-		log.Fatal(err)
-	}
-	event, err := tlog.ParsePreparedEvent(prepared.EntryBytes)
-	if err != nil {
-		log.Fatal(err)
-	}
-	event, err = tlog.SignPreparedEvent(ctx, event, c2sptlog.SignerOperationalCountersignature, keys)
-	if err != nil {
-		log.Fatal(err)
-	}
-	entry, err := tlog.PreparedEntryBytes(ctx, event)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	// Submit the countersigned entry. Once it is in the log the agent is ACTIVE,
-	// and the registry publishes its _dnsid record.
-	_, err = registry.SubmitPreparedEvent(ctx, fqdn, entry, "", nil)
-	if err != nil {
-		log.Fatal(err)
-	}
-	_, err = registry.WaitForStatus(ctx, fqdn, []string{"ACTIVE"}, nil)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	// 2. Verify: resolve _dnsid and check the record, its keys, its status and the log.
-	// The record reaches DNS shortly after activation, so retry while it does.
-	verifier, err := config.IdentityManagerFromEnvironment(ctx, nil, dnsid.Config{}, config.Dependencies{})
-	if err != nil {
-		log.Fatal(err)
-	}
-	verified, err := verifier.VerifyDomain(ctx, fqdn)
-	for i := 0; err != nil && i < 10; i++ {
-		time.Sleep(time.Second)
-		verified, err = verifier.RefreshDomain(ctx, fqdn, dnsid.VerifyDomainOpts{})
-	}
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Println("verified:", verified.Status().State)
-
-	// 3. Revoke.
-	_, err = registry.RevokeAgent(ctx, fqdn, &dnsid.RevokeAgentRequest{AgentID: created.ID, Reason: dnsid.RegistryRevocationReasonOwnerRequest})
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	// 4. Verify again, bypassing the cache: the agent is revoked, so this fails.
-	_, err = verifier.RefreshDomain(ctx, fqdn, dnsid.VerifyDomainOpts{})
-	fmt.Println("refused:", err)
-}
+// 3. Revoke, then 4. verify again: now it fails.
+registry.RevokeAgent(ctx, fqdn, &dnsid.RevokeAgentRequest{AgentID: created.ID, Reason: dnsid.RegistryRevocationReasonOwnerRequest})
+_, err := verifier.RefreshDomain(ctx, fqdn, dnsid.VerifyDomainOpts{})
 ```
 
-Verification follows the HTTPS URLs in the agent's `_dnsid` record, and the container does not terminate TLS. Run the server behind a reverse proxy such as Caddy, with `external_url` set to a name the proxy serves rather than an IP address:
-
-```
-registry.test, *.agents.test {
-    tls internal
-    reverse_proxy dnsid-server:8080
-}
-```
-
-Then point the verifier at the resolver that serves the zones and at the proxy's certificate authority:
-
-```bash
-DNSID_DNS_SERVER=127.0.0.1:15353 \
-DNSID_CA_BUNDLE=caddy-root.crt \
-DNSID_PRIVATE_HOSTS=.test \
-DNSID_LOG_POLICY_URL=https://registry.test/tlog/dnsid-policy \
-go run .
-```
-
-`DNSID_LOG_POLICY_URL` takes the log's policy from the registry itself, which suits local testing; a production verifier uses a trust profile it obtained independently (`DNSID_LOG_TRUST_PROFILE_FILE`).
+Verification follows the HTTPS URLs in the agent's `_dnsid` record, and the container does not terminate TLS, so the example runs the server behind Caddy. `cd examples/sdk-lifecycle && ./run.sh` starts that stack, runs the program and removes the stack; [its README](examples/sdk-lifecycle/README.md) explains the setup.
 
 ## Develop
 
