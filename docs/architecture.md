@@ -91,9 +91,7 @@ server/
 │       ├── tessera/         local POSIX log: append, bounded recovery scans,
 │       │                    direct indexed reads, a cosigned checkpoint
 │       │                    and tiled read surface
-│       └── remote/          HTTP adapter: exact-byte submissions and status
-│                            polling, verified inclusion proofs, checkpoints,
-│                            bounded scans, indexed reads and proxied tiles
+│       └── remote/          HTTP submissions, verified inclusion and tiled reads
 ├── testkeys/                the key material tests share: pre-generated JWKs
 │                            under keys/, loaded by file name
 ├── conformance/             the feature files under features/<suite>/, the
