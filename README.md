@@ -6,7 +6,7 @@ Open DNSid Server is a registry for issuing, publishing, and managing DNS-anchor
 
 The server implements the DNSid protocol:
 
-- **Protocol surfaces**: signed `_dnsid` TXT records (`v`, `gi`, `ek`, `ku`, `lr`, `su`, `sg`), operational and entity key JWKS, status documents, and agent states from `PENDING` through `ACTIVE`, `REVOKED` and `RETIRED`. See [Surface](docs/surface.md).
+- **Protocol surfaces**: signed `_dnsid` TXT records (`v`, `gi`, `ek`, `ku`, `lr`, `su`, `sg`), operational and entity key JWKS, status documents, and agent states from `PROVISIONING` through `ACTIVE`, `REVOKED` and `RETIRED`. See [Surface](docs/surface.md).
 - **Lifecycle API**: registration, cancellation, revocation, retirement and key rotation over HTTP, for managed agents.
 - **DNS publication**: records are published once the issuance entry is in the pending-entry journal, before it is appended to the log, and withdrawn after revocation or retirement; the `zonefile` plugin writes RFC 1035 master files for BIND, NSD, Knot or CoreDNS. The server does not run a resolver.
 - **Transparency log**: a C2SP tiled log (Tessera) of issuance, key rotation, revocation and retirement, fed by a pending-entry journal that is retried in the background. Back up the key material and `journal.db` together with the store.
@@ -19,14 +19,14 @@ The server implements the DNSid protocol:
 
 ```bash
 docker build -t dnsid-server:dev .
-docker run --rm -p 8080:8080 dnsid-server:dev
+docker run --rm -p 127.0.0.1:8080:8080 dnsid-server:dev
 curl -f http://127.0.0.1:8080/health
 ```
 
 With no configuration file the server runs the local development profile: zone `test`, entity `registry.test`, anonymous authentication, and SQLite and an entity key held in memory, lost when it exits. For a deployment, mount a configuration file and a volume at `/data`, writable by the image's user `10001`:
 
 ```bash
-docker run --rm -p 8080:8080 \
+docker run --rm -p 127.0.0.1:8080:8080 \
   -v "$PWD/dnsid.yaml:/etc/dnsid/config.yaml:ro" -e DNSID_CONFIG=/etc/dnsid/config.yaml \
   -v dnsid-data:/data \
   dnsid-server:dev
