@@ -10447,7 +10447,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ================================================================================
-golang.org/x/crypto/cryptobyte (BSD-3-Clause)
+golang.org/x/crypto (BSD-3-Clause)
 https://cs.opensource.google/go/x/crypto/+/v0.59.0:LICENSE
 ================================================================================
 

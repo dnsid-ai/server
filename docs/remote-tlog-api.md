@@ -51,7 +51,7 @@ An unsuccessful response can carry:
 
 The adapter retains HTTP status, outcome, code and message in its error. Network failures, malformed responses, redirects, excessive response bodies and invalid proofs are errors too. None authorizes the registry to discard or alter acknowledged bytes. Recovery retains the row and retries the same bytes. A permanent refusal needs operator action; it is not repaired by generating another timestamp, signature or successor.
 
-`GET /api/v1/agent/<fqdn>/status` continues to report the pending `chain_record_status`. After a failed recovery of an entry beyond the stored head, its existing `error` object reports `tlog_unavailable` under the default error-code profile. The detail is generic; backend messages and addresses are not exposed. The error disappears once the head covers the entry. Pending-entry warnings retain the diagnostic service outcome and code. This is a pending workflow, not a protocol transition to FAILED or an admission guarantee.
+`GET /v2/agent/<fqdn>` reports the entry in `pending_entries` until recovery finishes it, with `attempts` counting failed recovery attempts. Backend messages and addresses are not exposed in this response. Pending-entry warnings retain the diagnostic service outcome and code. A pending entry does not imply a protocol transition to FAILED or remote acceptance.
 
 ## Read resources
 

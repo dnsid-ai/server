@@ -12,7 +12,7 @@ A shared log must independently enforce the same predecessor and admission rules
 
 ## HTTP adapter update
 
-The remote HTTP adapter uses its service's exact-byte submission identity and verifies inclusion evidence (ADR 0009). Registry recovery retains a durable scan bound and looks for the original bytes before appending again. The method's Sections 8.1 and 13.2 treat copies of one signed payload as one logical event; duplicate leaves alone are not a chain fork. The predecessor is carried in the signed entry and checked by the service at admission. The registry still assumes it owns each stream: after a stale-predecessor refusal it retains the journal row for operator action instead of rebuilding and re-signing it. Automatic reconciliation between writers remains outside this adapter.
+The remote HTTP adapter uses its service's exact-byte submission identity and verifies inclusion evidence under the [HTTP adapter contract](../remote-tlog-api.md). Registry recovery retains a durable scan bound and looks for the original bytes before appending again. The method's Sections 8.1 and 13.2 treat copies of one signed payload as one logical event; duplicate leaves alone are not a chain fork. The predecessor is carried in the signed entry and checked by the service at admission. The registry still assumes it owns each stream: after a stale-predecessor refusal it retains the journal row for operator action instead of rebuilding and re-signing it. Automatic reconciliation between writers remains outside this adapter.
 
 ## The chain rules belong in dnsid-go
 
