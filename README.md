@@ -63,7 +63,7 @@ signer:
 
 Configuration is strict: unknown fields, plugin names, or plugin settings fail startup instead of silently falling back to defaults.
 
-See [Configuration](docs/configuration.md) for managed zones, error codes, request limits, logging, metrics, backups, containers, and plugin settings.
+See [Configuration](docs/configuration.md) for managed zones, request limits, logging, metrics, backups, containers, and plugin settings.
 
 ### DNS publication
 
@@ -92,13 +92,13 @@ Key material and `journal.db` must be backed up together with the store.
 - The `token` plugin uses separate admin and API tokens stored under `data`.
 - Token files must be readable by the server and cannot permit group or other access.
 - Request bodies are limited using a configurable byte limit.
-- Error codes are stable and configurable through built-in profiles or a custom YAML map.
+- Error codes are stable, lower case and spelled the same on every route.
 
 ### Observability
 
 - Structured JSON or text logs
 - Prometheus metrics at `/metrics`
-- Separate liveness and startup checks
+- `/health` for liveness, answered only after the start checks pass
 - HTTP request counters and latency histograms
 - Log-entry, journal, and pending-entry gauges
 - Prometheus scrape and alerting examples
@@ -106,7 +106,7 @@ Key material and `journal.db` must be backed up together with the store.
 
 ### Plugin architecture
 
-Every replaceable component has an interface, working default, package-level contract tests, and a configuration struct. Plugins export only ordinary Go configuration and constructors; the composition root owns YAML loading and plugin selection.
+Every replaceable component has an interface, working default, and a configuration struct; the store also has a contract test, `storetest`, and the others are planned. Plugins export only ordinary Go configuration and constructors; the composition root owns YAML loading and plugin selection.
 
 Additional implementations can also be built outside this repository. An external program may supply its own plugin table and reuse the same configuration loader.
 
