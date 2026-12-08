@@ -4,35 +4,43 @@ DNSid gives AI agents identities that any service can verify, anchored in DNS an
 
 ## Quick start
 
-Build and run from source; you need Go:
-
 ```bash
 git clone https://github.com/dnsid-ai/server
 cd server
+```
+
+### With Go
+
+```bash
 make build
 bin/dnsid-server serve --listen 127.0.0.1:8080
 ```
 
-In another terminal, check that it's running:
+No configuration file is needed. The server runs a disposable local profile: zone `test`, entity `registry.test`, anonymous access, and SQLite, an entity key and DNS records held in memory, lost when it exits. Anonymous access gives anyone who reaches the port full control, so keep it on `127.0.0.1`.
+
+### With Docker
+
+```bash
+make up
+```
+
+This runs the server beside CoreDNS, both on `127.0.0.1`, so the records the server publishes resolve:
+
+```bash
+dig @127.0.0.1 -p 15353 test SOA
+```
+
+State lives in a Docker volume: `make down` stops the stack and keeps it, and `docker compose down -v` starts over. Set `DNSID_PORT` or `DNSID_DNS_PORT` to move the ports.
+
+Either way, check that it's running:
 
 ```bash
 curl -s localhost:8080/health
 ```
 
-No configuration file is needed. The server runs a disposable local profile: zone `test`, entity `registry.test`, anonymous access, and SQLite and an entity key held in memory, lost when it exits. Anonymous access gives anyone who reaches the port full control, so keep it on `127.0.0.1`.
-
-### Publish to a local nameserver
-
-That profile keeps DNS records in memory, where no resolver sees them. `make up` runs the server beside CoreDNS, which serves the zones on `127.0.0.1:15353`:
-
-```bash
-make up
-dig @127.0.0.1 -p 15353 test SOA
-```
-
-Set `DNSID_PORT` or `DNSID_DNS_PORT` to move the ports, and `make down` to stop it.
-
 ### Step through the conformance suite
+
+With Docker and Go:
 
 ```bash
 make up CONFORMANCE=1 TUI=1
