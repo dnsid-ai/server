@@ -1,6 +1,64 @@
 # Open DNSid Server
 
-Open DNSid Server is a registry for issuing, publishing, and managing DNS-anchored identities for agents. It publishes signed `_dnsid` DNS records, exposes operational and entity keys, maintains agent lifecycle state, and records transitions in a C2SP-compatible tiled transparency log.
+DNSid gives AI agents identities that any service can verify, anchored in DNS and tied to whoever is accountable for them. Open DNSid Server is the registry: it issues those identities, publishes their signed `_dnsid` DNS records, serves their keys and status, and records every lifecycle transition in a C2SP tiled transparency log.
+
+## Quick start
+
+```bash
+git clone https://github.com/dnsid-ai/server
+cd server
+```
+
+### With Go
+
+```bash
+make build
+bin/dnsid-server serve --listen 127.0.0.1:8080
+```
+
+No configuration file is needed. The server runs a disposable local profile: zone `test`, entity `registry.test`, anonymous access, and SQLite, an entity key and DNS records held in memory, lost when it exits. Anonymous access gives anyone who reaches the port full control, so keep it on `127.0.0.1`.
+
+### With Docker
+
+```bash
+make up
+```
+
+This runs the server beside CoreDNS, both on `127.0.0.1`, so the records the server publishes resolve:
+
+```bash
+dig @127.0.0.1 -p 15353 test SOA
+```
+
+State lives in a Docker volume: `make down` stops the stack and keeps it, and `docker compose down -v` starts over. Set `DNSID_PORT` or `DNSID_DNS_PORT` to move the ports.
+
+Either way, check that it's running:
+
+```bash
+curl -s localhost:8080/health
+```
+
+### Step through the conformance suite
+
+With Docker and Go:
+
+```bash
+make up CONFORMANCE=1 TUI=1
+```
+
+The TUI steps through each scenario, such as requesting an identity, activating it, rotating its key and revoking it, and shows the requests and responses, the agent's state and the DNS records the server published. See [conformance/README.md](conformance/README.md) for suites, reports, filtering, and running against another server.
+
+## How an agent gets an identity
+
+Each identity involves two keys. The agent's operational key belongs to your application, which keeps the private key and sends the server only the public one. The entity key signs the agent's DNS records, tying the agent to whoever is accountable for it; in managed mode, the only mode today, the server holds it.
+
+1. **Request an identity.** The agent sends its public key, as a JWK, to `POST /v2/agent`, through an SDK or the HTTP API.
+2. **Authorize issuance.** The server prepares an ISSUANCE entry; the agent countersigns it with its private key and submits it.
+3. **Publish.** The server publishes the agent's signed `_dnsid` record and appends the entry to the transparency log, and the agent is `ACTIVE`.
+4. **Sign requests.** The agent signs its requests to other services with its private key.
+5. **Verify.** A receiving service checks the `_dnsid` record, the keys, the status and the log, alongside the request's signature.
+
+The server also handles key rotation, revocation and retirement. [Example](#example) runs this lifecycle with each SDK.
 
 ## Overview
 
@@ -15,15 +73,14 @@ The server implements the DNSid protocol:
 - **Security**: with no authenticator configured, `/v2` refuses every request; `anonymous` grants full access and is for local development; `token` uses separate admin and API tokens.
 - **Observability**: JSON or text logs, Prometheus metrics at `/metrics`, `/health` for liveness once the start checks pass, a version endpoint, and one event per lifecycle transition.
 
-## Run
+## Run in Docker
 
 ```bash
 docker build -t dnsid-server:dev .
 docker run --rm -p 127.0.0.1:8080:8080 dnsid-server:dev
-curl -f http://127.0.0.1:8080/health
 ```
 
-With no configuration file the server runs the local development profile: zone `test`, entity `registry.test`, anonymous authentication, and SQLite and an entity key held in memory, lost when it exits. For a deployment, mount a configuration file and a volume at `/data`, writable by the image's user `10001`:
+For a deployment, mount a configuration file and a volume at `/data`, writable by the image's user `10001`. A deployment also needs resolvable DNS and HTTPS in front of the server, which does not terminate TLS:
 
 ```bash
 docker run --rm -p 127.0.0.1:8080:8080 \
@@ -32,30 +89,7 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   dnsid-server:dev
 ```
 
-From source: `make build && bin/dnsid-server serve`, with `--config FILE` or `DNSID_CONFIG` for a configuration file.
-
-## Local zone development
-
-The repository Compose stack runs the server beside CoreDNS:
-
-```bash
-make up
-dig @127.0.0.1 -p 15353 test SOA
-dig @127.0.0.1 -p 15353 _dnsid.agent.test TXT
-dig @127.0.0.1 -p 15353 agent.test A
-```
-
-The API is available on `127.0.0.1:8080`, while CoreDNS listens on `127.0.0.1:15353`. Override `DNSID_PORT` or `DNSID_DNS_PORT` if needed.
-
-Run the conformance suites against the local stack:
-
-```bash
-go run ./cmd/dnsid-conformance \
-  --base-url http://127.0.0.1:8080 \
-  --resolver 127.0.0.1:15353
-```
-
-See [conformance/README.md](conformance/README.md) for suites, reports, filtering, and interactive mode.
+From source, pass `--config FILE` or set `DNSID_CONFIG`.
 
 ## Example
 
