@@ -21,7 +21,7 @@ cd "$(dirname "$0")"
 case "${1:-go}" in
 go) run=(go run .) ;;
 py) run=(uv run main.py) ;;
-ts) run=(sh -c 'npm ci -s && npm start -s') ;;
+ts) run=(sh -c 'npm ci && npm start -s') ;;
 *) echo "usage: $0 [go|py|ts]" >&2; exit 2 ;;
 esac
 
