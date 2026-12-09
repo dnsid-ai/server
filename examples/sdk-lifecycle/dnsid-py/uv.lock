@@ -201,7 +201,7 @@ wheels = [
 
 [[package]]
 name = "dnsid"
-version = "0.39.0"
+version = "0.39.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
@@ -210,9 +210,9 @@ dependencies = [
     { name = "httpx" },
     { name = "idna" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3e/c0/26705934eee393b0a6a2694b536f67ea4596932b0babd0507683b162a4f8/dnsid-0.39.0.tar.gz", hash = "sha256:d77c9223dcbbfb66e55fec8a21ba738533160280860cec12bf3532173f561666", size = 879083, upload-time = "2026-12-08T16:29:15.024Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ba/24/81da4ce25e8f422eb440f37b4baeabe47c4f4d7ee9e61abdc35a4d587bb7/dnsid-0.39.1.tar.gz", hash = "sha256:47d4f6f60b37185ed2c4e35f7daa4f7068330b5262e465e70263628628685c42", size = 884857, upload-time = "2026-12-09T14:24:38.981Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/25/59/015acb66200f128a9b03cb1bbe67ba033beeefa5a66305d12ee22193454a/dnsid-0.39.0-py3-none-any.whl", hash = "sha256:eae4e35670c6def7837fd9ae24487d1d1eee9d49b94218738961c10dfb3f17f4", size = 329336, upload-time = "2026-12-08T16:29:13.262Z" },
+    { url = "https://files.pythonhosted.org/packages/31/50/0f196fb8d055bb14dd400553aff7dad0d4155a8eb53c3423013de6446edc/dnsid-0.39.1-py3-none-any.whl", hash = "sha256:787ad9aa01e9d4361ce897aa72b7d25f3286574d542c0585f955f87022780555", size = 331736, upload-time = "2026-12-09T14:24:35.803Z" },
 ]
 
 [[package]]
@@ -302,7 +302,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dnsid", specifier = "==0.39.0" },
+    { name = "dnsid", specifier = "==0.39.1" },
     { name = "httpx" },
 ]
 

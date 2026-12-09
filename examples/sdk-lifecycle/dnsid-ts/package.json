@@ -6,8 +6,8 @@
     "typecheck": "tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext main.ts"
   },
   "dependencies": {
-    "@dnsid-ai/log-c2sp-tlog": "0.40.1",
-    "@dnsid-ai/sdk": "0.40.1"
+    "@dnsid-ai/log-c2sp-tlog": "0.40.2",
+    "@dnsid-ai/sdk": "0.40.2"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
