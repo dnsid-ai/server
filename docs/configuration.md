@@ -311,7 +311,7 @@ The loader reads the file as written: nothing in it is expanded from the environ
 The image contains no file. Mount one and name it with `DNSID_CONFIG`:
 
 ```bash
-docker run --rm -p 8080:8080 \
+docker run --rm -p 127.0.0.1:8080:8080 \
   -v "$PWD/dnsid.yaml:/etc/dnsid/config.yaml:ro" \
   -e DNSID_CONFIG=/etc/dnsid/config.yaml \
   -v dnsid-data:/data \
