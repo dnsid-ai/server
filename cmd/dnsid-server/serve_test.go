@@ -1038,7 +1038,7 @@ func TestServeRejectsUnknownLog(t *testing.T) {
 	file.TLog = config.Plugin{Name: "s3"}
 	err := serve(context.Background(), file, false)
 	require.Error(t, err)
-	assert.Equal(t, `unknown tlog.name "s3" (known: tessera)`, err.Error())
+	assert.Equal(t, `unknown tlog.name "s3" (known: remote, tessera)`, err.Error())
 }
 
 func TestServeRejectsUnknownLogField(t *testing.T) {

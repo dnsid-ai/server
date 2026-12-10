@@ -1,6 +1,6 @@
 # Package map
 
-Twenty-four packages, three binaries, one direction of imports. Everything points at `registry`, and `registry` points at nothing of ours but `crypto`. The conformance runner, the generated `server/generated` package, `config` and `crypto` stand apart: nothing of ours points at the runner, the runner points at nothing of ours but `crypto`, and `server/generated`, `config` and `crypto` point at nothing of ours.
+Everything points at `registry`, and `registry` points at nothing of ours but `crypto`. The conformance runner, the generated `server/generated` package, `config` and `crypto` stand apart: nothing of ours points at the runner, the runner points at nothing of ours but `crypto`, and `server/generated`, `config` and `crypto` point at nothing of ours.
 
 ```
 server/
@@ -88,9 +88,10 @@ server/
 │       │                    prefix and scope check, the log and witness
 │       │                    key files, the witness's cosignature, the
 │       │                    policy document
-│       └── tessera/         local POSIX log: append, bounded recovery scans,
-│                            direct indexed reads, a cosigned checkpoint
-│                            and tiled read surface
+│       ├── tessera/         local POSIX log: append, bounded recovery scans,
+│       │                    direct indexed reads, a cosigned checkpoint
+│       │                    and tiled read surface
+│       └── remote/          HTTP submissions, verified inclusion and tiled reads
 ├── testkeys/                the key material tests share: pre-generated JWKs
 │                            under keys/, loaded by file name
 ├── conformance/             the feature files under features/<suite>/, the
@@ -118,7 +119,9 @@ server/generated ──► oapi-codegen/runtime, kin-openapi (nothing of ours)
 registry ──► crypto, dnsid-go, go-freelru, client_golang
 crypto ──► dnsid-go, edwards25519                  (nothing of ours)
 components/tlog ──► dnsid-go, formats, sumdb/note     (nothing of ours)
-components/tlog/tessera ──► components/tlog, dnsid-go, tessera   (implements registry.TransparencyLog and server.TransparencyLogReader without importing their consumers)
+components/tlog/tessera ──► components/tlog, dnsid-go, tessera
+components/tlog/remote ──► components/tlog, dnsid-go, tessera/api, net/http
+(both implement registry.TransparencyLog and server.TransparencyLogReader without importing their consumers)
 
 components/store/storetest ──► registry, testkeys  (the contract every Store passes)
 testkeys ──► crypto, testify   (only test files and storetest import it)
