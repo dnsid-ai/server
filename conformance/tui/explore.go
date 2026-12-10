@@ -209,7 +209,7 @@ func (m *explorer) key(msg tea.KeyMsg) tea.Cmd {
 		}
 	case "enter", "p":
 		if e, ok := m.selected(); ok {
-			if _, done := m.proofs[e.Index]; !done {
+			if p, done := m.proofs[e.Index]; !done || p.err != nil {
 				m.proofs[e.Index] = proof{pending: true}
 				return m.prove(e)
 			}
@@ -376,7 +376,7 @@ func (m *explorer) View() string {
 const exploreHelp = `j/k, ↑/↓   move through the entries, or scroll the entry with tab
 g/G        first or last entry
 pgup/pgdn  a page
-enter, p   fetch the entry's inclusion proof and verify it
+enter, p   fetch the entry's inclusion proof and verify it, again after a failure
 /          filter by FQDN, type or stream ID
 a          filter to the selected entry's agent
 s          filter to the selected entry's stream

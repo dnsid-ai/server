@@ -24,7 +24,6 @@ import (
 	"slices"
 	"time"
 
-	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	formatlog "github.com/transparency-dev/formats/log"
 )
@@ -127,9 +126,9 @@ func getJSON(ctx context.Context, t *Target, path string, v any) error {
 
 // ReadLog reads the log lr names: its policy document and checkpoint, then
 // every entry the checkpoint covers through dnsid-go's scanner, which
-// fails unless the tiles reproduce the checkpoint's root. A checkpoint
-// refused only for its age is read anyway, with the reason in
-// CheckpointErr.
+// fails unless the tiles reproduce the checkpoint's root. Any checkpoint
+// the log's key signs is read, and why dnsid-go would refuse it, such as
+// too few witnesses or its age, is in CheckpointErr.
 func ReadLog(ctx context.Context, t *Target, lr string) (*LogView, error) {
 	ref, err := tlogReference(lr)
 	if err != nil {
@@ -238,22 +237,18 @@ func replay(ctx context.Context, raw [][]byte) []LogEntry {
 // relying party reads one, and verifies it under the policy document.
 // It returns the size of the checkpoint the proof is against.
 func (v *LogView) Inclusion(ctx context.Context, t *Target, e LogEntry) (uint64, error) {
-	ref, err := tlogReference(e.LR)
-	if err != nil {
-		return 0, err
-	}
 	source, err := c2sptlog.NewScanSource(v.policy, c2sptlog.ScanSourceConfig{HTTPClient: t.client(), Transport: t.RoundTripper()})
 	if err != nil {
 		return 0, fmt.Errorf("building the log reader: %w", err)
 	}
-	proven, err := source.ReadEvent(ctx, dnsidlog.LogRef(fmt.Sprintf("%s@%d", e.LR, e.Index)))
+	proven, err := source.ReadEvent(ctx, v.Ref.FinalEventRef(e.Index))
 	if fetchErr := (*c2sptlog.ResourceFetchError)(nil); errors.As(err, &fetchErr) {
 		return 0, t.fetchFailure(fetchErr)
 	}
 	if err != nil {
 		return 0, err
 	}
-	verified, err := v.policy.VerifyProof(ref, e.Raw, proven.Proof)
+	verified, err := v.policy.VerifyProof(v.Ref, e.Raw, proven.Proof)
 	if err != nil {
 		return 0, err
 	}

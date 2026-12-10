@@ -50,8 +50,8 @@ type Snapshot struct {
 	// DNS is what the resolver serves for the agent, nil without a
 	// resolver or an agent.
 	DNS *DNS
-	// TLog is the log the agent's status names, nil without an agent or
-	// a log reference.
+	// TLog is the log the agent's status names, or the last one a status
+	// named; nil before any has.
 	TLog *TLog
 }
 
@@ -153,6 +153,9 @@ type HTTPSource struct {
 	// entries are the log's entry bytes as first read, by index, which
 	// every later snapshot reuses so each entry is held once.
 	entries map[uint64][]byte
+	// lr is the last log reference a status named, read again when the
+	// status names none, as after a cancel deletes the agent.
+	lr string
 }
 
 // dnsTimeout bounds the four lookups of one snapshot, since a resolver
@@ -205,12 +208,25 @@ func (s *HTTPSource) Snapshot(ctx context.Context, agent string) Snapshot {
 	}
 	if ref, err := c2sptlog.ParseReference(pub.LR); err == nil {
 		snap.get(ctx, "lr", ref.LogPrefix+"/checkpoint", s.Target.Fetch)
-		snap.TLog = s.readTLog(ctx, pub.LR)
+	}
+	if lr := s.logRef(pub.LR); lr != "" {
+		snap.TLog = s.readTLog(ctx, lr)
 	}
 	if r := s.resolver(); r != nil {
 		snap.DNS = readDNS(ctx, r, s.Target.Resolver, agent)
 	}
 	return snap
+}
+
+// logRef keeps named when a status named a log and returns it, or the
+// last one kept when it did not.
+func (s *HTTPSource) logRef(named string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := c2sptlog.ParseReference(named); err == nil {
+		s.lr = named
+	}
+	return s.lr
 }
 
 // readTLog reads the log lr names and keeps what the tlog tab shows.
@@ -219,10 +235,16 @@ func (s *HTTPSource) readTLog(ctx context.Context, lr string) *TLog {
 	if err != nil {
 		return &TLog{Err: err}
 	}
+	return newTLog(view, s.shared)
+}
+
+// newTLog copies what the tlog tab shows from view, taking each entry's
+// bytes through shared.
+func newTLog(view *conformance.LogView, shared func(uint64, []byte) []byte) *TLog {
 	l := &TLog{Origin: view.Checkpoint.Origin, Size: view.Checkpoint.Size, Witnesses: view.Witnesses, Quorum: view.Quorum, CheckpointErr: view.CheckpointErr}
 	l.Entries = make([]TLogEntry, len(view.Entries))
 	for i, e := range view.Entries {
-		entry := TLogEntry{Index: e.Index, Raw: s.shared(e.Index, e.Raw), Type: e.Type, FQDN: e.FQDN, StreamID: e.StreamID, Seq: e.Seq, ReplayErr: e.ReplayErr}
+		entry := TLogEntry{Index: e.Index, Raw: shared(e.Index, e.Raw), Type: e.Type, FQDN: e.FQDN, StreamID: e.StreamID, Seq: e.Seq, ReplayErr: e.ReplayErr}
 		if e.Head != nil {
 			entry.State, entry.EventID = e.Head.State.Status, e.Head.EventID
 		}

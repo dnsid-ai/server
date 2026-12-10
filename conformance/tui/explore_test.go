@@ -97,6 +97,19 @@ func TestExplorerProvesOnEnter(t *testing.T) {
 	assert.Contains(t, m.View(), "in the tree of size 3")
 }
 
+// TestExplorerRetriesAFailedProof fetches a proof again on enter after a
+// fetch failed, and not after one succeeded.
+func TestExplorerRetriesAFailedProof(t *testing.T) {
+	m := loadedExplorer(t)
+	press(m, "enter")
+	m.Update(provedMsg{index: 2, proof: proof{err: errors.New("unreachable")}})
+	press(m, "enter")
+	assert.True(t, m.proofs[2].pending, "a failed proof is fetched again")
+	m.Update(provedMsg{index: 2, proof: proof{size: 3}})
+	press(m, "enter")
+	assert.False(t, m.proofs[2].pending, "a proven entry is not fetched again")
+}
+
 func TestExplorerShowsLoadFailure(t *testing.T) {
 	m := newExplorer(&conformance.Target{BaseURL: "http://registry.test"}, "", "")
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
