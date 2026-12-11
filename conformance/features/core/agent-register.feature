@@ -14,7 +14,7 @@ Feature: agent-register
   --apex-zone names one and is skipped otherwise. A zone has one apex
   name, so the scenario registers it once, submits its ISSUANCE, which is
   when the registry publishes its records, and then reads the documents
-  under it; a second run against the same registry finds the name taken.
+  under it.
 
   A name is taken while a registration that can still be used holds it.
   Once its agent is cancelled, which deletes it, or revoked or retired,

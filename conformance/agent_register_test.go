@@ -138,6 +138,7 @@ type stubRegistrar struct {
 	replayAppends   bool          // append the entry again on a replay
 	issuance        *stubIssuance // the agent's preparation, made at the registration
 	activated       bool          // whether the events route accepted the entry
+	released        []string      // the lifecycle route of every revoke and cancel, in order
 	got             createRequest
 	bodies          [][]byte // every registration body, as received
 	gotHost         string   // the last host a request for the agent's documents came in on
@@ -407,6 +408,19 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 		}
 		write(w, s.status)
 	})
+	// Revoke is refused until an entry is submitted, as the registry does.
+	api.HandleFunc("POST /v2/agent/{fqdn}/revoke", func(w http.ResponseWriter, r *http.Request) {
+		s.released = append(s.released, "revoke")
+		if !s.activated {
+			write(w, answer{http.StatusConflict, `{"error":"wrong_state","message":"stub"}`})
+			return
+		}
+		write(w, answer{http.StatusOK, `{"fqdn":"` + stubFQDN + `","state":"REVOKED","dns":"pending"}`})
+	})
+	api.HandleFunc("POST /v2/agent/{fqdn}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		s.released = append(s.released, "cancel")
+		write(w, answer{http.StatusOK, `{"fqdn":"` + stubFQDN + `","state":"CANCELLED"}`})
+	})
 	s.registerIssuance(t, api, write)
 	// The entity key is one for the registry, served on every host that
 	// reaches the API unless the stub is told which hosts carry it. Its
@@ -578,6 +592,14 @@ func TestRegisterApex(t *testing.T) {
 	require.NoError(t, json.Unmarshal(stub.bodies[0], &req))
 	assert.Equal(t, stubFQDN, req.FQDN, "the zone is asked for in its normalised form")
 	assert.Contains(t, stub.hosts, stubFQDN, "the key document is fetched on the apex host")
+	assert.Equal(t, []string{"revoke"}, stub.released)
+
+	t.Run("cancelled when nothing was submitted", func(t *testing.T) {
+		stub := &stubRegistrar{apexZone: stubFQDN, status: answer{http.StatusOK, replace(provisioning, `"dns":"none"`, `"dns":"published"`)}}
+		status, out := runCore(t, stub.target(t), apexTags)
+		assert.Equalf(t, 1, status, "report:\n%s", out)
+		assert.Equal(t, []string{"revoke", "cancel"}, stub.released)
+	})
 
 	t.Run("skipped without the flag", func(t *testing.T) {
 		stub := &stubRegistrar{}

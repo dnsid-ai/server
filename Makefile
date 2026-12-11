@@ -46,8 +46,7 @@ image-prebuilt:
 # down keeps the volume; docker compose down -v starts over.
 # CONFORMANCE=1 then runs the conformance suites against the stack, the
 # spec suite through CoreDNS and the apex scenario on the second zone the
-# compose profile holds, and TUI=1 steps through it. The apex is
-# registered once per volume.
+# compose profile holds, and TUI=1 steps through it.
 DNSID_PORT ?= 8080
 DNSID_DNS_PORT ?= 15353
 export DNSID_PORT DNSID_DNS_PORT

@@ -85,6 +85,7 @@ func (s Suite) Path() string {
 // there with WithTarget as godog's DefaultContext.
 func Steps(sc *godog.ScenarioContext) {
 	w := &world{}
+	sc.After(w.releaseApex)
 
 	sc.Given(`^the runner has a DNS resolver$`, w.hasResolver)
 	sc.Given(`^the runner holds a fresh operational key$`, w.freshKey)

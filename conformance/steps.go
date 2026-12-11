@@ -321,6 +321,25 @@ func (w *world) registerApex(ctx context.Context) error {
 	return nil
 }
 
+// releaseApex revokes the agent the apex scenario registered, or cancels
+// it when nothing was submitted.
+func (w *world) releaseApex(ctx context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
+	if w.apexZone == "" || w.agent.fqdn != w.apexZone {
+		return ctx, nil
+	}
+	release := w.revoke(ctx, "cessationOfOperation")
+	if release == nil && w.refuses(http.StatusConflict, "wrong_state") == nil {
+		release = w.cancel(ctx)
+	}
+	if release == nil {
+		release = w.answers(http.StatusOK)
+	}
+	if release != nil {
+		release = fmt.Errorf("releasing the apex %s: %w", w.apexZone, release)
+	}
+	return ctx, release
+}
+
 // registered is the Given that brings the agent to the registered state:
 // it registers and fails if the registry did not create the agent, so a
 // scenario's own steps start from where they say.
