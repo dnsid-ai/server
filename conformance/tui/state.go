@@ -15,6 +15,7 @@
 package tui
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
@@ -48,6 +50,38 @@ type Snapshot struct {
 	// DNS is what the resolver serves for the agent, nil without a
 	// resolver or an agent.
 	DNS *DNS
+	// TLog is the log the agent's status names, or the last one a status
+	// named; nil before any has.
+	TLog *TLog
+}
+
+// TLog is the transparency log as read at a snapshot: its checkpoint and
+// every entry the checkpoint covers, replayed as conformance.ReadLog does.
+type TLog struct {
+	Origin            string
+	Size              uint64
+	Witnesses, Quorum int
+	// CheckpointErr is why dnsid-go would not accept the checkpoint.
+	CheckpointErr error
+	Entries       []TLogEntry
+	// Err is set when the log could not be read.
+	Err error
+}
+
+// TLogEntry is one entry of the log. Raw is shared between snapshots
+// that read the same entry, since the log only grows.
+type TLogEntry struct {
+	Index    uint64
+	Raw      []byte
+	Type     string
+	FQDN     string
+	StreamID string
+	Seq      uint64
+	// State is the stream's status after the entry and EventID the
+	// entry's event ID, both "" when the replay refused it with ReplayErr.
+	State     string
+	EventID   string
+	ReplayErr error
 }
 
 // DNS is the agent's records as the resolver served them at Taken: the
@@ -114,6 +148,14 @@ type HTTPSource struct {
 	// Resolver answers the DNS reads. Nil means the Target's, and no DNS
 	// reads when the Target has no resolver.
 	Resolver Resolver
+
+	mu sync.Mutex
+	// entries are the log's entry bytes as first read, by index, which
+	// every later snapshot reuses so each entry is held once.
+	entries map[uint64][]byte
+	// lr is the last log reference a status named, read again when the
+	// status names none, as after a cancel deletes the agent.
+	lr string
 }
 
 // dnsTimeout bounds the four lookups of one snapshot, since a resolver
@@ -167,10 +209,57 @@ func (s *HTTPSource) Snapshot(ctx context.Context, agent string) Snapshot {
 	if ref, err := c2sptlog.ParseReference(pub.LR); err == nil {
 		snap.get(ctx, "lr", ref.LogPrefix+"/checkpoint", s.Target.Fetch)
 	}
+	if lr := s.logRef(pub.LR); lr != "" {
+		snap.TLog = s.readTLog(ctx, lr)
+	}
 	if r := s.resolver(); r != nil {
 		snap.DNS = readDNS(ctx, r, s.Target.Resolver, agent)
 	}
 	return snap
+}
+
+// logRef keeps named when a status named a log and returns it, or the
+// last one kept when it did not.
+func (s *HTTPSource) logRef(named string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := c2sptlog.ParseReference(named); err == nil {
+		s.lr = named
+	}
+	return s.lr
+}
+
+// readTLog reads the log lr names and keeps what the tlog tab shows.
+func (s *HTTPSource) readTLog(ctx context.Context, lr string) *TLog {
+	view, err := conformance.ReadLog(ctx, s.Target, lr)
+	if err != nil {
+		return &TLog{Err: err}
+	}
+	l := &TLog{Origin: view.Checkpoint.Origin, Size: view.Checkpoint.Size, Witnesses: view.Witnesses, Quorum: view.Quorum, CheckpointErr: view.CheckpointErr}
+	l.Entries = make([]TLogEntry, len(view.Entries))
+	for i, e := range view.Entries {
+		entry := TLogEntry{Index: e.Index, Raw: s.shared(e.Index, e.Raw), Type: e.Type, FQDN: e.FQDN, StreamID: e.StreamID, Seq: e.Seq, ReplayErr: e.ReplayErr}
+		if e.Head != nil {
+			entry.State, entry.EventID = e.Head.State.Status, e.Head.EventID
+		}
+		l.Entries[i] = entry
+	}
+	return l
+}
+
+// shared returns the bytes an earlier read kept for the entry at index
+// when they are the same, and keeps raw otherwise.
+func (s *HTTPSource) shared(index uint64, raw []byte) []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if kept, ok := s.entries[index]; ok && bytes.Equal(kept, raw) {
+		return kept
+	}
+	if s.entries == nil {
+		s.entries = map[uint64][]byte{}
+	}
+	s.entries[index] = raw
+	return raw
 }
 
 // resolver is the Resolver the DNS reads go through, nil for none.

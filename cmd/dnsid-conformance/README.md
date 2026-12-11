@@ -8,7 +8,7 @@ The runner reaches the target the way a client does: over HTTP and DNS, with not
 
 - `conformance` holds the feature files under `features/<suite>/`, embedded as `Features`; `Steps`, which binds their sentences to the code that plays the agent; `Target`, the client the steps reach the registry with, over HTTP and through a resolver; `RegisterAgent`, which registers and activates the agent the spec suite runs against when none is named; and the `dnsid-pretty` and `dnsid-markdown` report formats. It imports godog, dnsid-go, the transparency-dev formats library and the x/mod note package, and nothing else.
 - `cmd/dnsid-conformance`, this directory, hands `Features` and `Steps` to [godog](https://github.com/cucumber/godog) with the target in the context, and exposes godog's flags as its own.
-- `conformance/tui` is the `--tui` flag: it attaches to godog's scenario and step hooks to pause before each step, records every exchange through an `http.RoundTripper` on the `Target`, and reads the server's state through a `StateSource`, whose default is the server's own HTTP surface. The terminal library lives only there, so a program that imports `conformance` does not pull it in.
+- `conformance/tui` is the `--tui` flag and the `explore` subcommand: it attaches to godog's scenario and step hooks to pause before each step, records every exchange through an `http.RoundTripper` on the `Target`, and reads the server's state through a `StateSource`, whose default is the server's own HTTP surface. The terminal library lives only there, so a program that imports `conformance` does not pull it in.
 
 A depguard rule in `.golangci.yml` refuses an import of any other package of ours from under `conformance`, so a step cannot borrow a type from the server. That is what makes the runner a black-box test. The one exception is `crypto`: its hashes, its entry signature check and its point check are the protocol's, pinned to the specification's vectors, and a second rule keeps it free of server code.
 
@@ -43,9 +43,12 @@ dnsid-conformance --base-url http://localhost:8080 --format dnsid-pretty,dnsid-m
 dnsid-conformance --base-url http://localhost:8080 --tui core                 # step through, see each request and the server's state
 dnsid-conformance --base-url http://localhost:8080 --resolver 127.0.0.1:15353 --tui  # and what the nameserver serves for the agent
 dnsid-conformance --definitions                                               # the sentences a feature file may use
+dnsid-conformance explore --base-url http://localhost:8080                    # browse the registry's transparency log
 ```
 
-`--tui` pauses before each step until you advance it and shows the requests, the answers, the server's state and, with `--resolver`, the agent's DNS records as the nameserver serves them; [docs/conformance.md](../../docs/conformance.md#step-through-a-run) lists the keys. The report is printed when the screen closes and the exit code is the run's.
+`explore` reads the log the registry's agents name and lists its entries newest first, each replayed with dnsid-go to check its signatures and chain; [docs/conformance.md](../../docs/conformance.md#explore-the-log) describes it and lists the keys. The log reading is `ReadLog` in `conformance/explore.go` and the screen is `conformance/tui/explore.go`.
+
+`--tui` pauses before each step until you advance it and shows the requests, the answers, the server's state, the transparency log's entries with those the step wrote marked new, and, with `--resolver`, the agent's DNS records as the nameserver serves them; [docs/conformance.md](../../docs/conformance.md#step-through-a-run) lists the keys. The report is printed when the screen closes and the exit code is the run's.
 
 `--format` takes `dnsid-pretty` (the default: one line per scenario under its suite, coloured unless `--no-colors`), `dnsid-markdown` (the tally, the scenarios that did not pass, and a table per suite, which CI posts on a pull request), or godog's `pretty` (step by step), `progress`, `cucumber`, `events` and `junit`. `name:file` sends a format to a file, and a comma runs several at once. Run `dnsid-conformance -h` for every flag.
 
