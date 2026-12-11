@@ -4,9 +4,9 @@ Each SDK's `/v2` registry client takes an agent through its lifecycle against th
 
 | SDK | Version | Pinned in | Program | Needs |
 |---|---|---|---|---|
-| [dnsid-go](https://github.com/dnsid-ai/dnsid-go) | v0.50.0 | the server's [`go.mod`](../../go.mod) | [`dnsid-go/main.go`](dnsid-go/main.go) | Go |
-| [dnsid-py](https://github.com/dnsid-ai/dnsid-py) | 0.39.0 | [`dnsid-py/pyproject.toml`](dnsid-py/pyproject.toml) | [`dnsid-py/main.py`](dnsid-py/main.py) | [uv](https://docs.astral.sh/uv/) |
-| [dnsid-ts](https://github.com/dnsid-ai/dnsid-ts) | 0.40.1 | [`dnsid-ts/package.json`](dnsid-ts/package.json) | [`dnsid-ts/main.ts`](dnsid-ts/main.ts) | Node.js and npm |
+| [dnsid-go](https://github.com/dnsid-ai/dnsid-go) | v0.51.0 | the server's [`go.mod`](../../go.mod) | [`dnsid-go/main.go`](dnsid-go/main.go) | Go |
+| [dnsid-py](https://github.com/dnsid-ai/dnsid-py) | 0.39.1 | [`dnsid-py/pyproject.toml`](dnsid-py/pyproject.toml) | [`dnsid-py/main.py`](dnsid-py/main.py) | [uv](https://docs.astral.sh/uv/) |
+| [dnsid-ts](https://github.com/dnsid-ai/dnsid-ts) | 0.40.2 | [`dnsid-ts/package.json`](dnsid-ts/package.json) | [`dnsid-ts/main.ts`](dnsid-ts/main.ts) | Node.js and npm |
 
 Each runs the released SDK from its registry (the Go module proxy, PyPI, npm), not a local checkout.
 

@@ -16,7 +16,7 @@
 name = "sdk-lifecycle-dnsid-py"
 version = "0"
 requires-python = ">=3.11"
-dependencies = ["dnsid==0.39.0", "httpx"]
+dependencies = ["dnsid==0.39.1", "httpx"]
 
 [tool.basedpyright]
 venvPath = "."
