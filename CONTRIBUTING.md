@@ -14,7 +14,7 @@ Go's version comes from `go.mod`. golangci-lint's version is pinned in the `Make
 ## Pull requests
 
 - Branch off `main`; open a PR against `main`.
-- Each PR lands something testable, with the test. See `docs/implementation-plan.md`.
+- Each PR is one testable step and lands with the test or check that proves it.
 - A code owner must approve, and every conversation must be resolved, before merge.
 - Before 1.0 a breaking change is a minor version bump with no compatibility shim.
 
