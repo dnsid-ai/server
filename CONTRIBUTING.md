@@ -6,7 +6,7 @@
 make lint test
 make vuln     # govulncheck: known vulnerabilities the code calls
 make build   # bin/dnsid-server
-make image   # the container image, then: docker run -p 8080:8080 dnsid-server:dev
+make image   # the container image, then: docker run -p 127.0.0.1:8080:8080 dnsid-server:dev
 ```
 
 Go's version comes from `go.mod`. golangci-lint's version is pinned in the `Makefile` and runs through `go run`, so nothing else needs installing.
