@@ -59,6 +59,9 @@ func (m *model) layout() {
 	tabbed := body - 1
 	m.state = sized(m.state, right-2, tabbed-3)
 	m.dns = sized(m.dns, right-2, tabbed-3)
+	tlogHeight := max(tabbed*2/5, 6)
+	m.tlog = sized(m.tlog, right-2, tlogHeight-3)
+	m.tlogEntry = sized(m.tlogEntry, right-2, tabbed-tlogHeight-3)
 	exchHeight := min(max(len(m.selectedExchanges())+3, 5), tabbed/3)
 	m.exch = sized(m.exch, right-2, exchHeight-3)
 	m.detail = sized(m.detail, right-2, tabbed-exchHeight-3)
@@ -85,6 +88,18 @@ func (m *model) View() string {
 	case m.tab == tabDNS:
 		m.dns.SetContent(m.dnsView())
 		right = frame("DNS records", m.dns.View(), m.dns, m.focus == paneDNS)
+	case m.tab == tabTLog:
+		list, cursor := m.tlogView()
+		m.tlog.SetContent(list)
+		follow(&m.tlog, cursor)
+		m.tlogEntry.SetContent(m.tlogEntryView())
+		entryTitle := "entry"
+		if e, ok := m.pickedTLogEntry(); ok {
+			entryTitle = fmt.Sprintf("entry %d, decoded", e.Index)
+		}
+		right = lipgloss.JoinVertical(lipgloss.Left,
+			frame("transparency log", m.tlog.View(), m.tlog, m.focus == paneTLog),
+			frame(entryTitle, m.tlogEntry.View(), m.tlogEntry, m.focus == paneTLogEntry))
 	default:
 		exch := frame("exchanges", m.exchangesView(), m.exch, m.focus == paneExchanges)
 		m.detail.SetContent(m.detailView())
@@ -161,7 +176,7 @@ func (m *model) helpView() string {
 		"c                run to the end without pausing",
 		"q, ctrl+c        leave; the run finishes without pausing and prints its report",
 		"",
-		"left, right      switch the right-hand tab: exchanges, server state, DNS records",
+		"left, right      switch the right-hand tab: exchanges, server state, DNS records, tlog",
 		"R                read the server's state again (it is read after each step)",
 		"tab, shift+tab   move between panes",
 		"j, k, up, down, pgup, pgdn, g, G  move in the focused pane",
@@ -175,7 +190,11 @@ func (m *model) helpView() string {
 		"health, version, the agent's status and the documents it names (ku, ek,",
 		"su, lr), read through HTTP. The DNS records tab shows what the --resolver",
 		"serves for the agent at the same moment: the _dnsid TXT record and the A,",
-		"AAAA and CNAME at the agent's name.",
+		"AAAA and CNAME at the agent's name. The tlog tab shows the log the agent's",
+		"status names at the same moment: its checkpoint, the agent's entries, and",
+		"every entry newest first, each replayed with dnsid-go and marked new where",
+		"it was not in the log at the step before. Tab into its list to pick an",
+		"entry; the pane under it decodes the picked entry.",
 	}, "\n")
 }
 

@@ -58,13 +58,16 @@ func main() {
 // run executes the command and returns its exit code, so main and tests
 // share one path. Flags are godog's, plus --base-url, --token,
 // --admin-token, --zone, --apex-zone, --agent-fqdn, --resolver, --tui and
-// --version.
+// --version; a first argument of explore runs that subcommand instead.
 func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "explore" {
+		return explore(args[1:], stderr)
+	}
 	opts := godog.Options{Format: conformance.FormatPretty, Output: colors.Colored(stdout), FS: conformance.Features, Strict: true}
 	set := flag.NewFlagSet("dnsid-conformance", flag.ContinueOnError)
 	set.SetOutput(stderr)
 	set.Usage = func() {
-		fmt.Fprintf(stderr, "usage: dnsid-conformance --base-url URL [--resolver HOST:PORT] [flags] [suite ...]\n       dnsid-conformance --agent-fqdn NAME --resolver HOST:PORT [flags] [spec]\n\nSuites, in the order a target adopts them: %s. None means every suite that has scenarios and that the flags reach: spec needs --resolver, the others --base-url.\n\n", join(conformance.Suites))
+		fmt.Fprintf(stderr, "usage: dnsid-conformance --base-url URL [--resolver HOST:PORT] [flags] [suite ...]\n       dnsid-conformance --agent-fqdn NAME --resolver HOST:PORT [flags] [spec]\n       dnsid-conformance explore --base-url URL [flags]\n\nSuites, in the order a target adopts them: %s. None means every suite that has scenarios and that the flags reach: spec needs --resolver, the others --base-url.\n\n", join(conformance.Suites))
 		set.PrintDefaults()
 	}
 	godog.BindFlags("", set, &opts)
@@ -216,6 +219,51 @@ func checkBaseURL(raw string) error {
 		return fmt.Errorf("--base-url %q must be an http or https origin such as http://localhost:8080", raw)
 	}
 	return nil
+}
+
+// explore runs the explore subcommand, which browses the target's
+// transparency log at the terminal.
+func explore(args []string, stderr io.Writer) int {
+	set := flag.NewFlagSet("dnsid-conformance explore", flag.ContinueOnError)
+	set.SetOutput(stderr)
+	set.Usage = func() {
+		fmt.Fprintf(stderr, "usage: dnsid-conformance explore --base-url URL [--agent-fqdn NAME] [--log-ref LR] [flags]\n       dnsid-conformance explore --resolver HOST:PORT --log-ref LR [flags]\n\nBrowses the registry's transparency log: the checkpoint and its verdict, and every entry replayed stream by stream.\n\n")
+		set.PrintDefaults()
+	}
+	baseURL := set.String("base-url", "", "origin of the reference API, such as http://localhost:8080")
+	token := set.String("token", "", "the registry's token, sent as Authorization: Bearer on every request to --base-url")
+	resolver := set.String("resolver", "", "nameserver the log's host is resolved through, as host:port; without --base-url the log is fetched at its published URL")
+	agentFQDN := set.String("agent-fqdn", "", "an agent whose entries the list starts filtered to, and whose status names the log")
+	logRef := set.String("log-ref", "", "the log reference to read, such as c2sp-tlog:public:https://log.example/tlog#stream; absent, an agent's status names it")
+	if err := set.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return exitUsage
+	}
+	if err := checkExploreFlags(*baseURL, *resolver, *logRef); err != nil {
+		fmt.Fprintln(stderr, "dnsid-conformance:", err)
+		return exitUsage
+	}
+	target := &conformance.Target{BaseURL: *baseURL, Token: *token, Resolver: *resolver}
+	return tui.Explore(tui.ExploreOptions{Target: target, LogRef: *logRef, Agent: *agentFQDN, Stderr: stderr})
+}
+
+// checkExploreFlags rejects flags explore cannot use: it needs a base URL,
+// or a log reference and a resolver to fetch it through.
+func checkExploreFlags(baseURL, resolver, logRef string) error {
+	if resolver != "" {
+		if _, _, err := net.SplitHostPort(resolver); err != nil {
+			return fmt.Errorf("--resolver %q must be a nameserver as host:port, such as 127.0.0.1:15353", resolver)
+		}
+	}
+	if baseURL == "" {
+		if resolver == "" || logRef == "" {
+			return errors.New("--base-url is required, or --log-ref with --resolver")
+		}
+		return nil
+	}
+	return checkBaseURL(baseURL)
 }
 
 func join(suites []conformance.Suite) string {
