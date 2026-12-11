@@ -46,7 +46,7 @@ dnsid-conformance --definitions                                               # 
 dnsid-conformance explore --base-url http://localhost:8080                    # browse the registry's transparency log
 ```
 
-`explore` reads the log the registry's agents name and lists its entries newest first, each replayed with dnsid-go to check its signatures and chain, with its inclusion proof verified on request; [docs/conformance.md](../../docs/conformance.md#explore-the-log) describes it and lists the keys. The log reading is `ReadLog` in `conformance/explore.go` and the screen is `conformance/tui/explore.go`.
+`explore` reads the log the registry's agents name and lists its entries newest first, each replayed with dnsid-go to check its signatures and chain; [docs/conformance.md](../../docs/conformance.md#explore-the-log) describes it and lists the keys. The log reading is `ReadLog` in `conformance/explore.go` and the screen is `conformance/tui/explore.go`.
 
 `--tui` pauses before each step until you advance it and shows the requests, the answers, the server's state, the transparency log's entries with those the step wrote marked new, and, with `--resolver`, the agent's DNS records as the nameserver serves them; [docs/conformance.md](../../docs/conformance.md#step-through-a-run) lists the keys. The report is printed when the screen closes and the exit code is the run's.
 

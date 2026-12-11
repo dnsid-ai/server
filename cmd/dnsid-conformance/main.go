@@ -227,7 +227,7 @@ func explore(args []string, stderr io.Writer) int {
 	set := flag.NewFlagSet("dnsid-conformance explore", flag.ContinueOnError)
 	set.SetOutput(stderr)
 	set.Usage = func() {
-		fmt.Fprintf(stderr, "usage: dnsid-conformance explore --base-url URL [--agent-fqdn NAME] [--log-ref LR] [flags]\n       dnsid-conformance explore --resolver HOST:PORT --log-ref LR [flags]\n\nBrowses the registry's transparency log: the checkpoint and its verdict, every entry replayed stream by stream, and each entry's inclusion proof on request.\n\n")
+		fmt.Fprintf(stderr, "usage: dnsid-conformance explore --base-url URL [--agent-fqdn NAME] [--log-ref LR] [flags]\n       dnsid-conformance explore --resolver HOST:PORT --log-ref LR [flags]\n\nBrowses the registry's transparency log: the checkpoint and its verdict, and every entry replayed stream by stream.\n\n")
 		set.PrintDefaults()
 	}
 	baseURL := set.String("base-url", "", "origin of the reference API, such as http://localhost:8080")

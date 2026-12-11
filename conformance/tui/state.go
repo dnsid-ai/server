@@ -235,16 +235,10 @@ func (s *HTTPSource) readTLog(ctx context.Context, lr string) *TLog {
 	if err != nil {
 		return &TLog{Err: err}
 	}
-	return newTLog(view, s.shared)
-}
-
-// newTLog copies what the tlog tab shows from view, taking each entry's
-// bytes through shared.
-func newTLog(view *conformance.LogView, shared func(uint64, []byte) []byte) *TLog {
 	l := &TLog{Origin: view.Checkpoint.Origin, Size: view.Checkpoint.Size, Witnesses: view.Witnesses, Quorum: view.Quorum, CheckpointErr: view.CheckpointErr}
 	l.Entries = make([]TLogEntry, len(view.Entries))
 	for i, e := range view.Entries {
-		entry := TLogEntry{Index: e.Index, Raw: shared(e.Index, e.Raw), Type: e.Type, FQDN: e.FQDN, StreamID: e.StreamID, Seq: e.Seq, ReplayErr: e.ReplayErr}
+		entry := TLogEntry{Index: e.Index, Raw: s.shared(e.Index, e.Raw), Type: e.Type, FQDN: e.FQDN, StreamID: e.StreamID, Seq: e.Seq, ReplayErr: e.ReplayErr}
 		if e.Head != nil {
 			entry.State, entry.EventID = e.Head.State.Status, e.Head.EventID
 		}

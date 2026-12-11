@@ -75,7 +75,6 @@ func TestReadLog(t *testing.T) {
 	e := view.Entries[0]
 	assert.Equal(t, "ISSUANCE", e.Type)
 	assert.Equal(t, stubFQDN, e.FQDN)
-	assert.Equal(t, logRef, e.LR)
 	assert.Equal(t, []string{"ae", "op"}, e.Signers)
 	require.NoError(t, e.ReplayErr)
 	assert.Equal(t, "ACTIVE", e.Head.State.Status)
@@ -87,11 +86,6 @@ func TestReadLog(t *testing.T) {
 	assert.Equal(t, "RETIRED", view.Entries[3].Head.State.Status)
 	assert.Error(t, view.Entries[4].ReplayErr)
 
-	for _, i := range []int{1, 4} {
-		size, err := view.Inclusion(context.Background(), target, view.Entries[i])
-		require.NoError(t, err, "entry %d is proven in the log that was read, whatever its own lr", i)
-		assert.Equal(t, uint64(5), size)
-	}
 }
 
 // retirementAfter builds the RETIREMENT that follows the ISSUANCE issued

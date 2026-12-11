@@ -20,7 +20,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -41,62 +40,36 @@ type ExploreOptions struct {
 	// Agent is the FQDN the entry list starts filtered to; empty lists
 	// every entry.
 	Agent string
-	// Stderr receives a failure to start. Nil means os.Stderr.
+	// Stderr receives a failure to start.
 	Stderr io.Writer
-	// Input and Output are the terminal. Nil means os.Stdin and os.Stdout.
-	Input  io.Reader
-	Output io.Writer
 }
 
 // Explore browses the target's transparency log at the terminal and
 // returns 0 when the screen closes, or 1 when it could not start.
 func Explore(o ExploreOptions) int {
-	stderr := o.Stderr
-	if stderr == nil {
-		stderr = os.Stderr
-	}
-	var progOpts []tea.ProgramOption
-	progOpts = append(progOpts, tea.WithAltScreen())
-	if o.Input != nil {
-		progOpts = append(progOpts, tea.WithInput(o.Input))
-	}
-	if o.Output != nil {
-		progOpts = append(progOpts, tea.WithOutput(o.Output))
-	}
 	m := newExplorer(o.Target, o.LogRef, o.Agent)
-	if _, err := tea.NewProgram(m, progOpts...).Run(); err != nil {
-		fmt.Fprintln(stderr, "dnsid-conformance:", err)
+	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
+		fmt.Fprintln(o.Stderr, "dnsid-conformance:", err)
 		return 1
 	}
 	return 0
 }
 
-// proof is an entry's inclusion proof as the explorer fetched it.
-type proof struct {
-	pending bool
-	size    uint64
-	err     error
+type loadedMsg struct {
+	lr   string
+	view *conformance.LogView
+	err  error
 }
-
-type (
-	loadedMsg struct {
-		lr   string
-		view *conformance.LogView
-		err  error
-	}
-	provedMsg struct {
-		index uint64
-		proof proof
-	}
-)
 
 // explorer is the log explorer's bubbletea model.
 type explorer struct {
 	target *conformance.Target
 	lr     string
-	view   *conformance.LogView
-	err    error
-	busy   bool
+	// agent is the --agent-fqdn the log is learned from when lr is empty.
+	agent string
+	view  *conformance.LogView
+	err   error
+	busy  bool
 
 	// shown is the indices into view.Entries the filter lets through,
 	// newest first; cursor is the selected position in it.
@@ -105,7 +78,6 @@ type explorer struct {
 	top    int
 	filter string
 	typing bool
-	proofs map[uint64]proof
 
 	detail        viewport.Model
 	detailFocused bool
@@ -114,14 +86,14 @@ type explorer struct {
 }
 
 func newExplorer(t *conformance.Target, lr, agent string) *explorer {
-	return &explorer{target: t, lr: lr, filter: agent, busy: true, proofs: map[uint64]proof{}, detail: viewport.New(1, 1)}
+	return &explorer{target: t, lr: lr, agent: agent, filter: agent, busy: true, detail: viewport.New(1, 1)}
 }
 
 func (m *explorer) Init() tea.Cmd { return m.load() }
 
 // load reads the log, learning its reference first when none was given.
 func (m *explorer) load() tea.Cmd {
-	t, lr, agent := m.target, m.lr, m.filter
+	t, lr, agent := m.target, m.lr, m.agent
 	return func() tea.Msg {
 		ctx := context.Background()
 		if lr == "" {
@@ -135,14 +107,6 @@ func (m *explorer) load() tea.Cmd {
 	}
 }
 
-func (m *explorer) prove(e conformance.LogEntry) tea.Cmd {
-	view, t := m.view, m.target
-	return func() tea.Msg {
-		size, err := view.Inclusion(context.Background(), t, e)
-		return provedMsg{index: e.Index, proof: proof{size: size, err: err}}
-	}
-}
-
 func (m *explorer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -150,12 +114,9 @@ func (m *explorer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case loadedMsg:
 		m.busy, m.err = false, msg.err
 		if msg.err == nil {
-			m.lr, m.view = msg.lr, msg.view
-			m.proofs = map[uint64]proof{}
-			m.refilter()
+			m.lr = msg.lr
+			m.show(msg.view)
 		}
-	case provedMsg:
-		m.proofs[msg.index] = msg.proof
 	case tea.KeyMsg:
 		if m.typing {
 			return m, m.typeFilter(msg)
@@ -180,7 +141,7 @@ func (m *explorer) typeFilter(msg tea.KeyMsg) tea.Cmd {
 	case tea.KeyCtrlC:
 		return tea.Quit
 	}
-	m.refilter()
+	m.show(m.view)
 	return nil
 }
 
@@ -207,13 +168,6 @@ func (m *explorer) key(msg tea.KeyMsg) tea.Cmd {
 		if e, ok := m.selected(); ok {
 			m.setFilter(e.StreamID)
 		}
-	case "enter", "p":
-		if e, ok := m.selected(); ok {
-			if p, done := m.proofs[e.Index]; !done || p.err != nil {
-				m.proofs[e.Index] = proof{pending: true}
-				return m.prove(e)
-			}
-		}
 	case "tab":
 		m.detailFocused = !m.detailFocused
 	default:
@@ -228,18 +182,19 @@ func (m *explorer) key(msg tea.KeyMsg) tea.Cmd {
 
 func (m *explorer) setFilter(f string) {
 	m.filter = f
-	m.refilter()
+	m.show(m.view)
 }
 
-// refilter lists the entries whose type, FQDN or stream ID contains the
+// show lists view's entries whose type, FQDN or stream ID contains the
 // filter, newest first, keeping the selected entry when it still shows.
-func (m *explorer) refilter() {
-	if m.view == nil {
-		return
-	}
+func (m *explorer) show(view *conformance.LogView) {
 	keep := -1
 	if e, ok := m.selected(); ok {
 		keep = int(e.Index)
+	}
+	m.view = view
+	if view == nil {
+		return
 	}
 	m.shown = m.shown[:0]
 	for i := len(m.view.Entries) - 1; i >= 0; i-- {
@@ -333,7 +288,7 @@ func (m *explorer) View() string {
 	if m.busy {
 		title += "  " + lipgloss.NewStyle().Foreground(colourRunning).Render("reading the log…")
 	}
-	footer := styleMuted.Render("j/k move · enter prove inclusion · / filter · a agent · s stream · esc clear · tab detail · r reload · ? keys · q quit")
+	footer := styleMuted.Render("j/k move · / filter · a agent · s stream · esc clear · tab detail · r reload · ? keys · q quit")
 	if m.typing {
 		footer = styleKey.Render("filter: ") + m.filter + "█" + styleMuted.Render("  enter keep · esc clear")
 	}
@@ -376,7 +331,6 @@ func (m *explorer) View() string {
 const exploreHelp = `j/k, ↑/↓   move through the entries, or scroll the entry with tab
 g/G        first or last entry
 pgup/pgdn  a page
-enter, p   fetch the entry's inclusion proof and verify it, again after a failure
 /          filter by FQDN, type or stream ID
 a          filter to the selected entry's agent
 s          filter to the selected entry's stream
@@ -463,16 +417,6 @@ func (m *explorer) detailView() string {
 			field("event id", h.EventID),
 			field("entity", h.State.EntityThumb),
 			field("op key", h.State.OperationalThumb))
-	}
-	switch p, ok := m.proofs[e.Index]; {
-	case !ok:
-		lines = append(lines, field("inclusion", styleMuted.Render("enter to fetch and verify the proof")))
-	case p.pending:
-		lines = append(lines, field("inclusion", lipgloss.NewStyle().Foreground(colourRunning).Render("fetching the proof…")))
-	case p.err != nil:
-		lines = append(lines, field("inclusion", fail(p.err.Error())))
-	default:
-		lines = append(lines, field("inclusion", pass(fmt.Sprintf("in the tree of size %d", p.size))))
 	}
 	var pretty bytes.Buffer
 	if json.Indent(&pretty, e.Raw, "", "  ") != nil {

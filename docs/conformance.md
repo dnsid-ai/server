@@ -97,14 +97,13 @@ dnsid-conformance explore --base-url http://localhost:8080 --agent-fqdn agent.ex
 dnsid-conformance explore --resolver 192.0.2.53:53 --log-ref 'c2sp-tlog:public:https://log.example/tlog#stream'
 ```
 
-The reference API names a log only through an agent, so without `--log-ref` the explorer reads it from the status of `--agent-fqdn`, or of the first agent the list route returns. It fetches the policy document and the checkpoint under the log's prefix, then every entry the checkpoint covers through dnsid-go's scanner, which refuses a log whose tiles do not reproduce the checkpoint's root. The `checkpoint` pane shows the origin, size, root, the witness cosignatures against the policy's quorum, and whether dnsid-go would accept the checkpoint. Any checkpoint the log's key signs is read, and when dnsid-go would refuse it, for too few witness cosignatures or for its age, the reason is shown.
+The reference API names a log only through an agent, so without `--log-ref` the explorer reads it from the status of `--agent-fqdn`, or of the first agent the list route returns. It fetches the policy document and the checkpoint under the log's prefix, then every entry the checkpoint covers through dnsid-go's scanner, which refuses a log whose tiles do not reproduce the checkpoint's root. The `checkpoint` pane shows the origin, size, root, the witness cosignatures against the policy's quorum, and whether dnsid-go would accept the checkpoint. A checkpoint that dnsid-go would refuse only for its age is still read, with the reason shown.
 
-The entry list is newest first. Each entry is replayed after the earlier entries of its stream with dnsid-go's `CheckAppend`, which checks its signatures and its place in the chain; a mark beside the entry says whether it applied, and the `entry` pane shows the state it leaves or why it was refused. An entry that does not apply is left out of its stream's history, as a relying party skips it. Enter fetches the entry's inclusion proof from the log and verifies it under the policy.
+The entry list is newest first. Each entry is replayed after the earlier entries of its stream with dnsid-go's `CheckAppend`, which checks its signatures and its place in the chain; a mark beside the entry says whether it applied, and the `entry` pane shows the state it leaves or why it was refused. An entry that does not apply is left out of its stream's history, as a relying party skips it.
 
 | Key | Does |
 |---|---|
 | `j`, `k`, up, down, page up and down, `g`, `G` | move through the entries, or scroll the entry after tab |
-| enter, `p` | fetch and verify the selected entry's inclusion proof, or fetch it again after a failure |
 | `/` | filter by FQDN, entry type or stream ID; enter keeps the filter, escape clears it |
 | `a`, `s` | filter to the selected entry's agent, or its stream |
 | escape | clear the filter |

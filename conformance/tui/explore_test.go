@@ -16,13 +16,14 @@ package tui
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	formatlog "github.com/transparency-dev/formats/log"
 
 	"github.com/dnsid-ai/server/conformance"
@@ -88,26 +89,30 @@ func TestExplorerFilters(t *testing.T) {
 	assert.Equal(t, []int{1}, m.shown, "the selected entry's agent")
 }
 
-func TestExplorerProvesOnEnter(t *testing.T) {
+// TestExplorerReloadsAShorterLog keeps the explorer whole when a reload
+// reads fewer entries than the selected one's index, as after a restart.
+func TestExplorerReloadsAShorterLog(t *testing.T) {
 	m := loadedExplorer(t)
-	press(m, "enter")
-	require.Contains(t, m.proofs, uint64(2))
-	assert.Contains(t, m.View(), "fetching the proof")
-	m.Update(provedMsg{index: 2, proof: proof{size: 3}})
-	assert.Contains(t, m.View(), "in the tree of size 3")
+	shorter := *m.view
+	shorter.Entries = shorter.Entries[:2]
+	m.Update(loadedMsg{lr: m.lr, view: &shorter})
+	assert.Equal(t, []int{1, 0}, m.shown)
+	assert.Equal(t, 0, m.cursor)
 }
 
-// TestExplorerRetriesAFailedProof fetches a proof again on enter after a
-// fetch failed, and not after one succeeded.
-func TestExplorerRetriesAFailedProof(t *testing.T) {
-	m := loadedExplorer(t)
-	press(m, "enter")
-	m.Update(provedMsg{index: 2, proof: proof{err: errors.New("unreachable")}})
-	press(m, "enter")
-	assert.True(t, m.proofs[2].pending, "a failed proof is fetched again")
-	m.Update(provedMsg{index: 2, proof: proof{size: 3}})
-	press(m, "enter")
-	assert.False(t, m.proofs[2].pending, "a proven entry is not fetched again")
+// TestExplorerLearnsTheLogFromTheNamedAgent asks the named agent's status
+// for the log however the filter has changed since.
+func TestExplorerLearnsTheLogFromTheNamedAgent(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srv.Close)
+	m := newExplorer(&conformance.Target{BaseURL: srv.URL}, "", "a.agents.test")
+	press(m, "/", "x", "enter")
+	m.load()()
+	assert.Equal(t, []string{"/v2/agent/a.agents.test/status"}, paths)
 }
 
 func TestExplorerShowsLoadFailure(t *testing.T) {

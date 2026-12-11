@@ -21,10 +21,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/cucumber/godog"
-	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	formatlog "github.com/transparency-dev/formats/log"
 
 	"github.com/dnsid-ai/server/conformance"
 )
@@ -154,30 +152,4 @@ func TestHTTPSourceReadsTheTLog(t *testing.T) {
 	require.NotNil(t, gone.TLog, "a status that names no log reads the last one named")
 	assert.ErrorContains(t, gone.TLog.Err, "https://test/tlog/dnsid-policy")
 	assert.Nil(t, (&HTTPSource{Target: source.Target}).Snapshot(context.Background(), "gone.test").TLog, "no status has named a log")
-}
-
-// TestNewTLogCopiesTheView copies the checkpoint and each entry's fields
-// and replay outcome from a LogView, through the shared bytes.
-func TestNewTLogCopiesTheView(t *testing.T) {
-	refused := errors.New("refused")
-	view := &conformance.LogView{
-		Checkpoint: &formatlog.Checkpoint{Origin: "test/tlog", Size: 2},
-		Witnesses:  1, Quorum: 2, CheckpointErr: refused,
-		Entries: []conformance.LogEntry{
-			{Index: 0, Raw: []byte("a"), Type: "ISSUANCE", FQDN: "a.test", StreamID: "s", Seq: 0,
-				Head: &c2sptlog.StreamHead{EventID: "event", State: c2sptlog.LifecycleState{Status: "ACTIVE"}}},
-			{Index: 1, Raw: []byte("b"), Type: "KEY_ROTATION", FQDN: "a.test", StreamID: "s", Seq: 1, ReplayErr: refused},
-		},
-	}
-	kept := []byte("kept")
-	l := newTLog(view, func(i uint64, raw []byte) []byte {
-		if i == 0 {
-			return kept
-		}
-		return raw
-	})
-	assert.Equal(t, TLog{Origin: "test/tlog", Size: 2, Witnesses: 1, Quorum: 2, CheckpointErr: refused, Entries: []TLogEntry{
-		{Index: 0, Raw: kept, Type: "ISSUANCE", FQDN: "a.test", StreamID: "s", State: "ACTIVE", EventID: "event"},
-		{Index: 1, Raw: []byte("b"), Type: "KEY_ROTATION", FQDN: "a.test", StreamID: "s", Seq: 1, ReplayErr: refused},
-	}}, *l)
 }

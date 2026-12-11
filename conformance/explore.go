@@ -35,8 +35,6 @@ type LogView struct {
 	Ref c2sptlog.Reference
 	// Checkpoint is the checkpoint, parsed under the log's key alone.
 	Checkpoint *formatlog.Checkpoint
-	// RawCheckpoint is the checkpoint as served.
-	RawCheckpoint []byte
 	// Witnesses counts the cosignatures by witnesses the policy names, of
 	// the Quorum it asks for.
 	Witnesses, Quorum int
@@ -45,8 +43,6 @@ type LogView struct {
 	CheckpointErr error
 	// Entries are the entries the checkpoint covers, in log order.
 	Entries []LogEntry
-	// policy is the policy document, for an inclusion proof.
-	policy c2sptlog.Policy
 }
 
 // LogEntry is one entry of the log, decoded for display.
@@ -56,10 +52,8 @@ type LogEntry struct {
 	Type     string
 	FQDN     string
 	StreamID string
-	// LR is the log reference the entry names, its stream's.
-	LR   string
-	Seq  uint64
-	Time time.Time
+	Seq      uint64
+	Time     time.Time
 	// Signers are the roles that signed the entry, such as ae and op.
 	Signers []string
 	// Head is the stream's state after the entry, when its replay applied
@@ -126,9 +120,9 @@ func getJSON(ctx context.Context, t *Target, path string, v any) error {
 
 // ReadLog reads the log lr names: its policy document and checkpoint, then
 // every entry the checkpoint covers through dnsid-go's scanner, which
-// fails unless the tiles reproduce the checkpoint's root. Any checkpoint
-// the log's key signs is read, and why dnsid-go would refuse it, such as
-// too few witnesses or its age, is in CheckpointErr.
+// fails unless the tiles reproduce the checkpoint's root. A checkpoint
+// refused only for its age is read anyway, with the reason in
+// CheckpointErr.
 func ReadLog(ctx context.Context, t *Target, lr string) (*LogView, error) {
 	ref, err := tlogReference(lr)
 	if err != nil {
@@ -154,7 +148,7 @@ func ReadLog(ctx context.Context, t *Target, lr string) (*LogView, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the checkpoint at %s%s does not verify under the log's key: %w", ref.LogPrefix, checkpointPath, err)
 	}
-	v := &LogView{Ref: ref, Checkpoint: cp, RawCheckpoint: raw, Quorum: policy.WitnessQuorum, policy: policy}
+	v := &LogView{Ref: ref, Checkpoint: cp, Quorum: policy.WitnessQuorum}
 	for _, sig := range n.Sigs {
 		if acceptedWitness(policy.WitnessVerifiers, sig) {
 			v.Witnesses++
@@ -203,7 +197,7 @@ func replay(ctx context.Context, raw [][]byte) []LogEntry {
 			out[i] = e
 			continue
 		}
-		e.Type, e.FQDN, e.StreamID, e.LR, e.Seq = f.Type, f.FQDN, f.StreamID, f.LR, f.Seq
+		e.Type, e.FQDN, e.StreamID, e.Seq = f.Type, f.FQDN, f.StreamID, f.Seq
 		if f.TS != 0 {
 			e.Time = time.Unix(f.TS, 0).UTC()
 		}
@@ -231,26 +225,4 @@ func replay(ctx context.Context, raw [][]byte) []LogEntry {
 		out[i] = e
 	}
 	return out
-}
-
-// Inclusion fetches the entry's inclusion proof from the log, as a
-// relying party reads one, and verifies it under the policy document.
-// It returns the size of the checkpoint the proof is against.
-func (v *LogView) Inclusion(ctx context.Context, t *Target, e LogEntry) (uint64, error) {
-	source, err := c2sptlog.NewScanSource(v.policy, c2sptlog.ScanSourceConfig{HTTPClient: t.client(), Transport: t.RoundTripper()})
-	if err != nil {
-		return 0, fmt.Errorf("building the log reader: %w", err)
-	}
-	proven, err := source.ReadEvent(ctx, v.Ref.FinalEventRef(e.Index))
-	if fetchErr := (*c2sptlog.ResourceFetchError)(nil); errors.As(err, &fetchErr) {
-		return 0, t.fetchFailure(fetchErr)
-	}
-	if err != nil {
-		return 0, err
-	}
-	verified, err := v.policy.VerifyProof(v.Ref, e.Raw, proven.Proof)
-	if err != nil {
-		return 0, err
-	}
-	return verified.Checkpoint.Size, nil
 }
