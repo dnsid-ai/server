@@ -120,9 +120,9 @@ func getJSON(ctx context.Context, t *Target, path string, v any) error {
 
 // ReadLog reads the log lr names: its policy document and checkpoint, then
 // every entry the checkpoint covers through dnsid-go's scanner, which
-// fails unless the tiles reproduce the checkpoint's root. A checkpoint
-// refused only for its age is read anyway, with the reason in
-// CheckpointErr.
+// fails on a checkpoint short of its witness quorum or tiles that do not
+// reproduce its root. A checkpoint refused only for its age is read
+// anyway, with the reason in CheckpointErr.
 func ReadLog(ctx context.Context, t *Target, lr string) (*LogView, error) {
 	ref, err := tlogReference(lr)
 	if err != nil {
@@ -164,7 +164,7 @@ func ReadLog(ctx context.Context, t *Target, lr string) (*LogView, error) {
 		return nil, t.fetchFailure(fetchErr)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("dnsid-go's scanner refused the log, whose tiles must reproduce the checkpoint's root: %w", err)
+		return nil, fmt.Errorf("dnsid-go's scanner refused the log: %w", err)
 	}
 	v.Entries = replay(ctx, entries)
 	return v, nil
