@@ -10448,7 +10448,7 @@ limitations under the License.
 
 ================================================================================
 golang.org/x/crypto/cryptobyte (BSD-3-Clause)
-https://cs.opensource.google/go/x/crypto/+/v0.59.0:LICENSE
+https://cs.opensource.google/go/x/crypto/+/v0.60.0:LICENSE
 ================================================================================
 
 --- LICENSE ---
@@ -10550,7 +10550,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 golang.org/x/net (BSD-3-Clause)
-https://cs.opensource.google/go/x/net/+/v0.63.0:LICENSE
+https://cs.opensource.google/go/x/net/+/v0.64.0:LICENSE
 ================================================================================
 
 --- LICENSE ---
