@@ -17,8 +17,8 @@ The open-source server half of the DNSid protocol. Module path `github.com/dnsid
 
 `THIRD_PARTY_NOTICES`, `go.sum` and the oapi-codegen output are generated; run `make tidy generate notices` after changing dependencies or `api/openapi.yaml`, since the repo-hygiene workflow fails when any is stale. go-licenses follows imports rather than `go.mod`, so run `make notices` after the code imports a new dependency; run any earlier, it leaves out that dependency's own dependencies. A new generated file is checked by adding its make target to that workflow's list. A new Go file, shell script or Dockerfile gets its Apache 2.0 header from `make headers`. If go-licenses reports "does not have module info" for the standard library, run `GOROOT=$(go env GOROOT) make notices`.
 
-- A pull request is one testable step and lands with the check that proves it: the cheapest one that would fail if the change were wrong. Behaviour on the wire gets a conformance scenario, a plugin its contract test (`storetest`, the DNS provider contract), internal behaviour a unit or registry test, and docs or CI the check itself. Write the check first and watch it fail.
-- An issue that needs two such steps is two issues.
+- A pull request is one testable step and lands with the check that proves it: the cheapest one that would fail if the change were wrong. Behaviour on the wire gets a conformance scenario; a plugin, its part's contract test such as `storetest`; internal behaviour, a unit or registry test; docs or CI, the check itself. Where the check can run before the change, write it first and watch it fail.
+- Split an issue that needs two such steps into two issues.
 - Every published URL, issuer and log origin derives from the operator's configuration. Nothing is hard-coded to one operator.
 - The smallest change that works wins: code that does not exist cannot break. Before building a mechanism, measure the simplest alternative, such as a dependency's option or a changed constant, and build only what it leaves undone.
 - Extension points are small interfaces defined where they are consumed, each with a working default, so the server runs with nothing else configured.
