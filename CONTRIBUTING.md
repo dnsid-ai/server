@@ -11,6 +11,8 @@ make image   # the container image, then: docker run -p 127.0.0.1:8080:8080 dnsi
 
 Go's version comes from `go.mod`. golangci-lint's version is pinned in the `Makefile` and runs through `go run`, so nothing else needs installing.
 
+The postgres store's tests need a database: set `DNSID_TEST_POSTGRES` to a connection string for one they may wipe, or have Docker running and they start `postgres:18-alpine` themselves. With neither, they fail.
+
 ## Pull requests
 
 - Branch off `main`; open a PR against `main`.

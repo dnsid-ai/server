@@ -219,10 +219,20 @@ func writeConfig(t *testing.T, doc string) string {
 
 func TestServeRejectsUnknownStore(t *testing.T) {
 	file := localProfile()
+	file.Store = config.Plugin{Name: "mysql"}
+	err := serve(context.Background(), file, true)
+	require.Error(t, err)
+	assert.Equal(t, `unknown store.name "mysql" (known: postgres, sqlite)`, err.Error())
+}
+
+// TestServeRequiresPostgresConnection checks that the postgres plugin is in
+// the table and refuses a block without a connection.
+func TestServeRequiresPostgresConnection(t *testing.T) {
+	file := localProfile()
 	file.Store = config.Plugin{Name: "postgres"}
 	err := serve(context.Background(), file, true)
 	require.Error(t, err)
-	assert.Equal(t, `unknown store.name "postgres" (known: sqlite)`, err.Error())
+	assert.Equal(t, "store: postgres: connection is required", err.Error())
 }
 
 func TestServeRejectsUnknownStoreField(t *testing.T) {
@@ -622,10 +632,10 @@ func TestSQLitePathDefaultsUnderData(t *testing.T) {
 // TestUnknownStoreNameFromFile is the done-when check: an unknown
 // store.name in the file fails the command with the known names listed.
 func TestUnknownStoreNameFromFile(t *testing.T) {
-	path := writeConfig(t, "zone: agents.example.test\nstore:\n  name: postgres\n")
+	path := writeConfig(t, "zone: agents.example.test\nstore:\n  name: mysql\n")
 	err := newApp().Run(context.Background(), []string{"dnsid-server", "serve", "--config", path})
 	require.Error(t, err)
-	assert.Equal(t, `unknown store.name "postgres" (known: sqlite)`, err.Error())
+	assert.Equal(t, `unknown store.name "mysql" (known: postgres, sqlite)`, err.Error())
 }
 
 // TestUnknownAuthNameFromFile checks that an unknown auth.name in the

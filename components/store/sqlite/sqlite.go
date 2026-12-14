@@ -13,7 +13,7 @@
 // limitations under the License.
 
 // Package sqlite is the registry's Store on SQLite, through a pure-Go
-// driver so the static binary stays static. It is the only store: a
+// driver so the static binary stays static. It is the default store: a
 // persistent deployment opens a file under the data directory and the
 // local profile opens Memory, so the two differ by path and nothing else.
 package sqlite

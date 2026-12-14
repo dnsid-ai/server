@@ -676,12 +676,12 @@ func testAgentFields(t *testing.T, s registry.Store) {
 }
 
 // testAgentCreatedAt checks that the creation time is its own column: it
-// round-trips to the nanosecond apart from the transition time, since the
-// ISSUANCE entry is rebuilt from it, and survives an update that moves
-// the agent on.
+// round-trips to the microsecond, the finest a Postgres timestamp keeps,
+// apart from the transition time, since the ISSUANCE entry is rebuilt from
+// it, and survives an update that moves the agent on.
 func testAgentCreatedAt(t *testing.T, s registry.Store) {
 	want := agent("a.example.test")
-	want.CreatedAt = t0.Add(-time.Hour - time.Second/2 - time.Nanosecond)
+	want.CreatedAt = t0.Add(-time.Hour - time.Second/2 - time.Microsecond)
 	require.NoError(t, s.CreateAgent(context.Background(), want))
 	wantEqual(t, mustGet(t, s, want.FQDN), want)
 
