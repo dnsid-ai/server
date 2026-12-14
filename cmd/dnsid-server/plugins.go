@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,6 +32,7 @@ import (
 	"github.com/dnsid-ai/server/components/dns/zonefile"
 	signerfile "github.com/dnsid-ai/server/components/signer/file"
 	"github.com/dnsid-ai/server/components/store/sqlite"
+	"github.com/dnsid-ai/server/components/tlog/remote"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
 	"github.com/dnsid-ai/server/config"
 	"github.com/dnsid-ai/server/registry"
@@ -255,8 +257,7 @@ type openedLog interface {
 // plugin's default locations. The scope is the plugin's own setting.
 type logConstructor func(ctx context.Context, plugin config.Plugin, dataDir, prefix string) (openedLog, error)
 
-// defaultLog is selected when a file has no tlog block, and is the only
-// log plugin.
+// defaultLog is selected when a file has no tlog block.
 const defaultLog = "tessera"
 
 // The tessera plugin's locations under the data directory when its block
@@ -269,6 +270,26 @@ const (
 
 var logs = map[string]logConstructor{
 	defaultLog: openTesseraLog,
+	"remote":   openRemoteLog,
+}
+
+func openRemoteLog(_ context.Context, plugin config.Plugin, dataDir, _ string) (openedLog, error) {
+	var c remote.Config
+	if err := plugin.Decode(&c); err != nil {
+		return nil, err
+	}
+	if c.Policy == "" {
+		return nil, errors.New("remote tlog: policy file is required")
+	}
+	path := c.Policy
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dataDir, path)
+	}
+	policy, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("remote tlog: policy file: %w", err)
+	}
+	return remote.Open(c.Prefix, c.Scope, c.URL, policy)
 }
 
 func openTesseraLog(ctx context.Context, plugin config.Plugin, dataDir, prefix string) (openedLog, error) {

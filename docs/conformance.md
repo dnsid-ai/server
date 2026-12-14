@@ -60,7 +60,16 @@ Suites are positional, in the order to run them. With none named, every suite th
 
 `--format` takes `dnsid-pretty` (the default), `dnsid-markdown`, or godog's `pretty`, `progress`, `cucumber`, `events` and `junit`. `name:file` sends a format to a file, and a comma runs several at once. `dnsid-pretty` prints one line per scenario under its suite and feature, the scenarios that did not pass, and a one-line tally, coloured unless `--no-colors`. godog's `pretty` prints every step. `dnsid-markdown` writes a tally, a table of the scenarios that did not pass with the step that stopped each and its detail (left out when every scenario passed), then one table per suite with a scenario per row under a heading of the suite's counts, such as `core: 36/36 passed` or `spec: 6/7 passed, 1 failed`.
 
-CI builds the server on the runner with a cached Go build and copies it into the `Dockerfile`'s runtime stage (`make image-prebuilt`), so the image differs from the shipped one only in where the binary was compiled. CI runs every suite against that image once per profile through `scripts/conformance-image.sh`, which waits for `/health` first, and comments on the pull request: the local profile, the sqlite store on a file, and the compose stack with the `zonefile` provider and CoreDNS beside it. The first two publish into the memory provider, which no resolver serves, so they run the reference suites with SDK-managed key rotation skipped; the compose stack runs that scenario and the spec suite as well, with CoreDNS as the runner's resolver and the base URL still set, so the documents reach the server by `Host` header. `scripts/conformance-comment.sh` writes the comment: a reviewer sees one folded section per profile, whose summary is its outcome, such as `Profile local: PASS, 36 scenarios: 36 passed, 0 failed, 0 skipped`, and whose body is the profile's whole Markdown report. A section is open only when the profile did not pass (a scenario failed or was not run, or there is no report), so its failing scenarios are in view. The job summary carries every profile's full report. The Image workflow builds the shipped image itself on every push to `main`.
+CI builds the server with `make image-prebuilt` and runs `scripts/conformance-image.sh` against four profiles: local memory, durable SQLite, CoreDNS with the local log, and CoreDNS with a separate tlog and witness. Only the CoreDNS profiles run the spec suite and SDK-managed rotation. Reports appear in the job summary and a folded section per profile on the pull request.
+
+The remote profile builds the tlog revision pinned in the workflow. Its private checkout requires a `TLOG_READ_TOKEN` secret with read-only Contents access; fork pull requests skip it. Each run removes its containers and volumes on exit. To run locally from a checkout without `dev/remote-tlog/state/`:
+
+```sh
+make image-prebuilt
+DNSID_CONFORMANCE_REMOTE_TLOG=1 scripts/conformance-image.sh dnsid-server:dev
+```
+
+The tlog checkout defaults to `../tlog`; override it with `DNSID_TLOG_SOURCE`.
 
 ## Step through a run
 

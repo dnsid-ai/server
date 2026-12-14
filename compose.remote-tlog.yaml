@@ -1,0 +1,43 @@
+# Separate tlog and witness for local development; use make up-remote.
+# Keep this stack's volumes separate from the default local-log stack.
+services:
+  dnsid-server:
+    # Development only: read the host owner's mode-0600 entity key.
+    user: "0:0"
+    environment:
+      DNSID_CONFIG: /etc/tlog/server.yaml
+    volumes:
+      - ./dev/remote-tlog/state:/etc/tlog:ro
+    depends_on:
+      - tlog
+
+  tlog:
+    build: ${DNSID_TLOG_SOURCE:-../tlog}
+    # Development only: read the host owner's mode-0600 generated keys.
+    user: "0:0"
+    command: ["-key", "/etc/tlog/log.key", "-policy", "/etc/tlog/log-policy.txt",
+              "-index-key", "/etc/tlog/index.key", "-index-policy", "/etc/tlog/index-policy.txt",
+              "-whitelist", "/etc/tlog/whitelist.txt", "-data", "/data", "-listen", ":8080",
+              "-checkpoint-interval", "100ms", "-republish-interval", "1m", "-index-interval", "1s"]
+    ports:
+      - "127.0.0.1:${DNSID_TLOG_PORT:-8081}:8080"
+    volumes:
+      - tlog-data:/data
+      - ./dev/remote-tlog/state:/etc/tlog:ro
+    depends_on:
+      - witness
+    stop_grace_period: 30s
+
+  witness:
+    build: ${DNSID_TLOG_SOURCE:-../tlog}/witness
+    environment:
+      WITNESS_NAME: witness.registry.test
+    volumes:
+      - witness-data:/data
+      - ./dev/remote-tlog/state/log.vkey:/logs/log.vkey:ro
+      - ./dev/remote-tlog/state/index.vkey:/logs/index.vkey:ro
+      - ./dev/remote-tlog/state/witness.key:/run/secrets/witness_key:ro
+
+volumes:
+  tlog-data:
+  witness-data:

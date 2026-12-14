@@ -67,9 +67,9 @@ The server implements the DNSid protocol:
 - **Protocol surfaces**: signed `_dnsid` TXT records (`v`, `gi`, `ek`, `ku`, `lr`, `su`, `sg`), operational and entity key JWKS, status documents, and agent states from `PROVISIONING` through `ACTIVE`, `REVOKED` and `RETIRED`. See [Surface](docs/surface.md).
 - **Lifecycle API**: registration, cancellation, revocation, retirement and key rotation over HTTP, for managed agents.
 - **DNS publication**: records are published once the issuance entry is in the pending-entry journal, before it is appended to the log, and withdrawn after revocation or retirement; the `zonefile` plugin writes RFC 1035 master files for BIND, NSD, Knot or CoreDNS. The server does not run a resolver.
-- **Transparency log**: a C2SP tiled log (Tessera) of issuance, key rotation, revocation and retirement, fed by a pending-entry journal that is retried in the background. Back up the key material and `journal.db` together with the store.
+- **Transparency log**: a C2SP tiled log (local Tessera or a separate HTTP service) of issuance, key rotation, revocation and retirement, fed by a pending-entry journal that is retried in the background. Back up the key material and `journal.db` together with the store.
 - **Configuration**: one YAML file, strict: an unknown field, plugin or setting fails startup. See [Configuration](docs/configuration.md).
-- **Plugins**: store (`sqlite`), authentication (`anonymous`, `token`), entity signer (`file`), DNS (`memory`, `zonefile`), log (`tessera`) and events (`log`, `none`), each replaceable. See [Add a plugin](docs/plugins.md).
+- **Plugins**: store (`sqlite`), authentication (`anonymous`, `token`), entity signer (`file`), DNS (`memory`, `zonefile`), log (`tessera`, `remote`) and events (`log`, `none`), each replaceable. See [Add a plugin](docs/plugins.md).
 - **Security**: with no authenticator configured, `/v2` refuses every request; `anonymous` grants full access and is for local development; `token` uses separate admin and API tokens.
 - **Observability**: JSON or text logs, Prometheus metrics at `/metrics`, `/health` for liveness once the start checks pass, a version endpoint, and one event per lifecycle transition.
 
@@ -90,6 +90,8 @@ docker run --rm -p 127.0.0.1:8080:8080 \
 ```
 
 From source, pass `--config FILE` or set `DNSID_CONFIG`.
+
+For a separate HTTP tlog and witness from a sibling `../tlog` checkout, run `make up-remote CONFORMANCE=1`; see [the Compose instructions](docs/configuration.md#test-with-a-separate-tlog).
 
 ## Example
 
