@@ -46,11 +46,11 @@ func open(t *testing.T, path string) *sqlite.Store {
 }
 
 func TestMemoryStore(t *testing.T) {
-	storetest.Run(t, func() registry.Store { return open(t, sqlite.Memory) })
+	storetest.Run(t, func(t *testing.T) registry.Store { return open(t, sqlite.Memory) })
 }
 
 func TestFileStore(t *testing.T) {
-	storetest.Run(t, func() registry.Store {
+	storetest.Run(t, func(t *testing.T) registry.Store {
 		return open(t, filepath.Join(t.TempDir(), "registry.db"))
 	})
 }

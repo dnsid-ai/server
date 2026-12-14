@@ -40,8 +40,9 @@ var (
 )
 
 // Run runs the suite against the stores newStore returns. Each case gets a
-// fresh, empty store, so newStore must return one every time.
-func Run(t *testing.T, newStore func() registry.Store) {
+// fresh, empty store, so newStore must return a new one on every call and
+// close it when the t it is given ends.
+func Run(t *testing.T, newStore func(t *testing.T) registry.Store) {
 	t.Helper()
 	cases := []struct {
 		name string
@@ -86,7 +87,7 @@ func Run(t *testing.T, newStore func() registry.Store) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.run(t, newStore())
+			tc.run(t, newStore(t))
 		})
 	}
 }
@@ -726,42 +727,60 @@ func testAgentZone(t *testing.T, s registry.Store) {
 	assert.Empty(t, all[1].Zone, "an agent stored without a zone has none")
 }
 
-// testTransactionsSerialised is the guarantee the registry's activation
-// path rests on (slice 5's ISSUANCE entry): many transactions that each
-// read one agent, check it is PROVISIONING and move it to ACTIVE run one
-// after another, so exactly one finds it PROVISIONING and the agent
-// transitions once.
+// serialisedWindow is how long the first transaction waits for the second
+// to read before it writes. On a store without serialisation the second
+// transaction read within 112 ms (cold Postgres pool, -race, CPU
+// oversubscribed), so 1 s leaves room for a slower runner (#307).
+const serialisedWindow = time.Second
+
+// testTransactionsSerialised checks that of two transactions that read and
+// write one agent, the second reads only after the first commits, so
+// exactly one finds it PROVISIONING and the agent transitions once.
 func testTransactionsSerialised(t *testing.T, s registry.Store) {
+	ctx := context.Background()
 	a := agent("a.example.test")
 	require.NoError(t, a.Transition(dnsidlog.AgentStateProvisioning, t0))
-	require.NoError(t, s.CreateAgent(context.Background(), a))
+	require.NoError(t, s.CreateAgent(ctx, a))
 
 	errNotProvisioning := errors.New("not provisioning")
-	const callers = 16
-	results := make(chan error, callers)
-	start := make(chan struct{})
-	for range callers {
+	activate := func(tx registry.Store, got *registry.Agent) error {
+		if got.State != dnsidlog.AgentStateProvisioning {
+			return errNotProvisioning
+		}
+		if err := got.Transition(dnsidlog.AgentStateActive, t1); err != nil {
+			return err
+		}
+		return tx.UpdateAgent(ctx, got)
+	}
+	secondRead := make(chan struct{})
+	secondDone := make(chan error, 1)
+	secondStarted := false
+	errFirst := s.InTransaction(ctx, func(firstTx registry.Store) error {
+		firstGot, err := firstTx.GetAgent(ctx, a.FQDN)
+		if err != nil {
+			return err
+		}
+		secondStarted = true
 		go func() {
-			<-start // every caller is ready before any begins
-			results <- s.InTransaction(context.Background(), func(tx registry.Store) error {
-				got, err := tx.GetAgent(context.Background(), a.FQDN)
+			secondDone <- s.InTransaction(ctx, func(secondTx registry.Store) error {
+				secondGot, err := secondTx.GetAgent(ctx, a.FQDN)
+				close(secondRead)
 				if err != nil {
 					return err
 				}
-				if got.State != dnsidlog.AgentStateProvisioning {
-					return errNotProvisioning
-				}
-				if err := got.Transition(dnsidlog.AgentStateActive, t1); err != nil {
-					return err
-				}
-				return tx.UpdateAgent(context.Background(), got)
+				return activate(secondTx, secondGot)
 			})
 		}()
-	}
-	close(start)
+		select {
+		case <-secondRead:
+		case <-time.After(serialisedWindow):
+		}
+		return activate(firstTx, firstGot)
+	})
+	require.Truef(t, secondStarted, "first transaction ended before it read the agent: %v", errFirst)
+	errSecond := <-secondDone
 	won := 0
-	for range callers {
-		err := <-results
+	for _, err := range []error{errFirst, errSecond} {
 		if err == nil {
 			won++
 			continue
