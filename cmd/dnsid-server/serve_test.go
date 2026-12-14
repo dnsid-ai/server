@@ -43,6 +43,8 @@ import (
 	"github.com/dnsid-ai/server/components/auth/token"
 	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
 	signermemory "github.com/dnsid-ai/server/components/signer/memory"
+	"github.com/dnsid-ai/server/components/store/postgres"
+	"github.com/dnsid-ai/server/components/store/postgres/postgrestest"
 	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/config"
 	"github.com/dnsid-ai/server/registry"
@@ -208,6 +210,11 @@ func TestServeLogFormat(t *testing.T) {
 		require.Error(t, err)
 		assert.Equal(t, `log_format "xml" is not json or text`, err.Error())
 	})
+}
+
+// TestMain stops the Postgres container a test started, if one did.
+func TestMain(m *testing.M) {
+	os.Exit(postgrestest.Main(m))
 }
 
 func writeConfig(t *testing.T, doc string) string {
@@ -609,6 +616,33 @@ store:
 	cancel()
 	require.NoError(t, <-done)
 	assert.FileExists(t, dbPath)
+}
+
+// TestServeWithPostgresFile checks that a file selecting the postgres
+// store reaches health, with the store's schema created in its database.
+func TestServeWithPostgresFile(t *testing.T) {
+	connection := postgrestest.NewDatabase(t)
+	addr := freeAddr(t)
+	path := writeConfig(t, `
+listen: `+addr+`
+data: `+t.TempDir()+`
+zone: agents.example.test
+store:
+  name: postgres
+  config:
+    connection: '`+connection+`'
+`)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- newApp().Run(ctx, []string{"dnsid-server", "serve", "--config", path})
+	}()
+	waitHealthy(t, addr)
+	cancel()
+	require.NoError(t, <-done)
+	st, err := postgres.Open(context.Background(), connection)
+	require.NoError(t, err, "the schema serve created")
+	require.NoError(t, st.Close())
 }
 
 // TestSQLitePathDefaultsUnderData checks that a sqlite block without a
