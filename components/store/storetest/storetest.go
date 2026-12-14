@@ -831,7 +831,7 @@ func ended(t *testing.T, s registry.Store, a *registry.Agent) *registry.Agent {
 }
 
 // testNameReusedSameTime checks that of two agents at a name with the
-// same creation time, the one created last is current.
+// same creation time, the one stored last is current.
 func testNameReusedSameTime(t *testing.T, s registry.Store) {
 	// Each name's streams sort one way and the other, so neither order
 	// of stream IDs can stand in for the order of creation.
@@ -876,7 +876,7 @@ func testNameReused(t *testing.T, s registry.Store) {
 	require.Len(t, live, 2, "the live list shows a name once")
 	wantEqual(t, live[0], next)
 
-	// Once the new agent ends too, the name answers with the one created
+	// Once the new agent ends too, the name answers with the one stored
 	// last, and frees again.
 	require.NoError(t, next.Transition(dnsidlog.AgentStateActive, t1))
 	require.NoError(t, next.Transition(dnsidlog.AgentStateRetired, t1))
