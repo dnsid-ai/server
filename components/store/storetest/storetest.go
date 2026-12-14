@@ -78,6 +78,7 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"transactions on one agent are serialised", testTransactionsSerialised},
 		{"a name registers again once its agent ended", testNameReused},
 		{"a name registered again in the same second", testNameReusedSameTime},
+		{"a name registered again at an earlier time", testNameReusedEarlier},
 		{"a live agent holds its name", testLiveHoldsName},
 		{"update of an ended agent leaves the current one", testUpdateEnded},
 		{"a rolled-back reuse leaves both agents", testReuseRollsBack},
@@ -830,8 +831,7 @@ func ended(t *testing.T, s registry.Store, a *registry.Agent) *registry.Agent {
 }
 
 // testNameReusedSameTime checks that of two agents at a name with the
-// same creation time, the one created last is current, since the registry
-// records times to the second.
+// same creation time, the one created last is current.
 func testNameReusedSameTime(t *testing.T, s registry.Store) {
 	// Each name's streams sort one way and the other, so neither order
 	// of stream IDs can stand in for the order of creation.
@@ -847,6 +847,15 @@ func testNameReusedSameTime(t *testing.T, s registry.Store) {
 	live, err := s.ListAgents(context.Background(), registry.ListQuery{States: []dnsidlog.AgentState{dnsidlog.AgentStateProvisioning}})
 	require.NoError(t, err)
 	assert.Len(t, live, 2, "one live registration per name")
+}
+
+// testNameReusedEarlier checks that the agent stored last at a name is
+// current even when its creation time is earlier, as after a clock step.
+func testNameReusedEarlier(t *testing.T, s registry.Store) {
+	ended(t, s, registration(t, "a.example.test", "old", t1))
+	next := registration(t, "a.example.test", "new", t0)
+	require.NoError(t, s.CreateAgent(context.Background(), next))
+	wantEqual(t, mustGet(t, s, "a.example.test"), next)
 }
 
 // testNameReused checks that a name whose agent is REVOKED or RETIRED
