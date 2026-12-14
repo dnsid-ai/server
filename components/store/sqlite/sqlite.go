@@ -95,8 +95,8 @@ type Store struct {
 
 // Open opens the database at path, creating it and its schema when absent.
 // The path Memory opens an in-memory database. It returns an error wrapping
-// store.ErrMigrationFailed when the file's schema version is neither this
-// server's nor 1, or when the migration from 1 fails.
+// store.ErrMigrationFailed when the file's schema version is not 0, 1 or
+// this server's, or when creating or migrating the schema fails.
 func Open(path string) (*Store, error) {
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -131,22 +131,31 @@ DROP TABLE agents_v1;`
 
 // checkSchema creates the schema on a new database, migrates one at
 // version 1, and refuses any other version but schemaVersion.
-func checkSchema(ctx context.Context, db *sql.DB) (err error) {
+func checkSchema(ctx context.Context, db *sql.DB) error {
 	var version int
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	var ddl string
+	var script string
 	switch version {
 	case schemaVersion:
 		return nil
 	case 0:
-		ddl = schema
+		script = schema
 	case 1:
-		ddl = migrateV1
+		script = migrateV1
 	default:
 		return fmt.Errorf("%w: schema version %d, this server's is %d and it migrates only from 1", store.ErrMigrationFailed, version, schemaVersion)
 	}
+	if err := applySchema(ctx, db, script); err != nil {
+		return fmt.Errorf("%w: from version %d: %w", store.ErrMigrationFailed, version, err)
+	}
+	return nil
+}
+
+// applySchema runs script and sets the version to schemaVersion in one
+// transaction.
+func applySchema(ctx context.Context, db *sql.DB, script string) (err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -156,9 +165,9 @@ func checkSchema(ctx context.Context, db *sql.DB) (err error) {
 			_ = tx.Rollback()
 		}
 	}()
-	for _, q := range []string{ddl, fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)} {
+	for _, q := range []string{script, fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)} {
 		if _, err = tx.ExecContext(ctx, q); err != nil {
-			return fmt.Errorf("%w: from version %d: %w", store.ErrMigrationFailed, version, err)
+			return err
 		}
 	}
 	return tx.Commit()

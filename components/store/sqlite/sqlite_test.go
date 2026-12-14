@@ -217,6 +217,31 @@ func TestOpenMigratesVersion1(t *testing.T) {
 	assert.Equal(t, 2, version)
 }
 
+// TestOpenMigrationFailsWhole checks that a migration that cannot commit,
+// here because a reader holds the file, fails Open with ErrMigrationFailed
+// and leaves the file at version 1 for the next Open.
+func TestOpenMigrationFailsWhole(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "registry.db")
+	raw, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	raw.SetMaxOpenConns(1)
+	for _, q := range []string{schemaV1, `PRAGMA user_version = 1`} {
+		_, err := raw.Exec(q)
+		require.NoError(t, err, q)
+	}
+
+	reader, err := raw.Begin()
+	require.NoError(t, err)
+	var n int
+	require.NoError(t, reader.QueryRow(`SELECT count(*) FROM agents`).Scan(&n))
+	_, err = sqlite.Open(path)
+	require.ErrorIs(t, err, store.ErrMigrationFailed)
+	require.NoError(t, reader.Rollback())
+
+	open(t, path)
+}
+
 // TestCopyKeepsCurrent checks that a table copied in (fqdn, stream_id)
 // order, as a rebuild might copy it, keeps the agent stored last current.
 func TestCopyKeepsCurrent(t *testing.T) {
