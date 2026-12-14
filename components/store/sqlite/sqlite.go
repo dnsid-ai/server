@@ -47,10 +47,13 @@ type Config struct {
 	Path string `yaml:"path"`
 }
 
-// schema is the store's one schema, user_version 2. A change after the
-// first release brings a migration with it. An agent is one registration
-// of a name, so a name has any number of ended agents and at most one live
-// one, which the partial index enforces.
+// schemaVersion is the user_version of schema. Open migrates a database
+// at version 1, the first public one, and refuses any other.
+const schemaVersion = 2
+
+// schema is the store's schema at schemaVersion. An agent is one
+// registration of a name, so a name has any number of ended agents and at
+// most one live one, which the partial index enforces.
 const schema = `CREATE TABLE agents (
 	seq                INTEGER PRIMARY KEY,
 	fqdn               TEXT NOT NULL,
@@ -92,8 +95,8 @@ type Store struct {
 
 // Open opens the database at path, creating it and its schema when absent.
 // The path Memory opens an in-memory database. It returns an error wrapping
-// store.ErrMigrationFailed when the file's schema is not this server's, as
-// with a database an earlier build wrote.
+// store.ErrMigrationFailed when the file's schema version is neither this
+// server's nor 1, or when the migration from 1 fails.
 func Open(path string) (*Store, error) {
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -127,7 +130,7 @@ INSERT INTO agents (seq, ` + agentColumns + `) SELECT rowid, ` + agentColumns + 
 DROP TABLE agents_v1;`
 
 // checkSchema creates the schema on a new database, migrates one at
-// version 1, and refuses one at any other version but this server's.
+// version 1, and refuses any other version but schemaVersion.
 func checkSchema(ctx context.Context, db *sql.DB) (err error) {
 	var version int
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
@@ -135,14 +138,14 @@ func checkSchema(ctx context.Context, db *sql.DB) (err error) {
 	}
 	var ddl string
 	switch version {
-	case 2:
+	case schemaVersion:
 		return nil
 	case 0:
 		ddl = schema
 	case 1:
 		ddl = migrateV1
 	default:
-		return fmt.Errorf("%w: schema version %d, this server's is 2; a database from before the first release cannot be opened, remove it", store.ErrMigrationFailed, version)
+		return fmt.Errorf("%w: schema version %d, this server's is %d and it migrates only from 1", store.ErrMigrationFailed, version, schemaVersion)
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -153,14 +156,10 @@ func checkSchema(ctx context.Context, db *sql.DB) (err error) {
 			_ = tx.Rollback()
 		}
 	}()
-	if _, err = tx.ExecContext(ctx, ddl); err != nil {
-		if version == 1 {
-			return fmt.Errorf("%w: from version 1: %w", store.ErrMigrationFailed, err)
+	for _, q := range []string{ddl, fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)} {
+		if _, err = tx.ExecContext(ctx, q); err != nil {
+			return fmt.Errorf("%w: from version %d: %w", store.ErrMigrationFailed, version, err)
 		}
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `PRAGMA user_version = 2`); err != nil {
-		return err
 	}
 	return tx.Commit()
 }

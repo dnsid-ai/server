@@ -151,21 +151,28 @@ func TestOpenMigratesVersion1(t *testing.T) {
 		a.StreamID = stream
 		require.NoError(t, a.Revoke("cessationOfOperation", t0))
 		require.NoError(t, s.CreateAgent(ctx, a))
+		if stream == "zzz" {
+			require.NoError(t, s.CreateAgent(ctx, registry.NewAgent("c.example.test", t0)))
+		}
 	}
 	require.NoError(t, s.CreateAgent(ctx, registry.NewAgent("b.example.test", t0)))
 	require.NoError(t, s.Close())
 
-	// The version 1 file holds the same rows, stored in the same order.
+	// The version 1 file holds the same rows, stored in the same order,
+	// with a gap in the rowids where c.example.test was deleted.
 	path := filepath.Join(t.TempDir(), "registry.db")
 	db, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
 	db.SetMaxOpenConns(1)
+	_, err = db.Exec(schemaV1)
+	require.NoError(t, err)
+	_, err = db.Exec(`ATTACH DATABASE ? AS src`, src)
+	require.NoError(t, err)
 	const cols = `fqdn, zone, created_at, state, last_transition_at, revocation_reason, name, capabilities_url, operational_key, stream_id, chain_head`
 	for _, q := range []string{
-		schemaV1,
-		`ATTACH DATABASE '` + src + `' AS src`,
 		`INSERT INTO agents (` + cols + `) SELECT ` + cols + ` FROM src.agents ORDER BY seq`,
 		`DETACH DATABASE src`,
+		`DELETE FROM agents WHERE fqdn = 'c.example.test'`,
 		`PRAGMA user_version = 1`,
 	} {
 		_, err := db.Exec(q)
@@ -181,6 +188,23 @@ func TestOpenMigratesVersion1(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, all, 3, "every agent")
 
+	// Each row's seq is the rowid it had.
+	check, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = check.Close() })
+	rows, err := check.Query(`SELECT fqdn || '/' || stream_id, seq FROM agents`)
+	require.NoError(t, err)
+	seqs := map[string]int{}
+	for rows.Next() {
+		var row string
+		var seq int
+		require.NoError(t, rows.Scan(&row, &seq))
+		seqs[row] = seq
+	}
+	require.NoError(t, rows.Err())
+	require.NoError(t, rows.Close())
+	assert.Equal(t, map[string]int{"a.example.test/zzz": 1, "a.example.test/aaa": 3, "b.example.test/": 4}, seqs)
+
 	next := registry.NewAgent("a.example.test", t0.Add(-time.Hour))
 	next.StreamID = "new"
 	require.NoError(t, m.CreateAgent(ctx, next))
@@ -188,16 +212,13 @@ func TestOpenMigratesVersion1(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "new", got.StreamID, "a registration after the migration")
 
-	check, err := sql.Open("sqlite", path)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = check.Close() })
 	var version int
 	require.NoError(t, check.QueryRow(`PRAGMA user_version`).Scan(&version))
 	assert.Equal(t, 2, version)
 }
 
-// TestCopyKeepsCurrent checks that a table copied in primary-key order, as
-// a rebuild might copy it, keeps the agent stored last as the current one.
+// TestCopyKeepsCurrent checks that a table copied in (fqdn, stream_id)
+// order, as a rebuild might copy it, keeps the agent stored last current.
 func TestCopyKeepsCurrent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "registry.db")
 	s, err := sqlite.Open(path)
