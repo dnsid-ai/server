@@ -40,8 +40,8 @@ var (
 )
 
 // Run runs the suite against the stores newStore returns. Each case gets a
-// fresh, empty store, so newStore must return one every time, closing it
-// when the case's t ends.
+// fresh, empty store, so newStore must return a new one on every call and
+// close it when the t it is given ends.
 func Run(t *testing.T, newStore func(t *testing.T) registry.Store) {
 	t.Helper()
 	cases := []struct {
@@ -727,15 +727,15 @@ func testAgentZone(t *testing.T, s registry.Store) {
 	assert.Empty(t, all[1].Zone, "an agent stored without a zone has none")
 }
 
-// serialisedWindow is how long the first transaction waits for the second to read
-// before it writes. A store without serialisation let the second read within
-// 112 ms on a cold Postgres pool under -race with the CPU oversubscribed, so
-// 1 s leaves room for a slower runner (#307).
+// serialisedWindow is how long the first transaction waits for the second
+// to read before it writes. On a store without serialisation the second
+// transaction read within 112 ms (cold Postgres pool, -race, CPU
+// oversubscribed), so 1 s leaves room for a slower runner (#307).
 const serialisedWindow = time.Second
 
-// testTransactionsSerialised is the guarantee a transition rests on: of
-// two transactions that read and write one agent, the second reads only
-// after the first commits, so exactly one finds it PROVISIONING.
+// testTransactionsSerialised checks that of two transactions that read and
+// write one agent, the second reads only after the first commits, so
+// exactly one finds it PROVISIONING and the agent transitions once.
 func testTransactionsSerialised(t *testing.T, s registry.Store) {
 	ctx := context.Background()
 	a := agent("a.example.test")
@@ -754,9 +754,11 @@ func testTransactionsSerialised(t *testing.T, s registry.Store) {
 	}
 	secondRead := make(chan struct{})
 	secondDone := make(chan error, 1)
+	var firstReadErr error
 	errFirst := s.InTransaction(ctx, func(tx registry.Store) error {
 		got, err := tx.GetAgent(ctx, a.FQDN)
 		if err != nil {
+			firstReadErr = err
 			return err
 		}
 		go func() {
@@ -775,6 +777,7 @@ func testTransactionsSerialised(t *testing.T, s registry.Store) {
 		}
 		return activate(tx, got)
 	})
+	require.NoError(t, firstReadErr, "GetAgent in the first transaction")
 	errSecond := <-secondDone
 	won := 0
 	for _, err := range []error{errFirst, errSecond} {
