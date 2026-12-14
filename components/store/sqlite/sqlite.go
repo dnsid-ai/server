@@ -118,17 +118,30 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-// checkSchema creates the schema on a new database and refuses one at any
-// version but this server's.
+// migrateV1 brings a version 1 database, which had no seq, to version 2.
+// Each row's rowid becomes its seq, so the order it was stored in stays.
+const migrateV1 = `ALTER TABLE agents RENAME TO agents_v1;
+DROP INDEX agents_live;
+` + schema + `
+INSERT INTO agents (seq, ` + agentColumns + `) SELECT rowid, ` + agentColumns + ` FROM agents_v1;
+DROP TABLE agents_v1;`
+
+// checkSchema creates the schema on a new database, migrates one at
+// version 1, and refuses one at any other version but this server's.
 func checkSchema(ctx context.Context, db *sql.DB) (err error) {
 	var version int
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 2 {
+	var ddl string
+	switch version {
+	case 2:
 		return nil
-	}
-	if version != 0 {
+	case 0:
+		ddl = schema
+	case 1:
+		ddl = migrateV1
+	default:
 		return fmt.Errorf("%w: schema version %d, this server's is 2; a database from before the first release cannot be opened, remove it", store.ErrMigrationFailed, version)
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -140,7 +153,10 @@ func checkSchema(ctx context.Context, db *sql.DB) (err error) {
 			_ = tx.Rollback()
 		}
 	}()
-	if _, err = tx.ExecContext(ctx, schema); err != nil {
+	if _, err = tx.ExecContext(ctx, ddl); err != nil {
+		if version == 1 {
+			return fmt.Errorf("%w: from version 1: %w", store.ErrMigrationFailed, err)
+		}
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `PRAGMA user_version = 2`); err != nil {
