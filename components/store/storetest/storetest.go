@@ -835,7 +835,7 @@ func ended(t *testing.T, s registry.Store, a *registry.Agent) *registry.Agent {
 // same creation time, the one stored last is current.
 func testNameReusedSameTime(t *testing.T, s registry.Store) {
 	// Each name's streams sort one way and the other, so neither order
-	// of stream IDs can stand in for the order of creation.
+	// of stream IDs can stand in for the order of storing.
 	for name, streams := range map[string][2]string{"a.example.test": {"aaa", "zzz"}, "b.example.test": {"zzz", "aaa"}} {
 		ended(t, s, registration(t, name, streams[0], t0))
 		next := registration(t, name, streams[1], t0)
@@ -857,6 +857,11 @@ func testNameReusedEarlier(t *testing.T, s registry.Store) {
 	next := registration(t, "a.example.test", "new", t0)
 	require.NoError(t, s.CreateAgent(context.Background(), next))
 	wantEqual(t, mustGet(t, s, "a.example.test"), next)
+
+	// Once it ends too, the one stored last is still current.
+	require.NoError(t, next.Revoke("cessationOfOperation", t0))
+	require.NoError(t, s.UpdateAgent(context.Background(), next))
+	wantEqual(t, mustGet(t, s, "a.example.test"), next)
 }
 
 // testLiveBeforeEnded checks that a live agent stays current when an ended
@@ -864,9 +869,9 @@ func testNameReusedEarlier(t *testing.T, s registry.Store) {
 func testLiveBeforeEnded(t *testing.T, s registry.Store) {
 	live := registration(t, "a.example.test", "live", t0)
 	require.NoError(t, s.CreateAgent(context.Background(), live))
-	gone := registration(t, "a.example.test", "gone", t1)
-	require.NoError(t, gone.Revoke("cessationOfOperation", t1))
-	require.NoError(t, s.CreateAgent(context.Background(), gone))
+	revoked := registration(t, "a.example.test", "revoked", t1)
+	require.NoError(t, revoked.Revoke("cessationOfOperation", t1))
+	require.NoError(t, s.CreateAgent(context.Background(), revoked))
 	wantEqual(t, mustGet(t, s, "a.example.test"), live)
 }
 

@@ -47,11 +47,12 @@ type Config struct {
 	Path string `yaml:"path"`
 }
 
-// schema is the store's one schema, user_version 1. A change after the
+// schema is the store's one schema, user_version 2. A change after the
 // first release brings a migration with it. An agent is one registration
 // of a name, so a name has any number of ended agents and at most one live
 // one, which the partial index enforces.
 const schema = `CREATE TABLE agents (
+	seq                INTEGER PRIMARY KEY,
 	fqdn               TEXT NOT NULL,
 	zone               TEXT NOT NULL,
 	created_at         INTEGER NOT NULL,
@@ -63,7 +64,7 @@ const schema = `CREATE TABLE agents (
 	operational_key    TEXT NOT NULL,
 	stream_id          TEXT NOT NULL,
 	chain_head         TEXT,
-	PRIMARY KEY (fqdn, stream_id)
+	UNIQUE (fqdn, stream_id)
 );
 CREATE UNIQUE INDEX agents_live ON agents (fqdn) WHERE ` + live + `;`
 
@@ -71,9 +72,9 @@ CREATE UNIQUE INDEX agents_live ON agents (fqdn) WHERE ` + live + `;`
 const live = `state NOT IN ('REVOKED', 'RETIRED')`
 
 // current orders the agents at one name with the one GetAgent returns
-// first: the live one, else the one stored last, so neither a clock that
-// steps back nor rows copied out of order can hide a live agent.
-const current = `ORDER BY ` + live + ` DESC, rowid DESC`
+// first: the live one, else the one stored last by seq, which a copy of
+// the table keeps where a rowid would not.
+const current = `ORDER BY ` + live + ` DESC, seq DESC`
 
 // Store is a registry.Store on one SQLite database.
 //
@@ -124,11 +125,11 @@ func checkSchema(ctx context.Context, db *sql.DB) (err error) {
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 1 {
+	if version == 2 {
 		return nil
 	}
 	if version != 0 {
-		return fmt.Errorf("%w: schema version %d, this server's is 1; a database from before the first release cannot be opened, remove it", store.ErrMigrationFailed, version)
+		return fmt.Errorf("%w: schema version %d, this server's is 2; a database from before the first release cannot be opened, remove it", store.ErrMigrationFailed, version)
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -142,7 +143,7 @@ func checkSchema(ctx context.Context, db *sql.DB) (err error) {
 	if _, err = tx.ExecContext(ctx, schema); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `PRAGMA user_version = 1`); err != nil {
+	if _, err = tx.ExecContext(ctx, `PRAGMA user_version = 2`); err != nil {
 		return err
 	}
 	return tx.Commit()

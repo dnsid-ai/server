@@ -108,18 +108,49 @@ func TestTimesSortInSQL(t *testing.T) {
 }
 
 // TestOpenRefusesOtherSchema: a file at a schema version not this
-// server's, such as one an earlier build wrote, fails Open.
+// server's, such as version 1, which had no seq column, fails Open.
 func TestOpenRefusesOtherSchema(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "registry.db")
 	db, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
-	_, err = db.Exec(`PRAGMA user_version = 9`)
+	_, err = db.Exec(`PRAGMA user_version = 1`)
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 
 	_, err = sqlite.Open(path)
 	require.ErrorIs(t, err, store.ErrMigrationFailed)
 	assert.ErrorContains(t, err, path)
+}
+
+// TestCopyKeepsCurrent checks that a table copied in primary-key order, as
+// a rebuild might copy it, keeps the agent stored last as the current one.
+func TestCopyKeepsCurrent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "registry.db")
+	s, err := sqlite.Open(path)
+	require.NoError(t, err)
+	for _, stream := range []string{"zzz", "aaa"} {
+		a := registry.NewAgent("a.example.test", t0)
+		a.StreamID = stream
+		require.NoError(t, a.Revoke("cessationOfOperation", t0))
+		require.NoError(t, s.CreateAgent(context.Background(), a))
+	}
+	require.NoError(t, s.Close())
+
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	for _, q := range []string{
+		`CREATE TABLE copied AS SELECT * FROM agents ORDER BY fqdn, stream_id`,
+		`DROP TABLE agents`,
+		`ALTER TABLE copied RENAME TO agents`,
+	} {
+		_, err := db.Exec(q)
+		require.NoError(t, err, q)
+	}
+	require.NoError(t, db.Close())
+
+	got, err := open(t, path).GetAgent(context.Background(), "a.example.test")
+	require.NoError(t, err)
+	assert.Equal(t, "aaa", got.StreamID, "the agent stored last")
 }
 
 // TestMemoryStoresAreSeparate checks that two Memory stores do not share a
