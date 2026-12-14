@@ -754,30 +754,30 @@ func testTransactionsSerialised(t *testing.T, s registry.Store) {
 	}
 	secondRead := make(chan struct{})
 	secondDone := make(chan error, 1)
-	var firstReadErr error
-	errFirst := s.InTransaction(ctx, func(tx registry.Store) error {
-		got, err := tx.GetAgent(ctx, a.FQDN)
+	secondStarted := false
+	errFirst := s.InTransaction(ctx, func(firstTx registry.Store) error {
+		firstGot, err := firstTx.GetAgent(ctx, a.FQDN)
 		if err != nil {
-			firstReadErr = err
 			return err
 		}
+		secondStarted = true
 		go func() {
-			secondDone <- s.InTransaction(ctx, func(tx registry.Store) error {
-				got, err := tx.GetAgent(ctx, a.FQDN)
+			secondDone <- s.InTransaction(ctx, func(secondTx registry.Store) error {
+				secondGot, err := secondTx.GetAgent(ctx, a.FQDN)
 				close(secondRead)
 				if err != nil {
 					return err
 				}
-				return activate(tx, got)
+				return activate(secondTx, secondGot)
 			})
 		}()
 		select {
 		case <-secondRead:
 		case <-time.After(serialisedWindow):
 		}
-		return activate(tx, got)
+		return activate(firstTx, firstGot)
 	})
-	require.NoError(t, firstReadErr, "GetAgent in the first transaction")
+	require.Truef(t, secondStarted, "first transaction ended before it read the agent: %v", errFirst)
 	errSecond := <-secondDone
 	won := 0
 	for _, err := range []error{errFirst, errSecond} {
