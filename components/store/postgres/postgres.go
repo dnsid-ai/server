@@ -39,7 +39,7 @@ import (
 // composition root decodes the block into it and passes Connection to Open.
 type Config struct {
 	// Connection is the database to open, as a libpq connection string or
-	// URL. It is required, and never logged.
+	// URL. It is required. No log line or error repeats its password.
 	Connection string `yaml:"connection"`
 }
 
@@ -94,7 +94,7 @@ type Store struct {
 // Open connects to the database connection names and creates the schema
 // when the database has none. It returns an error wrapping
 // store.ErrMigrationFailed when the schema is at another version or
-// cannot be created. No error carries the connection string.
+// cannot be created. No error repeats the password.
 func Open(ctx context.Context, connection string) (*Store, error) {
 	if connection == "" {
 		return nil, errors.New("postgres: connection is required")

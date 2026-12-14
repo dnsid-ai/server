@@ -187,7 +187,7 @@ store:
 
 A file with no `store` block runs sqlite on `registry.db` under `data`. This differs from the no-file profile on purpose: a file means a deployment, and a deployment keeps its store.
 
-The `postgres` plugin keeps the agents in a Postgres database, so the state can be replicated and backed up apart from the server's volume; the journal, the keys and the log stay under `data`. At its first start on an empty database it creates its tables, `agents` and `metastate`, and refuses a database whose schema is at another version. Run one server against a database: nothing enforces it yet (#276). The connection string follows libpq's: a value it leaves out, the password included, comes from the `PG*` environment variables or `~/.pgpass`, so the file need not hold the password:
+The `postgres` plugin keeps the agents in a Postgres database, so you can replicate and back them up apart from the server's volume. The journal, the keys and the log stay under `data`. At its first start on an empty database it creates its tables, `agents` and `metastate`, and refuses a database whose schema is at another version. Run only one server against a database; the store does not enforce this (#276). The connection string follows libpq's: a value it leaves out, the password included, comes from the `PG*` environment variables or `~/.pgpass`, so the file need not hold the password:
 
 ```yaml
 store:
@@ -196,7 +196,7 @@ store:
     connection: postgres://dnsid@db.example.test:5432/dnsid?sslmode=verify-full   # PGPASSWORD holds the password
 ```
 
-The server never logs the connection string.
+An error that names the database, such as a failed connection, gives its user and database, never the password.
 
 A store written before #194 is not supported. Its chain heads lack `entry_hash` and `ts`, so the status route answers an empty `entry_hash` for them; nothing refuses the store at start.
 

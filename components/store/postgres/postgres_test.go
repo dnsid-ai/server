@@ -167,9 +167,9 @@ func TestOpenSchemaFailsWhole(t *testing.T) {
 	assert.False(t, metastate.Valid, "metastate after a failed Open")
 }
 
-// TestOpenHidesConnection checks that a failed Open does not repeat the
-// connection string, which can hold a password.
-func TestOpenHidesConnection(t *testing.T) {
+// TestOpenHidesPassword checks that a failed Open does not repeat the
+// password the connection string holds.
+func TestOpenHidesPassword(t *testing.T) {
 	const secret = "s3cret-password"
 	_, err := postgres.Open(context.Background(), "postgres://postgres:"+secret+"@127.0.0.1:1/postgres?sslmode=disable&connect_timeout=1")
 	require.Error(t, err)
