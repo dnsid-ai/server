@@ -71,8 +71,9 @@ CREATE UNIQUE INDEX agents_live ON agents (fqdn) WHERE ` + live + `;`
 const live = `state NOT IN ('REVOKED', 'RETIRED')`
 
 // current orders the agents at one name with the one GetAgent returns
-// first, the one stored last, so a clock that steps back cannot hide it.
-const current = `ORDER BY rowid DESC`
+// first: the live one, else the one stored last, so neither a clock that
+// steps back nor rows copied out of order can hide a live agent.
+const current = `ORDER BY ` + live + ` DESC, rowid DESC`
 
 // Store is a registry.Store on one SQLite database.
 //

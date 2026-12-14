@@ -79,6 +79,7 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"a name registers again once its agent ended", testNameReused},
 		{"a name registered again in the same second", testNameReusedSameTime},
 		{"a name registered again at an earlier time", testNameReusedEarlier},
+		{"a live agent stored before an ended one", testLiveBeforeEnded},
 		{"a live agent holds its name", testLiveHoldsName},
 		{"update of an ended agent leaves the current one", testUpdateEnded},
 		{"a rolled-back reuse leaves both agents", testReuseRollsBack},
@@ -856,6 +857,17 @@ func testNameReusedEarlier(t *testing.T, s registry.Store) {
 	next := registration(t, "a.example.test", "new", t0)
 	require.NoError(t, s.CreateAgent(context.Background(), next))
 	wantEqual(t, mustGet(t, s, "a.example.test"), next)
+}
+
+// testLiveBeforeEnded checks that a live agent stays current when an ended
+// one at its name was stored after it, as a table copied out of order leaves.
+func testLiveBeforeEnded(t *testing.T, s registry.Store) {
+	live := registration(t, "a.example.test", "live", t0)
+	require.NoError(t, s.CreateAgent(context.Background(), live))
+	gone := registration(t, "a.example.test", "gone", t1)
+	require.NoError(t, gone.Revoke("cessationOfOperation", t1))
+	require.NoError(t, s.CreateAgent(context.Background(), gone))
+	wantEqual(t, mustGet(t, s, "a.example.test"), live)
 }
 
 // testNameReused checks that a name whose agent is REVOKED or RETIRED
