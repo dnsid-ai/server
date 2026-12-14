@@ -37,10 +37,9 @@ var ErrAgentNotFound = errors.New("registry: agent not found")
 // An agent is one registration of a name, identified by its FQDN and its
 // StreamID. A name has at most one live agent, one that is neither
 // REVOKED nor RETIRED, and any number of ended ones, which the store keeps
-// as they were. A lookup by name finds the current agent, the one with
-// the latest CreatedAt, and of two with the same CreatedAt the one stored
-// last: a name is registered again only once its agent ended, so that is
-// the live one when there is one.
+// as they were. A lookup by name finds the current agent: the live one
+// when there is one, otherwise the one stored last, whatever their
+// CreatedAt.
 //
 // An FQDN is compared exactly: the registry normalises a name before it
 // reaches the store. A store never keeps or hands out a caller's *Agent:

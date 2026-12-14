@@ -78,6 +78,8 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"transactions on one agent are serialised", testTransactionsSerialised},
 		{"a name registers again once its agent ended", testNameReused},
 		{"a name registered again in the same second", testNameReusedSameTime},
+		{"a name registered again at an earlier time", testNameReusedEarlier},
+		{"a live agent stored before an ended one", testLiveBeforeEnded},
 		{"a live agent holds its name", testLiveHoldsName},
 		{"update of an ended agent leaves the current one", testUpdateEnded},
 		{"a rolled-back reuse leaves both agents", testReuseRollsBack},
@@ -830,11 +832,10 @@ func ended(t *testing.T, s registry.Store, a *registry.Agent) *registry.Agent {
 }
 
 // testNameReusedSameTime checks that of two agents at a name with the
-// same creation time, the one created last is current, since the registry
-// records times to the second.
+// same creation time, the one stored last is current.
 func testNameReusedSameTime(t *testing.T, s registry.Store) {
 	// Each name's streams sort one way and the other, so neither order
-	// of stream IDs can stand in for the order of creation.
+	// of stream IDs can stand in for the order of storing.
 	for name, streams := range map[string][2]string{"a.example.test": {"aaa", "zzz"}, "b.example.test": {"zzz", "aaa"}} {
 		ended(t, s, registration(t, name, streams[0], t0))
 		next := registration(t, name, streams[1], t0)
@@ -847,6 +848,31 @@ func testNameReusedSameTime(t *testing.T, s registry.Store) {
 	live, err := s.ListAgents(context.Background(), registry.ListQuery{States: []dnsidlog.AgentState{dnsidlog.AgentStateProvisioning}})
 	require.NoError(t, err)
 	assert.Len(t, live, 2, "one live registration per name")
+}
+
+// testNameReusedEarlier checks that the agent stored last at a name is
+// current even when its creation time is earlier, as after a clock step.
+func testNameReusedEarlier(t *testing.T, s registry.Store) {
+	ended(t, s, registration(t, "a.example.test", "old", t1))
+	next := registration(t, "a.example.test", "new", t0)
+	require.NoError(t, s.CreateAgent(context.Background(), next))
+	wantEqual(t, mustGet(t, s, "a.example.test"), next)
+
+	// Once it ends too, the one stored last is still current.
+	require.NoError(t, next.Revoke("cessationOfOperation", t0))
+	require.NoError(t, s.UpdateAgent(context.Background(), next))
+	wantEqual(t, mustGet(t, s, "a.example.test"), next)
+}
+
+// testLiveBeforeEnded checks that a live agent stays current when an ended
+// one at its name was stored after it, as a table copied out of order leaves.
+func testLiveBeforeEnded(t *testing.T, s registry.Store) {
+	live := registration(t, "a.example.test", "live", t0)
+	require.NoError(t, s.CreateAgent(context.Background(), live))
+	revoked := registration(t, "a.example.test", "revoked", t1)
+	require.NoError(t, revoked.Revoke("cessationOfOperation", t1))
+	require.NoError(t, s.CreateAgent(context.Background(), revoked))
+	wantEqual(t, mustGet(t, s, "a.example.test"), live)
 }
 
 // testNameReused checks that a name whose agent is REVOKED or RETIRED
@@ -867,7 +893,7 @@ func testNameReused(t *testing.T, s registry.Store) {
 	require.Len(t, live, 2, "the live list shows a name once")
 	wantEqual(t, live[0], next)
 
-	// Once the new agent ends too, the name answers with the one created
+	// Once the new agent ends too, the name answers with the one stored
 	// last, and frees again.
 	require.NoError(t, next.Transition(dnsidlog.AgentStateActive, t1))
 	require.NoError(t, next.Transition(dnsidlog.AgentStateRetired, t1))
