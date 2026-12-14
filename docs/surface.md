@@ -72,7 +72,7 @@ Each replaceable part is an interface defined in the package that consumes it, w
 
 | Replaceable part | Consumed by | Default plugin | Also here |
 |---|---|---|---|
-| `Store` | `registry` | SQLite at `:memory:` | SQLite on a file under `/data` |
+| `Store` | `registry` | SQLite at `:memory:` | SQLite on a file under `/data`; `postgres`: a Postgres database the `connection` key names |
 | `DNSProvider` | `registry` | memory: holds the configured zone and any the `dns` block lists, where nothing resolves them | `zonefile`: a zone file per zone for CoreDNS, BIND, NSD or Knot to serve, meant for local testing; Route 53, Name.com |
 | `Authenticator` | `server` | none: every `/v2` request is refused; the local profile selects anonymous | `token`: an admin and a user token in files under the data directory |
 | `EntitySigner` for the entity key | `registry` | `file`: an Ed25519 private JWK in a file under the data directory, generated on first start | none; the local profile alone generates a fresh key per start, and no file can select it |

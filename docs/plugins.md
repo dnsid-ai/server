@@ -118,7 +118,7 @@ var c postgres.Config
 if err := file.Store.Decode(&c); err != nil {
 	return err
 }
-st, err := postgres.Open(c.DSN)
+st, err := postgres.Open(ctx, c.Connection)
 // ...
 handler := server.New(server.Deps{ /* st, once Deps carries the store */ })
 

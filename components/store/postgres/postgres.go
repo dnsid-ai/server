@@ -43,14 +43,11 @@ type Config struct {
 	Connection string `yaml:"connection"`
 }
 
-// schemaVersion is the version schema writes to the metastate table.
+// schemaVersion is the version createSchema records in the metastate table.
 const schemaVersion = 1
 
-// schema is the store's schema at schemaVersion. An agent is one
-// registration of a name, so a name has any number of ended agents and at
-// most one live one, which the partial index enforces. FQDNs and stream
-// IDs compare bytewise, as the sqlite store's do, whatever the database's
-// collation.
+// schema is the store's schema at schemaVersion. A name has any number of
+// ended agents and at most one live one, which the partial index enforces.
 const schema = `CREATE TABLE agents (
 	seq                BIGINT GENERATED ALWAYS AS IDENTITY,
 	fqdn               TEXT COLLATE "C" NOT NULL,
@@ -70,8 +67,7 @@ CREATE UNIQUE INDEX agents_live ON agents (fqdn) WHERE ` + live + `;
 CREATE TABLE metastate (
 	k TEXT PRIMARY KEY,
 	v JSONB NOT NULL
-);
-INSERT INTO metastate (k, v) VALUES ('schema', '{"version": 1}');`
+);`
 
 // live is true for an agent that is neither REVOKED nor RETIRED.
 const live = `state NOT IN ('REVOKED', 'RETIRED')`
@@ -147,7 +143,7 @@ func checkSchema(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// createSchema runs schema in one transaction.
+// createSchema runs schema and records schemaVersion in one transaction.
 func createSchema(ctx context.Context, db *sql.DB) (err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -161,32 +157,35 @@ func createSchema(ctx context.Context, db *sql.DB) (err error) {
 	if _, err = tx.ExecContext(ctx, schema); err != nil {
 		return err
 	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO metastate (k, v) VALUES ('schema', jsonb_build_object('version', $1::int))`, schemaVersion); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
 // CreateAgent implements registry.Store.
 func (s *Store) CreateAgent(ctx context.Context, a *registry.Agent) error {
-	return agents{s.db, ""}.create(ctx, a)
+	return agents{s.db, noLock}.create(ctx, a)
 }
 
 // GetAgent implements registry.Store.
 func (s *Store) GetAgent(ctx context.Context, fqdn string) (*registry.Agent, error) {
-	return agents{s.db, ""}.get(ctx, fqdn)
+	return agents{s.db, noLock}.get(ctx, fqdn)
 }
 
 // UpdateAgent implements registry.Store.
 func (s *Store) UpdateAgent(ctx context.Context, a *registry.Agent) error {
-	return agents{s.db, ""}.update(ctx, a)
+	return agents{s.db, noLock}.update(ctx, a)
 }
 
 // DeleteAgent implements registry.Store.
 func (s *Store) DeleteAgent(ctx context.Context, fqdn, streamID string) error {
-	return agents{s.db, ""}.delete(ctx, fqdn, streamID)
+	return agents{s.db, noLock}.delete(ctx, fqdn, streamID)
 }
 
 // ListAgents implements registry.Store.
 func (s *Store) ListAgents(ctx context.Context, q registry.ListQuery) ([]*registry.Agent, error) {
-	return agents{s.db, ""}.list(ctx, q)
+	return agents{s.db, noLock}.list(ctx, q)
 }
 
 // InTransaction implements registry.Store. The transaction rolls back when
@@ -202,7 +201,7 @@ func (s *Store) InTransaction(ctx context.Context, fn func(tx registry.Store) er
 			_ = sqlTx.Rollback()
 		}
 	}()
-	if err := fn(&tx{agents{sqlTx, ` FOR UPDATE`}}); err != nil {
+	if err := fn(&tx{agents{sqlTx, lockRow}}); err != nil {
 		return err
 	}
 	// database/sql rolls the transaction back on its own once ctx ends;
@@ -257,8 +256,15 @@ type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// agents is the agents table over the database or a transaction. lock
-// ends get's query: FOR UPDATE in a transaction, nothing outside one.
+// lockRow ends get's query inside a transaction, so the row it reads
+// stays the transaction's until it ends.
+const lockRow = ` FOR UPDATE`
+
+// noLock ends get's query outside a transaction.
+const noLock = ``
+
+// agents is the agents table over the database or a transaction, whose
+// get ends in lock.
 type agents struct {
 	q    querier
 	lock string
