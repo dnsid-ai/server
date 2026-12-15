@@ -31,6 +31,8 @@
 # runner's resolver, so the spec suite and SDK-managed key rotation run
 # too; the other profiles publish into the memory provider, which no resolver
 # serves, so they run the reference suites with SDK-managed rotation skipped.
+# DNSID_CONFORMANCE_DOCKER_ARGS adds docker run arguments, split on spaces,
+# such as a host the container must reach.
 # CI runs each way, so every profile is exercised.
 
 set -euo pipefail
@@ -61,6 +63,8 @@ if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
   logs() { docker compose logs --no-color; }
 else
   run_args=(-d --rm --name "$NAME" -p "$PORT:8080")
+  read -r -a extra <<<"${DNSID_CONFORMANCE_DOCKER_ARGS:-}"
+  run_args+=(${extra[@]+"${extra[@]}"})
   if [ -n "${DNSID_CONFORMANCE_CONFIG:-}" ]; then
     config="$(cd "$(dirname "$DNSID_CONFORMANCE_CONFIG")" && pwd)/$(basename "$DNSID_CONFORMANCE_CONFIG")"
     run_args+=(-v "$config:/etc/dnsid/config.yaml:ro" -e DNSID_CONFIG=/etc/dnsid/config.yaml)

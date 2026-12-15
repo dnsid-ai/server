@@ -14,6 +14,22 @@ permissions:
 jobs:
   conformance:
     runs-on: ubuntu-latest
+    # The postgres profile's database; the server's container reaches it
+    # on the runner as host.docker.internal.
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        # The health check's values are those of GitHub's example in
+        # "Creating PostgreSQL service containers".
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -51,9 +67,10 @@ jobs:
 
       # Once per profile: the local profile with no configuration file,
       # SQLite at :memory:; a file selecting the sqlite block on a path
-      # under the /data volume; and the compose stack, the server with the
+      # under the /data volume; a file selecting the postgres block on the
+      # job's service; and the compose stack, the server with the
       # zonefile plugin writing under the volume and CoreDNS serving the
-      # files, as a developer runs it with make up. The first two publish
+      # files, as a developer runs it with make up. The first three publish
       # into the memory provider, which no resolver serves, so they run the
       # reference suites with SDK-managed rotation skipped; the compose stack
       # also runs the spec suite and SDK-managed key rotation, with CoreDNS
@@ -67,6 +84,14 @@ jobs:
           DNSID_CONFORMANCE_CONFIG: .github/conformance/sqlite.yaml
           DNSID_CONFORMANCE_ZONE: agents.example.test
         run: scripts/conformance-image.sh dnsid-server:dev bin/conformance-report-sqlite.md
+
+      - name: Run every suite against the image, postgres
+        if: always()
+        env:
+          DNSID_CONFORMANCE_CONFIG: .github/conformance/postgres.yaml
+          DNSID_CONFORMANCE_ZONE: agents.example.test
+          DNSID_CONFORMANCE_DOCKER_ARGS: --add-host=host.docker.internal:host-gateway
+        run: scripts/conformance-image.sh dnsid-server:dev bin/conformance-report-postgres.md
 
       - name: Run every suite against the compose stack, zonefile and CoreDNS
         if: always()
@@ -91,7 +116,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           MARKER: "<!-- dnsid-conformance-report -->"
         run: |
-          scripts/conformance-comment.sh bin local sqlite zonefile > comment.md
+          scripts/conformance-comment.sh bin local sqlite postgres zonefile > comment.md
           id="$(gh api "repos/${REPO}/issues/${PR}/comments" --paginate \
             --jq "[.[] | select(.body | startswith(\"${MARKER}\"))][0].id // empty")"
           if [ -n "$id" ]; then

@@ -31,8 +31,8 @@ var ErrAgentNotFound = errors.New("registry: agent not found")
 
 // Store is the registry's persistence, defined here because the registry
 // is its consumer. It holds agents and groups writes into transactions.
-// The sqlite package implements it, and storetest.Run is the contract any
-// implementation must pass.
+// The sqlite and postgres packages implement it, and storetest.Run is the
+// contract any implementation must pass.
 //
 // An agent is one registration of a name, identified by its FQDN and its
 // StreamID. A name has at most one live agent, one that is neither

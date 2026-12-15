@@ -77,6 +77,7 @@ func Run(t *testing.T, newStore func(t *testing.T) registry.Store) {
 		{"agent keeps its stream", testAgentStream},
 		{"agent keeps its chain head", testAgentHead},
 		{"transactions on one agent are serialised", testTransactionsSerialised},
+		{"a transaction waiting on a deleted agent reads what remains", testWaiterAfterDelete},
 		{"a name registers again once its agent ended", testNameReused},
 		{"a name registered again in the same second", testNameReusedSameTime},
 		{"a name registered again at an earlier time", testNameReusedEarlier},
@@ -676,12 +677,12 @@ func testAgentFields(t *testing.T, s registry.Store) {
 }
 
 // testAgentCreatedAt checks that the creation time is its own column: it
-// round-trips to the nanosecond apart from the transition time, since the
-// ISSUANCE entry is rebuilt from it, and survives an update that moves
-// the agent on.
+// round-trips to the microsecond, the finest a Postgres timestamp keeps,
+// apart from the transition time, since the ISSUANCE entry is rebuilt from
+// it, and survives an update that moves the agent on.
 func testAgentCreatedAt(t *testing.T, s registry.Store) {
 	want := agent("a.example.test")
-	want.CreatedAt = t0.Add(-time.Hour - time.Second/2 - time.Nanosecond)
+	want.CreatedAt = t0.Add(-time.Hour - time.Second/2 - time.Microsecond)
 	require.NoError(t, s.CreateAgent(context.Background(), want))
 	wantEqual(t, mustGet(t, s, want.FQDN), want)
 
@@ -790,6 +791,40 @@ func testTransactionsSerialised(t *testing.T, s registry.Store) {
 	assert.Equal(t, 1, won, "transactions that found the agent PROVISIONING")
 	got := mustGet(t, s, a.FQDN)
 	assert.Equal(t, dnsidlog.AgentStateActive, got.State)
+}
+
+// testWaiterAfterDelete checks that a transaction reading a name while
+// another deletes its live agent reads after the delete commits, and so
+// finds the ended agent left at the name.
+func testWaiterAfterDelete(t *testing.T, s registry.Store) {
+	ctx := context.Background()
+	old := ended(t, s, registration(t, "a.example.test", "old", t0))
+	live := registration(t, "a.example.test", "live", t1)
+	require.NoError(t, s.CreateAgent(ctx, live))
+
+	secondRead := make(chan struct{})
+	secondDone := make(chan error, 1)
+	var secondGot *registry.Agent
+	require.NoError(t, s.InTransaction(ctx, func(firstTx registry.Store) error {
+		if _, err := firstTx.GetAgent(ctx, live.FQDN); err != nil {
+			return err
+		}
+		go func() {
+			secondDone <- s.InTransaction(ctx, func(secondTx registry.Store) error {
+				var err error
+				secondGot, err = secondTx.GetAgent(ctx, live.FQDN)
+				close(secondRead)
+				return err
+			})
+		}()
+		select {
+		case <-secondRead:
+		case <-time.After(serialisedWindow):
+		}
+		return firstTx.DeleteAgent(ctx, live.FQDN, live.StreamID)
+	}))
+	require.NoError(t, <-secondDone, "GetAgent in the waiting transaction")
+	wantEqual(t, secondGot, old)
 }
 
 // testAgentHead checks that the agent's chain head round-trips as a

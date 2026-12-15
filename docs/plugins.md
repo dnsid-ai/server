@@ -39,7 +39,7 @@ type Config struct {
 - A plugin with no settings still exports the struct, empty, so that a key under its block is refused like any other.
 - Use lowercase keys with underscores: `path`, `hosted_zone_id`, `busy_timeout`.
 - Make the zero value mean the default, and state the default in the field's comment. Add the block to [Configuration](configuration.md) in the same pull request.
-- A secret never goes in the file. A client library with its own credential chain, such as the AWS SDK, gets no field at all; a plugin that needs a credential of its own takes the path of a file holding it, as the signer's `path` does.
+- A secret never goes in the file. A client library with its own credential chain, such as the AWS SDK or the `postgres` store's driver reading `PGPASSWORD`, gets no field for it; a plugin that needs a credential of its own takes the path of a file holding it, as the signer's `path` does.
 - Do not import a YAML library. The `config` package reads the struct's tags, and it is the one package that imports YAML.
 
 The package's constructor takes ordinary arguments, as `sqlite.Open(path)` does, and never the `Config` struct. The table entry in `main` turns one into the other, which keeps the package usable by a program that never reads a file. A plugin that warns the operator at start logs the warning from its `ApplyLogger` method, as the memory DNS provider and the anonymous authenticator do.
@@ -50,10 +50,11 @@ Each part has a table in `cmd/dnsid-server/plugins.go` from name to constructor.
 
 ```go
 var stores = map[string]storeConstructor{
-	"sqlite": openSQLite,
+	"postgres": openPostgres,
+	"sqlite":   openSQLite,
 }
 
-func openSQLite(plugin config.Plugin, dataDir string) (store, error) {
+func openSQLite(_ context.Context, plugin config.Plugin, dataDir string) (store, error) {
 	var c sqlite.Config
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
@@ -64,7 +65,7 @@ func openSQLite(plugin config.Plugin, dataDir string) (store, error) {
 
 The `Decode` method refuses a key the struct does not declare, so a misspelt setting fails the start with the key named. The error for an unknown name lists the table's keys, so the entry is all a new name needs.
 
-A store constructor returns the part's interface plus `io.Closer`. The `serve` command closes the plugin on shutdown, and the compiler refuses an entry whose store cannot be closed, so a connection pool or file handle is never leaked by omission. The table requires `Close` and `registry.Store` does not, because the registry never owns the store's lifecycle and a transaction handle must not carry a `Close`. A plugin with nothing to release satisfies it with one line:
+A store constructor also takes the `serve` command's context, which bounds opening the store, such as `postgres` connecting to its database. It returns the part's interface plus `io.Closer`. The `serve` command closes the plugin on shutdown, and the compiler refuses an entry whose store cannot be closed, so a connection pool or file handle is never leaked by omission. The table requires `Close` and `registry.Store` does not, because the registry never owns the store's lifecycle and a transaction handle must not carry a `Close`. A plugin with nothing to release satisfies it with one line:
 
 ```go
 func (s *Store) Close() error { return nil }
@@ -82,7 +83,7 @@ The name is the operator's contract with the plugin. Keep it lowercase, short an
 
 ## Log through the server's logger
 
-If the plugin logs, or holds state that might need to, implement `ApplyLogger(*slog.Logger)`, the `LoggerApplier` hook in `components/hooks.go`. That file holds the optional hooks a plugin of any part can implement; a plugin satisfies one without importing it. Before the server starts, `serve` builds one logger, collects the built parts and the registry in one list, and hands the logger to each part that implements the hook. Every part then writes to one log in one format. Keep the logger the plugin is given, and use `slog.Default()` until then, so the plugin also works in a program that never calls the hook. The sqlite store, the journal and the tessera log keep the logger without writing to it yet. `serve` finds each hook by type assertion, so a new optional hook is one interface and one line in that loop.
+If the plugin logs, or holds state that might need to, implement `ApplyLogger(*slog.Logger)`, the `LoggerApplier` hook in `components/hooks.go`. That file holds the optional hooks a plugin of any part can implement; a plugin satisfies one without importing it. Before the server starts, `serve` builds one logger, collects the built parts and the registry in one list, and hands the logger to each part that implements the hook. Every part then writes to one log in one format. Keep the logger the plugin is given, and use `slog.Default()` until then, so the plugin also works in a program that never calls the hook. The sqlite and postgres stores, the journal and the tessera log keep the logger without writing to it yet. `serve` finds each hook by type assertion, so a new optional hook is one interface and one line in that loop.
 
 ```go
 func (s *LogEventSink) ApplyLogger(logger *slog.Logger) { s.logger = logger }
@@ -101,7 +102,7 @@ func (r *Registry) ProvideMetrics() []prometheus.Collector {
 ## Test and document the plugin
 
 - The plugin's package passes the part's contract test for each way it can be opened.
-- A `cmd/dnsid-server` test selects the plugin from a file and reaches health, as `TestServeWithSQLiteFile` does for sqlite, `TestServeWithAnonymousFile` for the anonymous authenticator and `TestServeWithTokenFile` for the token authenticator.
+- A `cmd/dnsid-server` test selects the plugin from a file and reaches health, as `TestServeWithSQLiteFile` does for sqlite, `TestServeWithAnonymousFile` for the anonymous authenticator and `TestServeWithTokenFile` for the token authenticator. A store that needs a server of its own, as postgres does, reaches health in its conformance profile instead, and its `cmd/dnsid-server` test checks that the file's settings reach the plugin.
 - For a store, CI runs every conformance suite once per store profile. Add a file under `.github/conformance/` that selects the plugin, and a step in `.github/workflows/conformance.yml` that passes it as `DNSID_CONFORMANCE_CONFIG`. A DNS provider that publishes to a service gets a fake and the contract test instead; the `zonefile` plugin runs in CI under `compose.yaml`, with CoreDNS serving what it writes.
 - Add the plugin to the part's row in [Surface](surface.md), its block to [Configuration](configuration.md), and its package to the map in [Package map](architecture.md).
 - Run `make notices` after adding the dependency. CI fails when `THIRD_PARTY_NOTICES` is stale.
@@ -117,7 +118,7 @@ var c postgres.Config
 if err := file.Store.Decode(&c); err != nil {
 	return err
 }
-st, err := postgres.Open(c.DSN)
+st, err := postgres.Open(ctx, c.Connection)
 // ...
 handler := server.New(server.Deps{ /* st, once Deps carries the store */ })
 
