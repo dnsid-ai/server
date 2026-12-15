@@ -38,8 +38,8 @@ import (
 // Config is the postgres block of the configuration file (ADR 0003). The
 // composition root decodes the block into it and passes Connection to Open.
 type Config struct {
-	// Connection is the database to open, as a libpq connection string or
-	// URL. It is required. No log line or error repeats its password.
+	// Connection is the required database to open, as a libpq connection
+	// string or URL. No error repeats its password.
 	Connection string `yaml:"connection"`
 }
 

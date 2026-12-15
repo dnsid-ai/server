@@ -50,8 +50,8 @@ jobs:
 
   go-test:
     runs-on: ubuntu-latest
-    # The tests that need Postgres create their databases on this server
-    # rather than starting a container of their own.
+    # The postgres store's tests use this server's database rather than
+    # starting a container of their own.
     services:
       postgres:
         image: postgres:18-alpine

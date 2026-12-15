@@ -64,7 +64,7 @@ if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
 else
   run_args=(-d --rm --name "$NAME" -p "$PORT:8080")
   read -r -a extra <<<"${DNSID_CONFORMANCE_DOCKER_ARGS:-}"
-  run_args+=("${extra[@]}")
+  run_args+=(${extra[@]+"${extra[@]}"})
   if [ -n "${DNSID_CONFORMANCE_CONFIG:-}" ]; then
     config="$(cd "$(dirname "$DNSID_CONFORMANCE_CONFIG")" && pwd)/$(basename "$DNSID_CONFORMANCE_CONFIG")"
     run_args+=(-v "$config:/etc/dnsid/config.yaml:ro" -e DNSID_CONFIG=/etc/dnsid/config.yaml)
