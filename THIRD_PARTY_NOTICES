@@ -6960,7 +6960,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 github.com/klauspost/compress (Apache-2.0)
-https://github.com/klauspost/compress/blob/v1.20.1/LICENSE
+https://github.com/klauspost/compress/blob/v1.20.2/LICENSE
 ================================================================================
 
 --- LICENSE ---
@@ -7271,7 +7271,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ================================================================================
 github.com/klauspost/compress (BSD-3-Clause)
-https://github.com/klauspost/compress/blob/v1.20.1/LICENSE
+https://github.com/klauspost/compress/blob/v1.20.2/LICENSE
 ================================================================================
 
 --- LICENSE ---
@@ -7582,7 +7582,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ================================================================================
 github.com/klauspost/compress (MIT)
-https://github.com/klauspost/compress/blob/v1.20.1/LICENSE
+https://github.com/klauspost/compress/blob/v1.20.2/LICENSE
 ================================================================================
 
 --- LICENSE ---
@@ -7893,7 +7893,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ================================================================================
 github.com/klauspost/compress/internal/snapref (BSD-3-Clause)
-https://github.com/klauspost/compress/blob/v1.20.1/internal/snapref/LICENSE
+https://github.com/klauspost/compress/blob/v1.20.2/internal/snapref/LICENSE
 ================================================================================
 
 --- LICENSE ---
@@ -7927,7 +7927,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 github.com/klauspost/compress/zstd/internal/xxhash (MIT)
-https://github.com/klauspost/compress/blob/v1.20.1/zstd/internal/xxhash/LICENSE.txt
+https://github.com/klauspost/compress/blob/v1.20.2/zstd/internal/xxhash/LICENSE.txt
 ================================================================================
 
 --- LICENSE.txt ---
