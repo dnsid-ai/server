@@ -17,6 +17,7 @@ package postgres_test
 import (
 	"context"
 	"database/sql"
+	"net"
 	"os"
 	"testing"
 	"time"
@@ -24,27 +25,60 @@ import (
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
 
 	"github.com/dnsid-ai/server/components/store"
 	"github.com/dnsid-ai/server/components/store/postgres"
-	"github.com/dnsid-ai/server/components/store/postgres/postgrestest"
 	"github.com/dnsid-ai/server/components/store/storetest"
 	"github.com/dnsid-ai/server/registry"
 )
 
-func TestMain(m *testing.M) {
-	os.Exit(postgrestest.Main(m))
+var t0 = time.Date(2026, time.October, 14, 12, 0, 0, 123456000, time.UTC)
+
+// newDatabase returns the database DNSID_TEST_POSTGRES names, emptied,
+// or else one in a container it starts for t and stops when t ends.
+func newDatabase(t *testing.T) string {
+	t.Helper()
+	connection := os.Getenv("DNSID_TEST_POSTGRES")
+	if connection == "" {
+		connection = startPostgres(t)
+	}
+	reset(t, connection)
+	return connection
 }
 
-var t0 = time.Date(2026, time.October, 14, 12, 0, 0, 123456000, time.UTC)
+func startPostgres(t *testing.T) string {
+	t.Helper()
+	c, err := testcontainers.Run(t.Context(), "postgres:18-alpine",
+		testcontainers.WithEnv(map[string]string{"POSTGRES_PASSWORD": "test"}),
+		testcontainers.WithExposedPorts("5432/tcp"),
+		// The image starts the server twice, the first time to run its
+		// init scripts, so the second ready line means it is up.
+		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").WithOccurrence(2)),
+	)
+	testcontainers.CleanupContainer(t, c)
+	require.NoError(t, err, "postgres tests need DNSID_TEST_POSTGRES or Docker")
+	host, err := c.Host(t.Context())
+	require.NoError(t, err)
+	port, err := c.MappedPort(t.Context(), "5432/tcp")
+	require.NoError(t, err)
+	return "postgres://postgres:test@" + net.JoinHostPort(host, port.Port()) + "/postgres?sslmode=disable"
+}
+
+// sqlDB opens the database for a test's own SQL and closes it when t ends.
+func sqlDB(t *testing.T, connection string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("pgx", connection)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
 
 // reset drops the store's tables, so the next Open starts empty.
 func reset(t *testing.T, connection string) {
 	t.Helper()
-	db, err := sql.Open("pgx", connection)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	_, err = db.Exec(`DROP TABLE IF EXISTS agents, metastate`)
+	_, err := sqlDB(t, connection).ExecContext(t.Context(), `DROP TABLE IF EXISTS agents, metastate`)
 	require.NoError(t, err)
 }
 
@@ -61,7 +95,7 @@ func open(t *testing.T, connection string) *postgres.Store {
 
 // TestStore runs every case on one database, dropping the tables first.
 func TestStore(t *testing.T) {
-	connection := postgrestest.NewDatabase(t)
+	connection := newDatabase(t)
 	storetest.Run(t, func(t *testing.T) registry.Store {
 		reset(t, connection)
 		return open(t, connection)
@@ -72,7 +106,7 @@ func TestStore(t *testing.T) {
 // and Open, that the schema is created once, and that a time round-trips
 // to the microsecond in UTC.
 func TestReopenKeepsAgents(t *testing.T) {
-	connection := postgrestest.NewDatabase(t)
+	connection := newDatabase(t)
 	first, err := postgres.Open(context.Background(), connection)
 	require.NoError(t, err)
 	want := registry.NewAgent("a.example.test", t0.In(time.FixedZone("plus-two", 2*60*60)))
@@ -91,12 +125,9 @@ func TestReopenKeepsAgents(t *testing.T) {
 // TestOpenRefusesOtherSchema: a database at another schema version fails
 // Open.
 func TestOpenRefusesOtherSchema(t *testing.T) {
-	connection := postgrestest.NewDatabase(t)
+	connection := newDatabase(t)
 	open(t, connection)
-	db, err := sql.Open("pgx", connection)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	_, err = db.Exec(`UPDATE metastate SET v = '{"version": 9}' WHERE k = 'schema'`)
+	_, err := sqlDB(t, connection).ExecContext(t.Context(), `UPDATE metastate SET v = '{"version": 9}' WHERE k = 'schema'`)
 	require.NoError(t, err)
 
 	_, err = postgres.Open(context.Background(), connection)
@@ -108,17 +139,15 @@ func TestOpenRefusesOtherSchema(t *testing.T) {
 // here because a table named agents is already there, fails Open with
 // ErrMigrationFailed and creates nothing.
 func TestOpenSchemaFailsWhole(t *testing.T) {
-	connection := postgrestest.NewDatabase(t)
-	db, err := sql.Open("pgx", connection)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	_, err = db.Exec(`CREATE TABLE agents (fqdn TEXT)`)
+	connection := newDatabase(t)
+	db := sqlDB(t, connection)
+	_, err := db.ExecContext(t.Context(), `CREATE TABLE agents (fqdn TEXT)`)
 	require.NoError(t, err)
 
 	_, err = postgres.Open(context.Background(), connection)
 	require.ErrorIs(t, err, store.ErrMigrationFailed)
 	var metastate sql.NullString
-	require.NoError(t, db.QueryRow(`SELECT to_regclass('metastate')::text`).Scan(&metastate))
+	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT to_regclass('metastate')::text`).Scan(&metastate))
 	assert.False(t, metastate.Valid, "metastate after a failed Open")
 }
 
@@ -126,7 +155,7 @@ func TestOpenSchemaFailsWhole(t *testing.T) {
 // password the connection string holds.
 func TestOpenHidesPassword(t *testing.T) {
 	const secret = "s3cret-password"
-	_, err := postgres.Open(context.Background(), "postgres://postgres:"+secret+"@127.0.0.1:1/postgres?sslmode=disable&connect_timeout=1")
+	_, err := postgres.Open(context.Background(), "postgres://postgres:"+secret+"@127.0.0.1:1/postgres?sslmode=disable")
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), secret)
 }
@@ -134,7 +163,7 @@ func TestOpenHidesPassword(t *testing.T) {
 // TestPanicRollsBack checks that a transaction whose fn panics leaves the
 // store as it was.
 func TestPanicRollsBack(t *testing.T) {
-	s := open(t, postgrestest.NewDatabase(t))
+	s := open(t, newDatabase(t))
 	assert.Panics(t, func() {
 		_ = s.InTransaction(context.Background(), func(tx registry.Store) error {
 			if err := tx.CreateAgent(context.Background(), registry.NewAgent("a.example.test", t0)); err != nil {

@@ -64,10 +64,7 @@ server/
 │   ├── store/               what the store's plugins share:
 │   │   │                    ErrMigrationFailed
 │   │   ├── postgres/        registry.Store on a Postgres database, for a
-│   │   │   │                deployment that keeps its state off the volume
-│   │   │   └── postgrestest/ an empty database for a test, on the
-│   │   │                    server DNSID_TEST_POSTGRES names or in a
-│   │   │                    container
+│   │   │                    deployment that keeps its state off the volume
 │   │   ├── sqlite/          registry.Store on SQLite; a file under /data,
 │   │   │                    or :memory: for the local profile
 │   │   └── storetest/       the Store contract: Run drives any Store
@@ -132,7 +129,6 @@ components ──► client_golang                     (nothing of ours)
 components/store ──► (nothing of ours)
 components/store/sqlite ──► components/store, registry  (implements registry.Store)
 components/store/postgres ──► components/store, registry, pgx  (implements registry.Store)
-components/store/postgres/postgrestest ──► pgx, testcontainers-go  (only test files import it)
 registry/journal ──► registry, sqlite driver  (implements registry.Journal)
 components/auth/* ──► server                  (implement server.Authenticator)
 components/signer ──► registry
