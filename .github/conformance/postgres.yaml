@@ -1,0 +1,13 @@
+# The postgres store profile the conformance workflow runs against: the
+# store on the job's Postgres service, which the server's container
+# reaches on the runner as host.docker.internal. Apart from the store
+# block it is the sqlite profile, tokens and hosts included.
+zone: agents.example.test
+entity: example.test
+external_url: https://registry.example.test
+store:
+  name: postgres
+  config:
+    connection: postgres://postgres:test@host.docker.internal:5432/postgres?sslmode=disable
+auth:
+  name: token
