@@ -71,7 +71,7 @@ func (e *PendingEntry) clone() *PendingEntry {
 // write until the store holds both the entry's move and its head. It is
 // apart from Store so the store stays domain-only, and no transaction
 // spans its calls.
-// registry/journal is the file the server keeps beside the store, and
+// registry/journal is the file the server keeps under the data directory, and
 // NewMemoryJournal the default.
 type Journal interface {
 	// Put adds e at its sequence, or returns ErrPendingEntryExists when

@@ -13,8 +13,8 @@
 // limitations under the License.
 
 // Package journal is the pending-entry journal on SQLite: the file
-// journal.db beside the store under the data directory, on the store's
-// pure-Go driver. The server opens it; it is not a replaceable part, so
+// journal.db under the data directory, on the sqlite store's pure-Go
+// driver. The server opens it; it is not a replaceable part, so
 // no configuration names it.
 package journal
 

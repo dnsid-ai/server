@@ -1115,7 +1115,7 @@ func TestServeEvents(t *testing.T) {
 }
 
 // TestServeOpensJournal: a file profile keeps the pending-entry journal
-// beside the store, and the resume interval decodes and defaults.
+// under the data directory, and the resume interval decodes and defaults.
 func TestServeOpensJournal(t *testing.T) {
 	t.Run("a second server on the same data directory fails", func(t *testing.T) {
 		data := t.TempDir()

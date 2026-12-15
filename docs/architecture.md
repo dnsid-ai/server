@@ -37,7 +37,7 @@ server/
 │                            entries, the memory
 │                            Journal and the log event sink
 │   └── journal/             the pending-entry journal on SQLite:
-│                            journal.db beside the store
+│                            journal.db under the data directory
 ├── server/                  HTTP: ServeMux, host routing, auth and body
 │   │                        limit middleware, API handlers, agent and
 │   │                        zone host handlers, log read and write
