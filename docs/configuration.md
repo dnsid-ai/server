@@ -92,7 +92,7 @@ Every failure the server meets after it starts writes one line, with its cause, 
 | A run of the resume pending process is due while the previous one is still going | WARN `the resume pending process is still running` | `running_for` | One line per `resume_interval` while that run lasts. `running_for` is the time since it started, in nanoseconds in JSON and as a duration such as `5m0s` in text. A storage write or a DNS provider call that never returns; see [The `tlog` block](#the-tlog-block). |
 | An entry is still in the journal after a run of the resume pending process | WARN `pending log entry` | `fqdn`, `seq`, `type`, `age`, `attempts`, `last_error` | One line per entry per run, also for an entry no attempt touched in that run, such as one another call held. `age` is the time since the entry was journaled, in nanoseconds in JSON and as a duration such as `1h0m0s` in text. See [The `tlog` block](#the-tlog-block). |
 | The start failed | ERROR `dnsid-server failed`, then exit status 1 | `error` | The `error` names the field, plugin or file. A failure before the file's `log_format` is read is written in JSON. |
-| Closing the log, the journal or the store at shutdown failed | ERROR `closing the log`, `closing the journal` or `closing the store` | `error` | The data volume. |
+| Closing the log, the journal or the store at shutdown failed | ERROR `closing the log`, `closing the journal` or `closing the store` | `error` | The data volume, or the `postgres` store's database. |
 
 A JSON line looks like this:
 
@@ -316,7 +316,7 @@ The API is on `127.0.0.1:8080` and the resolver on `127.0.0.1:15353`, not 5353, 
 
 ## Secrets
 
-The loader reads the file as written: nothing in it is expanded from the environment, and the file carries no secret. A client library with its own credential chain, such as the AWS SDK, is given nothing in the file and finds its credentials the way it always does; the `postgres` store's driver reads `PGPASSWORD` or `~/.pgpass` this way. A plugin that needs a credential of its own reads it from a path its block names.
+The loader reads the file as written: nothing in it is expanded from the environment, and no setting needs a secret in it. A client library with its own credential chain, such as the AWS SDK, is given nothing in the file and finds its credentials the way it always does; the `postgres` store's driver reads `PGPASSWORD` or `~/.pgpass` this way. A plugin that needs a credential of its own reads it from a path its block names.
 
 ## Run the container with a file
 

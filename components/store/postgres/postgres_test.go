@@ -103,8 +103,8 @@ func TestStore(t *testing.T) {
 }
 
 // TestReopenKeepsAgents checks that a store keeps its agents across Close
-// and Open, that the schema is created once, and that a time round-trips
-// to the microsecond in UTC.
+// and Open, that the schema is created once, and that times round-trip to
+// the microsecond in UTC.
 func TestReopenKeepsAgents(t *testing.T) {
 	connection := newDatabase(t)
 	first, err := postgres.Open(context.Background(), connection)
@@ -120,6 +120,8 @@ func TestReopenKeepsAgents(t *testing.T) {
 	assert.Equal(t, "keyCompromise", got.RevocationReason, "agent after reopen")
 	assert.WithinDuration(t, want.LastTransitionAt, got.LastTransitionAt, 0)
 	assert.Same(t, time.UTC, got.LastTransitionAt.Location())
+	assert.WithinDuration(t, want.CreatedAt, got.CreatedAt, 0)
+	assert.Same(t, time.UTC, got.CreatedAt.Location())
 }
 
 // TestOpenRefusesOtherSchema: a database at another schema version fails
@@ -151,19 +153,26 @@ func TestOpenSchemaFailsWhole(t *testing.T) {
 	assert.False(t, metastate.Valid, "metastate after a failed Open")
 }
 
-// TestOpenHidesPassword checks that a failed Open does not repeat the
-// password the connection string holds.
+// TestOpenHidesPassword checks that a failed Open, on a closed port or a
+// connection string it cannot parse, does not repeat the password.
 func TestOpenHidesPassword(t *testing.T) {
 	const secret = "s3cret-password"
-	_, err := postgres.Open(context.Background(), "postgres://postgres:"+secret+"@127.0.0.1:1/postgres?sslmode=disable")
-	require.Error(t, err)
-	assert.NotContains(t, err.Error(), secret)
+	for _, connection := range []string{
+		"postgres://postgres:" + secret + "@127.0.0.1:1/postgres?sslmode=disable",
+		"postgres://postgres:" + secret + "@127.0.0.1:notaport/postgres",
+		"host=127.0.0.1 port=x password=" + secret,
+	} {
+		_, err := postgres.Open(context.Background(), connection)
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), secret)
+	}
 }
 
 // TestPanicRollsBack checks that a transaction whose fn panics leaves the
-// store as it was.
+// store as it was and ends, so no session is left in it.
 func TestPanicRollsBack(t *testing.T) {
-	s := open(t, newDatabase(t))
+	connection := newDatabase(t)
+	s := open(t, connection)
 	assert.Panics(t, func() {
 		_ = s.InTransaction(context.Background(), func(tx registry.Store) error {
 			if err := tx.CreateAgent(context.Background(), registry.NewAgent("a.example.test", t0)); err != nil {
@@ -174,4 +183,8 @@ func TestPanicRollsBack(t *testing.T) {
 	}, "InTransaction swallowed the panic")
 	_, err := s.GetAgent(context.Background(), "a.example.test")
 	assert.ErrorIs(t, err, registry.ErrAgentNotFound, "GetAgent after a panicking transaction")
+	var open int
+	require.NoError(t, sqlDB(t, connection).QueryRowContext(t.Context(),
+		`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'`).Scan(&open))
+	assert.Zero(t, open, "sessions left in a transaction")
 }

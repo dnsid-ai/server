@@ -64,7 +64,7 @@ server/
 │   ├── store/               what the store's plugins share:
 │   │   │                    ErrMigrationFailed
 │   │   ├── postgres/        registry.Store on a Postgres database, for a
-│   │   │                    deployment that keeps its state off the volume
+│   │   │                    deployment that keeps its agents off the volume
 │   │   ├── sqlite/          registry.Store on SQLite; a file under /data,
 │   │   │                    or :memory: for the local profile
 │   │   └── storetest/       the Store contract: Run drives any Store
