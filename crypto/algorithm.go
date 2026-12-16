@@ -49,8 +49,8 @@ type algorithm struct {
 	verify func(key jwk.Key, payload, sig []byte) error
 }
 
-// algorithms is every signature algorithm a key may declare. An algorithm
-// is added here and nowhere else.
+// algorithms is every signature algorithm a key may declare. Adding an
+// entry is all the server needs to take another.
 var algorithms = []algorithm{
 	{alg: jwa.EdDSA(), kty: jwa.OKP(), crv: jwa.Ed25519(), check: checkEd25519, verify: verifyEd25519},
 	{alg: jwa.ES256(), kty: jwa.EC(), crv: jwa.P256(), check: checkP256, verify: verifyES256},

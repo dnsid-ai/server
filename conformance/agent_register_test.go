@@ -181,7 +181,7 @@ func registrationStatus(raw []byte) int {
 	return 0
 }
 
-// completeJWK returns the members of key, a public JWK, with its RFC 7638
+// completeJWK returns members, a public JWK's, with its RFC 7638
 // thumbprint as kid and its algorithm as alg when it carries none, as the
 // registry completes a key.
 func completeJWK(members map[string]any) (map[string]any, error) {

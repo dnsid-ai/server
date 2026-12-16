@@ -81,7 +81,7 @@ func TestKeyAlgorithm(t *testing.T) {
 		"OKP with alg ES256": testkeys.Set(t, testkeys.JWK(t, "ed25519-a"), "alg", "ES256"),
 		"private ES256":      testkeys.JWK(t, "p256-a-private"),
 		"private Ed25519":    testkeys.JWK(t, "ed25519-a-private"),
-		"symmetric":          []byte(`{"kty":"oct","k":"AAAA"}`),
+		"symmetric":          testkeys.JWK(t, "oct"),
 	} {
 		key, err := jwk.ParseKey(raw)
 		require.NoError(t, err, name)

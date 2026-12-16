@@ -76,7 +76,7 @@ func (r *Registry) PrepareKeyRotation(ctx context.Context, fqdn, previousKeyID s
 	case r.signer.PublicJWK().Thumbprint():
 		return nil, fmt.Errorf("%w: the new key is the entity key", ErrInvalidOperationalKey)
 	}
-	newKey, err := jwk.ParseKey(key.raw)
+	newKey, err := key.parsed()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
 	}

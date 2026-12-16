@@ -350,7 +350,7 @@ type entityKeyProvider struct {
 
 func newEntityKeyProvider(signer EntitySigner) (*entityKeyProvider, error) {
 	public := signer.PublicJWK()
-	key, err := jwk.ParseKey(public.raw)
+	key, err := public.parsed()
 	if err != nil {
 		return nil, fmt.Errorf("registry: entity key: %w", err)
 	}

@@ -34,6 +34,7 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
 // world is the state one scenario's steps share: the agent being played,
@@ -616,8 +617,9 @@ func (w *world) answersSingleKeyJWKS(want int) (*dnsid.JWK, string, error) {
 	}
 	if alg, ok := key.Raw().Algorithm(); !ok || alg.String() == "" {
 		return nil, "", fmt.Errorf("%s returned a key with no alg", w.what)
-	} else if alg.String() != string(dnsid.JoseAlgEdDSA) && alg.String() != string(dnsid.JoseAlgES256) {
-		return nil, "", fmt.Errorf("%s returned a key with alg %q, want %q or %q", w.what, alg, dnsid.JoseAlgEdDSA, dnsid.JoseAlgES256)
+	}
+	if _, err := dnsidcrypto.KeyAlgorithm(key.Raw()); err != nil {
+		return nil, "", fmt.Errorf("%s returned a key no signature algorithm takes: %w", w.what, err)
 	}
 	got, err := key.Thumbprint()
 	if err != nil {

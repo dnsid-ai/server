@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package crypto holds the protocol's hashes, the table of key algorithms a
-// JWK may use, and the checks on keys and signatures. The server and the
+// Package crypto holds the protocol's hashes, the table of signature
+// algorithms a JWK may declare, and the checks on keys and signatures. The server and the
 // conformance runner share it, so it imports nothing else of ours.
 package crypto
 
