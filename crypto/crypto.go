@@ -12,10 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package crypto holds the protocol's hashes, the check of a log entry's
-// signatures, and the check on a curve point that the standard library
-// leaves to its caller. The server and the conformance runner share it, so
-// it imports nothing else of ours; it isolates filippo.io/edwards25519.
+// Package crypto holds the protocol's hashes, the table of key algorithms a
+// JWK may use, and the checks on keys and signatures. The server and the
+// conformance runner share it, so it imports nothing else of ours.
 package crypto
 
 import (
