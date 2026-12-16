@@ -16,7 +16,6 @@ package conformance
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"net"
@@ -28,7 +27,8 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
-	"github.com/lestrrat-go/jwx/v3/jwk"
+
+	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
 // The key-rotation feature's steps: the runner rotates the agent's key
@@ -242,10 +242,6 @@ func (w *world) signedPayloadVerifies() error {
 	if err != nil {
 		return err
 	}
-	var pub ed25519.PublicKey
-	if err := jwk.Export(served.Raw(), &pub); err != nil {
-		return fmt.Errorf("%s returned a key that is not Ed25519: %w", w.what, err)
-	}
 	sig, err := w.agent.keys.Sign(rotationPayload)
 	if err != nil {
 		return fmt.Errorf("signing with the agent's active key: %w", err)
@@ -253,8 +249,8 @@ func (w *world) signedPayloadVerifies() error {
 	if sig.Kid != served.Kid() {
 		return fmt.Errorf("the agent signed with kid %q, want the served key's %q", sig.Kid, served.Kid())
 	}
-	if !ed25519.Verify(pub, rotationPayload, sig.Signature) {
-		return fmt.Errorf("a payload the agent signed does not verify against the key %s returned", w.what)
+	if err := dnsidcrypto.Verify(served.Raw(), rotationPayload, sig.Signature); err != nil {
+		return fmt.Errorf("a payload the agent signed does not verify against the key %s returned: %w", w.what, err)
 	}
 	return nil
 }

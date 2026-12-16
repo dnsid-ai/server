@@ -172,7 +172,9 @@ Feature: agent-register
       | case                               | payload                             | status |
       | a private key                      | register-private-key.json           | 400    |
       | a key on the wrong curve           | register-x25519.json                | 400    |
-      | a key of the wrong type            | register-p256.json                  | 400    |
+      | an EC key on the wrong curve       | register-p384.json                  | 400    |
+      | a P-256 point off the curve        | register-p256-offcurve.json         | 400    |
+      | a private ES256 key                | register-p256-private.json          | 400    |
       | a non-canonical point              | register-noncanonical.json          | 400    |
       | the identity point                 | register-identity.json              | 400    |
       | an x that is not base64url         | register-bad-base64.json            | 400    |

@@ -15,9 +15,11 @@ server/
 │                            own settings, and a name plus an uninterpreted
 │                            config block per plugin, one for each
 │                            replaceable part; the only YAML import
-├── crypto/                  the protocol's hashes, a log entry's signature
-│                            check, and the check on an Ed25519 public key
-│                            or signature point that the standard library
+├── crypto/                  the protocol's hashes, the table of signature
+│                            algorithms a key may declare (EdDSA, ES256)
+│                            with each one's key check and verification, a
+│                            log entry's signature check, and the check on
+│                            an Ed25519 point that the standard library
 │                            leaves to the caller; the only edwards25519
 │                            import, and the one package of ours the
 │                            conformance runner imports

@@ -357,7 +357,7 @@ func TestSubmitKeyRotation(t *testing.T) {
 	result, err := s.r.Submit(ctx, recordFQDN, entry)
 	require.NoError(t, err)
 	assert.Equal(t, &registry.Submission{State: registry.SubmissionQueued, EntryHash: dnsidcrypto.EntryHash(entry)}, result)
-	assert.Equal(t, testkeys.Public(t, "ed25519-a"), s.agent(t).OperationalKey.Public(), "the old key until the log holds the entry")
+	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), s.agent(t).OperationalKey.Thumbprint(), "the old key until the log holds the entry")
 	status, err := s.r.Status(ctx, recordFQDN)
 	require.NoError(t, err)
 	require.Len(t, status.Pending, 1)
@@ -375,7 +375,7 @@ func TestSubmitKeyRotation(t *testing.T) {
 	assert.Empty(t, left)
 	stored := s.agent(t)
 	assert.Equal(t, dnsidlog.AgentStateActive, stored.State)
-	assert.Equal(t, testkeys.Public(t, "ed25519-c"), stored.OperationalKey.Public())
+	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), stored.OperationalKey.Thumbprint())
 	require.NotNil(t, stored.Head)
 	assert.Equal(t, dnsidlog.LogEventKeyRotation, stored.Head.Type)
 	assert.Equal(t, uint64(1), stored.Head.Sequence)
@@ -432,7 +432,7 @@ func TestSubmitKeyRotationLogRefuses(t *testing.T) {
 	require.Len(t, left, 1)
 	assert.Equal(t, dnsidlog.LogEventKeyRotation, left[0].Type)
 	stored := s.agent(t)
-	assert.Equal(t, testkeys.Public(t, "ed25519-a"), stored.OperationalKey.Public(), "the stored key is the old one")
+	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), stored.OperationalKey.Thumbprint(), "the stored key is the old one")
 	assert.Equal(t, dnsidlog.LogEventIssuance, stored.Head.Type)
 	status, err := s.r.Status(ctx, recordFQDN)
 	require.NoError(t, err)
@@ -531,7 +531,7 @@ func TestSubmitKeyRotationRefused(t *testing.T) {
 			key, err := jwk.ParseKey(raw)
 			require.NoError(t, err)
 			return signRotation(t, p, a(t), c(t), func(e *dnsidlog.LogEvent, _ *c2sptlog.Chain) {
-				e.NewOperationalPublicKey, e.NewOperationalThumbprint = key, dnsidcrypto.Thumbprint(s.r.EntityKey().Public())
+				e.NewOperationalPublicKey, e.NewOperationalThumbprint = key, s.r.EntityKey().Thumbprint()
 			})
 		}, want: registry.ErrInvalidEntry},
 		{name: "a new key the registry refuses", entry: func(t *testing.T, _ *revoking, p []byte) []byte {
@@ -637,13 +637,13 @@ func TestKeyRotationsInARow(t *testing.T) {
 	assertSecondIsHead := func(t *testing.T, s *revoking, entry []byte) {
 		t.Helper()
 		agent := s.agent(t)
-		assert.Equal(t, testkeys.Public(t, "ed25519-d"), agent.OperationalKey.Public())
+		assert.Equal(t, testkeys.Thumbprint(t, "ed25519-d"), agent.OperationalKey.Thumbprint())
 		require.NotNil(t, agent.Head)
 		assert.Equal(t, dnsidlog.LogEventKeyRotation, agent.Head.Type)
 		assert.Equal(t, uint64(2), agent.Head.Sequence)
 		assert.Equal(t, uint64(2), agent.Head.Index)
 		assert.Equal(t, dnsidcrypto.EntryHash(entry), agent.Head.EntryHash)
-		entity := dnsidcrypto.Thumbprint(s.r.EntityKey().Public())
+		entity := s.r.EntityKey().Thumbprint()
 		assert.Equal(t, dnsidcrypto.StateHash(recordFQDN, string(dnsidlog.AgentStateActive), entity, testkeys.Thumbprint(t, "ed25519-d")), agent.Head.StateHash)
 	}
 	oneAfterTheOther := func(t *testing.T, advance time.Duration) (*revoking, []byte, []byte) {
@@ -693,7 +693,7 @@ func TestKeyRotationsInARow(t *testing.T) {
 		submit(t, s, preparedRotation(t, s))
 		next := second(t, s)
 		submit(t, s, next)
-		assert.Equal(t, testkeys.Public(t, "ed25519-a"), s.agent(t).OperationalKey.Public(), "the old key while both are queued")
+		assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), s.agent(t).OperationalKey.Thumbprint(), "the old key while both are queued")
 
 		l.broken = nil
 		resume(t, s)

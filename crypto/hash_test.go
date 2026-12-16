@@ -32,16 +32,16 @@ func TestThumbprint(t *testing.T) {
 		"logmethod-operational-1": "aVBtapLd11SUVKIMGJfPzOEDuN0sXcmzJQNVT-_sKEU",
 		"logmethod-operational-2": "d8Me3uJ82jhdsCstWyVMr3_I2ueeTYG5agM1-2r1_bY",
 	} {
-		assert.Equal(t, want, crypto.Thumbprint(testkeys.Public(t, name)), name)
+		assert.Equal(t, want, testkeys.Thumbprint(t, name), name)
 	}
 }
 
 // TestStateHash: the log method's Section 20 vectors, the prev_state_hash
 // of the KEY_ROTATION and of the REVOCATION.
 func TestStateHash(t *testing.T) {
-	entity := crypto.Thumbprint(testkeys.Public(t, "logmethod-entity"))
-	op1 := crypto.Thumbprint(testkeys.Public(t, "logmethod-operational-1"))
-	op2 := crypto.Thumbprint(testkeys.Public(t, "logmethod-operational-2"))
+	entity := testkeys.Thumbprint(t, "logmethod-entity")
+	op1 := testkeys.Thumbprint(t, "logmethod-operational-1")
+	op2 := testkeys.Thumbprint(t, "logmethod-operational-2")
 	assert.Equal(t, "YRFvPab3vZRuRdzCYwliPbQ4HmcnXMf9yqSnTUXGM9Q", crypto.StateHash("agent.example", "ACTIVE", entity, op1), "after the ISSUANCE")
 	assert.Equal(t, "ookppISqCyyMne2rBNZ5doa2ULLu1zBG74iGCx7UAC8", crypto.StateHash("agent.example", "ACTIVE", entity, op2), "after the KEY_ROTATION")
 }

@@ -16,43 +16,49 @@ package registry
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"crypto"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 
-	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
 	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
 // ErrInvalidOperationalKey reports an operational key the registry cannot
-// use: not a JWK, not a public key, not Ed25519, declared for something
-// other than verifying signatures, or a point no honest signer holds
-// (crypto.CheckEd25519Point). The error wraps the reason.
+// use: not a JWK, not a public key, of a type and curve no signature
+// algorithm in crypto takes, with an alg that names another, declared
+// for something other than verifying signatures, or a point no honest
+// signer holds (crypto.KeyAlgorithm). The error wraps the reason.
 var ErrInvalidOperationalKey = errors.New("registry: invalid operational key")
 
-// PublicJWK is a public Ed25519 key as a key document serves it: a JWK
-// with kty OKP, crv Ed25519, x, a kid and alg EdDSA, whose point passed
-// crypto.CheckEd25519Point. Only this package builds a non-zero value, so
-// holding one proves the checks ran, and the JSON it carries is the key
-// re-encoded from the parsed form, so what is stored and served is what
-// was checked. The zero value is no key.
+// PublicJWK is a public signing key as a key document serves it: a JWK
+// that crypto.KeyAlgorithm accepted, with a kid and the alg of its
+// algorithm. Only this package builds a non-zero value, so holding one
+// proves the checks ran, and the JSON it carries is the key re-encoded
+// from the parsed form, so what is stored and served is what was checked.
+// The zero value is no key.
 type PublicJWK struct {
 	raw   []byte
-	pub   ed25519.PublicKey
 	kid   string
 	thumb string
 }
 
-// newPublicJWK completes key, which the caller has already checked
-// holds pub, giving it its RFC 7638 thumbprint as kid and EdDSA as alg
-// where key lacks them, since the draft requires both of a served key.
-// The thumbprint is kept for the log's state hash.
-func newPublicJWK(key jwk.Key, pub ed25519.PublicKey) (PublicJWK, error) {
-	thumb := dnsidcrypto.Thumbprint(pub)
+// newPublicJWK checks key with crypto.KeyAlgorithm and completes it,
+// giving it its RFC 7638 thumbprint as kid and its algorithm as alg where
+// it lacks them, since the draft requires both of a served key. The
+// thumbprint is kept for the log's state hash.
+func newPublicJWK(key jwk.Key) (PublicJWK, error) {
+	alg, err := dnsidcrypto.KeyAlgorithm(key)
+	if err != nil {
+		return PublicJWK{}, err
+	}
+	thumb, err := dnsidcrypto.Thumbprint(key)
+	if err != nil {
+		return PublicJWK{}, err
+	}
 	kid, ok := key.KeyID()
 	if !ok || kid == "" {
 		kid = thumb
@@ -61,7 +67,7 @@ func newPublicJWK(key jwk.Key, pub ed25519.PublicKey) (PublicJWK, error) {
 		}
 	}
 	if _, ok := key.Algorithm(); !ok {
-		if err := key.Set(jwk.AlgorithmKey, jwa.EdDSA()); err != nil {
+		if err := key.Set(jwk.AlgorithmKey, alg); err != nil {
 			return PublicJWK{}, err
 		}
 	}
@@ -69,36 +75,40 @@ func newPublicJWK(key jwk.Key, pub ed25519.PublicKey) (PublicJWK, error) {
 	if err != nil {
 		return PublicJWK{}, err
 	}
-	return PublicJWK{raw: out, pub: pub, kid: kid, thumb: thumb}, nil
+	return PublicJWK{raw: out, kid: kid, thumb: thumb}, nil
 }
 
-// NewPublicJWK checks pub with crypto.CheckEd25519Point and returns it as
-// the JWK a key document serves, with its RFC 7638 thumbprint as kid and
-// EdDSA as alg. It is how a signer outside this package builds its key.
-func NewPublicJWK(pub ed25519.PublicKey) (PublicJWK, error) {
-	if len(pub) != ed25519.PublicKeySize {
-		return PublicJWK{}, fmt.Errorf("%d-byte public key", len(pub))
-	}
-	if err := dnsidcrypto.CheckEd25519Point(pub); err != nil {
-		return PublicJWK{}, err
-	}
+// NewPublicJWK checks pub, a public key of a type jwk.Import takes, with
+// crypto.KeyAlgorithm and returns it as the JWK a key document serves,
+// with its RFC 7638 thumbprint as kid and its algorithm as alg. It is how
+// a signer outside this package builds its key.
+func NewPublicJWK(pub crypto.PublicKey) (PublicJWK, error) {
 	key, err := jwk.Import(pub)
 	if err != nil {
 		return PublicJWK{}, err
 	}
-	return newPublicJWK(key, pub)
+	return newPublicJWK(key)
 }
 
-// thumbprint is the key's RFC 7638 thumbprint, base64url without
+// Thumbprint is the key's RFC 7638 thumbprint, base64url without
 // padding, or "" for the zero value.
-func (k PublicJWK) thumbprint() string { return k.thumb }
+func (k PublicJWK) Thumbprint() string { return k.thumb }
 
 // IsZero reports whether k is the zero value: no key.
 func (k PublicJWK) IsZero() bool { return k.raw == nil }
 
-// Public returns the Ed25519 public key, or nil for the zero value. It
-// is what signatures are verified against.
-func (k PublicJWK) Public() ed25519.PublicKey { return k.pub }
+// Verify checks sig over payload against k with crypto.Verify, in the
+// encoding of k's algorithm. The zero value verifies nothing.
+func (k PublicJWK) Verify(payload, sig []byte) error {
+	if k.IsZero() {
+		return errors.New("registry: no key to verify with")
+	}
+	key, err := k.parsed()
+	if err != nil {
+		return err
+	}
+	return dnsidcrypto.Verify(key, payload, sig)
+}
 
 // KID returns the key's kid, which is "" only for the zero value.
 func (k PublicJWK) KID() string { return k.kid }
@@ -115,6 +125,10 @@ func (k PublicJWK) MarshalJSON() ([]byte, error) {
 	return bytes.Clone(k.raw), nil
 }
 
+// parsed parses the key again, for a caller that hands it on and may
+// change it.
+func (k PublicJWK) parsed() (jwk.Key, error) { return jwk.ParseKey(k.raw) }
+
 // OperationalKey is an agent's operational public key: a PublicJWK that
 // ParseOperationalKey or UnmarshalJSON accepted from what the agent
 // sent, completed with a kid and an alg when the agent sent none. The
@@ -126,9 +140,10 @@ type OperationalKey struct {
 
 // ParseOperationalKey checks raw, a JWK as the agent sent it, and returns
 // the key. It returns ErrInvalidOperationalKey when raw is not a public
-// Ed25519 JWK with a usable point, or declares a use other than signing.
-// A key without a kid is given its RFC 7638 thumbprint and one without
-// an alg is given EdDSA, since the draft requires both of a served key.
+// JWK that crypto.KeyAlgorithm accepts, or declares a use other than
+// signing. A key without a kid is given its RFC 7638 thumbprint and one
+// without an alg is given its algorithm's, since the draft requires both
+// of a served key.
 func ParseOperationalKey(raw json.RawMessage) (OperationalKey, error) {
 	if len(raw) == 0 {
 		return OperationalKey{}, fmt.Errorf("%w: no key", ErrInvalidOperationalKey)
@@ -137,18 +152,8 @@ func ParseOperationalKey(raw json.RawMessage) (OperationalKey, error) {
 	if err != nil {
 		return OperationalKey{}, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
 	}
-	if _, private := key.(jwk.OKPPrivateKey); private {
+	if private, err := jwk.IsPrivateKey(key); err == nil && private {
 		return OperationalKey{}, fmt.Errorf("%w: the key is private; send the public half", ErrInvalidOperationalKey)
-	}
-	okp, ok := key.(jwk.OKPPublicKey)
-	if !ok || key.KeyType() != jwa.OKP() {
-		return OperationalKey{}, fmt.Errorf("%w: key type %s is not OKP", ErrInvalidOperationalKey, key.KeyType())
-	}
-	if crv, ok := okp.Crv(); !ok || crv != jwa.Ed25519() {
-		return OperationalKey{}, fmt.Errorf("%w: curve %s is not Ed25519", ErrInvalidOperationalKey, crv)
-	}
-	if alg, ok := key.Algorithm(); ok && alg.String() != jwa.EdDSA().String() {
-		return OperationalKey{}, fmt.Errorf("%w: alg %s is not EdDSA", ErrInvalidOperationalKey, alg)
 	}
 	// use and key_ops are optional (RFC 7517), but a key that says it is
 	// for something other than verifying signatures is not an operational
@@ -159,17 +164,7 @@ func ParseOperationalKey(raw json.RawMessage) (OperationalKey, error) {
 	if ops, ok := key.KeyOps(); ok && !slices.Contains(ops, jwk.KeyOpVerify) {
 		return OperationalKey{}, fmt.Errorf("%w: key_ops %v does not include %q", ErrInvalidOperationalKey, ops, jwk.KeyOpVerify)
 	}
-	var pub ed25519.PublicKey
-	if err := jwk.Export(key, &pub); err != nil {
-		return OperationalKey{}, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
-	}
-	if len(pub) != ed25519.PublicKeySize {
-		return OperationalKey{}, fmt.Errorf("%w: %d-byte key", ErrInvalidOperationalKey, len(pub))
-	}
-	if err := dnsidcrypto.CheckEd25519Point(pub); err != nil {
-		return OperationalKey{}, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
-	}
-	public, err := newPublicJWK(key, pub)
+	public, err := newPublicJWK(key)
 	if err != nil {
 		return OperationalKey{}, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
 	}

@@ -59,7 +59,9 @@ func TestCorpusRequestsCarryTheirKeys(t *testing.T) {
 	}{
 		{"register-private-key.json", "ed25519-a-private", nil},
 		{"register-x25519.json", "x25519", nil},
-		{"register-p256.json", "p256", nil},
+		{"register-p384.json", "p384", nil},
+		{"register-p256-offcurve.json", "p256-offcurve", nil},
+		{"register-p256-private.json", "p256-a-private", nil},
 		{"register-noncanonical.json", "ed25519-noncanonical", nil},
 		{"register-identity.json", "ed25519-identity", nil},
 		{"register-use-enc.json", "ed25519-a", map[string]any{"use": "enc"}},
@@ -135,7 +137,7 @@ func TestAgentRegisterCorpusFails(t *testing.T) {
 			status, out := runCore(t, tc.stub.target(t), "@register-malformed")
 			assert.Equalf(t, 1, status, "report:\n%s", out)
 			assert.Contains(t, out, tc.detail)
-			assert.Contains(t, out, "17 scenarios (17 failed)")
+			assert.Contains(t, out, "19 scenarios (19 failed)")
 		})
 	}
 }

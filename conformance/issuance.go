@@ -436,6 +436,12 @@ var (
 // answer for the next step; the registry moves the head before it finishes
 // the entry's DNS. A status that does not answer 200 ends it at once.
 func (w *world) readStatusUntilHead(ctx context.Context, typ string) error {
+	return w.readStatusUntil(ctx, "chain_head.type", typ)
+}
+
+// readStatusUntil reads the agent's status as readStatusUntilHead does,
+// until the member field of its answer is want.
+func (w *world) readStatusUntil(ctx context.Context, field, want string) error {
 	deadline := time.Now().Add(headWithin)
 	for {
 		if err := w.readOwnStatus(ctx); err != nil {
@@ -444,13 +450,13 @@ func (w *world) readStatusUntilHead(ctx context.Context, typ string) error {
 		if err := w.answers(http.StatusOK); err != nil {
 			return err
 		}
-		got, _ := w.field("chain_head.type")
+		got, _ := w.field(field)
 		dns, _ := w.field("dns")
-		if got == typ && (dns == "none" || dns == "published" || dns == "withdrawn") {
+		if got == want && (dns == "none" || dns == "published" || dns == "withdrawn") {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s still returned chain_head.type %v with dns %v after %s, want %s and dns not pending", w.what, got, dns, headWithin, typ)
+			return fmt.Errorf("%s still returned %s %v with dns %v after %s, want %s and dns not pending", w.what, field, got, dns, headWithin, want)
 		}
 		select {
 		case <-ctx.Done():

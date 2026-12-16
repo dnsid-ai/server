@@ -10,7 +10,9 @@ To add a request, put the file here, describe it in the table, and give it a row
 |---|---|
 | `register-private-key.json` | A registration with `keys/ed25519-a-private.json`: the private half of the key, which the registry must not accept or store. |
 | `register-x25519.json` | `keys/x25519.json`: an OKP key on the wrong curve. |
-| `register-p256.json` | `keys/p256.json`: an EC key, the wrong key type. |
+| `register-p384.json` | `keys/p384.json`: an EC key on a curve other than P-256. |
+| `register-p256-offcurve.json` | `keys/p256-offcurve.json`: a P-256 key whose point is not on the curve. |
+| `register-p256-private.json` | `keys/p256-a-private.json`: the private half of an ES256 key. |
 | `register-noncanonical.json` | `keys/ed25519-noncanonical.json`: a point whose encoding is not canonical. |
 | `register-identity.json` | `keys/ed25519-identity.json`: the identity point, a small-order key. |
 | `register-bad-base64.json` | An Ed25519 key whose `x` is not base64url. |
@@ -41,5 +43,8 @@ The files of `testkeys/keys/`, copied as they are. That directory's README says 
 | `ed25519-identity.json` | The identity point, a small-order key for which a zero signature verifies over any message. |
 | `ed25519-noncanonical.json` | The point y = 0 encoded as y = p, an encoding Ed25519 rejects as non-canonical. |
 | `x25519.json` | The X25519 key of RFC 8037 appendix A: an OKP key on the wrong curve. |
-| `p256.json` | The EC P-256 key of RFC 7515 appendix A: a key of the wrong type. |
+| `p256.json` | The EC P-256 key of RFC 7515 appendix A, with only `kty`, `crv`, `x` and `y`. |
+| `p256-a.json`, `p256-a-private.json` | A P-256 key as dnsid-go sends an ES256 key, public and private. |
+| `p384.json` | A public P-384 key: an EC key on a curve no algorithm here takes. |
+| `p256-offcurve.json` | `p256-a.json`'s x with a y that puts the point off the curve. |
 | `logmethod-entity.json`, `logmethod-operational-1.json`, `logmethod-operational-2.json` | The entity key and the two operational keys of the c2sp-tlog log method's Section 20 vectors. |

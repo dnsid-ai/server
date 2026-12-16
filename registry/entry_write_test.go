@@ -1681,7 +1681,7 @@ func TestRotationRecovers(t *testing.T) {
 	assertRotated := func(t *testing.T, s *revoking) {
 		t.Helper()
 		agent := s.agent(t)
-		assert.Equal(t, testkeys.Public(t, "ed25519-c"), agent.OperationalKey.Public())
+		assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), agent.OperationalKey.Thumbprint())
 		require.NotNil(t, agent.Head)
 		assert.Equal(t, dnsidlog.LogEventKeyRotation, agent.Head.Type)
 		assert.Equal(t, uint64(1), agent.Head.Sequence)
@@ -1698,7 +1698,7 @@ func TestRotationRecovers(t *testing.T) {
 		assert.Len(t, left, 1)
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventKeyRotation}, queueTypes(t, j), "the row stays")
 		agent := s.agent(t)
-		assert.Equal(t, testkeys.Public(t, "ed25519-a"), agent.OperationalKey.Public(), "the old key")
+		assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), agent.OperationalKey.Thumbprint(), "the old key")
 		assert.Equal(t, dnsidlog.LogEventIssuance, agent.Head.Type)
 
 		left, err = s.r.ResumePending(ctx)
@@ -1744,7 +1744,7 @@ func TestRotationRecovers(t *testing.T) {
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventKeyRotation, dnsidlog.LogEventRevocation}, queueTypes(t, j))
 		agent := s.agent(t)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
-		assert.Equal(t, testkeys.Public(t, "ed25519-a"), agent.OperationalKey.Public(), "the old key until the rotation is in the log")
+		assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), agent.OperationalKey.Thumbprint(), "the old key until the rotation is in the log")
 
 		l.broken = nil
 		left, err := s.r.ResumePending(ctx)
@@ -1753,12 +1753,12 @@ func TestRotationRecovers(t *testing.T) {
 		assert.Empty(t, queueOf(t, j))
 		agent = s.agent(t)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
-		assert.Equal(t, testkeys.Public(t, "ed25519-c"), agent.OperationalKey.Public())
+		assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), agent.OperationalKey.Thumbprint())
 		require.NotNil(t, agent.Head)
 		assert.Equal(t, dnsidlog.LogEventRevocation, agent.Head.Type)
 		assert.Equal(t, uint64(2), agent.Head.Sequence)
 		assert.Equal(t, uint64(2), agent.Head.Index)
-		entity := dnsidcrypto.Thumbprint(s.r.EntityKey().Public())
+		entity := s.r.EntityKey().Thumbprint()
 		assert.Equal(t, dnsidcrypto.StateHash(recordFQDN, string(dnsidlog.AgentStateRevoked), entity, testkeys.Thumbprint(t, "ed25519-c")), agent.Head.StateHash, "REVOKED over the new key")
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance, dnsidlog.LogEventKeyRotation, dnsidlog.LogEventRevocation}, loggedTypes(t, l))
 
@@ -1828,7 +1828,7 @@ func TestResumeKeyRotationOnStart(t *testing.T) {
 	require.NotNil(t, agent.Head)
 	assert.Equal(t, dnsidlog.LogEventKeyRotation, agent.Head.Type)
 	assert.Equal(t, uint64(1), agent.Head.Index)
-	assert.Equal(t, testkeys.Public(t, "ed25519-c"), agent.OperationalKey.Public())
+	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), agent.OperationalKey.Thumbprint())
 }
 
 // hangingJournal is a journal whose first List signals started and waits

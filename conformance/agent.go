@@ -15,7 +15,6 @@
 package conformance
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -24,7 +23,6 @@ import (
 	"net/url"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
-	"github.com/lestrrat-go/jwx/v3/jwk"
 
 	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
@@ -107,11 +105,11 @@ func jwkThumbprint(kp *dnsid.LocalKeyProvider) (string, error) {
 	if key == nil {
 		return "", errors.New("the key provider has no active key")
 	}
-	var pub ed25519.PublicKey
-	if err := jwk.Export(key, &pub); err != nil {
-		return "", fmt.Errorf("exporting the active key: %w", err)
+	thumb, err := dnsidcrypto.Thumbprint(key)
+	if err != nil {
+		return "", fmt.Errorf("the active key's thumbprint: %w", err)
 	}
-	return dnsidcrypto.Thumbprint(pub), nil
+	return thumb, nil
 }
 
 // thumbprint is the RFC 7638 thumbprint of the agent's operational key.

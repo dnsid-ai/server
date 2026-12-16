@@ -59,7 +59,7 @@ func checkEntityKey(t *testing.T, s registry.EntitySigner) *dnsid.JWK {
 	require.NoError(t, err)
 	require.Len(t, sig, ed25519.SignatureSize, "a bare Ed25519 signature")
 	pub := testPublic(t, key)
-	assert.Equal(t, pub, public.Public(), "the typed key holds the served point")
+	assert.NoError(t, public.Verify([]byte("message"), sig), "the typed key verifies what Sign produces")
 	assert.True(t, ed25519.Verify(pub, []byte("message"), sig))
 	return key
 }
