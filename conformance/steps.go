@@ -594,7 +594,7 @@ func (w *world) statusDocument(want int) (*dnsid.AgentStatus, error) {
 // answersSingleKeyJWKS checks a key document the way a relying party
 // reads one and returns its key and the key's RFC 7638 thumbprint. The
 // status is want, the body is JSON that dnsid-go parses, and the set
-// holds exactly one signing key, with a kid and the alg EdDSA.
+// holds exactly one signing key, with a kid and the alg EdDSA or ES256.
 func (w *world) answersSingleKeyJWKS(want int) (*dnsid.JWK, string, error) {
 	if err := w.answers(want); err != nil {
 		return nil, "", err
@@ -616,8 +616,8 @@ func (w *world) answersSingleKeyJWKS(want int) (*dnsid.JWK, string, error) {
 	}
 	if alg, ok := key.Raw().Algorithm(); !ok || alg.String() == "" {
 		return nil, "", fmt.Errorf("%s returned a key with no alg", w.what)
-	} else if alg.String() != string(dnsid.JoseAlgEdDSA) {
-		return nil, "", fmt.Errorf("%s returned a key with alg %q, want %q", w.what, alg, dnsid.JoseAlgEdDSA)
+	} else if alg.String() != string(dnsid.JoseAlgEdDSA) && alg.String() != string(dnsid.JoseAlgES256) {
+		return nil, "", fmt.Errorf("%s returned a key with alg %q, want %q or %q", w.what, alg, dnsid.JoseAlgEdDSA, dnsid.JoseAlgES256)
 	}
 	got, err := key.Thumbprint()
 	if err != nil {

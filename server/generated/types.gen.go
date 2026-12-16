@@ -288,11 +288,14 @@ type CreateAgentRequest struct {
 	// PublicKey The operational public key as a JWK.
 	//
 	// This server accepts a public Ed25519 key (`kty` OKP, `crv`
-	// Ed25519) whose point is canonical and not of small order. The
-	// `alg`, `use` and `key_ops` members are optional. When present,
-	// `alg` must be `EdDSA`, `use` must be `sig`, and `key_ops` must
-	// include `verify`. The key is stored and served as sent, with `kid`
-	// and the rest of its members.
+	// Ed25519, `alg` `EdDSA`) whose point is canonical and not of small
+	// order, or a public P-256 key (`kty` EC, `crv` P-256, `alg` `ES256`)
+	// whose point is on the curve. The `alg`, `use` and `key_ops`
+	// members are optional. When present, `alg` must be the key's
+	// algorithm, `use` must be `sig`, and `key_ops` must include
+	// `verify`. The key is stored and served as sent, with `kid` and the
+	// rest of its members; a key sent without them is given its RFC 7638
+	// thumbprint as `kid` and its algorithm as `alg`.
 	PublicKey map[string]interface{} `json:"public_key"`
 }
 

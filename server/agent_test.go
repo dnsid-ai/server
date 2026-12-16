@@ -352,7 +352,7 @@ func TestCreateAgentRefusals(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
 	key := string(publicJWK(t))
-	p256 := string(testkeys.JWK(t, "p256"))
+	p384 := string(testkeys.JWK(t, "p384"))
 	taken := create(t, h, `{"fqdn":"taken.agents.example.test","public_key":`+key+`}`)
 	taken.Body.Close()
 	require.Equal(t, http.StatusCreated, taken.StatusCode)
@@ -369,7 +369,7 @@ func TestCreateAgentRefusals(t *testing.T) {
 		{"empty body", `{}`, http.StatusBadRequest, "bad_request", `property "fqdn" is missing`},
 		{"null key", `{"fqdn":"abababababababab.agents.example.test","public_key":null}`, http.StatusBadRequest, "bad_request", "public_key"},
 		{"key is not a JWK", `{"fqdn":"abababababababab.agents.example.test","public_key":{"hello":"world"}}`, http.StatusBadRequest, "invalid_public_key", "invalid operational key"},
-		{"key is ES256", `{"fqdn":"abababababababab.agents.example.test","public_key":` + p256 + `}`, http.StatusBadRequest, "invalid_public_key", "not OKP"},
+		{"key on P-384", `{"fqdn":"abababababababab.agents.example.test","public_key":` + p384 + `}`, http.StatusBadRequest, "invalid_public_key", "P-384"},
 		{"fqdn outside the zone", `{"fqdn":"alice.example.test","public_key":` + key + `}`, http.StatusBadRequest, "domain_outside_zone", "no zone this registry holds covers alice.example.test"},
 		{"fqdn is the zone, the entity and the API's host", `{"fqdn":"agents.example.test","public_key":` + key + `}`, http.StatusBadRequest, "domain_reserved", "agents.example.test is the entity"},
 		{"fqdn is not a name", `{"fqdn":"not a name.agents.example.test","public_key":` + key + `}`, http.StatusBadRequest, "invalid_domain", "invalid"},

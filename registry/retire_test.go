@@ -16,7 +16,6 @@ package registry_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -64,7 +63,7 @@ func TestRetire(t *testing.T) {
 	assert.Equal(t, s.r.EntityKey().KID(), event.InitialEntityKid)
 	sig, err := base64.RawURLEncoding.DecodeString(event.InitialEntitySignature)
 	require.NoError(t, err)
-	assert.True(t, ed25519.Verify(s.r.EntityKey().Public(), found[0].SignedBytes(), sig), "signed by the entity key")
+	assert.NoError(t, s.r.EntityKey().Verify(found[0].SignedBytes(), sig), "signed by the entity key")
 	var chain struct {
 		Seq  uint64 `json:"seq"`
 		Prev string `json:"prev_event_id"`

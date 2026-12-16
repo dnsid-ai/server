@@ -25,7 +25,6 @@ package registry
 
 import (
 	"cmp"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -245,8 +244,8 @@ func checkSigner(signer EntitySigner) error {
 	if err != nil {
 		return fmt.Errorf("registry: entity key: the signer cannot sign: %w", err)
 	}
-	if !ed25519.Verify(signer.PublicJWK().Public(), signerProbe, sig) {
-		return errors.New("registry: entity key: the signer's signature does not verify against its key")
+	if err := signer.PublicJWK().Verify(signerProbe, sig); err != nil {
+		return fmt.Errorf("registry: entity key: the signer's signature does not verify against its key: %w", err)
 	}
 	return nil
 }

@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dnsid-ai/server/crypto"
@@ -74,11 +75,24 @@ func Private(tb testing.TB, name string) ed25519.PrivateKey {
 	return priv
 }
 
-// Thumbprint returns the RFC 7638 thumbprint of an Ed25519 fixture,
-// base64url without padding.
+// Key returns the public half of the fixture named name as a parsed JWK,
+// whatever its key type.
+func Key(tb testing.TB, name string) jwk.Key {
+	tb.Helper()
+	key, err := jwk.ParseKey(JWK(tb, name))
+	require.NoErrorf(tb, err, "fixture %q is not a JWK", name)
+	public, err := jwk.PublicKeyOf(key)
+	require.NoErrorf(tb, err, "fixture %q has no public key", name)
+	return public
+}
+
+// Thumbprint returns the RFC 7638 thumbprint of a fixture, base64url
+// without padding.
 func Thumbprint(tb testing.TB, name string) string {
 	tb.Helper()
-	return crypto.Thumbprint(Public(tb, name))
+	thumb, err := crypto.Thumbprint(Key(tb, name))
+	require.NoErrorf(tb, err, "fixture %q", name)
+	return thumb
 }
 
 // Set returns raw, a JWK, with member set to value, for a case that

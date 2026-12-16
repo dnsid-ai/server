@@ -30,11 +30,11 @@ import (
 // marshals to the JWK as accepted and unmarshals back to an equal key,
 // checked again on the way in.
 func TestOperationalKeyJSON(t *testing.T) {
-	raw, pub := rawJWK(t)
+	raw, thumb := rawJWK(t)
 	key, err := registry.ParseOperationalKey(raw)
 	require.NoError(t, err)
 	assert.False(t, key.IsZero())
-	assert.Equal(t, pub, key.Public())
+	assert.Equal(t, thumb, key.Thumbprint())
 	assert.NotEmpty(t, key.KID(), "dnsid-go sends a kid")
 
 	out, err := json.Marshal(key)
@@ -44,7 +44,7 @@ func TestOperationalKeyJSON(t *testing.T) {
 	var back registry.OperationalKey
 	require.NoError(t, json.Unmarshal(out, &back))
 	assert.True(t, back.Equal(key))
-	assert.Equal(t, pub, back.Public())
+	assert.Equal(t, thumb, back.Thumbprint())
 	assert.Equal(t, key.KID(), back.KID())
 
 	// A key inside a struct, as a store or a response might hold it.
@@ -82,7 +82,7 @@ func TestOperationalKeyCompletion(t *testing.T) {
 			key, err := registry.ParseOperationalKey(tc.raw)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantKID, key.KID())
-			assert.Equal(t, pub, key.Public())
+			assert.Equal(t, thumbprint, key.Thumbprint())
 
 			out, err := json.Marshal(key)
 			require.NoError(t, err)
@@ -112,7 +112,7 @@ func TestOperationalKeyCompletion(t *testing.T) {
 func TestOperationalKeyZero(t *testing.T) {
 	var zero registry.OperationalKey
 	assert.True(t, zero.IsZero())
-	assert.Nil(t, zero.Public())
+	assert.Empty(t, zero.Thumbprint())
 	assert.Empty(t, zero.KID())
 	assert.True(t, zero.Equal(registry.OperationalKey{}))
 
@@ -139,6 +139,34 @@ func TestOperationalKeyUnmarshalChecks(t *testing.T) {
 			var key registry.OperationalKey
 			assert.ErrorIs(t, json.Unmarshal(raw, &key), registry.ErrInvalidOperationalKey)
 			assert.True(t, key.IsZero())
+		})
+	}
+}
+
+// TestOperationalKeyES256: an ES256 key is accepted as dnsid-go sends it
+// and bare, completed with its thumbprint as kid and ES256 as alg, and
+// survives the round trip a store makes.
+func TestOperationalKeyES256(t *testing.T) {
+	for name, wantKID := range map[string]string{
+		"p256-a": testkeys.Thumbprint(t, "p256-a"),
+		"p256":   testkeys.Thumbprint(t, "p256"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			key, err := registry.ParseOperationalKey(testkeys.JWK(t, name))
+			require.NoError(t, err)
+			assert.Equal(t, wantKID, key.KID())
+			assert.Equal(t, testkeys.Thumbprint(t, name), key.Thumbprint())
+
+			out, err := json.Marshal(key)
+			require.NoError(t, err)
+			var members map[string]any
+			require.NoError(t, json.Unmarshal(out, &members))
+			assert.Equal(t, "ES256", members["alg"])
+			assert.Equal(t, wantKID, members["kid"])
+
+			var back registry.OperationalKey
+			require.NoError(t, json.Unmarshal(out, &back))
+			assert.True(t, back.Equal(key))
 		})
 	}
 }

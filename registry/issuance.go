@@ -96,7 +96,7 @@ func (r *Registry) prepareIssuance(ctx context.Context, agent *Agent, at time.Ti
 	if err != nil {
 		return nil, fmt.Errorf("registry: log reference of %s: %w", agent.FQDN, err)
 	}
-	operational, err := jwk.ParseKey(agent.OperationalKey.raw)
+	operational, err := agent.OperationalKey.parsed()
 	if err != nil {
 		return nil, fmt.Errorf("registry: operational key of %s: %w", agent.FQDN, err)
 	}
@@ -322,9 +322,9 @@ func (r *Registry) checkCountersigned(ctx context.Context, agent *Agent, entry [
 		return fmt.Errorf("%w: the entry names %s, not %s", ErrPreparationMismatch, event.Domain, agent.FQDN)
 	case event.GovernanceID != r.entity:
 		return fmt.Errorf("%w: the entry's gi is %s, not %s", ErrPreparationMismatch, event.GovernanceID, r.entity)
-	case event.InitialEntityThumbprint != r.signer.PublicJWK().thumbprint():
+	case event.InitialEntityThumbprint != r.signer.PublicJWK().Thumbprint():
 		return fmt.Errorf("%w: the entry's ek is not this registry's entity key", ErrPreparationMismatch)
-	case event.InitialOperationalThumbprint != agent.OperationalKey.thumbprint():
+	case event.InitialOperationalThumbprint != agent.OperationalKey.Thumbprint():
 		return fmt.Errorf("%w: the entry's ku is not the key %s registered", ErrPreparationMismatch, agent.FQDN)
 	case event.Timestamp.After(r.now()):
 		return fmt.Errorf("%w: the entry is timestamped %s, after the registry's clock", ErrInvalidEntry, event.Timestamp.UTC().Format(time.RFC3339))

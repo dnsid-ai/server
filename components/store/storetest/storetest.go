@@ -643,13 +643,13 @@ func testAgentFields(t *testing.T, s registry.Store) {
 	got := mustGet(t, s, want.FQDN)
 	wantEqual(t, got, want)
 	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), got.OperationalKey.KID(), "the key comes back with its kid")
-	assert.Equal(t, want.OperationalKey.Public(), got.OperationalKey.Public())
 
-	// Update replaces every field, the key with a rotated one.
+	// Update replaces every field, the key with a rotated one of another
+	// algorithm.
 	changed := mustGet(t, s, want.FQDN)
 	changed.DisplayName = "renamed"
 	changed.CapabilitiesURL = ""
-	changed.OperationalKey = operationalKey(t, "ed25519-b")
+	changed.OperationalKey = operationalKey(t, "p256-a")
 	require.False(t, changed.OperationalKey.Equal(want.OperationalKey), "the rotated key differs")
 	require.NoError(t, s.UpdateAgent(context.Background(), changed))
 	wantEqual(t, mustGet(t, s, want.FQDN), changed)

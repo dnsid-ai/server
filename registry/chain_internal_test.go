@@ -61,7 +61,7 @@ func TestHeadAfter(t *testing.T) {
 	issuance, err := r.prepareIssuance(context.Background(), a, r.now())
 	require.NoError(t, err)
 	thumbs := func(state dnsidlog.AgentState) string {
-		return dnsidcrypto.StateHash(fqdn, string(state), r.signer.PublicJWK().thumbprint(), a.OperationalKey.thumbprint())
+		return dnsidcrypto.StateHash(fqdn, string(state), r.signer.PublicJWK().Thumbprint(), a.OperationalKey.Thumbprint())
 	}
 
 	var issued ChainHead
@@ -92,8 +92,8 @@ func TestHeadAfter(t *testing.T) {
 		Type:                          dnsidlog.LogEventKeyRotation,
 		Domain:                        fqdn,
 		Timestamp:                     t0.Add(time.Minute).Truncate(time.Second),
-		PreviousOperationalThumbprint: a.OperationalKey.thumbprint(),
-		NewOperationalThumbprint:      newKey.thumbprint(),
+		PreviousOperationalThumbprint: a.OperationalKey.Thumbprint(),
+		NewOperationalThumbprint:      newKey.Thumbprint(),
 		NewOperationalPublicKey:       newJWK,
 	})
 	require.NoError(t, err)
@@ -102,7 +102,7 @@ func TestHeadAfter(t *testing.T) {
 	link, prev, err = r.headAfter(a, &PendingEntry{FQDN: fqdn, Sequence: 1, Type: dnsidlog.LogEventKeyRotation, Entry: raw})
 	require.NoError(t, err)
 	assert.Equal(t, issued.EventID, prev)
-	assert.Equal(t, dnsidcrypto.StateHash(fqdn, string(dnsidlog.AgentStateActive), r.signer.PublicJWK().thumbprint(), newKey.thumbprint()), link.StateHash, "ACTIVE with new_thumb")
+	assert.Equal(t, dnsidcrypto.StateHash(fqdn, string(dnsidlog.AgentStateActive), r.signer.PublicJWK().Thumbprint(), newKey.Thumbprint()), link.StateHash, "ACTIVE with new_thumb")
 	assert.True(t, link.Timestamp.Equal(t0.Add(time.Minute).Truncate(time.Second)), "the entry's ts")
 
 	_, _, err = r.headAfter(a, &PendingEntry{FQDN: fqdn, Type: dnsidlog.LogEventMigration, Entry: revocation})
