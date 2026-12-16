@@ -221,6 +221,21 @@ func TestNewRequiresKey(t *testing.T) {
 	assert.Equal(t, 300, registry.RecordTTL)
 }
 
+// TestNewRequiresEd25519 checks that New refuses a signer serving an ES256
+// key, since the record signature is Ed25519 only.
+func TestNewRequiresEd25519(t *testing.T) {
+	key, err := registry.ParseOperationalKey(testkeys.JWK(t, "p256-a"))
+	require.NoError(t, err)
+	_, err = newWithDefaults(t, memoryStore(t), registry.Options{Zone: "agents.example.test", Signer: es256Signer{key.PublicJWK}})
+	assert.ErrorContains(t, err, "the signer's key is ES256, want EdDSA")
+}
+
+// es256Signer serves an ES256 key and signs nothing.
+type es256Signer struct{ key registry.PublicJWK }
+
+func (s es256Signer) PublicJWK() registry.PublicJWK { return s.key }
+func (es256Signer) Sign([]byte) ([]byte, error)     { return nil, errors.New("not a signer") }
+
 // noKeySigner serves no key and signs nothing.
 type noKeySigner struct{}
 

@@ -93,7 +93,7 @@ func (w *world) learnedOperationalKey(ctx context.Context) error {
 }
 
 // answersOperationalJWKS checks the ku document as answersSingleKeyJWKS
-// reads it: one signing key with a kid and the alg EdDSA. Which key it
+// reads it: one signing key with a kid and the alg EdDSA or ES256. Which key it
 // is the runner cannot know, since it did not register the agent.
 func (w *world) answersOperationalJWKS(want int) error {
 	_, _, err := w.answersSingleKeyJWKS(want)
