@@ -16,8 +16,6 @@ The documented setup puts an unmodified Caddy in front of the server as its prox
 
 The server gains the ask route and nothing else. The ACME client, certificate storage and renewal all stay in Caddy. The rule that the container does not terminate TLS stands. #301 builds the route, the Caddyfile and an end-to-end test on Caddy and Pebble. #314 runs it with a real name and a real CA.
 
-A RETIRED or REVOKED agent gets no new certificate. Its DNS records are withdrawn at that transition (`registry.Published`), so its name no longer reaches the proxy, whatever `docs/surface.md` says the server answers there.
-
 ## Considered options
 
 On 2026-12-17, option 1 was measured and options 2–4 were estimated, against three things: ACME rate limits, the time from activation to the first successful HTTPS fetch of `ku`, and the code each adds.
@@ -28,7 +26,7 @@ The measurements ran on a local stack: the server with the zonefile provider, Co
 |---|---|---|---|
 | 1. Caddy on-demand, ask route | One per agent: about 50 new agents in a burst, then about 7 a day, per registered domain; Caddy's renewals use ARI (RFC 9773) and are exempt | median 5.2 s, max 6.3 s (N=10); validation took 0.27 s, the rest was the test CA's order retry interval of 5 s | about 20 lines (the route); no dependency |
 | 2. Wildcard per zone, DNS-01 | One per zone | none after the zone's first certificate; that one is a DNS-01 order, median 4.0 s, max 5.7 s (N=10) | *(est.)* about 50 lines for a one-label limit on agent names, plus an operator step for every new zone; doing that step automatically needs a new DNS provider method and an ACME client in the server |
-| 3. Registry obtains at activation, DNS-01 | One per agent; `golang.org/x/crypto/acme` has no ARI, so renewals are not exempt | moves into activation: a DNS-01 order, median 4.0 s locally (N=10), plus a real DNS host's propagation in production | *(est.)* an ACME client, an account key, certificate storage in every store with a migration, renewal, backoff, and a way to hand certificates to the proxy |
+| 3. Registry obtains at activation, DNS-01 | One per agent; `golang.org/x/crypto/acme` has no ARI, so renewals are exempt from the per-domain and per-account limits but not from the failure limits | moves into activation: a DNS-01 order, median 4.0 s locally (N=10), plus a real DNS host's propagation in production | *(est.)* an ACME client, an account key, certificate storage in every store with a migration, renewal, backoff, and a way to hand certificates to the proxy |
 | 4. TLS in the server, on demand | As option 3, with autocert | *(est.)* as option 1, the same mechanism in the server | *(est.)* about 40 lines of wiring around autocert, plus `:443` and `:80` listeners and a certificate cache; it reverses the rule that the container does not terminate TLS |
 
 Options 1, 3 and 4 order one certificate per agent, so Let's Encrypt's 50 new certificates per registered domain per week is their ceiling. An operator who expects more can ask Let's Encrypt to raise it, through a form its rate-limits page says takes weeks. Option 2 avoids the limit but needs a manual step for every new zone, which #301 rules out. Option 3 removes the first-request wait, at the cost of most of an ACME client.
