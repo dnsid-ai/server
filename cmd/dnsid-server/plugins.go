@@ -77,7 +77,7 @@ func openPostgres(ctx context.Context, plugin config.Plugin, _ string) (store, e
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
 	}
-	return postgres.Open(ctx, c.Connection)
+	return postgres.Open(ctx, c.Connection.Reveal())
 }
 
 func openSQLite(_ context.Context, plugin config.Plugin, dataDir string) (store, error) {
