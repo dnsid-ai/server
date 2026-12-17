@@ -17,6 +17,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 )
@@ -33,11 +34,14 @@ type Secret struct {
 // Reveal returns the secret's value.
 func (s Secret) Reveal() string { return s.value }
 
-// String hides the value from every fmt verb.
-func (Secret) String() string { return "[secret]" }
+// redacted is what a Secret prints as.
+const redacted = "[secret]"
 
-// GoString hides the value from %#v.
-func (Secret) GoString() string { return "[secret]" }
+// String returns [secret], for a caller that takes a fmt.Stringer.
+func (Secret) String() string { return redacted }
+
+// Format writes [secret] for every fmt verb, so no verb reaches the value.
+func (Secret) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, redacted) }
 
 // UnmarshalYAML takes yaml's unmarshal function rather than a node, so the
 // type names nothing of the YAML library.

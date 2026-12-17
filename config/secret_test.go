@@ -83,7 +83,7 @@ func TestSecretNeverPrinted(t *testing.T) {
 	var c secretConfig
 	require.NoError(t, config.Plugin{Name: "fake", Config: map[string]any{"password": "s3cret"}}.Decode(&c))
 	require.Equal(t, "s3cret", c.Password.Reveal())
-	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x"} {
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d", "%t"} {
 		for _, v := range []any{c, &c, c.Password} {
 			got := fmt.Sprintf(verb, v)
 			assert.NotContains(t, got, "s3cret", verb)
