@@ -32,15 +32,17 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver
 
 	"github.com/dnsid-ai/server/components/store"
+	"github.com/dnsid-ai/server/config"
 	"github.com/dnsid-ai/server/registry"
 )
 
 // Config is the postgres block of the configuration file (ADR 0003). The
-// composition root decodes the block into it and passes Connection to Open.
+// composition root decodes the block into it and passes Connection's value
+// to Open.
 type Config struct {
 	// Connection is the required database to open, as a libpq connection
-	// string or URL. No error repeats its password.
-	Connection string `yaml:"connection"`
+	// string or URL, which may carry the password. No error repeats it.
+	Connection config.Secret `yaml:"connection"`
 }
 
 // schemaVersion is the version createSchema records in the metastate table.

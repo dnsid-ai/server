@@ -26,6 +26,10 @@ An interface the server consumes with a working default, so the server runs with
 
 One implementation of a replaceable part, selected by `name` in that part's block of the configuration file and configured by the block's `config` map, which only the plugin reads. A plugin is a package implementing the interface, an exported `Config` struct with YAML tags, and one entry in the table for that part in `main`.
 
+## Secret
+
+A plugin setting that may hold a secret, typed `config.Secret`: given in the configuration file as a plain value, a file or an environment variable, resolved at start, and never printed. _Avoid_: credential field, sensitive value.
+
 ## Token
 
 A credential of the `token` authenticator: a random string the server generates into a file under the data directory, which a client sends as `Authorization: Bearer`. There are two, the admin token in `admin.token` and the user token in `api.token`; the server keeps only their SHA-256. _Avoid_: API key, bootstrap key.

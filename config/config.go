@@ -45,8 +45,9 @@
 //	tlog:
 //	  name: tessera
 //
-// The loader reads the file as written: nothing in it is expanded from
-// the environment, and the file carries no secret.
+// The loader expands nothing from the environment. A plugin setting that
+// may hold a secret is a Secret, which the file gives as a value, a file
+// or an environment variable.
 package config
 
 import (

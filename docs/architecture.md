@@ -130,7 +130,7 @@ testkeys ──► crypto, testify   (only test files and storetest import it)
 components ──► client_golang                     (nothing of ours)
 components/store ──► (nothing of ours)
 components/store/sqlite ──► components/store, registry  (implements registry.Store)
-components/store/postgres ──► components/store, registry, pgx  (implements registry.Store)
+components/store/postgres ──► components/store, config, registry, pgx  (implements registry.Store; config for Secret)
 registry/journal ──► registry, sqlite driver  (implements registry.Journal)
 components/auth/* ──► server                  (implement server.Authenticator)
 components/signer ──► registry

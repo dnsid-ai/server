@@ -16,7 +16,7 @@ A plugin does not register itself from `init`, satisfies no interface beyond the
 
 ## Implement the part
 
-Make a package at `components/<part>/<plugin>`, named for what it is, beside the part's other plugins. The part's directory is named for its block in the configuration file: `store`, `signer`, `dns`, `tlog`, `auth`. What the part's plugins share is in `components/<part>`: the record-set check and name normalisation in `components/dns`, the Ed25519 signer in `components/signer`, the key files and the witness in `components/tlog`. Import that code instead of copying it from a neighbour. The package imports the package that defines the interface, the part's shared package and the plugin's own dependency, and nothing else of ours. `components/store/sqlite` imports `registry` and the driver; `components/dns/zonefile` imports `registry`, `components/dns` and the DNS library and is the only package that imports the DNS library, as `components/dns/route53` will be for the AWS SDK. The package knows nothing about `config` or `main`, nor about `server` unless it is an authenticator.
+Make a package at `components/<part>/<plugin>`, named for what it is, beside the part's other plugins. The part's directory is named for its block in the configuration file: `store`, `signer`, `dns`, `tlog`, `auth`. What the part's plugins share is in `components/<part>`: the record-set check and name normalisation in `components/dns`, the Ed25519 signer in `components/signer`, the key files and the witness in `components/tlog`. Import that code instead of copying it from a neighbour. The package imports the package that defines the interface, the part's shared package and the plugin's own dependency, and nothing else of ours but `config` for a [secret setting](#export-a-config-struct). `components/store/sqlite` imports `registry` and the driver; `components/dns/zonefile` imports `registry`, `components/dns` and the DNS library and is the only package that imports the DNS library, as `components/dns/route53` will be for the AWS SDK. The package knows nothing about `main`, nor about `config` beyond `Secret`, nor about `server` unless it is an authenticator.
 
 A plugin with no dependency of its own still gets a package under `components` when its part is laid out there: `components/dns/memory` isolates nothing. `components/signer/memory` is the local profile's signer and is in no plugin table, since a file selecting it would change the entity key at every restart. The event sink is not laid out under `components` yet. The authenticators are in `components/auth/anonymous` and `components/auth/token`; they are the one part whose plugins import `server`, for `Principal`, the roles and `Authenticator`, since `server` consumes the interface. An authenticator constructor takes the block and the data directory, `func(config.Plugin, string) (server.Authenticator, error)`, as a signer constructor does, so the token plugin can find its files.
 
@@ -39,8 +39,8 @@ type Config struct {
 - A plugin with no settings still exports the struct, empty, so that a key under its block is refused like any other.
 - Use lowercase keys with underscores: `path`, `hosted_zone_id`, `busy_timeout`.
 - Make the zero value mean the default, and state the default in the field's comment. Add the block to [Configuration](configuration.md) in the same pull request.
-- A secret never goes in the file. A client library with its own credential chain, such as the AWS SDK or the `postgres` store's driver reading `PGPASSWORD`, gets no field for it; a plugin that needs a credential of its own takes the path of a file holding it, as the signer's `path` does.
-- Do not import a YAML library. The `config` package reads the struct's tags, and it is the one package that imports YAML.
+- A setting that may hold a secret is a `config.Secret`, as the `postgres` store's `connection` is. The operator gives it as a plain value, a file or an environment variable, and the plugin reads it with `Reveal`; the type never prints the value. A client library with its own credential chain, such as the AWS SDK, gets no field for it. In [Configuration](configuration.md#secrets), mark the setting as a secret.
+- Do not import a YAML library. The `config` package reads the struct's tags, and it is the one package that imports YAML; a plugin imports `config` only for `Secret`.
 
 The package's constructor takes ordinary arguments, as `sqlite.Open(path)` does, and never the `Config` struct. The table entry in `main` turns one into the other, which keeps the package usable by a program that never reads a file. A plugin that warns the operator at start logs the warning from its `ApplyLogger` method, as the memory DNS provider and the anonymous authenticator do.
 
@@ -118,7 +118,7 @@ var c postgres.Config
 if err := file.Store.Decode(&c); err != nil {
 	return err
 }
-st, err := postgres.Open(ctx, c.Connection)
+st, err := postgres.Open(ctx, c.Connection.Reveal())
 // ...
 handler := server.New(server.Deps{ /* st, once Deps carries the store */ })
 

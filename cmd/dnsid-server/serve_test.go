@@ -235,6 +235,16 @@ func TestServeRequiresPostgresConnection(t *testing.T) {
 	assert.Equal(t, "store: postgres: connection is required", err.Error())
 }
 
+// TestServePostgresConnectionFromUnsetVariable checks that the postgres
+// connection may come from the environment, so an unset variable fails the start.
+func TestServePostgresConnectionFromUnsetVariable(t *testing.T) {
+	file := localProfile()
+	file.Store = config.Plugin{Name: "postgres", Config: map[string]any{"connection": map[string]any{"env": "DNSID_TEST_UNSET"}}}
+	err := serve(context.Background(), file, true)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "environment variable DNSID_TEST_UNSET is not set")
+}
+
 func TestServeRejectsUnknownStoreField(t *testing.T) {
 	file := localProfile()
 	file.Store.Config = map[string]any{"paht": ":memory:"}

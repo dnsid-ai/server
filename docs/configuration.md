@@ -183,17 +183,24 @@ store:
 | Plugin | `config` keys | Default |
 |---|---|---|
 | `sqlite` | `path`: the database file, or `:memory:` | `registry.db` under `data` |
-| `postgres` | `connection`: the database, as a libpq connection string or URL | none: `connection` is required |
+| `postgres` | `connection`, a [secret](#secrets): the database, as a libpq connection string or URL | none: `connection` is required |
 
 A file with no `store` block runs sqlite on `registry.db` under `data`. This differs from the no-file profile on purpose: a file means a deployment, and a deployment keeps its store.
 
-The `postgres` plugin keeps the agents in a Postgres database, so you can replicate and back them up apart from the server's volume. The journal, the keys and the log stay under `data`. At its first start on an empty database it creates its tables, `agents` and `metastate`, and refuses a database whose schema is at another version. Run only one server against a database; the store does not enforce this (#276). The connection string follows libpq's: a value it leaves out, the password included, comes from the `PG*` environment variables or `~/.pgpass`, so the file need not hold the password:
+The `postgres` plugin keeps the agents in a Postgres database, so you can replicate and back them up apart from the server's volume. The journal, the keys and the log stay under `data`. At its first start on an empty database it creates its tables, `agents` and `metastate`, and refuses a database whose schema is at another version. Run only one server against a database; the store does not enforce this (#276). The connection string follows libpq's: a value it leaves out, the password included, comes from the `PG*` environment variables or `~/.pgpass`. `connection` is a [secret](#secrets), so a string that carries the password, such as a platform's `DATABASE_URL`, can come from a variable or a mounted file instead:
 
 ```yaml
 store:
   name: postgres
   config:
     connection: postgres://dnsid@db.example.test:5432/dnsid?sslmode=verify-full   # PGPASSWORD holds the password
+```
+
+```yaml
+store:
+  name: postgres
+  config:
+    connection: { env: DATABASE_URL }
 ```
 
 An error that names the database, such as a failed connection, gives its user and database, never the password.
@@ -316,7 +323,17 @@ The API is on `127.0.0.1:8080` and the resolver on `127.0.0.1:15353`, not 5353, 
 
 ## Secrets
 
-The loader reads the file as written: nothing in it is expanded from the environment, and no setting needs a secret in it. A client library with its own credential chain, such as the AWS SDK, is given nothing in the file and finds its credentials the way it always does; the `postgres` store's driver reads `PGPASSWORD` or `~/.pgpass` this way. A plugin that needs a credential of its own reads it from a path its block names.
+Each plugin table marks a setting that may hold a secret, such as the `postgres` store's `connection`. A secret setting takes one of three forms:
+
+| Form | Value | Use for |
+|---|---|---|
+| `{ file: /run/secrets/pg }` | The file's contents, less one trailing newline or CRLF | A Docker or Kubernetes secret mount |
+| `{ env: DATABASE_URL }` | The environment variable's value; set but empty is an empty value | A local run, or a platform that sets the variable |
+| A plain value | The value as written | A value with no secret in it |
+
+The server resolves each secret setting when it starts. A missing file or an unset variable fails the start, and the error names the file or the variable. The server never prints a secret's value in its log or its errors. Keep anything secret out of the file itself: use `file` or `env`.
+
+The loader expands nothing else from the environment: `${NAME}` in the file is text. A client library with its own credential chain, such as the AWS SDK, is given nothing in the file and finds its credentials the way it always does; the `postgres` store's driver reads `PGPASSWORD` or `~/.pgpass` this way.
 
 ## Run the container with a file
 
