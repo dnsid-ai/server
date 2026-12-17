@@ -323,7 +323,7 @@ The API is on `127.0.0.1:8080` and the resolver on `127.0.0.1:15353`, not 5353, 
 
 ## Secrets
 
-A setting that may hold a secret, such as the `postgres` store's `connection`, is a secret setting, and the tables above mark it. It takes one of three forms:
+Each plugin table marks a setting that may hold a secret, such as the `postgres` store's `connection`. A secret setting takes one of three forms:
 
 | Form | Value | Use for |
 |---|---|---|

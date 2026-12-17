@@ -39,7 +39,7 @@ type Config struct {
 - A plugin with no settings still exports the struct, empty, so that a key under its block is refused like any other.
 - Use lowercase keys with underscores: `path`, `hosted_zone_id`, `busy_timeout`.
 - Make the zero value mean the default, and state the default in the field's comment. Add the block to [Configuration](configuration.md) in the same pull request.
-- A setting that may hold a secret is a `config.Secret`, as the `postgres` store's `connection` is. The operator gives it as a plain value, a file or an environment variable, and the plugin reads it with `Reveal`; the type never prints the value. A client library with its own credential chain, such as the AWS SDK, gets no field for it. Mark the setting as a secret in [Configuration](configuration.md#secrets).
+- A setting that may hold a secret is a `config.Secret`, as the `postgres` store's `connection` is. The operator gives it as a plain value, a file or an environment variable, and the plugin reads it with `Reveal`; the type never prints the value. A client library with its own credential chain, such as the AWS SDK, gets no field for it. In [Configuration](configuration.md#secrets), mark the setting as a secret.
 - Do not import a YAML library. The `config` package reads the struct's tags, and it is the one package that imports YAML; a plugin imports `config` only for `Secret`.
 
 The package's constructor takes ordinary arguments, as `sqlite.Open(path)` does, and never the `Config` struct. The table entry in `main` turns one into the other, which keeps the package usable by a program that never reads a file. A plugin that warns the operator at start logs the warning from its `ApplyLogger` method, as the memory DNS provider and the anonymous authenticator do.
