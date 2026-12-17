@@ -52,6 +52,7 @@ func (s *Secret) UnmarshalYAML(unmarshal func(any) error) error {
 		Env  string `yaml:"env"`
 	}
 	if err := unmarshal(&source); err != nil {
+		// A mapping keeps yaml's error, such as an unknown key; anything else is the wrong form.
 		var mapping map[string]any
 		if unmarshal(&mapping) == nil {
 			return err
