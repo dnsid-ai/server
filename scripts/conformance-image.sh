@@ -27,15 +27,9 @@
 # file selects the token authenticator the runner gets the tokens the
 # server wrote under /data; otherwise the server runs the local profile.
 # With DNSID_CONFORMANCE_COMPOSE set, the image runs under compose.yaml
-# instead, beside CoreDNS, with the zonefile plugin, and Caddy in front on
-# the reference Caddyfile with its own CA. CoreDNS is the runner's
-# resolver and Caddy's root its only trusted one, and the base URL is
-# Caddy's, so every suite runs over HTTPS, the spec suite and SDK-managed
-# key rotation included. The spec suite then runs again for an agent in
-# the second zone and one at depth two, and the script checks that Caddy's
-# public sites refuse the ask route. The other profiles publish into the
-# memory provider, which no resolver serves, so they run the reference
-# suites with SDK-managed rotation skipped.
+# instead, behind Caddy and beside CoreDNS, so every suite runs over HTTPS.
+# The checks docs/conformance.md lists for that profile follow, each
+# reported at the end of the report.
 # DNSID_CONFORMANCE_DOCKER_ARGS adds docker run arguments, split on spaces,
 # such as a host the container must reach.
 # DNSID_CONFORMANCE_ABOUT, when set, goes under the report's heading: the
@@ -72,10 +66,19 @@ if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
   trap 'docker compose down -v >/dev/null 2>&1 || true' EXIT
   logs() { docker compose logs --no-color; }
   # Caddy writes its CA's root when it starts; the wait is the health one's.
+  copied=""
   for _ in $(seq 1 40); do
-    docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt >/dev/null 2>&1 && break
+    if docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt >/dev/null 2>&1; then
+      copied=1
+      break
+    fi
     sleep 0.5
   done
+  if [ -z "$copied" ]; then
+    echo "Caddy's root never appeared" >&2
+    logs >&2 || true
+    exit 1
+  fi
   export SSL_CERT_FILE="$REPO_ROOT/bin/caddy-root.crt"
 else
   run_args=(-d --rm --name "$NAME" -p "$PORT:8080")
@@ -111,25 +114,43 @@ fi
 set +e
 bin/dnsid-conformance --base-url "$base_url" "${runner_args[@]}"
 rc=$?
+checks=()
 if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
   # The spec suite for an agent in a zone the Caddyfile never names, and
   # for one two labels under the zone; each name gets its own certificate.
   for agents_under in apex.example.test deep.test; do
     echo "--- spec suite for an agent under $agents_under ---"
-    bin/dnsid-conformance --base-url "$base_url" --resolver "127.0.0.1:$DNSID_DNS_PORT" --zone "$agents_under" --no-colors spec || rc=1
+    extra_report="${REPORT%.md}-spec-$agents_under.md"
+    outcome=PASS
+    bin/dnsid-conformance --base-url "$base_url" --resolver "127.0.0.1:$DNSID_DNS_PORT" --zone "$agents_under" --no-colors \
+      --format "dnsid-pretty,dnsid-markdown:$extra_report" spec || { outcome=FAIL; rc=1; }
+    tally="$(grep -m1 -E '^[0-9]+ scenarios: ' "$extra_report" 2>/dev/null || echo "no report")"
+    checks+=("- $outcome: the spec suite for an agent under \`$agents_under\`, $tally")
   done
   # The ask route says yes to an ACTIVE agent on the server's own port,
-  # and Caddy's public site refuses the path.
+  # and both of Caddy's public sites refuse the path: the API's, and the
+  # on-demand one, which an unlisted Host that is no agent's reaches.
   active="$(curl -fsS "http://localhost:$PORT/v2/agent?state=ACTIVE&limit=1" | jq -r '.agents[0].fqdn')"
   direct="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$PORT/tls-ask?domain=$active")"
-  public="$(curl -s --cacert "$SSL_CERT_FILE" -o /dev/null -w '%{http_code}' "https://127.0.0.1/tls-ask?domain=$active")"
-  echo "--- ask route for $active: $direct from the server, $public through Caddy ---"
-  if [ "$direct" != 200 ] || [ "$public" != 404 ]; then
-    echo "want 200 from the server and 404 through Caddy" >&2
+  api="$(curl -s --cacert "$SSL_CERT_FILE" -o /dev/null -w '%{http_code}' "https://127.0.0.1/tls-ask?domain=$active")"
+  other="$(curl -s --cacert "$SSL_CERT_FILE" -H "Host: not-an-agent.test" -o /dev/null -w '%{http_code}' "https://127.0.0.1/tls-ask?domain=$active")"
+  outcome=PASS
+  if [ "$direct" != 200 ] || [ "$api" != 404 ] || [ "$other" != 404 ]; then
+    outcome=FAIL
     rc=1
   fi
+  checks+=("- $outcome: the ask route for \`$active\` answers $direct from the server, want 200, and $api and $other through Caddy's API and on-demand sites, want 404")
 fi
 set -e
+
+# A check outside the suites is a line of its own at the report's end, so
+# scripts/conformance-comment.sh can fail the profile on it.
+if [ "${#checks[@]}" -gt 0 ]; then
+  printf '%s\n' "${checks[@]}"
+  if [ -f "$REPORT" ]; then
+    { printf '\n## Checks outside the suites\n\n'; printf '%s\n' "${checks[@]}"; } >>"$REPORT"
+  fi
+fi
 
 if [ -n "${DNSID_CONFORMANCE_ABOUT:-}" ] && [ -f "$REPORT" ]; then
   { head -n 2 "$REPORT"; printf '%s\n\n' "$DNSID_CONFORMANCE_ABOUT"; tail -n +3 "$REPORT"; } >"$REPORT.tmp"

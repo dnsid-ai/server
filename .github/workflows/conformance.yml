@@ -94,7 +94,7 @@ jobs:
         if: always()
         env:
           DNSID_CONFORMANCE_COMPOSE: "1"
-          DNSID_CONFORMANCE_ABOUT: "The compose stack: the zonefile provider, CoreDNS serving its zones, and Caddy in front on the reference Caddyfile with its own CA, so every URL in a record is fetched over HTTPS as a relying party would. Every suite runs, the spec suite and SDK-managed key rotation included, except the token scenarios, since the stack uses the anonymous authenticator. The spec suite also runs for an agent in a second zone and one two labels deep, and the ask route is checked through Caddy; those results are in the workflow log, not this report."
+          DNSID_CONFORMANCE_ABOUT: "The compose stack: the zonefile provider, CoreDNS serving its zones, and Caddy in front on the reference Caddyfile with its own CA, so every URL in a record is fetched over HTTPS as a relying party would. Every suite runs, the spec suite and SDK-managed key rotation included, except the token scenarios, since the stack uses the anonymous authenticator. The spec suite also runs for an agent in a second zone and one two labels deep, and the ask route is checked through both of Caddy's sites; each result is a line under Checks outside the suites, at the end."
         run: scripts/conformance-image.sh dnsid-server:dev bin/conformance-report-zonefile.md
 
       # The token is read-only for a pull request from a fork, so the
