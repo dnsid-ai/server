@@ -133,11 +133,9 @@ func specStub(t *testing.T, stub *stubRegistrar) *stubRegistrar {
 }
 
 // specTarget wires the stub registry behind the nameserver and a TLS
-// front and resolves the record as the command does before the run. The
-// spec suite fetches documents where the record points, so the client
-// sends a connection to port 443 of any host to the front, which passes
-// it to the stub with its Host header; the front's certificate is
-// httptest's, so the client checks nothing.
+// front that takes every connection to port 443, and resolves the record
+// as the command does before the run. The front's certificate is
+// httptest's, so the client checks only where a request goes.
 func specTarget(t *testing.T, stub *stubRegistrar, ns *stubNameserver) conformance.Target {
 	t.Helper()
 	target := specStub(t, stub).target(t)

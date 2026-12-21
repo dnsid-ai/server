@@ -1096,11 +1096,10 @@ func stubNameserver(t *testing.T, record func() string) string {
 	return pc.LocalAddr().String()
 }
 
-// tlsFront serves base behind TLS, as Caddy fronts the server, and makes
-// it the run's client for the test: a connection to port 443 of any host
-// reaches the front, the Host header kept, and any other goes where it
-// names. The front's certificate is httptest's, for example.com, so the
-// client checks nothing; what the test checks is where a request goes.
+// tlsFront serves base behind TLS, as Caddy fronts the server, and sends
+// the run's connections to port 443 of any host there, Host header kept.
+// The front's certificate is httptest's, so the client checks only where
+// a request goes, not whom it reached.
 func tlsFront(t *testing.T, base string) {
 	t.Helper()
 	target, err := url.Parse(base)
