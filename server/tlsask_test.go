@@ -40,8 +40,9 @@ func ask(t *testing.T, srv *httptest.Server, domain string) *http.Response {
 }
 
 // TestTLSAsk is the ask route's done-when check: an ACTIVE agent's name
-// is 200 with no body, and every other name, in any other state or
-// unknown, is 404 not_found, each answer uncacheable.
+// and the registry's own hosts are 200 with no body, and every other
+// name, in any other state or unknown, is 404 not_found, each answer
+// uncacheable.
 func TestTLSAsk(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
@@ -71,6 +72,12 @@ func TestTLSAsk(t *testing.T) {
 	})
 
 	t.Run("PROVISIONING", func(t *testing.T) { refused(t, fqdn) })
+
+	t.Run("the registry's own host", func(t *testing.T) {
+		// The zone is the entity and the external URL's host by default.
+		resp := ask(t, srv, "agents.example.test")
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+	})
 
 	setState(t, func(a *registry.Agent) error { return a.Transition(dnsidlog.AgentStateActive, t0) })
 

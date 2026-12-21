@@ -15,13 +15,8 @@
 package server
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
-
-	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
-
-	"github.com/dnsid-ai/server/registry"
 )
 
 // tlsAskPath is the ask route: the TLS proxy asks it whether to obtain a
@@ -29,10 +24,11 @@ import (
 // part of the contract.
 const tlsAskPath = "/tls-ask"
 
-// tlsAsk answers GET /tls-ask?domain=<name> 200 with no body when name
-// is an ACTIVE agent, and 404 not_found for any other name or none. It
-// answers other methods 405, and a registry that cannot read the agent
-// 500, which the proxy also takes as a refusal.
+// tlsAsk answers GET /tls-ask?domain=<name> 200 with no body when the
+// registry allows a certificate for name, an ACTIVE agent's or one of its
+// own hosts, and 404 not_found for any other name or none. It answers
+// other methods 405, and a registry that cannot answer 500, which the
+// proxy also takes as a refusal.
 func (s *server) tlsAsk(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet {
@@ -45,13 +41,13 @@ func (s *server) tlsAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	domain := r.URL.Query().Get("domain")
-	agent, err := s.deps.Registry.Get(r.Context(), domain)
+	allowed, err := s.deps.Registry.AllowsCertificate(r.Context(), domain)
 	switch {
-	case err == nil && agent.State == dnsidlog.AgentStateActive:
-		w.WriteHeader(http.StatusOK)
-	case err == nil, errors.Is(err, registry.ErrAgentNotFound), errors.Is(err, registry.ErrInvalidDomain):
-		writeJSON(w, http.StatusNotFound, apiError(codeNotFound, fmt.Sprintf("no ACTIVE agent is registered as %q", domain)))
-	default:
+	case err != nil:
 		s.errs.responseError(w, r, err)
+	case allowed:
+		w.WriteHeader(http.StatusOK)
+	default:
+		writeJSON(w, http.StatusNotFound, apiError(codeNotFound, fmt.Sprintf("no certificate is allowed for %q", domain)))
 	}
 }
