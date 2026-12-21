@@ -38,6 +38,8 @@
 # suites with SDK-managed rotation skipped.
 # DNSID_CONFORMANCE_DOCKER_ARGS adds docker run arguments, split on spaces,
 # such as a host the container must reach.
+# DNSID_CONFORMANCE_ABOUT, when set, goes under the report's heading: the
+# profile's setup and what it leaves untested, in Markdown.
 # CI runs each way, so every profile is exercised.
 
 set -euo pipefail
@@ -129,6 +131,10 @@ if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
 fi
 set -e
 
+if [ -n "${DNSID_CONFORMANCE_ABOUT:-}" ] && [ -f "$REPORT" ]; then
+  { head -n 2 "$REPORT"; printf '%s\n\n' "$DNSID_CONFORMANCE_ABOUT"; tail -n +3 "$REPORT"; } >"$REPORT.tmp"
+  mv "$REPORT.tmp" "$REPORT"
+fi
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   cat "$REPORT" >>"$GITHUB_STEP_SUMMARY"
 fi
