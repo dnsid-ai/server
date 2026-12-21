@@ -36,7 +36,7 @@ The stack listens on `127.0.0.1` ports 8080, 15353 and 443, so stop the reposito
 A verifier follows the HTTPS URLs in an agent's `_dnsid` record, but the server container does not terminate TLS. [`compose.yaml`](compose.yaml) runs three services:
 
 - **dnsid-server**, built from this repository, with [`config.yaml`](config.yaml): zone `agents.test`, entity `registry.test`, and `external_url` `https://registry.test`. The URL must be a name the proxy serves, not an IP address.
-- **Caddy**, with [`Caddyfile`](Caddyfile): TLS for `registry.test` and `*.agents.test` from Caddy's own local certificate authority, in front of the server.
+- **Caddy**, with the reference [`Caddyfile`](../../deploy/caddy/Caddyfile) and `local_certs`: TLS for `registry.test`, and for each agent's name once the server's ask route says the agent is `ACTIVE`, from Caddy's own local certificate authority, in front of the server. It is the setup [Certificates for agent hosts](../../docs/configuration.md#certificates-for-agent-hosts) describes, with Caddy's CA in place of Let's Encrypt.
 - **CoreDNS**, with [`Corefile`](Corefile): serves the zone files the server writes, and answers `registry.test` with `127.0.0.1`, where Caddy listens.
 
 ## Step by step
