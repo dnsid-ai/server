@@ -121,7 +121,9 @@ func New(deps Deps) http.Handler {
 	// that it answers 405 itself.
 	s.mux.HandleFunc(registry.EntityKeyPath, s.entityKeyDocument)
 	s.mux.HandleFunc(registry.StatusDocumentPath+"{fqdn}", s.statusService)
-	// The ask route is the TLS proxy's hook, also outside /v2 and open.
+	// The ask route, which a certificate manager such as Caddy calls to
+	// decide whether to request a certificate from its CA, is also outside
+	// /v2 and open.
 	s.mux.HandleFunc(tlsAskPath, s.tlsAsk)
 	s.mountTLog()
 	s.mux.HandleFunc(apiPrefix, s.noRoute)

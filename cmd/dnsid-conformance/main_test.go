@@ -20,7 +20,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
-	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -53,6 +52,7 @@ import (
 	"golang.org/x/mod/sumdb/note"
 	"golang.org/x/mod/sumdb/tlog"
 
+	"github.com/dnsid-ai/server/conformance/conformancetest"
 	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
@@ -1096,34 +1096,18 @@ func stubNameserver(t *testing.T, record func() string) string {
 	return pc.LocalAddr().String()
 }
 
-// tlsFront serves base behind TLS, as Caddy fronts the server, and sends
-// the run's connections to port 443 of any host there, Host header kept.
-// The front's certificate is httptest's, so the client checks only where
-// a request goes, not whom it reached.
-func tlsFront(t *testing.T, base string) {
-	t.Helper()
-	target, err := url.Parse(base)
-	require.NoError(t, err)
-	front := httptest.NewTLSServer(httputil.NewSingleHostReverseProxy(target))
-	t.Cleanup(front.Close)
-	dialer := &net.Dialer{}
-	httpClient = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if _, port, _ := net.SplitHostPort(addr); port == "443" {
-				addr = front.Listener.Addr().String()
-			}
-			return dialer.DialContext(ctx, network, addr)
-		},
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // see above
-	}}
-	t.Cleanup(func() { httpClient = nil })
-}
-
+// runArgs runs the command, with a TLS front before the base URL when
+// there is a resolver, as Caddy fronts the server, so the spec suite
+// reaches the record's hosts.
 func runArgs(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
+	var client *http.Client
+	if i := slices.Index(args, "--base-url"); i >= 0 && i+1 < len(args) && slices.Contains(args, "--resolver") {
+		client = conformancetest.NewFront(t, args[i+1]).Client
+	}
 	var out, errb bytes.Buffer
 	// The stub holds zone, not the runner's default.
-	code = run(append([]string{"--no-colors", "--zone", zone}, args...), &out, &errb)
+	code = run(append([]string{"--no-colors", "--zone", zone}, args...), &out, &errb, client)
 	return code, out.String(), errb.String()
 }
 
@@ -1186,7 +1170,7 @@ func TestExploreFlags(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			var out, errb bytes.Buffer
-			code := run(append([]string{"explore"}, tc.args...), &out, &errb)
+			code := run(append([]string{"explore"}, tc.args...), &out, &errb, nil)
 			assert.Equalf(t, tc.code, code, "exit code; stderr: %s", errb.String())
 		})
 	}
@@ -1215,7 +1199,7 @@ func TestReport(t *testing.T) {
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
 		var out, errb bytes.Buffer
-		code := run([]string{"--base-url", url, "--tags", "@health"}, &out, &errb)
+		code := run([]string{"--base-url", url, "--tags", "@health"}, &out, &errb, nil)
 		require.Equal(t, 0, code)
 		assert.Contains(t, out.String(), "\x1b[32mPASS")
 	})
@@ -1345,7 +1329,6 @@ func TestSpecSuite(t *testing.T) {
 
 	t.Run("with a resolver the spec suite joins the run", func(t *testing.T) {
 		base, record := stub(t, true)
-		tlsFront(t, base)
 		resolver := stubNameserver(t, record)
 		code, stdout, stderr := runArgs(t, "--base-url", base, "--resolver", resolver)
 		require.Equalf(t, 0, code, "stderr: %s\nstdout:\n%s", stderr, stdout)
@@ -1364,7 +1347,6 @@ func TestSpecSuite(t *testing.T) {
 	t.Run("the hand-over registers one agent and activates it", func(t *testing.T) {
 		var registrations, submissions int
 		url, record := stubCounting(t, &registrations, &submissions)
-		tlsFront(t, url)
 		resolver := stubNameserver(t, record)
 		code, stdout, _ := runArgs(t, "--base-url", url, "--resolver", resolver, "spec")
 		require.Equalf(t, 0, code, "stdout:\n%s", stdout)
@@ -1376,7 +1358,6 @@ func TestSpecSuite(t *testing.T) {
 	t.Run("a named agent registers nothing", func(t *testing.T) {
 		var registrations, submissions int
 		url, record := stubCounting(t, &registrations, &submissions)
-		tlsFront(t, url)
 		resolver := stubNameserver(t, record)
 		code, stdout, _ := runArgs(t, "--base-url", url, "--resolver", resolver, "--agent-fqdn", strings.ToUpper(fqdn)+".", "spec")
 		require.Equalf(t, 0, code, "stdout:\n%s", stdout)

@@ -52,19 +52,16 @@ const exitUsage = 2
 // written zone with a delay, two seconds for CoreDNS under compose.yaml.
 const recordWait = 10 * time.Second
 
-// httpClient is the run's HTTP client, nil for the default. Only tests set
-// it, to reach a stub's TLS front on the record's hosts.
-var httpClient *http.Client
-
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, nil))
 }
 
 // run executes the command and returns its exit code, so main and tests
 // share one path. Flags are godog's, plus --base-url, --token,
 // --admin-token, --zone, --apex-zone, --agent-fqdn, --resolver, --tui and
 // --version; a first argument of explore runs that subcommand instead.
-func run(args []string, stdout, stderr io.Writer) int {
+// client is the run's HTTP client, nil for the default.
+func run(args []string, stdout, stderr io.Writer, client *http.Client) int {
 	if len(args) > 0 && args[0] == "explore" {
 		return explore(args[1:], stderr)
 	}
@@ -107,7 +104,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	opts.Paths = paths
-	target := &conformance.Target{BaseURL: *baseURL, Token: *token, AdminToken: *adminToken, Zone: *zone, ApexZone: *apexZone, Resolver: *resolver, HTTPClient: httpClient}
+	target := &conformance.Target{BaseURL: *baseURL, Token: *token, AdminToken: *adminToken, Zone: *zone, ApexZone: *apexZone, Resolver: *resolver, HTTPClient: client}
 	if slices.Contains(paths, conformance.SuiteSpec.Path()) && !opts.ShowStepDefinitions {
 		target.Record = specRecord(context.Background(), target, *agentFQDN)
 	}
