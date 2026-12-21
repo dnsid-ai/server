@@ -69,8 +69,9 @@ if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
   docker compose up -d --no-build >/dev/null
   trap 'docker compose down -v >/dev/null 2>&1 || true' EXIT
   logs() { docker compose logs --no-color; }
-  # Caddy writes its CA's root when it starts.
-  until docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt >/dev/null 2>&1; do
+  # Caddy writes its CA's root when it starts; the wait is the health one's.
+  for _ in $(seq 1 40); do
+    docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt >/dev/null 2>&1 && break
     sleep 0.5
   done
   export SSL_CERT_FILE="$REPO_ROOT/bin/caddy-root.crt"
