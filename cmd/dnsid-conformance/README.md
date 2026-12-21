@@ -46,7 +46,7 @@ dnsid-conformance --definitions                                               # 
 dnsid-conformance explore --base-url http://localhost:8080                    # browse the registry's transparency log
 ```
 
-The `--resolver` lines with a base URL run against the compose stack after `make up`, trusting the Caddy root that `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt` copies out, or on macOS the keychain ([Serve the zones locally](../../docs/configuration.md#serve-the-zones-locally)).
+The `--resolver` lines with a base URL run against the compose stack after `make up`, trusting the Caddy root that `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt` copies out.
 
 `explore` reads the log the registry's agents name and lists its entries newest first, each replayed with dnsid-go to check its signatures and chain; [docs/conformance.md](../../docs/conformance.md#explore-the-log) describes it and lists the keys. The log reading is `ReadLog` in `conformance/explore.go` and the screen is `conformance/tui/explore.go`.
 

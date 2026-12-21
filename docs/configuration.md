@@ -326,8 +326,6 @@ SSL_CERT_FILE=bin/caddy-root.crt go run ./cmd/dnsid-conformance --base-url https
 
 The API is also on `127.0.0.1:8080` over plain HTTP, and the resolver on `127.0.0.1:15353`, not 5353, which a machine's multicast DNS responder usually holds; `DNSID_PORT` and `DNSID_DNS_PORT` move them. Caddy needs `127.0.0.1:443` free, since the agents' URLs name no port, so only one stack runs on a machine at a time.
 
-On macOS, Go ignores `SSL_CERT_FILE` and verifies certificates through the system, so the runner trusts Caddy's root only from the keychain. Add it once with `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain bin/caddy-root.crt`, and again after `docker compose down -v`, which gives Caddy a new root; `sudo security remove-trusted-cert -d bin/caddy-root.crt` removes it.
-
 ## Secrets
 
 Each plugin table marks a setting that may hold a secret, such as the `postgres` store's `connection`. A secret setting takes one of three forms:

@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -120,13 +122,13 @@ func (t *Target) client() *http.Client {
 	return &http.Client{Timeout: defaultTimeout, Transport: t.Transport()}
 }
 
-// transports keeps one transport per resolver address, so that the
-// connections it pools outlive a Target the way http.DefaultTransport's
-// do.
+// transports keeps one transport per resolver address and roots file, so
+// that the connections it pools outlive a Target the way
+// http.DefaultTransport's do.
 var transports = struct {
 	sync.Mutex
-	byResolver map[string]*http.Transport
-}{byResolver: map[string]*http.Transport{}}
+	byKey map[[2]string]http.RoundTripper
+}{byKey: map[[2]string]http.RoundTripper{}}
 
 // Transport is what the default client sends through: http.DefaultTransport,
 // or with a Resolver a transport that resolves every host through it, as
@@ -143,26 +145,63 @@ func (t *Target) Transport() http.RoundTripper {
 	return &bearer{scheme: base.Scheme, host: base.Host, token: t.Token, next: next}
 }
 
-// dialTransport is Transport without the token.
+// dialTransport is Transport without the token. It trusts the system's
+// roots and those in the file SSL_CERT_FILE names, which Go itself reads
+// only on Linux and the BSDs, so a local CA's root works on macOS too.
 func (t *Target) dialTransport() http.RoundTripper {
-	if t.Resolver == "" {
+	file := os.Getenv("SSL_CERT_FILE")
+	if t.Resolver == "" && file == "" {
 		return http.DefaultTransport
 	}
 	transports.Lock()
 	defer transports.Unlock()
-	if tr, ok := transports.byResolver[t.Resolver]; ok {
+	key := [2]string{t.Resolver, file}
+	if tr, ok := transports.byKey[key]; ok {
 		return tr
 	}
-	dialer := &net.Dialer{Timeout: 30 * time.Second, Resolver: t.NetResolver()}
-	tr := &http.Transport{
-		DialContext:         dialer.DialContext,
-		ForceAttemptHTTP2:   true,
-		TLSHandshakeTimeout: 10 * time.Second,
-		IdleConnTimeout:     90 * time.Second,
+	roots, err := rootsWith(file)
+	if err != nil {
+		return failing{err}
 	}
-	transports.byResolver[t.Resolver] = tr
+	tr := &http.Transport{}
+	if def, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr = def.Clone()
+	}
+	tr.TLSClientConfig = &tls.Config{RootCAs: roots}
+	if t.Resolver != "" {
+		dialer := &net.Dialer{Timeout: 30 * time.Second, Resolver: t.NetResolver()}
+		tr.DialContext = dialer.DialContext
+		tr.Proxy = nil // a proxy would resolve the host itself, not through the resolver
+	}
+	transports.byKey[key] = tr
 	return tr
 }
+
+// rootsWith is the system's roots plus the certificates in file, or nil,
+// the system's roots alone, when file is empty.
+func rootsWith(file string) (*x509.CertPool, error) {
+	if file == "" {
+		return nil, nil
+	}
+	pem, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("SSL_CERT_FILE: %w", err)
+	}
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		roots = x509.NewCertPool()
+	}
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("SSL_CERT_FILE: %s holds no PEM certificate", file)
+	}
+	return roots, nil
+}
+
+// failing answers every request with err, so a bad SSL_CERT_FILE fails
+// each fetch naming the file rather than being ignored.
+type failing struct{ err error }
+
+func (f failing) RoundTrip(*http.Request) (*http.Response, error) { return nil, f.err }
 
 // authorizationKey is the context key of a request's Authorization
 // header in place of Token; see withAuthorization.

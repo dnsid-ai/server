@@ -16,12 +16,16 @@ package conformance
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -160,4 +164,27 @@ func TestSpecSuiteFetchesDirectly(t *testing.T) {
 	host := strings.TrimPrefix(published.URL, "http://")
 	assert.Equal(t, []string{"direct " + host, host, host}, hosts)
 	assert.False(t, target.direct, "the run's Target is unchanged")
+}
+
+// TestSSLCertFile: the runner trusts the certificates in the file
+// SSL_CERT_FILE names on every OS, since Go itself ignores the variable on
+// macOS, with and without a resolver.
+func TestSSLCertFile(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(srv.Close)
+	// Go reads SSL_CERT_FILE once, with the system's roots, before this test sets it.
+	_, err := x509.SystemCertPool()
+	require.NoError(t, err)
+	file := filepath.Join(t.TempDir(), "root.crt")
+	require.NoError(t, os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600))
+	t.Setenv("SSL_CERT_FILE", file)
+
+	for _, resolver := range []string{"", "127.0.0.1:53"} {
+		target := &Target{BaseURL: srv.URL, Resolver: resolver}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
+		require.NoError(t, err)
+		resp, err := target.client().Do(req)
+		require.NoErrorf(t, err, "resolver %q", resolver)
+		_ = resp.Body.Close()
+	}
 }
