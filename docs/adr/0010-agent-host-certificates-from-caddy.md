@@ -11,10 +11,9 @@ The specification wants each agent's operational key (`ku`) served over HTTPS on
 The documented setup puts an unmodified Caddy in front of the server as its proxy.
 
 - Caddy's on-demand TLS gets a certificate for an agent's name on the first TLS handshake that asks for it, and renews it.
-- Before ordering one, Caddy asks a route on the server whether it may: the ask route, which takes the name and answers 2xx only when it is an ACTIVE agent. Caddy orders nothing for any other name. A PROVISIONING agent may never be completed, and a RETIRED or REVOKED agent's records are withdrawn from DNS, so the CA could not validate its name; until cached records expire, its host keeps any certificate it got while ACTIVE.
+- Before ordering one, Caddy asks a route on the server whether it may: the ask route, which takes the name and answers 2xx when it is an ACTIVE agent or one of the fixed hosts, the entity and the host of `external_url`. Caddy orders nothing for any other name. A PROVISIONING agent may never be completed, and a RETIRED or REVOKED agent's records are withdrawn from DNS, so the CA could not validate its name; until cached records expire, its host keeps any certificate it got while ACTIVE.
 - Only Caddy can call the ask route. It calls the server on its internal address, and every public site in the Caddyfile refuses the route's path.
-- The fixed hosts are ordinary Caddy sites.
-- The ask route also answers 2xx for the fixed hosts, the entity and the host of `external_url` (added in #301). A client fetching an IP-literal `external_url` sends no server name, and with on-demand TLS on, Caddy asks before it falls back to the certificate it already holds for that address.
+- The fixed hosts are ordinary Caddy sites, and the ask route allows them as well (added in #301). A client fetching an IP-literal `external_url` sends no server name, and with on-demand TLS on, Caddy asks before it falls back to the certificate it already holds for that address.
 
 The server gains the ask route and nothing else. The ACME client, certificate storage and renewal all stay in Caddy. The rule that the container does not terminate TLS stands. #301 builds the route, the Caddyfile and an end-to-end test on Caddy with its own CA, in place of Pebble. #314 runs it with a real name and a real CA.
 
