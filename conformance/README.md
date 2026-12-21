@@ -84,7 +84,7 @@ The report in the chosen `--format` prints when the screen closes, and the exit 
 `dnsid-pretty` prints one line per scenario, as in the first screenshot. `dnsid-markdown` writes a tally, a table of the scenarios that did not pass with the step that stopped each, and a table per suite:
 
 ```
-go run ./cmd/dnsid-conformance --base-url http://localhost:8080 --resolver 127.0.0.1:15353 \
+SSL_CERT_FILE=bin/caddy-root.crt go run ./cmd/dnsid-conformance --base-url https://127.0.0.1 --resolver 127.0.0.1:15353 \
   --format dnsid-pretty,dnsid-markdown:report.md
 ```
 

@@ -1,10 +1,7 @@
-# The server beside CoreDNS and Caddy, for a developer's machine and the
-# conformance workflow. The server writes a zone file per zone under
-# /data/zones through the zonefile plugin; CoreDNS serves them from the
-# same volume and forwards everything else. Caddy serves every HTTPS host
-# on 127.0.0.1:443 from the reference Caddyfile, with certificates from
-# its own CA. make up and make down run it; see docs/configuration.md,
-# "Serve the zones locally".
+# The server, CoreDNS serving the zone files it writes, and Caddy in front
+# with its own CA, for a developer's machine and the conformance workflow.
+# make up and make down run it; docs/configuration.md, "Serve the zones
+# locally", describes each service.
 services:
   dnsid-server:
     image: ${DNSID_SERVER_IMAGE:-dnsid-server:dev}

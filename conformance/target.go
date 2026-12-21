@@ -309,15 +309,11 @@ func (t *Target) Get(ctx context.Context, path string) (int, http.Header, []byte
 	return t.request(ctx, http.MethodGet, "", path, nil)
 }
 
-// Fetch gets a document by the URL the registry published it at, such as
-// an agent's operational key URL, and returns the status, the response
-// headers and the whole body. With a Resolver and no BaseURL, or in a
-// spec scenario, the URL is fetched as it is, its host resolved through
-// the resolver, as a relying party reaches a deployment with TLS at its
-// ingress. Otherwise the request goes to BaseURL with the URL's host in
-// the Host header, so it reaches an agent that is not ACTIVE, whose host
-// Caddy holds no certificate for; this is the one place that workaround
-// lives.
+// Fetch gets a document by the URL the registry published it at and
+// returns the status, the response headers and the whole body. With a
+// Resolver and no BaseURL, or in a spec scenario, it dials the URL's host
+// as the resolver answers it, and otherwise it sends the request to
+// BaseURL with that host in the Host header.
 func (t *Target) Fetch(ctx context.Context, rawURL string) (int, http.Header, []byte, error) {
 	return t.sendTo(ctx, http.MethodGet, rawURL)
 }
