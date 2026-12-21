@@ -25,8 +25,8 @@ import (
 	"github.com/dnsid-ai/server/registry"
 )
 
-// TestAllowsCertificate: the proxy may obtain a certificate for an ACTIVE
-// agent's name and for the registry's own two hosts, and for nothing else.
+// TestAllowsCertificate: the certificate manager may request a certificate
+// for an ACTIVE agent's name and for the fixed hosts, and nothing else.
 func TestAllowsCertificate(t *testing.T) {
 	ctx := context.Background()
 	allows := func(t *testing.T, r *registry.Registry, name string) bool {
@@ -59,7 +59,7 @@ func TestAllowsCertificate(t *testing.T) {
 		}
 	})
 
-	t.Run("the registry's own hosts", func(t *testing.T) {
+	t.Run("the fixed hosts", func(t *testing.T) {
 		r := newRegistry(t, memoryStore(t), registry.Options{Entity: "example.test", ExternalURL: "https://Registry.Example.Test:8443"})
 		for _, name := range []string{"example.test", "registry.example.test", "REGISTRY.example.test."} {
 			assert.True(t, allows(t, r, name), name)
@@ -67,6 +67,8 @@ func TestAllowsCertificate(t *testing.T) {
 		byIP := newRegistry(t, memoryStore(t), registry.Options{Entity: "example.test", ExternalURL: "https://192.0.2.1"})
 		assert.True(t, allows(t, byIP, "192.0.2.1"), "an IP literal, which a client reaches with no server name")
 		assert.False(t, allows(t, byIP, "192.0.2.2"))
+		dotted := newRegistry(t, memoryStore(t), registry.Options{Entity: "example.test", ExternalURL: "https://registry.example.test."})
+		assert.True(t, allows(t, dotted, "registry.example.test"), "an external URL whose host ends in a dot")
 	})
 
 	t.Run("store failure", func(t *testing.T) {

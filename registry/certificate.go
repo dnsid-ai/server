@@ -17,19 +17,18 @@ package registry
 import (
 	"context"
 	"errors"
-	"net/url"
 	"strings"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 )
 
-// AllowsCertificate reports whether the TLS proxy may obtain a certificate
-// for name (ADR 0010): an ACTIVE agent's name, the entity, or the host of
-// the external URL, which a client reaching an IP literal asks for by no
-// name at all. It returns an error only when the store cannot answer.
+// AllowsCertificate reports whether the certificate manager may request a
+// certificate for name (ADR 0010): an ACTIVE agent's name or a fixed host,
+// the entity or the host of the external URL. It returns an error only
+// when the store cannot answer.
 func (r *Registry) AllowsCertificate(ctx context.Context, name string) (bool, error) {
-	if host := r.externalHost(); host != "" && strings.EqualFold(strings.TrimSuffix(name, "."), host) {
+	if strings.EqualFold(strings.TrimSuffix(name, "."), strings.TrimSuffix(r.address.value, ".")) {
 		return true, nil
 	}
 	if fqdn, err := dnsid.NormalizeFQDN(name); err == nil && fqdn == r.entity {
@@ -43,13 +42,4 @@ func (r *Registry) AllowsCertificate(ctx context.Context, name string) (bool, er
 		return false, err
 	}
 	return agent.State == dnsidlog.AgentStateActive, nil
-}
-
-// externalHost is the host of the external URL, without a port.
-func (r *Registry) externalHost() string {
-	u, err := url.Parse(r.externalURL)
-	if err != nil {
-		return ""
-	}
-	return u.Hostname()
 }
