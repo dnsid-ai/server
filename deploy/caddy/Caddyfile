@@ -1,0 +1,40 @@
+# The reference Caddyfile for the server's HTTPS hosts (ADR 0010). It runs
+# unmodified, set through the environment; docs/configuration.md,
+# "Certificates for agent hosts", describes each variable.
+#
+# DNSID_HOSTS       the entity and the host of external_url, space-separated
+# DNSID_ACME_EMAIL  the ACME account's email; without one Caddy drops ZeroSSL
+#                   as the fallback CA after Let's Encrypt
+# DNSID_SERVER      the server's internal address, dnsid-server:8080 if unset
+# DNSID_CADDY_OPTIONS  more global options, empty if unset: default_sni
+#                   <IP> when external_url's host is an IP literal, and
+#                   local_certs for Caddy's own CA in place of the ACME CAs
+{
+	email {$DNSID_ACME_EMAIL}
+	{$DNSID_CADDY_OPTIONS}
+	# Caddy obtains a certificate for an agent's name on its first
+	# handshake, once the ask route says the name is an ACTIVE agent.
+	on_demand_tls {
+		permission http http://{$DNSID_SERVER:dnsid-server:8080}/tls-ask
+	}
+}
+
+# Only Caddy calls the ask route, on the internal address; every public
+# site refuses its path.
+(no_tls_ask) {
+	respond /tls-ask* 404
+}
+
+{$DNSID_HOSTS} {
+	import no_tls_ask
+	reverse_proxy {$DNSID_SERVER:dnsid-server:8080}
+}
+
+# Every other name: the agents' hosts, each with its own certificate.
+https:// {
+	tls {
+		on_demand
+	}
+	import no_tls_ask
+	reverse_proxy {$DNSID_SERVER:dnsid-server:8080}
+}

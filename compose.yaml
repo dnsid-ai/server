@@ -1,8 +1,10 @@
-# The server beside CoreDNS, for a developer's machine and the conformance
-# workflow. The server writes a zone file per zone under /data/zones
-# through the zonefile plugin; CoreDNS serves them from the same volume
-# and forwards everything else. make up and make down run it; see
-# docs/configuration.md, "Serve the zones locally".
+# The server beside CoreDNS and Caddy, for a developer's machine and the
+# conformance workflow. The server writes a zone file per zone under
+# /data/zones through the zonefile plugin; CoreDNS serves them from the
+# same volume and forwards everything else. Caddy serves every HTTPS host
+# on 127.0.0.1:443 from the reference Caddyfile, with certificates from
+# its own CA. make up and make down run it; see docs/configuration.md,
+# "Serve the zones locally".
 services:
   dnsid-server:
     image: ${DNSID_SERVER_IMAGE:-dnsid-server:dev}
@@ -27,5 +29,25 @@ services:
     depends_on:
       - dnsid-server
 
+  caddy:
+    image: caddy:2.11.4@sha256:0c994536bddb66445885237f1a5dcc1916bccea922661c76b4e9fc24061f9b52
+    environment:
+      # The external URL's host and the entity, from dev/config.yaml.
+      DNSID_HOSTS: 127.0.0.1 registry.test
+      DNSID_ACME_EMAIL: dev@example.test
+      # Caddy's own CA, and the certificate for a client that sends no
+      # server name, as one fetching https://127.0.0.1 does.
+      DNSID_CADDY_OPTIONS: |
+        local_certs
+        default_sni 127.0.0.1
+    ports:
+      - "127.0.0.1:443:443"
+    volumes:
+      - caddy:/data
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - dnsid-server
+
 volumes:
   data:
+  caddy:

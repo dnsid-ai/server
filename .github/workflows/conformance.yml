@@ -69,12 +69,14 @@ jobs:
       # SQLite at :memory:; a file selecting the sqlite block on a path
       # under the /data volume; a file selecting the postgres block on the
       # job's service; and the compose stack, the server with the
-      # zonefile plugin writing under the volume and CoreDNS serving the
-      # files, as a developer runs it with make up. The first three publish
+      # zonefile plugin writing under the volume, CoreDNS serving the
+      # files and Caddy in front on the reference Caddyfile with its own
+      # CA, as a developer runs it with make up. The first three publish
       # into the memory provider, which no resolver serves, so they run the
       # reference suites with SDK-managed rotation skipped; the compose stack
-      # also runs the spec suite and SDK-managed key rotation, with CoreDNS
-      # as the runner's resolver.
+      # runs every suite over HTTPS through Caddy, the spec suite and
+      # SDK-managed key rotation included, with CoreDNS as the runner's
+      # resolver.
       - name: Run every suite against the image, local profile
         run: scripts/conformance-image.sh dnsid-server:dev bin/conformance-report-local.md
 
@@ -93,7 +95,7 @@ jobs:
           DNSID_CONFORMANCE_DOCKER_ARGS: --add-host=host.docker.internal:host-gateway
         run: scripts/conformance-image.sh dnsid-server:dev bin/conformance-report-postgres.md
 
-      - name: Run every suite against the compose stack, zonefile and CoreDNS
+      - name: Run every suite over HTTPS against the compose stack, zonefile, CoreDNS and Caddy
         if: always()
         env:
           DNSID_CONFORMANCE_COMPOSE: "1"

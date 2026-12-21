@@ -27,10 +27,15 @@
 # file selects the token authenticator the runner gets the tokens the
 # server wrote under /data; otherwise the server runs the local profile.
 # With DNSID_CONFORMANCE_COMPOSE set, the image runs under compose.yaml
-# instead, beside CoreDNS, with the zonefile plugin, and CoreDNS is the
-# runner's resolver, so the spec suite and SDK-managed key rotation run
-# too; the other profiles publish into the memory provider, which no resolver
-# serves, so they run the reference suites with SDK-managed rotation skipped.
+# instead, beside CoreDNS, with the zonefile plugin, and Caddy in front on
+# the reference Caddyfile with its own CA. CoreDNS is the runner's
+# resolver and Caddy's root its only trusted one, and the base URL is
+# Caddy's, so every suite runs over HTTPS, the spec suite and SDK-managed
+# key rotation included. The spec suite then runs again for an agent in
+# the second zone and one at depth two, and the script checks that Caddy's
+# public sites refuse the ask route. The other profiles publish into the
+# memory provider, which no resolver serves, so they run the reference
+# suites with SDK-managed rotation skipped.
 # DNSID_CONFORMANCE_DOCKER_ARGS adds docker run arguments, split on spaces,
 # such as a host the container must reach.
 # CI runs each way, so every profile is exercised.
@@ -47,7 +52,8 @@ cd "$REPO_ROOT"
 
 go build -o bin/dnsid-conformance ./cmd/dnsid-conformance
 
-runner_args=(--base-url "http://localhost:$PORT" --no-colors --format "dnsid-pretty,dnsid-markdown:$REPORT")
+base_url="http://localhost:$PORT"
+runner_args=(--no-colors --format "dnsid-pretty,dnsid-markdown:$REPORT")
 # DNSID_CONFORMANCE_ZONE is the zone the runner registers under, the
 # runner's default when unset; it must match the server's zone.
 if [ -n "${DNSID_CONFORMANCE_ZONE:-}" ]; then
@@ -58,9 +64,16 @@ if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
   # The compose server holds a second zone, apex.example.test, and its
   # external URL is an IP literal, so the apex scenarios can run too.
   runner_args+=(--resolver "127.0.0.1:$DNSID_DNS_PORT" --apex-zone apex.example.test)
+  # Caddy serves the external URL, https://127.0.0.1 in dev/config.yaml.
+  base_url="https://127.0.0.1"
   docker compose up -d --no-build >/dev/null
   trap 'docker compose down -v >/dev/null 2>&1 || true' EXIT
   logs() { docker compose logs --no-color; }
+  # Caddy writes its CA's root when it starts.
+  until docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt >/dev/null 2>&1; do
+    sleep 0.5
+  done
+  export SSL_CERT_FILE="$REPO_ROOT/bin/caddy-root.crt"
 else
   run_args=(-d --rm --name "$NAME" -p "$PORT:8080")
   read -r -a extra <<<"${DNSID_CONFORMANCE_DOCKER_ARGS:-}"
@@ -93,8 +106,26 @@ if [ -n "${DNSID_CONFORMANCE_CONFIG:-}" ] && [ -z "${DNSID_CONFORMANCE_COMPOSE:-
 fi
 
 set +e
-bin/dnsid-conformance "${runner_args[@]}"
+bin/dnsid-conformance --base-url "$base_url" "${runner_args[@]}"
 rc=$?
+if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
+  # The spec suite for an agent in a zone the Caddyfile never names, and
+  # for one two labels under the zone; each name gets its own certificate.
+  for agents_under in apex.example.test deep.test; do
+    echo "--- spec suite for an agent under $agents_under ---"
+    bin/dnsid-conformance --base-url "$base_url" --resolver "127.0.0.1:$DNSID_DNS_PORT" --zone "$agents_under" --no-colors spec || rc=1
+  done
+  # The ask route says yes to an ACTIVE agent on the server's own port,
+  # and Caddy's public site refuses the path.
+  active="$(curl -fsS "http://localhost:$PORT/v2/agent?state=ACTIVE&limit=1" | jq -r '.agents[0].fqdn')"
+  direct="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$PORT/tls-ask?domain=$active")"
+  public="$(curl -s --cacert "$SSL_CERT_FILE" -o /dev/null -w '%{http_code}' "https://127.0.0.1/tls-ask?domain=$active")"
+  echo "--- ask route for $active: $direct from the server, $public through Caddy ---"
+  if [ "$direct" != 200 ] || [ "$public" != 404 ]; then
+    echo "want 200 from the server and 404 through Caddy" >&2
+    rc=1
+  fi
+fi
 set -e
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then

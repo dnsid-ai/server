@@ -41,12 +41,14 @@ image-prebuilt:
 	cp LICENSE.txt NOTICE THIRD_PARTY_NOTICES bin/image/
 	docker build --target prebuilt -t dnsid-server:dev -f Dockerfile bin/image
 
-# The server beside CoreDNS from compose.yaml: the API on 127.0.0.1:8080
-# and a resolver on 127.0.0.1:15353 serving the zones the server writes.
-# down keeps the volume; docker compose down -v starts over.
-# CONFORMANCE=1 then runs the conformance suites against the stack, the
-# spec suite through CoreDNS and the apex scenario on the second zone the
-# compose profile holds, and TUI=1 steps through it.
+# The server beside CoreDNS and Caddy from compose.yaml: the API on
+# 127.0.0.1:8080, every HTTPS host on 127.0.0.1:443 through Caddy, and a
+# resolver on 127.0.0.1:15353 serving the zones the server writes.
+# down keeps the volumes; docker compose down -v starts over.
+# CONFORMANCE=1 then runs the conformance suites against the stack over
+# HTTPS, trusting Caddy's root, the spec suite through CoreDNS and the
+# apex scenario on the second zone the compose profile holds, and TUI=1
+# steps through it.
 DNSID_PORT ?= 8080
 DNSID_DNS_PORT ?= 15353
 export DNSID_PORT DNSID_DNS_PORT
@@ -54,7 +56,8 @@ up:
 	docker compose up -d --build
 ifdef CONFORMANCE
 	@for _ in $$(seq 1 40); do curl -fsS -o /dev/null "http://localhost:$(DNSID_PORT)/health" && break; sleep 0.5; done
-	go run ./cmd/dnsid-conformance --base-url "http://localhost:$(DNSID_PORT)" --resolver "127.0.0.1:$(DNSID_DNS_PORT)" --apex-zone apex.example.test $(if $(TUI),--tui)
+	@until docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt >/dev/null 2>&1; do sleep 0.5; done
+	SSL_CERT_FILE=bin/caddy-root.crt go run ./cmd/dnsid-conformance --base-url https://127.0.0.1 --resolver "127.0.0.1:$(DNSID_DNS_PORT)" --apex-zone apex.example.test $(if $(TUI),--tui)
 endif
 
 down:
