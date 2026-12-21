@@ -16,7 +16,7 @@ The documented setup puts an unmodified Caddy in front of the server as its prox
 - The fixed hosts are ordinary Caddy sites.
 - The ask route also answers 2xx for the fixed hosts, the entity and the host of `external_url` (added in #301). A client fetching an IP-literal `external_url` sends no server name, and with on-demand TLS on, Caddy asks before it falls back to the certificate it already holds for that address.
 
-The server gains the ask route and nothing else. The ACME client, certificate storage and renewal all stay in Caddy. The rule that the container does not terminate TLS stands. #301 builds the route, the Caddyfile and an end-to-end test on Caddy and Pebble. #314 runs it with a real name and a real CA.
+The server gains the ask route and nothing else. The ACME client, certificate storage and renewal all stay in Caddy. The rule that the container does not terminate TLS stands. #301 builds the route, the Caddyfile and an end-to-end test on Caddy with its own CA, in place of Pebble. #314 runs it with a real name and a real CA.
 
 ## Considered options
 

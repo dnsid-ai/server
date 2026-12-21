@@ -315,9 +315,9 @@ func (t *Target) Get(ctx context.Context, path string) (int, http.Header, []byte
 // spec scenario, the URL is fetched as it is, its host resolved through
 // the resolver, as a relying party reaches a deployment with TLS at its
 // ingress. Otherwise the request goes to BaseURL with the URL's host in
-// the Host header, which reaches an agent's host before Caddy may get it
-// a certificate (an ACTIVE agent's only); this is the one place that
-// workaround lives.
+// the Host header, so it reaches an agent that is not ACTIVE, whose host
+// Caddy holds no certificate for; this is the one place that workaround
+// lives.
 func (t *Target) Fetch(ctx context.Context, rawURL string) (int, http.Header, []byte, error) {
 	return t.sendTo(ctx, http.MethodGet, rawURL)
 }
