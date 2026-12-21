@@ -4,18 +4,19 @@
 
 ## How to run it
 
-You need Go and a running registry. To try it against this server, start the compose stack, which runs the server beside CoreDNS:
+You need Go and a running registry. To try it against this server, start the compose stack, which runs the server beside CoreDNS and Caddy:
 
 ```
 make up
 ```
 
-The server answers on `127.0.0.1:8080` and CoreDNS on `127.0.0.1:15353`. Set `DNSID_PORT` and `DNSID_DNS_PORT` to move them, and `COMPOSE_PROJECT_NAME` to run a second stack beside the first. `make down`, with the same variables, stops the stack.
+Caddy serves every HTTPS host on `127.0.0.1:443` with certificates from its own CA, the server also answers on `127.0.0.1:8080`, and CoreDNS on `127.0.0.1:15353`. Set `DNSID_PORT` and `DNSID_DNS_PORT` to move the last two; Caddy's port cannot move, so one stack runs at a time. `make down`, with the same variables, stops the stack.
 
-Then run the runner from the repository root:
+Then trust Caddy's root and run the runner from the repository root, or run `make up CONFORMANCE=1`, which does both:
 
 ```
-go run ./cmd/dnsid-conformance --base-url http://localhost:8080 --resolver 127.0.0.1:15353
+docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt
+SSL_CERT_FILE=bin/caddy-root.crt go run ./cmd/dnsid-conformance --base-url https://127.0.0.1 --resolver 127.0.0.1:15353
 ```
 
 ![A run of the spec and tlog-write suites, every scenario passing](../docs/images/conformance/run.png)
