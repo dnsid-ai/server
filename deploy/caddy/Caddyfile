@@ -1,6 +1,6 @@
 # The reference Caddyfile for the server's HTTPS hosts (ADR 0010). It runs
-# unmodified, set through the environment; docs/configuration.md,
-# "Certificates for agent hosts", describes each variable.
+# unmodified, set through the environment; README.md beside it describes
+# each variable.
 #
 # DNSID_HOSTS       the entity and the host of external_url, space-separated
 # DNSID_ACME_EMAIL  the ACME account's email; without one Caddy drops ZeroSSL
