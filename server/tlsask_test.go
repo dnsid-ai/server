@@ -40,7 +40,7 @@ func ask(t *testing.T, srv *httptest.Server, domain string) *http.Response {
 }
 
 // TestTLSAsk is the ask route's done-when check: an ACTIVE agent's name
-// and the registry's own hosts are 200 with no body, and every other
+// and the fixed hosts are 200 with no body, and every other
 // name, in any other state or unknown, is 404 not_found, each answer
 // uncacheable.
 func TestTLSAsk(t *testing.T) {

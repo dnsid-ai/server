@@ -12,7 +12,7 @@ make up
 
 Caddy serves every HTTPS host on `127.0.0.1:443` with certificates from its own CA, the server also answers on `127.0.0.1:8080`, and CoreDNS on `127.0.0.1:15353`. Set `DNSID_PORT` and `DNSID_DNS_PORT` to move the last two; Caddy's port cannot move, so one stack runs at a time. `make down`, with the same variables, stops the stack.
 
-Then trust Caddy's root and run the runner from the repository root, or run `make up CONFORMANCE=1`, which does both:
+Then trust Caddy's root and run the runner from the repository root, or run `make up CONFORMANCE=1`, which does both. On macOS the root goes in the keychain instead, as [Serve the zones locally](../docs/configuration.md#serve-the-zones-locally) shows:
 
 ```
 docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt

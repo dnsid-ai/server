@@ -19,16 +19,16 @@ import (
 	"net/http"
 )
 
-// tlsAskPath is the ask route: the TLS proxy asks it whether to obtain a
-// certificate for a name (ADR 0010). It is this server's own route, not
+// tlsAskPath is the ask route: the certificate manager asks it whether to
+// request a certificate for a name (ADR 0010). It is this server's own route, not
 // part of the contract.
 const tlsAskPath = "/tls-ask"
 
 // tlsAsk answers GET /tls-ask?domain=<name> 200 with no body when the
-// registry allows a certificate for name, an ACTIVE agent's or one of its
-// own hosts, and 404 not_found for any other name or none. It answers
+// registry allows a certificate for name, an ACTIVE agent's or one of the
+// fixed hosts, and 404 not_found for any other name or none. It answers
 // other methods 405, and a registry that cannot answer 500, which the
-// proxy also takes as a refusal.
+// certificate manager also takes as a refusal.
 func (s *server) tlsAsk(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet {

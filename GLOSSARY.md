@@ -24,7 +24,7 @@ An interface the server consumes with a working default, so the server runs with
 
 ## Ask route
 
-`GET /tls-ask?domain=<name>`, which the TLS proxy calls before it obtains or renews a certificate for a name: yes for an ACTIVE agent's name and the server's own two hosts, no for anything else. _Avoid_: TLS hook, permission endpoint.
+`GET /tls-ask?domain=<name>`, which the certificate manager in front of the server, Caddy in the reference setup, calls before it requests or renews a certificate for a name: yes for an ACTIVE agent's name and for the fixed hosts, the entity and the host of `external_url`, and no for anything else. _Avoid_: TLS hook, permission endpoint, TLS proxy for its caller.
 
 ## Plugin
 

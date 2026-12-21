@@ -27,13 +27,11 @@
 # file selects the token authenticator the runner gets the tokens the
 # server wrote under /data; otherwise the server runs the local profile.
 # With DNSID_CONFORMANCE_COMPOSE set, the image runs under compose.yaml
-# instead, behind Caddy and beside CoreDNS, so every suite runs over HTTPS.
-# The checks docs/conformance.md lists for that profile follow, each
-# reported at the end of the report.
+# instead, behind Caddy and beside CoreDNS, so every suite runs over HTTPS,
+# and the checks docs/conformance.md lists for that profile follow.
 # DNSID_CONFORMANCE_DOCKER_ARGS adds docker run arguments, split on spaces,
 # such as a host the container must reach.
-# DNSID_CONFORMANCE_ABOUT, when set, goes under the report's heading: the
-# profile's setup and what it leaves untested, in Markdown.
+# DNSID_CONFORMANCE_ABOUT, when set, goes under the report's heading.
 # CI runs each way, so every profile is exercised.
 
 set -euo pipefail
