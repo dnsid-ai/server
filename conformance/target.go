@@ -66,6 +66,29 @@ type Target struct {
 	// before the run, which the spec suite's Background picks up; see
 	// ResolveRecord. Nil means no agent was named.
 	Record *AgentRecord
+	// direct is set on the copy a spec scenario runs with, so that with a
+	// Resolver its published URLs are fetched where they point even when
+	// BaseURL is set.
+	direct bool
+}
+
+// forSuite is the Target a scenario of the suite at path runs with: a
+// copy that fetches published URLs directly for the spec suite, t itself
+// for every other suite.
+func (t *Target) forSuite(path string) *Target {
+	if !strings.HasPrefix(path, SuiteSpec.Path()+"/") {
+		return t
+	}
+	c := *t
+	c.direct = true
+	return &c
+}
+
+// fetchesDirect reports whether a published URL is fetched where it
+// points, its host resolved through Resolver, rather than through BaseURL
+// with the URL's host in the Host header.
+func (t *Target) fetchesDirect() bool {
+	return t.Resolver != "" && (t.BaseURL == "" || t.direct)
 }
 
 // targetKey is the context key the Target travels under.
@@ -288,12 +311,13 @@ func (t *Target) Get(ctx context.Context, path string) (int, http.Header, []byte
 
 // Fetch gets a document by the URL the registry published it at, such as
 // an agent's operational key URL, and returns the status, the response
-// headers and the whole body. With a Resolver and no BaseURL the URL is
-// fetched as it is, its host resolved through the resolver, which is how
-// a relying party reaches a deployment with TLS at its ingress. With a
-// BaseURL the request goes there with the URL's host in the Host header,
-// which is what a laptop and CI do until a TLS terminator sits in front
-// of the server; this is the one place that workaround lives.
+// headers and the whole body. With a Resolver and no BaseURL, or in a
+// spec scenario, the URL is fetched as it is, its host resolved through
+// the resolver, as a relying party reaches a deployment with TLS at its
+// ingress. Otherwise the request goes to BaseURL with the URL's host in
+// the Host header, which reaches an agent's host before Caddy may get it
+// a certificate (an ACTIVE agent's only); this is the one place that
+// workaround lives.
 func (t *Target) Fetch(ctx context.Context, rawURL string) (int, http.Header, []byte, error) {
 	return t.sendTo(ctx, http.MethodGet, rawURL)
 }
@@ -304,7 +328,7 @@ func (t *Target) sendTo(ctx context.Context, method, rawURL string) (int, http.H
 	if err != nil || u.Host == "" {
 		return 0, nil, nil, fmt.Errorf("%q is not a URL the runner can fetch", rawURL)
 	}
-	if t.BaseURL == "" && t.Resolver != "" {
+	if t.fetchesDirect() {
 		return t.send(ctx, method, u.String(), "", nil)
 	}
 	return t.request(ctx, method, u.Host, u.RequestURI(), nil)
@@ -436,8 +460,8 @@ func isUnreachable(err error) bool {
 }
 
 // RoundTripper is the transport for a client that fetches published URLs
-// itself, such as dnsid-go's log reader, and does what Fetch does: with
-// a Resolver and no BaseURL it is Transport, so the URL's host is resolved
+// itself, such as dnsid-go's log reader, and does what Fetch does: when
+// Fetch fetches directly it is Transport, so the URL's host is resolved
 // through the resolver and dialled; otherwise every request goes to
 // BaseURL with the URL's host in the Host header. It sends through
 // HTTPClient's transport when one is set, so a recorder on the client
@@ -447,7 +471,7 @@ func (t *Target) RoundTripper() http.RoundTripper {
 	if t.HTTPClient != nil && t.HTTPClient.Transport != nil {
 		next = t.HTTPClient.Transport
 	}
-	if t.BaseURL == "" && t.Resolver != "" {
+	if t.fetchesDirect() {
 		return next
 	}
 	return &viaBaseURL{base: t.BaseURL, next: next}

@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -1095,6 +1096,30 @@ func stubNameserver(t *testing.T, record func() string) string {
 	return pc.LocalAddr().String()
 }
 
+// tlsFront serves base behind TLS, as Caddy fronts the server, and makes
+// it the run's client for the test: a connection to port 443 of any host
+// reaches the front, the Host header kept, and any other goes where it
+// names. The front's certificate is httptest's, for example.com, so the
+// client checks nothing; what the test checks is where a request goes.
+func tlsFront(t *testing.T, base string) {
+	t.Helper()
+	target, err := url.Parse(base)
+	require.NoError(t, err)
+	front := httptest.NewTLSServer(httputil.NewSingleHostReverseProxy(target))
+	t.Cleanup(front.Close)
+	dialer := &net.Dialer{}
+	httpClient = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if _, port, _ := net.SplitHostPort(addr); port == "443" {
+				addr = front.Listener.Addr().String()
+			}
+			return dialer.DialContext(ctx, network, addr)
+		},
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // see above
+	}}
+	t.Cleanup(func() { httpClient = nil })
+}
+
 func runArgs(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, errb bytes.Buffer
@@ -1321,6 +1346,7 @@ func TestSpecSuite(t *testing.T) {
 
 	t.Run("with a resolver the spec suite joins the run", func(t *testing.T) {
 		base, record := stub(t, true)
+		tlsFront(t, base)
 		resolver := stubNameserver(t, record)
 		code, stdout, stderr := runArgs(t, "--base-url", base, "--resolver", resolver)
 		require.Equalf(t, 0, code, "stderr: %s\nstdout:\n%s", stderr, stdout)
@@ -1339,6 +1365,7 @@ func TestSpecSuite(t *testing.T) {
 	t.Run("the hand-over registers one agent and activates it", func(t *testing.T) {
 		var registrations, submissions int
 		url, record := stubCounting(t, &registrations, &submissions)
+		tlsFront(t, url)
 		resolver := stubNameserver(t, record)
 		code, stdout, _ := runArgs(t, "--base-url", url, "--resolver", resolver, "spec")
 		require.Equalf(t, 0, code, "stdout:\n%s", stdout)
@@ -1350,6 +1377,7 @@ func TestSpecSuite(t *testing.T) {
 	t.Run("a named agent registers nothing", func(t *testing.T) {
 		var registrations, submissions int
 		url, record := stubCounting(t, &registrations, &submissions)
+		tlsFront(t, url)
 		resolver := stubNameserver(t, record)
 		code, stdout, _ := runArgs(t, "--base-url", url, "--resolver", resolver, "--agent-fqdn", strings.ToUpper(fqdn)+".", "spec")
 		require.Equalf(t, 0, code, "stdout:\n%s", stdout)

@@ -29,6 +29,7 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"slices"
@@ -50,6 +51,10 @@ const exitUsage = 2
 // agent's record to appear at the resolver: a nameserver loads a newly
 // written zone with a delay, two seconds for CoreDNS under compose.yaml.
 const recordWait = 10 * time.Second
+
+// httpClient is the run's HTTP client, nil for the default. Only tests set
+// it, to reach a stub's TLS front on the record's hosts.
+var httpClient *http.Client
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -102,7 +107,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	opts.Paths = paths
-	target := &conformance.Target{BaseURL: *baseURL, Token: *token, AdminToken: *adminToken, Zone: *zone, ApexZone: *apexZone, Resolver: *resolver}
+	target := &conformance.Target{BaseURL: *baseURL, Token: *token, AdminToken: *adminToken, Zone: *zone, ApexZone: *apexZone, Resolver: *resolver, HTTPClient: httpClient}
 	if slices.Contains(paths, conformance.SuiteSpec.Path()) && !opts.ShowStepDefinitions {
 		target.Record = specRecord(context.Background(), target, *agentFQDN)
 	}

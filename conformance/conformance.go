@@ -85,6 +85,9 @@ func (s Suite) Path() string {
 // there with WithTarget as godog's DefaultContext.
 func Steps(sc *godog.ScenarioContext) {
 	w := &world{}
+	sc.Before(func(ctx context.Context, s *godog.Scenario) (context.Context, error) {
+		return WithTarget(ctx, TargetFrom(ctx).forSuite(s.Uri)), nil
+	})
 	sc.After(w.releaseApex)
 
 	sc.Given(`^the runner has a DNS resolver$`, w.hasResolver)

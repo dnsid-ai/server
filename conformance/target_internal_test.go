@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -132,4 +133,31 @@ func TestSDKRegistrySkips(t *testing.T) {
 			assert.NotNil(t, client)
 		})
 	}
+}
+
+// TestSpecSuiteFetchesDirectly: with a resolver, a spec scenario fetches
+// a published URL where it points, and every other suite's goes to the
+// base URL with the URL's host in the Host header.
+func TestSpecSuiteFetchesDirectly(t *testing.T) {
+	var hosts []string
+	base := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		hosts = append(hosts, r.Host)
+	}))
+	t.Cleanup(base.Close)
+	published := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		hosts = append(hosts, "direct "+r.Host)
+	}))
+	t.Cleanup(published.Close)
+	target := &Target{BaseURL: base.URL, Resolver: "127.0.0.1:53"}
+	ctx := context.Background()
+	// An IP literal is dialled without a lookup.
+	rawURL := published.URL + "/.well-known/jwks.json"
+
+	for _, path := range []string{SuiteSpec.Path() + "/ku-operational-key.feature", SuiteCore.Path() + "/agent-jwks.feature", "features/spec-like/x.feature"} {
+		_, _, _, err := target.forSuite(path).Fetch(ctx, rawURL)
+		require.NoError(t, err, path)
+	}
+	host := strings.TrimPrefix(published.URL, "http://")
+	assert.Equal(t, []string{"direct " + host, host, host}, hosts)
+	assert.False(t, target.direct, "the run's Target is unchanged")
 }

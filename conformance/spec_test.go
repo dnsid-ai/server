@@ -17,10 +17,14 @@ package conformance_test
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -128,13 +132,29 @@ func specStub(t *testing.T, stub *stubRegistrar) *stubRegistrar {
 	return stub
 }
 
-// specTarget wires the stub registry behind the nameserver and resolves
-// the record as the command does before the run. The base URL is set, so
-// documents are fetched with the URL's host in the Host header, as CI
-// fetches them.
+// specTarget wires the stub registry behind the nameserver and a TLS
+// front and resolves the record as the command does before the run. The
+// spec suite fetches documents where the record points, so the client
+// sends a connection to port 443 of any host to the front, which passes
+// it to the stub with its Host header; the front's certificate is
+// httptest's, so the client checks nothing.
 func specTarget(t *testing.T, stub *stubRegistrar, ns *stubNameserver) conformance.Target {
 	t.Helper()
 	target := specStub(t, stub).target(t)
+	base, err := url.Parse(target.BaseURL)
+	require.NoError(t, err)
+	front := httptest.NewTLSServer(httputil.NewSingleHostReverseProxy(base))
+	t.Cleanup(front.Close)
+	dialer := &net.Dialer{}
+	target.HTTPClient = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if _, port, _ := net.SplitHostPort(addr); port == "443" {
+				addr = front.Listener.Addr().String()
+			}
+			return dialer.DialContext(ctx, network, addr)
+		},
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // see above
+	}}
 	target.Resolver = ns.serve(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
