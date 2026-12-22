@@ -34,7 +34,7 @@ import (
 )
 
 // Provider is a registry.DNSProvider the contract can read back. The
-// registry never reads DNS, so Lookup is declared here, its only consumer.
+// registry never reads DNS, so Lookup is declared here, in its only consumer.
 type Provider interface {
 	registry.DNSProvider
 
@@ -106,7 +106,8 @@ func agentRecords(fqdn, version string) []registry.Record {
 }
 
 // normal is the record as the contract compares it: names lower-cased
-// without a trailing dot, the type upper-cased, a CNAME's target likewise.
+// without a trailing dot, the type upper-cased, and a CNAME's target
+// normalised as a name.
 func normal(r registry.Record) registry.Record {
 	r.Name = dns.Normalize(r.Name)
 	r.Type = strings.ToUpper(r.Type)
