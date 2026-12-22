@@ -172,8 +172,8 @@ func (p *Provider) Remove(ctx context.Context, zoneName, fqdn string) error {
 }
 
 // Lookup returns the records published at the owner name, parsed from the
-// file of the held zone that is the name's longest suffix, as a
-// nameserver would load it; the zone's SOA and NS are not among them.
+// file of the held zone that is the name's longest suffix. Only lines with
+// an agent's marker count, so the zone's SOA and NS are not among them.
 func (p *Provider) Lookup(ctx context.Context, name string) ([]registry.Record, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

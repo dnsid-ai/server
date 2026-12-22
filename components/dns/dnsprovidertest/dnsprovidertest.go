@@ -23,7 +23,6 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +69,9 @@ const ttl = registry.RecordTTL * time.Second
 func Run(t *testing.T, zones Zones, newProvider func(t *testing.T, zones ...string) Provider) {
 	t.Helper()
 	require.NotEmpty(t, zones.Held, "dnsprovidertest: Zones.Held is required")
+	held, other := dns.Normalize(zones.Held), dns.Normalize(zones.Other)
+	nested := held == other || strings.HasSuffix(held, "."+other) || strings.HasSuffix(other, "."+held)
+	require.Falsef(t, other != "" && nested, "dnsprovidertest: zones %s and %s must not be one inside the other", held, other)
 	cases := []struct {
 		name string
 		run  func(t *testing.T, s *suite)
@@ -93,13 +95,13 @@ func Run(t *testing.T, zones Zones, newProvider func(t *testing.T, zones ...stri
 		{"other agents are left alone", testOthersLeftAlone},
 		{"an ended context changes nothing", testEndedContext},
 	}
-	held := []string{zones.Held}
+	names := []string{zones.Held}
 	if zones.Other != "" {
-		held = append(held, zones.Other)
+		names = append(names, zones.Other)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.run(t, newSuite(t, zones, newProvider(t, held...)))
+			tc.run(t, newSuite(t, zones, newProvider(t, names...)))
 		})
 	}
 }
@@ -117,10 +119,13 @@ type suite struct {
 	alice   string
 	bob     string
 	carol   string
+	// carolZone is Other when there is one, and the held zone otherwise.
+	carolZone string
 }
 
 func newSuite(t *testing.T, zones Zones, p Provider) *suite {
 	zone, other := dns.Normalize(zones.Held), dns.Normalize(zones.Other)
+	carolZone := cmp.Or(other, zone)
 	id := fmt.Sprintf("%08x", rand.Uint32())
 	return &suite{
 		t:       t,
@@ -131,7 +136,9 @@ func newSuite(t *testing.T, zones Zones, p Provider) *suite {
 		outside: "carol-" + id + ".outside-" + zone,
 		alice:   "alice-" + id + "." + zone,
 		bob:     "bob-" + id + "." + zone,
-		carol:   "carol-" + id + "." + cmp.Or(other, zone),
+		carol:   "carol-" + id + "." + carolZone,
+
+		carolZone: carolZone,
 	}
 }
 
@@ -140,18 +147,18 @@ func respell(name string) string {
 	return strings.ToUpper(name) + "."
 }
 
-func txt(name, value string) registry.Record {
-	return registry.Record{Name: name, Type: "TXT", TTL: ttl, Value: value}
+func record(name, rrtype, value string) registry.Record {
+	return registry.Record{Name: name, Type: rrtype, TTL: ttl, Value: value}
 }
 
-func addr(name, rrtype, value string) registry.Record {
-	return registry.Record{Name: name, Type: rrtype, TTL: ttl, Value: value}
+func txt(name, value string) registry.Record {
+	return record(name, "TXT", value)
 }
 
 // agentRecords is the record set the registry publishes for an agent: its
 // _dnsid TXT and an address record at its name.
 func agentRecords(fqdn, version string) []registry.Record {
-	return []registry.Record{txt("_dnsid."+fqdn, "v="+version), addr(fqdn, "A", "192.0.2.1")}
+	return []registry.Record{txt("_dnsid."+fqdn, "v="+version), record(fqdn, "A", "192.0.2.1")}
 }
 
 // normal is the record as the contract compares it: names lower-cased
@@ -166,15 +173,11 @@ func normal(r registry.Record) registry.Record {
 	return r
 }
 
-// normalSorted is the records normalised and in one order.
-func normalSorted(records []registry.Record) []registry.Record {
+func normalised(records []registry.Record) []registry.Record {
 	out := make([]registry.Record, len(records))
 	for i, r := range records {
 		out[i] = normal(r)
 	}
-	slices.SortFunc(out, func(a, b registry.Record) int {
-		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Type, b.Type), cmp.Compare(a.Value, b.Value))
-	})
 	return out
 }
 
@@ -183,7 +186,7 @@ func (s *suite) recordsAt(name string, want ...registry.Record) {
 	s.t.Helper()
 	got, err := s.p.Lookup(context.Background(), name)
 	require.NoErrorf(s.t, err, "Lookup(%s)", name)
-	assert.Equalf(s.t, normalSorted(want), normalSorted(got), "the records at %s", name)
+	assert.ElementsMatchf(s.t, normalised(want), normalised(got), "the records at %s", name)
 }
 
 // holds asserts that the agent's record set is exactly records, each read
@@ -210,12 +213,37 @@ func (s *suite) holdsNothing(fqdns ...string) {
 	}
 }
 
-// publish publishes the agent's records and removes them when the case
-// ends.
+// attempt calls Publish and, whatever it returns, removes the agent when
+// the case ends, failing the case if the remove fails or leaves any of the
+// records behind.
+func (s *suite) attempt(ctx context.Context, zone, fqdn string, records []registry.Record) error {
+	s.t.Helper()
+	s.t.Cleanup(func() {
+		if err := s.p.Remove(context.Background(), zone, fqdn); err != nil {
+			s.t.Errorf("cleanup: Remove(%s, %s): %v", zone, fqdn, err)
+			return
+		}
+		for _, r := range records {
+			s.recordsAt(dns.Normalize(r.Name))
+		}
+	})
+	return s.p.Publish(ctx, zone, fqdn, records)
+}
+
 func (s *suite) publish(zone, fqdn string, records []registry.Record) {
 	s.t.Helper()
-	s.t.Cleanup(func() { _ = s.p.Remove(context.Background(), zone, fqdn) })
-	require.NoErrorf(s.t, s.p.Publish(context.Background(), zone, fqdn, records), "Publish(%s, %s)", zone, fqdn)
+	require.NoErrorf(s.t, s.attempt(context.Background(), zone, fqdn, records), "Publish(%s, %s)", zone, fqdn)
+}
+
+// apexIsFree stops the case when the zone's apex already has records, so a
+// run against a real account never replaces or removes them.
+func (s *suite) apexIsFree() {
+	s.t.Helper()
+	for _, name := range []string{"_dnsid." + s.zone, s.zone} {
+		records, err := s.p.Lookup(context.Background(), name)
+		require.NoErrorf(s.t, err, "Lookup(%s)", name)
+		require.Emptyf(s.t, records, "dnsprovidertest: %s already has records; give a zone set aside for testing", name)
+	}
 }
 
 func (s *suite) remove(zone, fqdn string) {
@@ -256,12 +284,12 @@ func testZonesNotHeld(t *testing.T, s *suite) {
 }
 
 func testPublish(t *testing.T, s *suite) {
-	records := []registry.Record{txt("_dnsid."+s.alice, "v=1"), addr(s.alice, "A", "192.0.2.1"), addr(s.alice, "AAAA", "2001:db8::1")}
+	records := []registry.Record{txt("_dnsid."+s.alice, "v=1"), record(s.alice, "A", "192.0.2.1"), record(s.alice, "AAAA", "2001:db8::1")}
 	s.publish(s.zone, s.alice, records)
 	s.holds(records)
 
-	cname := []registry.Record{txt("_dnsid."+s.carol, "v=1"), addr(s.carol, "CNAME", "ingress.example.test.")}
-	s.publish(cmp.Or(s.other, s.zone), s.carol, cname)
+	cname := []registry.Record{txt("_dnsid."+s.carol, "v=1"), record(s.carol, "CNAME", "ingress.example.test.")}
+	s.publish(s.carolZone, s.carol, cname)
 	s.holds(cname)
 }
 
@@ -274,7 +302,7 @@ func testPublishTwice(t *testing.T, s *suite) {
 
 func testSpelling(t *testing.T, s *suite) {
 	s.publish(s.zone, s.alice, agentRecords(s.alice, "1"))
-	spelt := []registry.Record{txt(respell("_dnsid."+s.alice), "v=1"), addr(respell(s.alice), "a", "192.0.2.1")}
+	spelt := []registry.Record{txt(respell("_dnsid."+s.alice), "v=1"), record(respell(s.alice), "a", "192.0.2.1")}
 	s.publish(respell(s.zone), respell(s.alice), spelt)
 	s.holds(agentRecords(s.alice, "1"))
 
@@ -292,7 +320,7 @@ func testPublishFewer(t *testing.T, s *suite) {
 
 func testPublishChangesType(t *testing.T, s *suite) {
 	s.publish(s.zone, s.alice, agentRecords(s.alice, "1"))
-	changed := []registry.Record{txt("_dnsid."+s.alice, "v=2"), addr(s.alice, "CNAME", "ingress.example.test.")}
+	changed := []registry.Record{txt("_dnsid."+s.alice, "v=2"), record(s.alice, "CNAME", "ingress.example.test.")}
 	s.publish(s.zone, s.alice, changed)
 	s.holds(changed)
 }
@@ -310,8 +338,9 @@ func testRemove(t *testing.T, s *suite) {
 
 func testRemoveTwice(t *testing.T, s *suite) {
 	s.publish(s.zone, s.alice, agentRecords(s.alice, "1"))
-	s.remove(s.zone, s.alice)
 	s.remove(respell(s.zone), respell(s.alice))
+	s.holdsNothing(s.alice)
+	s.remove(s.zone, s.alice)
 	s.holdsNothing(s.alice)
 }
 
@@ -336,14 +365,14 @@ func testOutsideZone(t *testing.T, s *suite) {
 		outside = append(outside, s.carol)
 	}
 	for _, fqdn := range outside {
-		s.refused(s.p.Publish(context.Background(), s.zone, fqdn, agentRecords(fqdn, "1")), "an agent outside the zone")
+		s.refused(s.attempt(context.Background(), s.zone, fqdn, agentRecords(fqdn, "1")), "an agent outside the zone")
 		s.holdsNothing(fqdn)
 	}
 }
 
 func testForeignRecord(t *testing.T, s *suite) {
 	s.publish(s.zone, s.alice, agentRecords(s.alice, "1"))
-	err := s.p.Publish(context.Background(), s.zone, s.alice, []registry.Record{txt("_dnsid."+s.alice, "v=2"), txt("_dnsid."+s.bob, "v=1")})
+	err := s.attempt(context.Background(), s.zone, s.alice, []registry.Record{txt("_dnsid."+s.alice, "v=2"), txt("_dnsid."+s.bob, "v=1")})
 	s.refused(err, "a record owned by another name")
 	s.holds(agentRecords(s.alice, "1"))
 	s.recordsAt("_dnsid." + s.bob)
@@ -351,16 +380,18 @@ func testForeignRecord(t *testing.T, s *suite) {
 
 func testNoRecords(t *testing.T, s *suite) {
 	s.publish(s.zone, s.alice, agentRecords(s.alice, "1"))
-	s.refused(s.p.Publish(context.Background(), s.zone, s.alice, nil), "no records")
+	s.refused(s.attempt(context.Background(), s.zone, s.alice, nil), "nil records")
+	s.refused(s.attempt(context.Background(), s.zone, s.alice, []registry.Record{}), "an empty record set")
 	s.holds(agentRecords(s.alice, "1"))
 }
 
 func testApex(t *testing.T, s *suite) {
+	s.apexIsFree()
 	s.publish(s.zone, respell(s.zone), agentRecords(s.zone, "1"))
 	s.publish(s.zone, s.zone, agentRecords(s.zone, "1"))
 	s.holds(agentRecords(s.zone, "1"))
 
-	changed := []registry.Record{txt("_dnsid."+s.zone, "v=2"), addr(s.zone, "AAAA", "2001:db8::1")}
+	changed := []registry.Record{txt("_dnsid."+s.zone, "v=2"), record(s.zone, "AAAA", "2001:db8::1")}
 	s.publish(s.zone, s.zone, changed)
 	s.holds(changed)
 
@@ -370,20 +401,25 @@ func testApex(t *testing.T, s *suite) {
 }
 
 func testOthersLeftAlone(t *testing.T, s *suite) {
+	s.apexIsFree()
 	below := "x." + s.alice
-	others := map[string]string{s.bob: s.zone, below: s.zone, s.zone: s.zone}
+	others := map[string]string{s.bob: s.zone, below: s.zone}
 	if s.other != "" {
 		others[s.carol] = s.other
 	}
 	for fqdn, zone := range others {
 		s.publish(zone, fqdn, agentRecords(fqdn, "1"))
 	}
+	s.publish(s.zone, s.zone, agentRecords(s.zone, "1"))
 
 	s.publish(s.zone, s.alice, agentRecords(s.alice, "1"))
 	s.publish(s.zone, s.alice, []registry.Record{txt("_dnsid."+s.alice, "v=2")})
 	s.remove(s.zone, s.alice)
-
 	s.holdsNothing(s.alice)
+	s.holds(agentRecords(s.zone, "1"))
+
+	s.remove(s.zone, s.zone)
+	s.holdsNothing(s.zone)
 	for fqdn := range others {
 		s.holds(agentRecords(fqdn, "1"))
 	}
@@ -396,8 +432,8 @@ func testEndedContext(t *testing.T, s *suite) {
 
 	_, err := s.p.HasZone(ctx, s.zone)
 	assert.ErrorIs(t, err, context.Canceled, "HasZone")
-	assert.ErrorIs(t, s.p.Publish(ctx, s.zone, s.bob, agentRecords(s.bob, "1")), context.Canceled, "Publish of a new agent")
-	assert.ErrorIs(t, s.p.Publish(ctx, s.zone, s.alice, agentRecords(s.alice, "2")), context.Canceled, "Publish over an agent's records")
+	assert.ErrorIs(t, s.attempt(ctx, s.zone, s.bob, agentRecords(s.bob, "1")), context.Canceled, "Publish of a new agent")
+	assert.ErrorIs(t, s.attempt(ctx, s.zone, s.alice, agentRecords(s.alice, "2")), context.Canceled, "Publish over an agent's records")
 	assert.ErrorIs(t, s.p.Remove(ctx, s.zone, s.alice), context.Canceled, "Remove")
 
 	s.holds(agentRecords(s.alice, "1"))
