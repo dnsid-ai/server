@@ -42,6 +42,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dnsid-ai/server/conformance"
+	"github.com/dnsid-ai/server/conformance/conformancetest"
 	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
@@ -99,18 +100,19 @@ const (
 // is named a1b2-n, so the list has distinct agents to page.
 type stubRegistrar struct {
 	create          answer
-	distinctNames   bool     // name the n-th registration a1b2-n rather than all of them stubFQDN
-	registered      []string // every name a registration answered with, in order
-	list            answer   // every page of the list that passes the query checks, when set
-	lists           []string // the request URI of every list request
-	refuse          answer   // every refused registration, when set
-	lenient         bool     // accept every registration
-	apexZone        string   // --apex-zone for the run; the stub registers it like any name
-	status          answer   // the registered agent's status
-	unknown         answer   // any other agent's status
-	anyHost         bool     // serve the documents on every host, as a registry that ignores Host would
-	exactHost       bool     // serve them on the name as registered only, sending every other spelling to the API
-	jwks            answer   // the operational key document, built from the registered key when zero
+	distinctNames   bool                   // name the n-th registration a1b2-n rather than all of them stubFQDN
+	registered      []string               // every name a registration answered with, in order
+	list            answer                 // every page of the list that passes the query checks, when set
+	lists           []string               // the request URI of every list request
+	refuse          answer                 // every refused registration, when set
+	lenient         bool                   // accept every registration
+	apexZone        string                 // --apex-zone for the run; the stub registers it like any name
+	status          answer                 // the registered agent's status
+	unknown         answer                 // any other agent's status
+	anyHost         bool                   // serve the documents on every host, as a registry that ignores Host would
+	exactHost       bool                   // serve them on the name as registered only, sending every other spelling to the API
+	front           *conformancetest.Front // the TLS front specTarget puts before the stub
+	jwks            answer                 // the operational key document, built from the registered key when zero
 	jwksEdit        func(key map[string]any)
 	jwksContentType string
 	entityJWKS      answer        // the entity key document, the ed25519-a fixture when zero

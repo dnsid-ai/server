@@ -1,10 +1,12 @@
 # CoreDNS beside the server (compose.yaml): authoritative for every zone
-# the zonefile plugin writes under /data/zones, a new or changed file
-# picked up within two seconds, and forwarding every other name, so one
-# resolver serves a developer's machine. No cache, so a republished
-# record is answered as soon as the file is reloaded. log prints every
-# query to the container's log.
+# the zonefile plugin writes under /data/zones, with no cache, and the
+# entity registry.test on this machine, where Caddy listens. Every other
+# name is forwarded, so one resolver serves a developer's machine.
 . {
+    hosts {
+        127.0.0.1 registry.test
+        fallthrough
+    }
     auto {
         directory /data/zones db\.(.*) {1}
         reload 2s

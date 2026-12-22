@@ -32,6 +32,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dnsid-ai/server/conformance"
+	"github.com/dnsid-ai/server/conformance/conformancetest"
 )
 
 // stubNameserver answers the lookups the spec suite makes: the TXT values
@@ -128,13 +129,14 @@ func specStub(t *testing.T, stub *stubRegistrar) *stubRegistrar {
 	return stub
 }
 
-// specTarget wires the stub registry behind the nameserver and resolves
-// the record as the command does before the run. The base URL is set, so
-// documents are fetched with the URL's host in the Host header, as CI
-// fetches them.
+// specTarget wires the stub registry behind the nameserver and a TLS
+// front that takes every connection to port 443, kept on the stub, and
+// resolves the record as the command does before the run.
 func specTarget(t *testing.T, stub *stubRegistrar, ns *stubNameserver) conformance.Target {
 	t.Helper()
 	target := specStub(t, stub).target(t)
+	stub.front = conformancetest.NewFront(t, target.BaseURL)
+	target.HTTPClient = stub.front.Client
 	target.Resolver = ns.serve(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
@@ -167,6 +169,7 @@ func TestSpecPasses(t *testing.T) {
 	assert.Contains(t, stub.hosts, stubFQDN, "ku fetched on the agent's name")
 	assert.Contains(t, stub.hosts, stubEntity, "ek fetched on the entity's name")
 	assert.Contains(t, stub.hosts, "registry.test", "su fetched where the record points")
+	assert.Subset(t, stub.front.Hosts(), []string{stubFQDN, stubEntity, "registry.test"}, "the documents came over TLS where the record points, not through the base URL")
 	assert.Empty(t, stub.bodies, "the spec suite registers nothing")
 
 	t.Run("a revoked agent's status document", func(t *testing.T) {

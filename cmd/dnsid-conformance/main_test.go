@@ -52,6 +52,7 @@ import (
 	"golang.org/x/mod/sumdb/note"
 	"golang.org/x/mod/sumdb/tlog"
 
+	"github.com/dnsid-ai/server/conformance/conformancetest"
 	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
@@ -1095,11 +1096,18 @@ func stubNameserver(t *testing.T, record func() string) string {
 	return pc.LocalAddr().String()
 }
 
+// runArgs runs the command, with a TLS front before the base URL when
+// there is a resolver, as Caddy fronts the server, so the spec suite
+// reaches the record's hosts.
 func runArgs(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
+	var client *http.Client
+	if i := slices.Index(args, "--base-url"); i >= 0 && i+1 < len(args) && slices.Contains(args, "--resolver") {
+		client = conformancetest.NewFront(t, args[i+1]).Client
+	}
 	var out, errb bytes.Buffer
 	// The stub holds zone, not the runner's default.
-	code = run(append([]string{"--no-colors", "--zone", zone}, args...), &out, &errb)
+	code = run(append([]string{"--no-colors", "--zone", zone}, args...), &out, &errb, client)
 	return code, out.String(), errb.String()
 }
 
@@ -1162,7 +1170,7 @@ func TestExploreFlags(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			var out, errb bytes.Buffer
-			code := run(append([]string{"explore"}, tc.args...), &out, &errb)
+			code := run(append([]string{"explore"}, tc.args...), &out, &errb, nil)
 			assert.Equalf(t, tc.code, code, "exit code; stderr: %s", errb.String())
 		})
 	}
@@ -1191,7 +1199,7 @@ func TestReport(t *testing.T) {
 
 	t.Run("colour unless --no-colors", func(t *testing.T) {
 		var out, errb bytes.Buffer
-		code := run([]string{"--base-url", url, "--tags", "@health"}, &out, &errb)
+		code := run([]string{"--base-url", url, "--tags", "@health"}, &out, &errb, nil)
 		require.Equal(t, 0, code)
 		assert.Contains(t, out.String(), "\x1b[32mPASS")
 	})

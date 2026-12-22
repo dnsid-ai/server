@@ -72,6 +72,10 @@ An agent's records are published into its zone through the DNS provider after it
 
 Two records go under the name: the signed `_dnsid` TXT record at `_dnsid.<fqdn>`, and the address record at `<fqdn>` itself, an `A` or `AAAA` when the external URL's host is an IP literal and a `CNAME` when it is a name, both with a TTL of five minutes. The address record is what makes a name under a zone the registry has just started holding resolve to the front end that serves the agent's documents, with nothing added by hand. Its target is the host of `external_url`: the one front end that reaches the API is where the agents' names go too, since the server serves each agent's operational key document on the agent's own name. An operator who needs an `A` record rather than a `CNAME`, as a name at a zone apex does, gives `external_url` an IP literal, `https://192.0.2.10`, which dnsid-go accepts in `su`. For an agent at a zone apex the `A` or `AAAA` sits beside the zone's SOA and NS, where a `CNAME` cannot, so an external URL whose host is a name refuses the apex (see [Managed zones](#managed-zones)).
 
+## Certificates for agent hosts
+
+The container does not terminate TLS. The proxy in front of it, and how it gets a certificate for each agent's name, are described in [`deploy/caddy/README.md`](../deploy/caddy/README.md).
+
 ## Request size
 
 The server reads no more than `max_request_bytes` of any request body, with Go's `http.MaxBytesHandler`. An authenticated `/v2` request whose body is larger is answered 413 `request_too_large`, with or without a `Content-Length`; a request that fails authentication is answered 401 before its body is read. The API document does not declare 413, so a client generated from it sees it as an undeclared status.
@@ -308,7 +312,7 @@ events:
 
 ### Serve the zones locally
 
-`compose.yaml` at the repository root runs the server beside CoreDNS, for a developer's machine and the conformance workflow. The server runs [`dev/config.yaml`](../dev/config.yaml): the zone `test` with `https://127.0.0.1:8080` as the external URL, so each agent's name gets an `A` record for this machine, and the `zonefile` plugin writing under the `/data` volume. CoreDNS mounts the same volume read-only and runs [`dev/Corefile`](../dev/Corefile), which loads every `db.*` file under `/data/zones` and picks up a new or changed one within two seconds. It forwards every other name, so one resolver serves the whole machine. `make up` builds the image and starts both; `make down` stops them and keeps the volume, and `docker compose down -v` starts over. A server started on a volume that an earlier build wrote, when the store still had migration steps, fails with the store's schema error; to clear the volume, run `docker compose down -v`. `make up CONFORMANCE=1` also runs the conformance suite against the stack, with the apex scenario on the second zone the profile holds, `apex.example.test`, and `TUI=1` beside it steps through the run.
+`compose.yaml` at the repository root runs the server beside CoreDNS and Caddy, for a developer's machine and the conformance workflow. The server runs [`dev/config.yaml`](../dev/config.yaml): the zone `test` with `https://127.0.0.1` as the external URL, so each agent's name gets an `A` record for this machine, and the `zonefile` plugin writing under the `/data` volume. CoreDNS mounts the same volume read-only and runs [`dev/Corefile`](../dev/Corefile), which loads every `db.*` file under `/data/zones` and picks up a new or changed one within two seconds. It answers the entity, `registry.test`, with this machine and forwards every other name, so one resolver serves the whole machine. Caddy runs the reference Caddyfile (see [`deploy/caddy/README.md`](../deploy/caddy/README.md)) with `local_certs` and `default_sni 127.0.0.1`, on `127.0.0.1:443`, so every URL in an agent's record is served over HTTPS with a certificate from Caddy's own CA; its root is `/data/caddy/pki/authorities/local/root.crt` in the `caddy` container. `make up` builds the image and starts all three; `make down` stops them and keeps the volumes, and `docker compose down -v` starts over. A server started on a volume that an earlier build wrote, when the store still had migration steps, fails with the store's schema error; to clear the volume, run `docker compose down -v`. `make up CONFORMANCE=1` also runs the conformance suite against the stack over HTTPS, trusting Caddy's root, with the apex scenario on the second zone the profile holds, `apex.example.test`, and `TUI=1` beside it steps through the run.
 
 ```sh
 make up
@@ -316,10 +320,11 @@ dig @127.0.0.1 -p 15353 test SOA                   # the zone the server created
 dig @127.0.0.1 -p 15353 _dnsid.agent.test TXT      # an agent's record, once one is registered
 dig @127.0.0.1 -p 15353 agent.test A               # its address record, the external URL's host
 docker compose logs coredns                       # every query CoreDNS answered
-go run ./cmd/dnsid-conformance --base-url http://127.0.0.1:8080 --resolver 127.0.0.1:15353   # every suite, the spec suite through CoreDNS
+docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt
+SSL_CERT_FILE=bin/caddy-root.crt go run ./cmd/dnsid-conformance --base-url https://127.0.0.1 --resolver 127.0.0.1:15353   # every suite, the spec suite through CoreDNS
 ```
 
-The API is on `127.0.0.1:8080` and the resolver on `127.0.0.1:15353`, not 5353, which a machine's multicast DNS responder usually holds; `DNSID_PORT` and `DNSID_DNS_PORT` move them. The developer environment of step 12.1 adds a private CA and TLS in front of this stack.
+The API is also on `127.0.0.1:8080` over plain HTTP, and the resolver on `127.0.0.1:15353`, not 5353, which a machine's multicast DNS responder usually holds; `DNSID_PORT` and `DNSID_DNS_PORT` move them. Caddy needs `127.0.0.1:443` free, since the agents' URLs name no port, so only one stack runs on a machine at a time.
 
 ## Secrets
 

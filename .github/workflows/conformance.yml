@@ -65,23 +65,19 @@ jobs:
             ~/.cache/go-build
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
-      # Once per profile: the local profile with no configuration file,
-      # SQLite at :memory:; a file selecting the sqlite block on a path
-      # under the /data volume; a file selecting the postgres block on the
-      # job's service; and the compose stack, the server with the
-      # zonefile plugin writing under the volume and CoreDNS serving the
-      # files, as a developer runs it with make up. The first three publish
-      # into the memory provider, which no resolver serves, so they run the
-      # reference suites with SDK-managed rotation skipped; the compose stack
-      # also runs the spec suite and SDK-managed key rotation, with CoreDNS
-      # as the runner's resolver.
+      # Once per profile, each step's DNSID_CONFORMANCE_ABOUT saying what
+      # it runs and leaves untested at the top of its report. The compose
+      # stack is the profile a developer runs with make up.
       - name: Run every suite against the image, local profile
+        env:
+          DNSID_CONFORMANCE_ABOUT: "No configuration file: SQLite in memory, the anonymous authenticator and the memory DNS provider, over plain HTTP. The records reach no resolver, so the spec suite and SDK-managed key rotation are not run, and with one zone and no tokens neither are the apex and token scenarios."
         run: scripts/conformance-image.sh dnsid-server:dev bin/conformance-report-local.md
 
       - name: Run every suite against the image, sqlite on a file
         if: always()
         env:
           DNSID_CONFORMANCE_CONFIG: .github/conformance/sqlite.yaml
+          DNSID_CONFORMANCE_ABOUT: "SQLite on a file under the volume and the token authenticator, with the memory DNS provider, over plain HTTP. The records reach no resolver, so the spec suite and SDK-managed key rotation are not run, and with one zone neither is the apex scenario."
           DNSID_CONFORMANCE_ZONE: agents.example.test
         run: scripts/conformance-image.sh dnsid-server:dev bin/conformance-report-sqlite.md
 
@@ -89,14 +85,16 @@ jobs:
         if: always()
         env:
           DNSID_CONFORMANCE_CONFIG: .github/conformance/postgres.yaml
+          DNSID_CONFORMANCE_ABOUT: "Postgres on the job's service and the token authenticator, with the memory DNS provider, over plain HTTP. The records reach no resolver, so the spec suite and SDK-managed key rotation are not run, and with one zone neither is the apex scenario."
           DNSID_CONFORMANCE_ZONE: agents.example.test
           DNSID_CONFORMANCE_DOCKER_ARGS: --add-host=host.docker.internal:host-gateway
         run: scripts/conformance-image.sh dnsid-server:dev bin/conformance-report-postgres.md
 
-      - name: Run every suite against the compose stack, zonefile and CoreDNS
+      - name: Run every suite over HTTPS against the compose stack, zonefile, CoreDNS and Caddy
         if: always()
         env:
           DNSID_CONFORMANCE_COMPOSE: "1"
+          DNSID_CONFORMANCE_ABOUT: "The compose stack, with the zonefile provider, CoreDNS and Caddy in front on its own CA, so every URL in a record is fetched over HTTPS as a relying party would. Every suite runs except the token scenarios, since the stack is anonymous, and the extra spec runs and ask-route checks are listed under Checks outside the suites."
         run: scripts/conformance-image.sh dnsid-server:dev bin/conformance-report-zonefile.md
 
       # The token is read-only for a pull request from a fork, so the

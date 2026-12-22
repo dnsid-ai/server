@@ -22,6 +22,10 @@ The HTTP API this server defines beyond the spec surface, such as agent registra
 
 An interface the server consumes with a working default, so the server runs with nothing configured: `Store`, `DNSProvider`, `Authenticator`, the signer, the log storage, the event sink. Defined in the package that consumes it. Each is one block in the configuration file. _Avoid_: seam, extension point.
 
+## Ask route
+
+`GET /tls-ask?domain=<name>`, which the certificate manager in front of the server, Caddy in the reference setup, calls before it requests or renews a certificate for a name: yes for an ACTIVE agent's name and for the fixed hosts, the entity and the host of `external_url`, and no for anything else. _Avoid_: TLS hook, permission endpoint, TLS proxy for its caller.
+
 ## Plugin
 
 One implementation of a replaceable part, selected by `name` in that part's block of the configuration file and configured by the block's `config` map, which only the plugin reads. A plugin is a package implementing the interface, an exported `Config` struct with YAML tags, and one entry in the table for that part in `main`.
