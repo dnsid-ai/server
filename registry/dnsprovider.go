@@ -58,7 +58,7 @@ type DNSProvider interface {
 	// Publish sets the agent's records in zone to records, replacing
 	// whatever the agent at fqdn has, and succeeds when it has exactly
 	// those already. It returns ErrZoneNotHeld for a zone the provider
-	// does not hold, and another error for an agent outside zone, no
+	// does not hold, and another error for an fqdn outside zone, no
 	// records, or a record whose owner is neither fqdn nor under it.
 	Publish(ctx context.Context, zone, fqdn string, records []Record) error
 

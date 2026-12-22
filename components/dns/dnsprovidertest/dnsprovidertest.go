@@ -216,9 +216,9 @@ func (s *suite) holdsNothing(fqdns ...string) {
 	}
 }
 
-// attempt calls Publish and, whatever it returns, removes the agent and
-// every agent its records name from the held zone each is in when the case
-// ends. It fails the case if a remove fails or any of the records is left.
+// attempt calls Publish and, when the case ends, removes the agent and any
+// other agent its records name, each from the held zone it is in. It fails
+// the case if a remove fails or a record is left.
 func (s *suite) attempt(ctx context.Context, zone, fqdn string, records []registry.Record) error {
 	s.t.Helper()
 	s.t.Cleanup(func() {
