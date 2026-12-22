@@ -121,7 +121,7 @@ func TestOpenCreatesTheZones(t *testing.T) {
 }
 
 func TestContract(t *testing.T) {
-	dnsprovidertest.Run(t, func(t *testing.T, zones ...string) dnsprovidertest.Provider {
+	dnsprovidertest.Run(t, dnsprovidertest.ExampleZones, func(t *testing.T, zones ...string) dnsprovidertest.Provider {
 		return open(t, t.TempDir(), zones...)
 	})
 }

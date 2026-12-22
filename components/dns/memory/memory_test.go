@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/dnsid-ai/server/components/dns/dnsprovidertest"
 	"github.com/dnsid-ai/server/components/dns/memory"
@@ -32,9 +33,45 @@ func txt(name, value string) registry.Record {
 }
 
 func TestContract(t *testing.T) {
-	dnsprovidertest.Run(t, func(t *testing.T, zones ...string) dnsprovidertest.Provider {
+	dnsprovidertest.Run(t, dnsprovidertest.ExampleZones, func(t *testing.T, zones ...string) dnsprovidertest.Provider {
 		return memory.New(zones...)
 	})
+}
+
+// published is a memory provider that notes every owner name it was
+// asked to publish.
+type published struct {
+	*memory.Provider
+	mu    sync.Mutex
+	names []string
+}
+
+func (p *published) Publish(ctx context.Context, zone, fqdn string, records []registry.Record) error {
+	p.mu.Lock()
+	for _, r := range records {
+		p.names = append(p.names, r.Name)
+	}
+	p.mu.Unlock()
+	return p.Provider.Publish(ctx, zone, fqdn, records)
+}
+
+// TestContractOneZone runs the contract as against a real account: one
+// zone, one provider for every case, and nothing left in it afterwards.
+func TestContractOneZone(t *testing.T) {
+	const zone = "agents.example.test"
+	p := &published{Provider: memory.New(zone)}
+	t.Run("contract", func(t *testing.T) {
+		dnsprovidertest.Run(t, dnsprovidertest.Zones{Held: zone}, func(t *testing.T, zones ...string) dnsprovidertest.Provider {
+			assert.Equal(t, []string{zone}, zones)
+			return p
+		})
+	})
+	require.NotEmpty(t, p.names)
+	for _, name := range p.names {
+		records, err := p.Lookup(context.Background(), name)
+		require.NoError(t, err)
+		assert.Emptyf(t, records, "the run left records at %s", name)
+	}
 }
 
 func TestZones(t *testing.T) {
