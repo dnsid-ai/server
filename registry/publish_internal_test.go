@@ -117,11 +117,8 @@ func (p *fakeProvider) Remove(_ context.Context, zone, fqdn string) error {
 }
 
 // Lookup returns the records at the owner name, compared without regard
-// to case or a trailing dot, with the signature dnsprovidertest reads.
-func (p *fakeProvider) Lookup(ctx context.Context, name string) ([]Record, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
+// to case or a trailing dot.
+func (p *fakeProvider) Lookup(name string) []Record {
 	var out []Record
 	for _, records := range p.agents {
 		for _, r := range records {
@@ -130,7 +127,7 @@ func (p *fakeProvider) Lookup(ctx context.Context, name string) ([]Record, error
 			}
 		}
 	}
-	return out, nil
+	return out
 }
 
 // fixtureSigner is an EntitySigner over the ed25519-a-private fixture.
@@ -243,23 +240,18 @@ func TestSyncByState(t *testing.T) {
 		{dnsidlog.AgentStatePending, false},
 		{dnsidlog.AgentStateActive, true},
 	} {
-		lookup := func(name string) []Record {
-			records, err := provider.Lookup(context.Background(), name)
-			require.NoError(t, err)
-			return records
-		}
 		agent := copyAgent(store.agents[fqdn])
 		agent.State = tc.state
 		publishes, removes := provider.publishes, provider.removes
 		require.NoError(t, r.sync(context.Background(), agent), tc.state)
 		if tc.published {
 			assert.Equal(t, publishes+1, provider.publishes, "%s publishes", tc.state)
-			assert.Len(t, lookup("_dnsid."+fqdn), 1, tc.state)
-			assert.Len(t, lookup(fqdn), 1, tc.state)
+			assert.Len(t, provider.Lookup("_dnsid."+fqdn), 1, tc.state)
+			assert.Len(t, provider.Lookup(fqdn), 1, tc.state)
 		} else {
 			assert.Equal(t, removes+1, provider.removes, "%s removes", tc.state)
-			assert.Empty(t, lookup("_dnsid."+fqdn), tc.state)
-			assert.Empty(t, lookup(fqdn), tc.state)
+			assert.Empty(t, provider.Lookup("_dnsid."+fqdn), tc.state)
+			assert.Empty(t, provider.Lookup(fqdn), tc.state)
 		}
 	}
 

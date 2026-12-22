@@ -271,8 +271,8 @@ func TestRefusals(t *testing.T) {
 	assert.Error(t, p.Publish(ctx, zone, fqdn, []registry.Record{txt("bob."+zone, "v=1")}), "a record owned by another name")
 	ended, cancel := context.WithCancel(ctx)
 	cancel()
-	assert.Error(t, p.Publish(ended, zone, fqdn, []registry.Record{txt("_dnsid."+fqdn, "v=2")}), "an ended context")
-	assert.Error(t, p.Remove(ended, zone, fqdn), "an ended context")
+	assert.ErrorIs(t, p.Publish(ended, zone, fqdn, []registry.Record{txt("_dnsid."+fqdn, "v=2")}), context.Canceled)
+	assert.ErrorIs(t, p.Remove(ended, zone, fqdn), context.Canceled)
 
 	after, err := os.ReadFile(p.Path(zone))
 	require.NoError(t, err)

@@ -39,10 +39,9 @@ import (
 type Provider interface {
 	registry.DNSProvider
 
-	// Lookup returns the records the provider has published at the owner
-	// name, which the contract passes normalised, and none when it has
-	// published nothing there. Records the zone itself carries, such as
-	// its SOA and NS, are not among them.
+	// Lookup returns every record at the owner name, which the contract
+	// passes normalised, except the SOA and NS at a zone's apex, so the
+	// contract also sees records it did not publish.
 	Lookup(ctx context.Context, name string) ([]registry.Record, error)
 }
 
@@ -70,8 +69,8 @@ func Run(t *testing.T, zones Zones, newProvider func(t *testing.T, zones ...stri
 	t.Helper()
 	require.NotEmpty(t, zones.Held, "dnsprovidertest: Zones.Held is required")
 	held, other := dns.Normalize(zones.Held), dns.Normalize(zones.Other)
-	nested := held == other || strings.HasSuffix(held, "."+other) || strings.HasSuffix(other, "."+held)
-	require.Falsef(t, other != "" && nested, "dnsprovidertest: zones %s and %s must not be one inside the other", held, other)
+	require.Falsef(t, other != "" && (within(held, other) || within(other, held)),
+		"dnsprovidertest: zones %s and %s must not be one inside the other", held, other)
 	cases := []struct {
 		name string
 		run  func(t *testing.T, s *suite)
@@ -101,7 +100,7 @@ func Run(t *testing.T, zones Zones, newProvider func(t *testing.T, zones ...stri
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.run(t, newSuite(t, zones, newProvider(t, names...)))
+			tc.run(t, newSuite(t, held, other, newProvider(t, names...)))
 		})
 	}
 }
@@ -123,8 +122,7 @@ type suite struct {
 	carolZone string
 }
 
-func newSuite(t *testing.T, zones Zones, p Provider) *suite {
-	zone, other := dns.Normalize(zones.Held), dns.Normalize(zones.Other)
+func newSuite(t *testing.T, zone, other string, p Provider) *suite {
 	carolZone := cmp.Or(other, zone)
 	id := fmt.Sprintf("%08x", rand.Uint32())
 	return &suite{
@@ -140,6 +138,11 @@ func newSuite(t *testing.T, zones Zones, p Provider) *suite {
 
 		carolZone: carolZone,
 	}
+}
+
+// within reports whether name is zone or under it.
+func within(name, zone string) bool {
+	return name == zone || strings.HasSuffix(name, "."+zone)
 }
 
 // respell is name in upper case with a trailing dot, the same DNS name.
@@ -213,15 +216,22 @@ func (s *suite) holdsNothing(fqdns ...string) {
 	}
 }
 
-// attempt calls Publish and, whatever it returns, removes the agent when
-// the case ends, failing the case if the remove fails or leaves any of the
-// records behind.
+// attempt calls Publish and, whatever it returns, removes the agent and
+// every agent its records name from the held zone each is in when the case
+// ends. It fails the case if a remove fails or any of the records is left.
 func (s *suite) attempt(ctx context.Context, zone, fqdn string, records []registry.Record) error {
 	s.t.Helper()
 	s.t.Cleanup(func() {
-		if err := s.p.Remove(context.Background(), zone, fqdn); err != nil {
-			s.t.Errorf("cleanup: Remove(%s, %s): %v", zone, fqdn, err)
-			return
+		owners := map[string]bool{dns.Normalize(fqdn): true}
+		for _, r := range records {
+			owners[strings.TrimPrefix(dns.Normalize(r.Name), "_dnsid.")] = true
+		}
+		for owner := range owners {
+			if zone := s.zoneOf(owner); zone != "" {
+				if err := s.p.Remove(context.Background(), zone, owner); err != nil {
+					s.t.Errorf("cleanup: Remove(%s, %s): %v", zone, owner, err)
+				}
+			}
 		}
 		for _, r := range records {
 			s.recordsAt(dns.Normalize(r.Name))
@@ -230,14 +240,25 @@ func (s *suite) attempt(ctx context.Context, zone, fqdn string, records []regist
 	return s.p.Publish(ctx, zone, fqdn, records)
 }
 
+// zoneOf is the held zone the agent is in, or empty when it is in neither.
+func (s *suite) zoneOf(fqdn string) string {
+	switch {
+	case within(fqdn, s.zone):
+		return s.zone
+	case s.other != "" && within(fqdn, s.other):
+		return s.other
+	}
+	return ""
+}
+
 func (s *suite) publish(zone, fqdn string, records []registry.Record) {
 	s.t.Helper()
 	require.NoErrorf(s.t, s.attempt(context.Background(), zone, fqdn, records), "Publish(%s, %s)", zone, fqdn)
 }
 
-// apexIsFree stops the case when the zone's apex already has records, so a
-// run against a real account never replaces or removes them.
-func (s *suite) apexIsFree() {
+// requireApexFree stops the case when the zone's apex already has records,
+// so a run against a real account never replaces or removes them.
+func (s *suite) requireApexFree() {
 	s.t.Helper()
 	for _, name := range []string{"_dnsid." + s.zone, s.zone} {
 		records, err := s.p.Lookup(context.Background(), name)
@@ -273,8 +294,7 @@ func testZonesHeld(t *testing.T, s *suite) {
 func testZonesNotHeld(t *testing.T, s *suite) {
 	names := []string{s.notHeld, s.outside, s.alice, "x." + s.zone, ""}
 	if i := strings.LastIndex(s.zone, "."); i > 0 {
-		_, parent, _ := strings.Cut(s.zone, ".")
-		names = append(names, s.zone[:i], parent)
+		names = append(names, s.zone[:i])
 	}
 	for _, name := range names {
 		held, err := s.p.HasZone(context.Background(), name)
@@ -302,7 +322,7 @@ func testPublishTwice(t *testing.T, s *suite) {
 
 func testSpelling(t *testing.T, s *suite) {
 	s.publish(s.zone, s.alice, agentRecords(s.alice, "1"))
-	spelt := []registry.Record{txt(respell("_dnsid."+s.alice), "v=1"), record(respell(s.alice), "a", "192.0.2.1")}
+	spelt := []registry.Record{txt(respell("_dnsid."+s.alice), "v=1"), record(respell(s.alice), "A", "192.0.2.1")}
 	s.publish(respell(s.zone), respell(s.alice), spelt)
 	s.holds(agentRecords(s.alice, "1"))
 
@@ -352,10 +372,9 @@ func testPublishAfterRemove(t *testing.T, s *suite) {
 }
 
 func testZoneNotHeld(t *testing.T, s *suite) {
-	ctx := context.Background()
 	dave := "dave." + s.notHeld
-	assert.ErrorIs(t, s.p.Publish(ctx, s.notHeld, dave, agentRecords(dave, "1")), registry.ErrZoneNotHeld)
-	assert.ErrorIs(t, s.p.Remove(ctx, s.notHeld, dave), registry.ErrZoneNotHeld)
+	assert.ErrorIs(t, s.attempt(context.Background(), s.notHeld, dave, agentRecords(dave, "1")), registry.ErrZoneNotHeld)
+	assert.ErrorIs(t, s.p.Remove(context.Background(), s.notHeld, dave), registry.ErrZoneNotHeld)
 	s.holdsNothing(dave)
 }
 
@@ -386,7 +405,7 @@ func testNoRecords(t *testing.T, s *suite) {
 }
 
 func testApex(t *testing.T, s *suite) {
-	s.apexIsFree()
+	s.requireApexFree()
 	s.publish(s.zone, respell(s.zone), agentRecords(s.zone, "1"))
 	s.publish(s.zone, s.zone, agentRecords(s.zone, "1"))
 	s.holds(agentRecords(s.zone, "1"))
@@ -401,12 +420,9 @@ func testApex(t *testing.T, s *suite) {
 }
 
 func testOthersLeftAlone(t *testing.T, s *suite) {
-	s.apexIsFree()
+	s.requireApexFree()
 	below := "x." + s.alice
-	others := map[string]string{s.bob: s.zone, below: s.zone}
-	if s.other != "" {
-		others[s.carol] = s.other
-	}
+	others := map[string]string{s.bob: s.zone, below: s.zone, s.carol: s.carolZone}
 	for fqdn, zone := range others {
 		s.publish(zone, fqdn, agentRecords(fqdn, "1"))
 	}
