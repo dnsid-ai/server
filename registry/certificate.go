@@ -17,6 +17,7 @@ package registry
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
@@ -28,6 +29,9 @@ import (
 // the entity or the host of the external URL. It returns an error only
 // when the store cannot answer.
 func (r *Registry) AllowsCertificate(ctx context.Context, name string) (bool, error) {
+	if ip := net.ParseIP(name); ip != nil {
+		return ip.Equal(net.ParseIP(r.address.value)), nil
+	}
 	if strings.EqualFold(strings.TrimSuffix(name, "."), strings.TrimSuffix(r.address.value, ".")) {
 		return true, nil
 	}

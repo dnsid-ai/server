@@ -73,7 +73,7 @@ func TestTLSAsk(t *testing.T) {
 
 	t.Run("PROVISIONING", func(t *testing.T) { refused(t, fqdn) })
 
-	t.Run("the registry's own host", func(t *testing.T) {
+	t.Run("the fixed hosts", func(t *testing.T) {
 		// The zone is the entity and the external URL's host by default.
 		resp := ask(t, srv, "agents.example.test")
 		assert.Equal(t, http.StatusOK, resp.StatusCode)

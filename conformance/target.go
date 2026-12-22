@@ -127,8 +127,11 @@ func (t *Target) client() *http.Client {
 // http.DefaultTransport's do.
 var transports = struct {
 	sync.Mutex
-	byKey map[[2]string]http.RoundTripper
-}{byKey: map[[2]string]http.RoundTripper{}}
+	byKey map[transportKey]http.RoundTripper
+}{byKey: map[transportKey]http.RoundTripper{}}
+
+// transportKey names a transport by what it differs in.
+type transportKey struct{ resolver, rootsFile string }
 
 // Transport is what the default client sends through: http.DefaultTransport,
 // or with a Resolver a transport that resolves every host through it, as
@@ -155,13 +158,13 @@ func (t *Target) dialTransport() http.RoundTripper {
 	}
 	transports.Lock()
 	defer transports.Unlock()
-	key := [2]string{t.Resolver, file}
+	key := transportKey{resolver: t.Resolver, rootsFile: file}
 	if tr, ok := transports.byKey[key]; ok {
 		return tr
 	}
 	roots, err := rootsWith(file)
 	if err != nil {
-		return failing{err}
+		return failingTransport{err}
 	}
 	tr := &http.Transport{}
 	if def, ok := http.DefaultTransport.(*http.Transport); ok {
@@ -169,6 +172,7 @@ func (t *Target) dialTransport() http.RoundTripper {
 	}
 	tr.TLSClientConfig = &tls.Config{RootCAs: roots}
 	if t.Resolver != "" {
+		// 30 s is the dial timeout of http.DefaultTransport, which this replaces.
 		dialer := &net.Dialer{Timeout: 30 * time.Second, Resolver: t.NetResolver()}
 		tr.DialContext = dialer.DialContext
 		tr.Proxy = nil // a proxy would resolve the host itself, not through the resolver
@@ -197,11 +201,11 @@ func rootsWith(file string) (*x509.CertPool, error) {
 	return roots, nil
 }
 
-// failing answers every request with err, so a bad SSL_CERT_FILE fails
-// each fetch naming the file rather than being ignored.
-type failing struct{ err error }
+// failingTransport answers every request with err, so a bad SSL_CERT_FILE
+// fails each fetch naming the file rather than being ignored.
+type failingTransport struct{ err error }
 
-func (f failing) RoundTrip(*http.Request) (*http.Response, error) { return nil, f.err }
+func (f failingTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, f.err }
 
 // authorizationKey is the context key of a request's Authorization
 // header in place of Token; see withAuthorization.
