@@ -24,7 +24,7 @@ No configuration file is needed. The server runs a disposable local profile: zon
 make up
 ```
 
-This runs the server beside CoreDNS, so the records the server publishes resolve, and Caddy in front, so the URLs in them are served over HTTPS:
+This runs the server with two others: CoreDNS, a DNS server that answers with the records the server publishes, and Caddy, a web server that gets a TLS certificate for each agent's name and serves the agent's URLs over HTTPS:
 
 ```bash
 dig @127.0.0.1 -p 15353 test SOA
