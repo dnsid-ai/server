@@ -623,7 +623,7 @@ func TestCreateReusesEndedName(t *testing.T) {
 			_, err = activate(ctx, s.r, recordFQDN, entry)
 			require.NoError(t, err)
 			assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
-			assert.NotEmpty(t, s.provider.Lookup("_dnsid."+recordFQDN), "the new agent's records are published")
+			assert.NotEmpty(t, lookup(t, s.provider, "_dnsid."+recordFQDN), "the new agent's records are published")
 
 			// The ended agent's row is still there to update, apart from the new one.
 			require.NoError(t, s.store.UpdateAgent(ctx, old))

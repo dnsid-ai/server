@@ -349,14 +349,14 @@ func TestRevokeRefuses(t *testing.T) {
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j), "the row stays")
 		assertLogSize(t, l, 2)
 		assert.Equal(t, uint64(1), s.agent(t).Head.Sequence, "the REVOCATION is in the log")
-		assert.Len(t, s.provider.Lookup("_dnsid."+recordFQDN), 1, "the records are still published")
+		assert.Len(t, lookup(t, s.provider, "_dnsid."+recordFQDN), 1, "the records are still published")
 
 		s.provider.refuse = nil
 		left, err := s.r.ResumePending(ctx)
 		require.NoError(t, err)
 		assert.Empty(t, left, "the pass withdraws and completes the row")
-		assert.Empty(t, s.provider.Lookup("_dnsid."+recordFQDN))
-		assert.Empty(t, s.provider.Lookup(recordFQDN))
+		assert.Empty(t, lookup(t, s.provider, "_dnsid."+recordFQDN))
+		assert.Empty(t, lookup(t, s.provider, recordFQDN))
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1)
 	})
 	t.Run("waits for the ISSUANCE append", func(t *testing.T) {

@@ -39,7 +39,7 @@ type Record struct {
 // the registry is its consumer. It is the source of truth for zones: the
 // registry asks it whether a zone exists and stores nothing about zones
 // itself. The plugins under components/dns implement it; the
-// dnsprovidertest contract (step 11.1) tests exactly this comment.
+// contract in components/dns/dnsprovidertest tests exactly this comment.
 //
 // Names are DNS names, compared without regard to case or a trailing
 // dot. An agent is at or under its zone: an agent at the zone apex has
@@ -58,7 +58,8 @@ type DNSProvider interface {
 	// Publish sets the agent's records in zone to records, replacing
 	// whatever the agent at fqdn has, and succeeds when it has exactly
 	// those already. It returns ErrZoneNotHeld for a zone the provider
-	// does not hold.
+	// does not hold, and another error for an fqdn outside zone, no
+	// records, or a record whose owner is neither fqdn nor under it.
 	Publish(ctx context.Context, zone, fqdn string, records []Record) error
 
 	// Remove withdraws every record the agent has in zone, and succeeds

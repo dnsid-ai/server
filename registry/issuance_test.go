@@ -276,7 +276,7 @@ func TestSubmitIssuance(t *testing.T) {
 	require.NotNil(t, stored.Head)
 	assert.Equal(t, uint64(0), stored.Head.Index, "the head is the ISSUANCE")
 	assert.Equal(t, 1, provider.publishes, "the resume published the records")
-	assert.Len(t, provider.Lookup("_dnsid."+recordFQDN), 1)
+	assert.Len(t, lookup(t, provider, "_dnsid."+recordFQDN), 1)
 
 	bundle, err := l.ReadEntryBundle(ctx, 0, 1)
 	require.NoError(t, err)

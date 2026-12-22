@@ -64,6 +64,16 @@ func (p *recordingProvider) Remove(ctx context.Context, zone, fqdn string) error
 	return p.Provider.Remove(ctx, zone, fqdn)
 }
 
+// lookup returns the records the provider holds at the owner name.
+func lookup(t *testing.T, p interface {
+	Lookup(context.Context, string) ([]registry.Record, error)
+}, name string) []registry.Record {
+	t.Helper()
+	records, err := p.Lookup(context.Background(), name)
+	require.NoError(t, err)
+	return records
+}
+
 // publishingRegistry is a registry over a memory store with the fixture
 // entity key, the given external URL and a recording provider holding
 // the default zone and other.example.test.
@@ -114,8 +124,8 @@ func TestCreatePublishesNothing(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, recordFQDN, agent.FQDN)
 	assert.Equal(t, 0, provider.publishes, "the provider was not asked")
-	assert.Empty(t, provider.Lookup("_dnsid."+recordFQDN))
-	assert.Empty(t, provider.Lookup(recordFQDN))
+	assert.Empty(t, lookup(t, provider, "_dnsid."+recordFQDN))
+	assert.Empty(t, lookup(t, provider, recordFQDN))
 }
 
 // TestSubmitPublishes is the done-when check on the registry side: after
@@ -130,7 +140,7 @@ func TestSubmitPublishes(t *testing.T) {
 	issue(t, r, agent.FQDN)
 	assert.Equal(t, 1, provider.publishes)
 
-	txt := provider.Lookup("_dnsid." + recordFQDN)
+	txt := lookup(t, provider, "_dnsid."+recordFQDN)
 	require.Len(t, txt, 1)
 	assert.Equal(t, registry.Record{Name: "_dnsid." + recordFQDN, Type: "TXT", TTL: 300 * time.Second, Value: txt[0].Value}, txt[0])
 	rec, err := dnsid.ParseTXTRecord(txt[0].Value)
@@ -141,7 +151,7 @@ func TestSubmitPublishes(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ed25519.Verify(testkeys.Public(t, "ed25519-a"), rec.CanonicalContent(), sig), "the published value verifies against the entity key")
 
-	address := provider.Lookup(recordFQDN)
+	address := lookup(t, provider, recordFQDN)
 	require.Len(t, address, 1)
 	assert.Equal(t, registry.Record{Name: recordFQDN, Type: "CNAME", TTL: 300 * time.Second, Value: "registry.example.test."}, address[0], "the name resolves to the external URL's host")
 
@@ -157,13 +167,13 @@ func TestSubmitPublishes(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "other.example.test", agent.Zone)
 		issue(t, r, agent.FQDN)
-		assert.Len(t, provider.Lookup("_dnsid.bob.other.example.test"), 1)
-		assert.Len(t, provider.Lookup("bob.other.example.test"), 1)
+		assert.Len(t, lookup(t, provider, "_dnsid.bob.other.example.test"), 1)
+		assert.Len(t, lookup(t, provider, "bob.other.example.test"), 1)
 		// The records are the agent's in its zone: withdrawing them there
 		// is what empties the names.
 		require.NoError(t, provider.Provider.Remove(context.Background(), "other.example.test", "bob.other.example.test"))
-		assert.Empty(t, provider.Lookup("_dnsid.bob.other.example.test"))
-		assert.Empty(t, provider.Lookup("bob.other.example.test"))
+		assert.Empty(t, lookup(t, provider, "_dnsid.bob.other.example.test"))
+		assert.Empty(t, lookup(t, provider, "bob.other.example.test"))
 	})
 }
 
@@ -189,13 +199,13 @@ func TestCreateApex(t *testing.T) {
 			assert.Equal(t, agent.FQDN, stored.Zone)
 
 			issue(t, r, agent.FQDN)
-			txt := provider.Lookup("_dnsid.other.example.test")
+			txt := lookup(t, provider, "_dnsid.other.example.test")
 			require.Len(t, txt, 1)
 			rec, err := dnsid.ParseTXTRecord(txt[0].Value)
 			require.NoError(t, err)
 			require.NoError(t, rec.Validate("other.example.test"))
 			assert.Equal(t, "https://other.example.test"+registry.OperationalKeyPath, rec.KeyURI, "ku is on the apex host")
-			address := provider.Lookup("other.example.test")
+			address := lookup(t, provider, "other.example.test")
 			require.Len(t, address, 1)
 			assert.Equal(t, want, address[0])
 		})
@@ -206,7 +216,7 @@ func TestCreateApex(t *testing.T) {
 		_, err := r.Create(context.Background(), registry.CreateRequest{FQDN: "other.example.test", OperationalKey: key})
 		assert.ErrorIs(t, err, registry.ErrApexNeedsAddress)
 		assert.ErrorContains(t, err, "ingress.example.test.")
-		assert.Empty(t, provider.Lookup("_dnsid.other.example.test"))
+		assert.Empty(t, lookup(t, provider, "_dnsid.other.example.test"))
 		assert.Equal(t, 0, provider.publishes, "the provider was not asked")
 		all, err := store.ListAgents(context.Background(), registry.ListQuery{})
 		require.NoError(t, err)
@@ -215,7 +225,7 @@ func TestCreateApex(t *testing.T) {
 		agent, err := r.Create(context.Background(), registry.CreateRequest{FQDN: "bob.other.example.test", OperationalKey: key})
 		require.NoError(t, err, "a name under the apex still takes the CNAME")
 		issue(t, r, agent.FQDN)
-		assert.Equal(t, "CNAME", provider.Lookup(agent.FQDN)[0].Type)
+		assert.Equal(t, "CNAME", lookup(t, provider, agent.FQDN)[0].Type)
 	})
 }
 
@@ -239,8 +249,8 @@ func TestAddressRecord(t *testing.T) {
 			_, err := r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: publishedKey(t)})
 			require.NoError(t, err)
 			issue(t, r, recordFQDN)
-			assert.Len(t, provider.Lookup("_dnsid."+recordFQDN), 1)
-			address := provider.Lookup(recordFQDN)
+			assert.Len(t, lookup(t, provider, "_dnsid."+recordFQDN), 1)
+			address := lookup(t, provider, recordFQDN)
 			require.Len(t, address, 1)
 			assert.Equal(t, tc.typ, address[0].Type)
 			assert.Equal(t, tc.value, address[0].Value)
@@ -276,7 +286,7 @@ func TestCreateRefusedCommitLeavesNothing(t *testing.T) {
 	_, err := r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: publishedKey(t)})
 	require.ErrorIs(t, err, store.fail)
 	assert.Equal(t, 0, provider.publishes+provider.removes, "the provider was not asked")
-	assert.Empty(t, provider.Lookup("_dnsid."+recordFQDN))
+	assert.Empty(t, lookup(t, provider, "_dnsid."+recordFQDN))
 
 	store.fail = nil
 	_, err = r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: publishedKey(t)})
@@ -335,5 +345,5 @@ func TestDNSStateFollowsTheSync(t *testing.T) {
 	status, err = r.Status(ctx, agent.FQDN)
 	require.NoError(t, err)
 	assert.Equal(t, registry.DNSPublished, status.DNS)
-	assert.Len(t, provider.Lookup("_dnsid."+agent.FQDN), 1)
+	assert.Len(t, lookup(t, provider, "_dnsid."+agent.FQDN), 1)
 }

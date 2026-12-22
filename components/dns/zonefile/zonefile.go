@@ -171,6 +171,35 @@ func (p *Provider) Remove(ctx context.Context, zoneName, fqdn string) error {
 	return p.commit(z, fqdn, nil)
 }
 
+// Lookup returns the records published at the owner name, parsed from the
+// file of the held zone that is the name's longest suffix. Only lines with
+// an agent's marker count, so the zone's SOA and NS are not among them.
+func (p *Provider) Lookup(ctx context.Context, name string) ([]registry.Record, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	name = dnsc.Normalize(name)
+	for suffix := name; suffix != ""; _, suffix, _ = strings.Cut(suffix, ".") {
+		z, err := p.load(suffix)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		var records []registry.Record
+		for _, fqdn := range slices.Sorted(maps.Keys(z.agents)) {
+			for _, r := range z.agents[fqdn] {
+				if r.Name == name {
+					records = append(records, r)
+				}
+			}
+		}
+		return records, nil
+	}
+	return nil, nil
+}
+
 // held returns the zone or ErrZoneNotHeld; the caller holds the lock.
 func (p *Provider) held(name string) (*zone, error) {
 	z, err := p.zone(name)
