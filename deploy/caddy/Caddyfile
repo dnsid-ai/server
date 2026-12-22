@@ -1,14 +1,6 @@
 # The reference Caddyfile for the server's HTTPS hosts (ADR 0010). It runs
-# unmodified, set through the environment; README.md beside it describes
-# each variable.
-#
-# DNSID_HOSTS       the entity and the host of external_url, space-separated
-# DNSID_ACME_EMAIL  the ACME account's email; without one Caddy drops ZeroSSL
-#                   as the fallback CA after Let's Encrypt
-# DNSID_SERVER      the server's internal address, dnsid-server:8080 if unset
-# DNSID_CADDY_OPTIONS  more global options, empty if unset: default_sni
-#                   <IP> when external_url's host is an IP literal, and
-#                   local_certs for Caddy's own CA in place of the ACME CAs
+# unmodified, configured through environment variables; README.md beside it
+# describes each one.
 {
 	email {$DNSID_ACME_EMAIL}
 	{$DNSID_CADDY_OPTIONS}
