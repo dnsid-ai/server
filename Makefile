@@ -48,9 +48,10 @@ image-prebuilt:
 DNSID_PORT ?= 8080
 DNSID_DNS_PORT ?= 15353
 export DNSID_PORT DNSID_DNS_PORT
-up: build
+up:
 	docker compose up -d --build
 ifdef CONFORMANCE
+	$(MAKE) build
 	@for _ in $$(seq 1 40); do curl -fsS -o /dev/null "http://localhost:$(DNSID_PORT)/health" && break; sleep 0.5; done
 	@for _ in $$(seq 1 40); do docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt >/dev/null 2>&1 && exit 0; sleep 0.5; done; \
 	  echo "Caddy's root never appeared; see docker compose logs caddy" >&2; exit 1
