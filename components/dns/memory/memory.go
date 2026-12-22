@@ -119,11 +119,14 @@ func (p *Provider) Remove(ctx context.Context, zone, fqdn string) error {
 }
 
 // Lookup returns the records at the owner name, so a test can see what
-// the registry published.
-func (p *Provider) Lookup(name string) []registry.Record {
+// the registry published, or the context's error once it has ended.
+func (p *Provider) Lookup(ctx context.Context, name string) ([]registry.Record, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return slices.Clone(p.names[dns.Normalize(name)])
+	return slices.Clone(p.names[dns.Normalize(name)]), nil
 }
 
 // set stores the agent's records; the caller holds the lock.

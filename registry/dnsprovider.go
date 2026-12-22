@@ -39,7 +39,7 @@ type Record struct {
 // the registry is its consumer. It is the source of truth for zones: the
 // registry asks it whether a zone exists and stores nothing about zones
 // itself. The plugins under components/dns implement it; the
-// dnsprovidertest contract (step 11.1) tests exactly this comment.
+// contract in components/dns/dnsprovidertest tests exactly this comment.
 //
 // Names are DNS names, compared without regard to case or a trailing
 // dot. An agent is at or under its zone: an agent at the zone apex has
