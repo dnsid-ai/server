@@ -24,13 +24,13 @@ No configuration file is needed. The server runs a disposable local profile: zon
 make up
 ```
 
-This runs the server beside CoreDNS, both on `127.0.0.1`, so the records the server publishes resolve:
+This runs the server beside CoreDNS, so the records the server publishes resolve, and Caddy in front, so the URLs in them are served over HTTPS:
 
 ```bash
 dig @127.0.0.1 -p 15353 test SOA
 ```
 
-State lives in a Docker volume: `make down` stops the stack and keeps it, and `docker compose down -v` starts over. Set `DNSID_PORT` or `DNSID_DNS_PORT` to move the ports.
+State lives in a Docker volume: `make down` stops the stack and keeps it, and `docker compose down -v` starts over. Everything listens on `127.0.0.1`. Set `DNSID_PORT` or `DNSID_DNS_PORT` to move the API and DNS ports; Caddy's `443` cannot move, since agents' URLs name no port, so one stack runs on a machine at a time. [Serve the zones locally](docs/configuration.md#serve-the-zones-locally) describes the stack.
 
 Either way, check that it's running:
 
@@ -114,7 +114,7 @@ registry.RevokeAgent(ctx, fqdn, &dnsid.RevokeAgentRequest{AgentID: created.ID, R
 _, err := verifier.RefreshDomain(ctx, fqdn, dnsid.VerifyDomainOpts{})
 ```
 
-Verification follows the HTTPS URLs in the agent's `_dnsid` record, and the container does not terminate TLS, so the example runs the server behind Caddy. Stop the Quick start's server first (`make down`, or Ctrl-C for `serve`): the example's stack needs ports 8080 and 15353. `cd examples/sdk-lifecycle && ./run.sh` starts that stack, runs the Go program and removes the stack (`./run.sh py` or `./run.sh ts` for the others); [its README](examples/sdk-lifecycle/README.md) explains the setup.
+Verification follows the HTTPS URLs in the agent's `_dnsid` record, and the container does not terminate TLS, so the example runs the server behind Caddy. Stop the Quick start's server first (`make down`, or Ctrl-C for `serve`): the example's stack needs ports 8080, 15353 and 443. `cd examples/sdk-lifecycle && ./run.sh` starts that stack, runs the Go program and removes the stack (`./run.sh py` or `./run.sh ts` for the others); [its README](examples/sdk-lifecycle/README.md) explains the setup.
 
 ## Develop
 
