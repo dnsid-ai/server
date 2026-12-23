@@ -163,7 +163,7 @@ func (p *Provider) Publish(ctx context.Context, zone, fqdn string, records []reg
 		hasTXT = hasTXT || r.Type == "TXT"
 		records[i].TTL = p.ttl
 	}
-	if !hasTXT && slices.ContainsFunc(records, func(r registry.Record) bool { return r.Type != "TXT" }) {
+	if !hasTXT {
 		return fmt.Errorf("namecom: an address record for %s needs the agent's _dnsid TXT beside it", fqdn)
 	}
 	p.mu.Lock()
@@ -210,6 +210,9 @@ func (p *Provider) Remove(ctx context.Context, zone, fqdn string) error {
 	zone, fqdn = dns.Normalize(zone), dns.Normalize(fqdn)
 	if !p.zones[zone] {
 		return fmt.Errorf("%w: %s", registry.ErrZoneNotHeld, zone)
+	}
+	if !within(fqdn, zone) {
+		return fmt.Errorf("namecom: %s is not at or under %s", fqdn, zone)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -304,7 +307,7 @@ func diff(old []record, want []registry.Record) (updates []update, deletes []rec
 	kept := make([]bool, len(old))
 	var rest []registry.Record
 	for _, w := range want {
-		i := index(old, kept, func(r record) bool { return r.same(w) && r.answers(w) && r.TTL == seconds(w.TTL) })
+		i := index(old, kept, func(r record) bool { return r.sameNameType(w) && r.answers(w) && r.TTL == seconds(w.TTL) })
 		if i < 0 {
 			rest = append(rest, w)
 			continue
@@ -312,7 +315,7 @@ func diff(old []record, want []registry.Record) (updates []update, deletes []rec
 		kept[i] = true
 	}
 	for _, w := range rest {
-		i := index(old, kept, func(r record) bool { return r.same(w) })
+		i := index(old, kept, func(r record) bool { return r.sameNameType(w) })
 		if i < 0 {
 			creates = append(creates, w)
 			continue
@@ -343,8 +346,9 @@ func seconds(d time.Duration) int {
 	return int((d + time.Second - 1) / time.Second)
 }
 
-func within(name, zone string) bool {
-	return name == zone || strings.HasSuffix(name, "."+zone)
+// within reports whether name is parent or a name under it.
+func within(name, parent string) bool {
+	return name == parent || strings.HasSuffix(name, "."+parent)
 }
 
 // record is a record as the Name.com API spells it.
@@ -362,8 +366,8 @@ func (r record) name() string {
 	return dns.Normalize(r.FQDN)
 }
 
-// same reports whether r has w's name and type.
-func (r record) same(w registry.Record) bool {
+// sameNameType reports whether r has w's name and type.
+func (r record) sameNameType(w registry.Record) bool {
 	return r.name() == w.Name && r.Type == w.Type
 }
 
@@ -462,7 +466,8 @@ func (p *Provider) do(ctx context.Context, method, path string, in, out any) err
 			Message string `json:"message"`
 		}
 		_ = json.NewDecoder(io.LimitReader(resp.Body, errorBodyLimit)).Decode(&answer)
-		return &apiError{method: method, path: path, status: resp.StatusCode, message: answer.Message}
+		message := strings.ReplaceAll(answer.Message, p.token, "<token>")
+		return &apiError{method: method, path: path, status: resp.StatusCode, message: message}
 	}
 	if out == nil {
 		return nil

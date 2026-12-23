@@ -17,7 +17,9 @@ package namecom_test
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
@@ -167,8 +169,38 @@ func TestTTL(t *testing.T) {
 	assert.ErrorContains(t, err, "minimum")
 }
 
-// TestFailureMidPublish: a publish that fails partway returns the error,
-// and the next publish converges on the records asked for.
+// TestRemoveOutsideZone checks that Remove refuses an agent name outside
+// the zone it is given, even one in the same Name.com domain.
+func TestRemoveOutsideZone(t *testing.T) {
+	f := newFake(t, "example.test")
+	f.add("example.test", "_dnsid.alice.other", "TXT", "v=1")
+	f.add("example.test", "alice.other", "A", "192.0.2.1")
+	before := f.records("example.test")
+	p := open(t, f, "example.test", zone)
+	err := p.Remove(context.Background(), zone, "alice.other.example.test")
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, registry.ErrZoneNotHeld)
+	assert.Equal(t, before, f.records("example.test"))
+}
+
+// TestErrorEchoesToken checks that an error answer quoting the token, as a
+// proxy might, does not carry it into the error.
+func TestErrorEchoesToken(t *testing.T) {
+	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, pass, _ := r.BasicAuth()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"message": "bad credentials " + pass})
+	}))
+	t.Cleanup(echo.Close)
+	p, err := namecom.New(echo.URL, username, token, zone, []string{zone}, 0)
+	require.NoError(t, err)
+	_, err = p.HasZone(context.Background(), zone)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "bad credentials")
+	assert.NotContains(t, err.Error(), token)
+}
+
 // TestForeignAddressRecords checks that an A or CNAME at the agent's name
 // with no _dnsid TXT beside it is the operator's: Publish refuses it and
 // Remove leaves it.
@@ -241,6 +273,8 @@ func TestWriteOrder(t *testing.T) {
 	assert.Empty(t, f.records(zone))
 }
 
+// TestFailureMidPublish: a publish that fails partway returns the error,
+// and the next publish converges on the records asked for.
 func TestFailureMidPublish(t *testing.T) {
 	ctx := context.Background()
 	f := newFake(t, zone)
@@ -277,6 +311,7 @@ func TestErrors(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "401")
 	assert.Contains(t, err.Error(), "Unauthorized")
+	assert.NotContains(t, err.Error(), "wrong-token")
 
 	missing := open(t, f, "other.example.test", "other.example.test")
 	held, err := missing.HasZone(ctx, "other.example.test")
