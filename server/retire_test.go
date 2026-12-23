@@ -60,7 +60,7 @@ func TestRetireRoute(t *testing.T) {
 	})
 	t.Run("the status document says RETIRED", func(t *testing.T) {
 		resp, doc, members := fetchStatus(t, h, "registry.example.test", issuanceFQDN)
-		assert.Equal(t, statusSettledCacheControl, resp.Header.Get("Cache-Control"))
+		assert.Equal(t, "public, max-age=300", resp.Header.Get("Cache-Control"))
 		assert.Equal(t, dnsid.AgentStateRetired, doc.State)
 		assert.NotContains(t, members, "revocationReason")
 	})

@@ -5,7 +5,9 @@ Feature: status-service
   credential. The document carries the agent's spec state, when it last
   changed, and the reason code once the agent is REVOKED, and nothing
   else. The runner checks it the way dnsid-go does when it verifies an
-  agent. The agent's status reports the URL.
+  agent. The agent's status reports the URL. No cache may reuse an ACTIVE
+  agent's document without asking the registry, so a revoke is seen at
+  once; a REVOKED agent's never changes, so it may be cached.
 
   A name no agent holds has no document; this server answers 404 in its
   error shape.
@@ -31,6 +33,7 @@ Feature: status-service
     And it has activated that agent through its ISSUANCE entry
     When it fetches the status document its status names
     Then the registry answers 200 with a status document in state ACTIVE
+    And no cache may reuse the answer without asking the registry
 
   @status-service-revoked
   Scenario: a revoked agent's status document carries the reason

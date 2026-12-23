@@ -74,15 +74,43 @@ func TestSameLifecycle(t *testing.T) {
 
 // TestCacheableFor checks the cache rule the revoked su document carries.
 func TestCacheableFor(t *testing.T) {
-	for value, ok := range map[string]bool{
-		"public, max-age=300": true,
-		"max-age=300,public":  true,
-		"public, max-age=30":  false,
-		"no-store":            false,
-		"":                    false,
+	for _, c := range []struct {
+		lines []string
+		ok    bool
+	}{
+		{[]string{"public, max-age=300"}, true},
+		{[]string{"max-age=300,public"}, true},
+		{[]string{"Public, Max-Age=300"}, true},
+		{[]string{"public", "max-age=300"}, true},
+		{[]string{"public, max-age=30"}, false},
+		{[]string{"public, max- age=300"}, false},
+		{[]string{"no-store"}, false},
+		{nil, false},
 	} {
-		err := answered(t, http.StatusOK, http.Header{"Cache-Control": {value}}, `{}`).cacheableFor(300)
-		assert.Equalf(t, ok, err == nil, "Cache-Control %q: %v", value, err)
+		err := answered(t, http.StatusOK, http.Header{"Cache-Control": c.lines}, `{}`).cacheableFor(300)
+		assert.Equalf(t, c.ok, err == nil, "Cache-Control %q: %v", c.lines, err)
+	}
+}
+
+// TestRevalidatedOnUse checks the cache rule an ACTIVE agent's su and
+// ku documents carry.
+func TestRevalidatedOnUse(t *testing.T) {
+	for _, c := range []struct {
+		lines []string
+		ok    bool
+	}{
+		{[]string{"no-cache"}, true},
+		{[]string{"private,no-cache"}, true},
+		{[]string{"No-Cache"}, true},
+		{[]string{"private", "no-cache"}, true},
+		{[]string{"no-store"}, true},
+		{[]string{"no- cache"}, false},
+		{[]string{"public, max-age=300"}, false},
+		{[]string{"max-age=0"}, false},
+		{nil, false},
+	} {
+		err := answered(t, http.StatusOK, http.Header{"Cache-Control": c.lines}, `{}`).revalidatedOnUse()
+		assert.Equalf(t, c.ok, err == nil, "Cache-Control %q: %v", c.lines, err)
 	}
 }
 
