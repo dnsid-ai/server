@@ -371,7 +371,7 @@ func TestDomainAboveZone(t *testing.T) {
 	p := open(t, f, "", zone)
 	_, err := p.HasZone(context.Background(), zone)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "example.test")
+	assert.Contains(t, err.Error(), "set domain to example.test")
 	assert.NotContains(t, err.Error(), token)
 }
 
