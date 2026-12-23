@@ -117,7 +117,7 @@ Scenarios: `oidc-discovery`, `oidc-token-exchange` (oidc); completes `agent-life
 - [x] **11.1 Provider contract test.** `dnsprovidertest.Run`, in `components/dns/dnsprovidertest`, exercising publish, update, remove and `HasZone`, run against the memory and zonefile providers. Done when both pass it. Landed with #63; `Run` takes the zones, so it can also run against a real account.
 - [x] **11.2 Zone files.** The `zonefile` provider, landed with 4.3: a zone file per zone that CoreDNS, BIND, NSD or Knot loads; `HasZone` is whether the zone's file exists. The spec suite through CoreDNS resolving the written zone is 4.6's.
 - [ ] **11.3 Route 53.** The only package that imports the AWS SDK; `HasZone` is `ListHostedZonesByName` with the exact name, never a walk of the account's zones. Done when the contract test passes against a fake and no other package imports it.
-- [ ] **11.4 Name.com.** `HasZone` is a lookup of the one domain by name. Done when the contract test passes against a fake of the Name.com API.
+- [x] **11.4 Name.com.** `HasZone` is a lookup of the one domain by name. Done when the contract test passes against a fake of the Name.com API. Landed with #66; `TestLive` runs the same contract against a real account.
 
 ### Slice 12: Developer environment and CLI
 

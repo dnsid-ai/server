@@ -748,7 +748,7 @@ func TestAgentListPasses(t *testing.T) {
 		"/v2/agent?limit=1",
 		"/v2/agent?limit=1&next=" + stubToken("fqdn", "asc", second) + "&sort=created_at",
 		"/v2/agent?fqdn=a.example&sort=created_at",
-		"/v2/agent?fqdn=a&limit=1",
+		"/v2/agent?fqdn=0&limit=1",
 		"/v2/agent?limit=1&next=" + stubToken("fqdn", "asc", second),
 		"/v2/agent?cursor=abc",
 		"/v2/agent?limit=0",

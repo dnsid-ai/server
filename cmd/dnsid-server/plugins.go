@@ -28,6 +28,7 @@ import (
 	"github.com/dnsid-ai/server/components/auth/anonymous"
 	"github.com/dnsid-ai/server/components/auth/token"
 	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
+	"github.com/dnsid-ai/server/components/dns/namecom"
 	"github.com/dnsid-ai/server/components/dns/zonefile"
 	signerfile "github.com/dnsid-ai/server/components/signer/file"
 	"github.com/dnsid-ai/server/components/store/postgres"
@@ -206,10 +207,11 @@ type dnsConstructor func(plugin config.Plugin, zone, dataDir string) (registry.D
 
 // The DNS provider plugins: memory holds the zones in the process and is
 // the default; zonefile writes a zone file per zone for a nameserver to
-// load.
+// load; namecom publishes into a domain hosted at Name.com.
 const (
 	dnsProviderMemory   = "memory"
 	dnsProviderZonefile = "zonefile"
+	dnsProviderNamecom  = "namecom"
 	defaultDNSProvider  = dnsProviderMemory
 )
 
@@ -220,6 +222,7 @@ const zonesDir = "zones"
 var dnsProviders = map[string]dnsConstructor{
 	dnsProviderMemory:   openMemoryDNS,
 	dnsProviderZonefile: openZonefileDNS,
+	dnsProviderNamecom:  openNamecomDNS,
 }
 
 func openMemoryDNS(plugin config.Plugin, zone, _ string) (registry.DNSProvider, error) {
@@ -239,6 +242,14 @@ func openZonefileDNS(plugin config.Plugin, zone, dataDir string) (registry.DNSPr
 		return nil, err
 	}
 	return zonefile.Open(cmp.Or(c.Dir, filepath.Join(dataDir, zonesDir)), append([]string{zone}, c.Zones...), c.Nameserver, c.TTL)
+}
+
+func openNamecomDNS(plugin config.Plugin, zone, _ string) (registry.DNSProvider, error) {
+	var c namecom.Config
+	if err := plugin.Decode(&c); err != nil {
+		return nil, err
+	}
+	return namecom.New(c.URL, c.Username, c.Token.Reveal(), cmp.Or(c.Domain, zone), append([]string{zone}, c.Zones...), c.TTL)
 }
 
 // openDNS builds the DNS provider the block selects for zone; serve has

@@ -59,11 +59,13 @@ Feature: agent-list
     When it reads the agent list with "fqdn=a.example&sort=created_at"
     Then the registry refuses with 400
 
+  # The walk starts at 0, which sorts before every random hex label the
+  # runner gives its agents, so both agents registered here are on it.
   @list-agents-from-then-next
   Scenario: a walk from a name follows its token without the name
     Given it has registered a managed agent with that key
     And it has registered a second managed agent with a fresh key
-    When it reads the agent list with "fqdn=a&limit=1"
+    When it reads the agent list with "fqdn=0&limit=1"
     Then the registry answers 200 with 1 agent and a next_token
     When it reads the next page of the agent list
     Then the registry answers 200 with agents other than the previous page's

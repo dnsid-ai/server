@@ -25,6 +25,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -888,12 +889,82 @@ func TestServeAddressRecord(t *testing.T) {
 	}
 }
 
+// namecomStub answers Name.com's domain lookup: 200 for the one domain it
+// has when the token is right, 404 for any other, and 401 for a wrong token.
+func namecomStub(t *testing.T, domain string) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, pass, _ := r.BasicAuth(); user != "operator" || pass != "the-token" {
+			http.Error(w, `{"message":"Unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		if r.Method != http.MethodGet || r.URL.Path != "/core/v1/domains/"+domain {
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+			return
+		}
+		_, _ = io.WriteString(w, `{"domainName":"`+domain+`"}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// TestServeWithNamecom: a file selecting the namecom plugin, with the
+// token from a file, starts once Name.com says the account has the domain.
+func TestServeWithNamecom(t *testing.T) {
+	addr := freeAddr(t)
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("the-token\n"), 0o600))
+	path := writeConfig(t, `
+listen: `+addr+`
+data: `+t.TempDir()+`
+zone: agents.example.test
+dns:
+  name: namecom
+  config:
+    url: `+namecomStub(t, "example.test")+`
+    username: operator
+    token: {file: `+tokenFile+`}
+    domain: example.test
+`)
+	logs := serveFile(t, path, func(*syncBuffer) { waitHealthy(t, addr) })
+	assert.Equal(t, "namecom", startLine(t, logs)["dns"])
+	assert.NotContains(t, logs.String(), "the-token")
+}
+
+// TestServeNamecomRefusals: a wrong token or a domain the account does not
+// have fails the start, naming the zone; so does a TTL under Name.com's
+// minimum.
+func TestServeNamecomRefusals(t *testing.T) {
+	url := namecomStub(t, "example.test")
+	for name, tc := range map[string]struct {
+		config map[string]any
+		want   string
+	}{
+		"a wrong token":               {map[string]any{"url": url, "username": "operator", "token": "wrong", "domain": "example.test"}, "401"},
+		"a domain not in the account": {map[string]any{"url": url, "username": "operator", "token": "the-token"}, "not held"},
+		"a TTL under the minimum":     {map[string]any{"url": url, "username": "operator", "token": "the-token", "domain": "example.test", "ttl": "1m"}, "minimum"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			file := localProfile()
+			file.Zone = "agents.example.test"
+			file.DNS = config.Plugin{Name: "namecom", Config: tc.config}
+			err := serve(context.Background(), file, true)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+			assert.NotContains(t, err.Error(), "the-token")
+			if tc.want != "minimum" {
+				assert.Contains(t, err.Error(), "agents.example.test")
+			}
+		})
+	}
+}
+
 func TestServeRejectsUnknownDNSProvider(t *testing.T) {
 	file := localProfile()
 	file.DNS = config.Plugin{Name: "route53"}
 	err := serve(context.Background(), file, true)
 	require.Error(t, err)
-	assert.Equal(t, `unknown dns.name "route53" (known: memory, zonefile)`, err.Error())
+	assert.Equal(t, `unknown dns.name "route53" (known: memory, namecom, zonefile)`, err.Error())
 }
 
 func TestServeRejectsUnknownDNSField(t *testing.T) {
