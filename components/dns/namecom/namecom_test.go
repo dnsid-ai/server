@@ -153,6 +153,16 @@ func TestTTL(t *testing.T) {
 	require.Len(t, records, 1)
 	assert.Equal(t, time.Hour, records[0].TTL)
 
+	// A new TTL updates the records already there in place.
+	p5, err := namecom.New(f.URL, username, token, zone, []string{zone}, 5*time.Minute)
+	require.NoError(t, err)
+	f.reset()
+	require.NoError(t, p5.Publish(ctx, zone, fqdn, agentRecords(fqdn, "1")))
+	assert.Equal(t, map[string]int{"GET records": 1, "PUT records": 2}, f.counts())
+	for _, r := range f.records(zone) {
+		assert.Equal(t, 300, r.TTL)
+	}
+
 	_, err = namecom.New(f.URL, username, token, zone, []string{zone}, time.Minute)
 	assert.ErrorContains(t, err, "minimum")
 }
@@ -250,8 +260,10 @@ func TestFailureMidPublish(t *testing.T) {
 	assert.Len(t, f.records(zone), 1, "the first record was written")
 
 	f.fail = nil
+	f.reset()
 	require.NoError(t, p.Publish(ctx, zone, fqdn, agentRecords(fqdn, "1")))
-	assert.Len(t, f.records(zone), 2, "the second publish writes only what is missing")
+	assert.Len(t, f.records(zone), 2)
+	assert.Equal(t, map[string]int{"GET records": 1, "POST records": 1}, f.counts(), "the second publish writes only what is missing")
 }
 
 // TestErrors: a wrong token and a missing domain are errors that name the

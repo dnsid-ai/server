@@ -69,7 +69,7 @@ The server implements the DNSid protocol:
 - **DNS publication**: records are published once the issuance entry is in the pending-entry journal, before it is appended to the log, and withdrawn after revocation or retirement; the `zonefile` plugin writes RFC 1035 master files for BIND, NSD, Knot or CoreDNS. The server does not run a resolver.
 - **Transparency log**: a C2SP tiled log (Tessera) of issuance, key rotation, revocation and retirement, fed by a pending-entry journal that is retried in the background. Back up the key material and `journal.db` together with the store.
 - **Configuration**: one YAML file, strict: an unknown field, plugin or setting fails startup. See [Configuration](docs/configuration.md).
-- **Plugins**: store (`sqlite`, `postgres`), authentication (`anonymous`, `token`), entity signer (`file`), DNS (`memory`, `zonefile`), log (`tessera`) and events (`log`, `none`), each replaceable. See [Add a plugin](docs/plugins.md).
+- **Plugins**: store (`sqlite`, `postgres`), authentication (`anonymous`, `token`), entity signer (`file`), DNS (`memory`, `zonefile`, `namecom`), log (`tessera`) and events (`log`, `none`), each replaceable. See [Add a plugin](docs/plugins.md).
 - **Security**: with no authenticator configured, `/v2` refuses every request; `anonymous` grants full access and is for local development; `token` uses separate admin and API tokens.
 - **Observability**: JSON or text logs, Prometheus metrics at `/metrics`, `/health` for liveness once the start checks pass, a version endpoint, and one event per lifecycle transition.
 
