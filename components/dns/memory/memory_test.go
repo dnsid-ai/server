@@ -34,7 +34,7 @@ func txt(name, value string) registry.Record {
 
 func TestContract(t *testing.T) {
 	dnsprovidertest.Run(t, dnsprovidertest.ExampleZones, func(t *testing.T, zones ...string) dnsprovidertest.Provider {
-		return memory.New(zones...)
+		return memory.New(0, zones...)
 	})
 }
 
@@ -59,7 +59,7 @@ func (p *published) Publish(ctx context.Context, zone, fqdn string, records []re
 // zone, one provider for every case, and nothing left in it afterwards.
 func TestContractOneZone(t *testing.T) {
 	const zone = "agents.example.test"
-	p := &published{Provider: memory.New(zone)}
+	p := &published{Provider: memory.New(0, zone)}
 	t.Run("contract", func(t *testing.T) {
 		dnsprovidertest.Run(t, dnsprovidertest.Zones{Held: zone}, func(t *testing.T, zones ...string) dnsprovidertest.Provider {
 			assert.Equal(t, []string{zone}, zones)
@@ -74,13 +74,24 @@ func TestContractOneZone(t *testing.T) {
 	}
 }
 
+// TestTTL: the provider's TTL replaces whatever TTL a record was given.
+func TestTTL(t *testing.T) {
+	ctx := context.Background()
+	p := memory.New(time.Hour, "agents.example.test")
+	require.NoError(t, p.Publish(ctx, "agents.example.test", "alice.agents.example.test", []registry.Record{txt("_dnsid.alice.agents.example.test", "v=1")}))
+	records, err := p.Lookup(ctx, "_dnsid.alice.agents.example.test")
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	assert.Equal(t, time.Hour, records[0].TTL)
+}
+
 func TestZones(t *testing.T) {
-	p := memory.New("Agents.Example.Test.", "other.example.test")
+	p := memory.New(0, "Agents.Example.Test.", "other.example.test")
 	assert.Equal(t, []string{"agents.example.test", "other.example.test"}, p.Zones(), "zones are normalised and sorted")
 }
 
 func TestConcurrentUse(t *testing.T) {
-	p := memory.New("agents.example.test")
+	p := memory.New(0, "agents.example.test")
 	ctx := context.Background()
 	var wg sync.WaitGroup
 	for i := 0; i < 16; i++ {

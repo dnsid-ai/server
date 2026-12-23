@@ -267,7 +267,7 @@ func recoveringAt(t *testing.T, l registry.TransparencyLog, j registry.Journal, 
 // recoveringWith is recovering over store on the clock now, t0 when nil.
 func recoveringWith(t *testing.T, store registry.Store, l registry.TransparencyLog, j registry.Journal, now func() time.Time) (*registry.Registry, *recordingProvider, registry.Store, []byte) {
 	t.Helper()
-	provider := &recordingProvider{Provider: dnsmemory.New("agents.example.test")}
+	provider := &recordingProvider{Provider: dnsmemory.New(0, "agents.example.test")}
 	r := newRegistry(t, store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL, DNSProvider: provider, TransparencyLog: l, Journal: j, Now: now})
 	key, _ := publicJWK(t)
 	_, err := r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
@@ -711,7 +711,7 @@ func TestRun(t *testing.T) {
 func TestRunWarns(t *testing.T) {
 	ctx := context.Background()
 	pending := registry.NewMemoryJournal()
-	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test"), Journal: pending})
+	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New(0, "agents.example.test"), Journal: pending})
 	logs := applyTextLogger(r)
 	key, _ := publicJWK(t)
 	agent, err := r.Create(ctx, registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
@@ -774,7 +774,7 @@ func TestRunLogsAttemptFailed(t *testing.T) {
 func TestRunLogsJournalFailed(t *testing.T) {
 	ctx := context.Background()
 	j := &faultyJournal{Journal: registry.NewMemoryJournal()}
-	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test"), Journal: j})
+	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New(0, "agents.example.test"), Journal: j})
 	logs := applyTextLogger(r)
 	key, _ := publicJWK(t)
 	agent, err := r.Create(ctx, registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
@@ -834,7 +834,7 @@ func TestRunCountsAttemptFailed(t *testing.T) {
 func TestRunCountsJournalFailed(t *testing.T) {
 	ctx := context.Background()
 	j := &faultyJournal{Journal: registry.NewMemoryJournal()}
-	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test"), Journal: j})
+	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New(0, "agents.example.test"), Journal: j})
 	reg := registerMetrics(t, r)
 	key, _ := publicJWK(t)
 	agent, err := r.Create(ctx, registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
@@ -1854,7 +1854,7 @@ func TestResumePendingLastRunGauge(t *testing.T) {
 	ctx := context.Background()
 	now := t0
 	j := &faultyJournal{Journal: registry.NewMemoryJournal()}
-	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test"), Journal: j, Now: func() time.Time { return now }})
+	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New(0, "agents.example.test"), Journal: j, Now: func() time.Time { return now }})
 	reg := registerMetrics(t, r)
 	const name = "dnsid_resume_pending_last_run_timestamp_seconds"
 	assert.Equal(t, float64(t0.Unix()), gauge(t, reg, name), "the start, before any run")
@@ -1915,7 +1915,7 @@ func TestRunWarnsHungRun(t *testing.T) {
 // TestRunWarnsNothingAfterTheRun: a tick that finds the run already ended
 // writes no line.
 func TestRunWarnsNothingAfterTheRun(t *testing.T) {
-	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test")})
+	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New(0, "agents.example.test")})
 	logs := applyTextLogger(r)
 	_, err := r.ResumePending(context.Background())
 	require.NoError(t, err)

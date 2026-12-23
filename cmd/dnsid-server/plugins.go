@@ -227,7 +227,10 @@ func openMemoryDNS(plugin config.Plugin, zone, _ string) (registry.DNSProvider, 
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
 	}
-	return dnsmemory.New(append([]string{zone}, c.Zones...)...), nil
+	if c.TTL < 0 {
+		return nil, fmt.Errorf("memory: a TTL of %s is negative", c.TTL)
+	}
+	return dnsmemory.New(c.TTL, append([]string{zone}, c.Zones...)...), nil
 }
 
 func openZonefileDNS(plugin config.Plugin, zone, dataDir string) (registry.DNSProvider, error) {
@@ -235,7 +238,7 @@ func openZonefileDNS(plugin config.Plugin, zone, dataDir string) (registry.DNSPr
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
 	}
-	return zonefile.Open(cmp.Or(c.Dir, filepath.Join(dataDir, zonesDir)), append([]string{zone}, c.Zones...), c.Nameserver)
+	return zonefile.Open(cmp.Or(c.Dir, filepath.Join(dataDir, zonesDir)), append([]string{zone}, c.Zones...), c.Nameserver, c.TTL)
 }
 
 // openDNS builds the DNS provider the block selects for zone; serve has

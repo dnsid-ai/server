@@ -79,7 +79,7 @@ func lookup(t *testing.T, p interface {
 // the default zone and other.example.test.
 func publishingRegistry(t *testing.T, externalURL string) (*registry.Registry, *recordingProvider, registry.Store) {
 	t.Helper()
-	provider := &recordingProvider{Provider: dnsmemory.New("agents.example.test", "other.example.test")}
+	provider := &recordingProvider{Provider: dnsmemory.New(0, "agents.example.test", "other.example.test")}
 	store := memoryStore(t)
 	r := newRegistry(t, store, registry.Options{
 		Zone: "agents.example.test", Entity: "example.test", ExternalURL: externalURL,
@@ -158,9 +158,9 @@ func TestSubmitPublishes(t *testing.T) {
 	records, err := r.Records(agent)
 	require.NoError(t, err)
 	assert.Equal(t, []registry.Record{
-		{Name: "_dnsid." + recordFQDN + ".", Type: "TXT", TTL: 300 * time.Second, Value: txt[0].Value},
-		{Name: recordFQDN + ".", Type: "CNAME", TTL: 300 * time.Second, Value: "registry.example.test."},
-	}, records, "Records is what was published, with absolute names")
+		{Name: "_dnsid." + recordFQDN + ".", Type: "TXT", Value: txt[0].Value},
+		{Name: recordFQDN + ".", Type: "CNAME", Value: "registry.example.test."},
+	}, records, "Records is what was published, with absolute names and no TTL, which the provider set")
 
 	t.Run("under a second held zone", func(t *testing.T) {
 		agent, err := r.Create(context.Background(), registry.CreateRequest{FQDN: "bob.other.example.test", OperationalKey: key})
@@ -280,7 +280,7 @@ func (s *failingCreate) InTransaction(ctx context.Context, fn func(tx registry.S
 // TestCreateRefusedCommitLeavesNothing: a registration whose store write
 // fails makes no provider call, so a retry of the name registers.
 func TestCreateRefusedCommitLeavesNothing(t *testing.T) {
-	provider := &recordingProvider{Provider: dnsmemory.New("agents.example.test")}
+	provider := &recordingProvider{Provider: dnsmemory.New(0, "agents.example.test")}
 	store := &failingCreate{Store: memoryStore(t), fail: errors.New("the disk is full")}
 	r := newRegistry(t, store, registry.Options{Zone: "agents.example.test", Signer: fixtureSigner(t), DNSProvider: provider})
 	_, err := r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: publishedKey(t)})

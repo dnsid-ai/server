@@ -76,7 +76,7 @@ func newRevoking(t *testing.T, l registry.TransparencyLog, j registry.Journal) *
 // newRevokingOn is newRevoking over store.
 func newRevokingOn(t *testing.T, store registry.Store, l registry.TransparencyLog, j registry.Journal) *revoking {
 	t.Helper()
-	s := &revoking{provider: &recordingProvider{Provider: dnsmemory.New("agents.example.test")}, store: store, sink: &eventLog{}}
+	s := &revoking{provider: &recordingProvider{Provider: dnsmemory.New(0, "agents.example.test")}, store: store, sink: &eventLog{}}
 	s.r = newRegistry(t, s.store, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: issuanceURL,
 		DNSProvider: s.provider, TransparencyLog: l, Journal: j, Events: s.sink,
 		Now: func() time.Time { return t0.Add(time.Duration(s.elapsed.Load())) }})

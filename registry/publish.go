@@ -20,7 +20,6 @@ import (
 	"net"
 	"net/url"
 	"strings"
-	"time"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
@@ -76,16 +75,16 @@ func addressFor(externalURL string) (address, error) {
 // Records returns the records the registry publishes for agent: the
 // signed TXT record at _dnsid.<fqdn> and the address record at the
 // agent's own name, pointing at the external URL's host, both absolute
-// and with RecordTTL. An error means the record could not be signed.
+// and with no TTL, which the DNS provider sets. An error means the record
+// could not be signed.
 func (r *Registry) Records(agent *Agent) ([]Record, error) {
 	value, err := r.SignedRecord(agent)
 	if err != nil {
 		return nil, err
 	}
-	const ttl = RecordTTL * time.Second
 	return []Record{
-		{Name: RecordName(agent.FQDN), Type: "TXT", TTL: ttl, Value: value},
-		{Name: agent.FQDN + ".", Type: r.address.typ, TTL: ttl, Value: r.address.value},
+		{Name: RecordName(agent.FQDN), Type: "TXT", Value: value},
+		{Name: agent.FQDN + ".", Type: r.address.typ, Value: r.address.value},
 	}, nil
 }
 

@@ -30,7 +30,7 @@ import (
 // TestProvideMetrics: the registry's collectors register on a fresh
 // registry, one per metric, under the five dnsid_ names.
 func TestProvideMetrics(t *testing.T) {
-	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test")})
+	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New(0, "agents.example.test")})
 	collectors := r.ProvideMetrics()
 	reg := prometheus.NewRegistry()
 	var names []string

@@ -48,19 +48,17 @@ type Config struct {
 	// Dir is the directory the zone files are written to. Empty means
 	// zones under the data directory.
 	Dir string `yaml:"dir"`
-	// Zones are the zones created at start besides the configured zone,
-	// which is always created.
-	Zones []string `yaml:"zones"`
+	// Config holds the zones created at start besides the configured zone,
+	// which is always created, and the records' TTL.
+	dnsc.Config `yaml:",inline"`
 	// Nameserver is the name in each zone's SOA and NS records. Empty
 	// means ns.<zone>.
 	Nameserver string `yaml:"nameserver"`
 }
 
-// DefaultTTL is the TTL of a record published with none.
-const DefaultTTL = 60 * time.Second
-
-// defaultTTL is DefaultTTL as the file spells it, in seconds.
-const defaultTTL = uint32(DefaultTTL / time.Second)
+// negativeTTL is the SOA's minimum, how long a resolver may cache that a
+// name has no records.
+const negativeTTL = 60
 
 // apexTTL is the TTL of the SOA and NS records the provider writes.
 const apexTTL = 3600
@@ -77,6 +75,7 @@ const agentMarker = "agent "
 type Provider struct {
 	dir        string
 	nameserver string
+	ttl        time.Duration
 
 	mu    sync.Mutex
 	zones map[string]*zone
@@ -91,15 +90,19 @@ type zone struct {
 
 // Open returns a Provider over dir, creating the directory and a file
 // for each zone that has none. nameserver names the SOA and NS of a
-// zone the provider creates; empty means ns.<zone>.
-func Open(dir string, zones []string, nameserver string) (*Provider, error) {
+// zone the provider creates; empty means ns.<zone>. Every record is
+// published with ttl; zero means dnsc.DefaultTTL.
+func Open(dir string, zones []string, nameserver string, ttl time.Duration) (*Provider, error) {
 	if dir == "" {
 		return nil, errors.New("zonefile: a directory is required")
+	}
+	if ttl < 0 {
+		return nil, fmt.Errorf("zonefile: a TTL of %s is negative", ttl)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("zonefile: %w", err)
 	}
-	p := &Provider{dir: dir, nameserver: dnsc.Normalize(nameserver), zones: make(map[string]*zone)}
+	p := &Provider{dir: dir, nameserver: dnsc.Normalize(nameserver), ttl: cmp.Or(ttl, dnsc.DefaultTTL), zones: make(map[string]*zone)}
 	for _, name := range zones {
 		name = dnsc.Normalize(name)
 		if name == "" {
@@ -143,6 +146,9 @@ func (p *Provider) Publish(ctx context.Context, zoneName, fqdn string, records [
 	zoneName, fqdn, records, err := check(ctx, zoneName, fqdn, records)
 	if err != nil {
 		return err
+	}
+	for i := range records {
+		records[i].TTL = p.ttl
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -269,7 +275,7 @@ func (p *Provider) render(z *zone, serial uint32, agents map[string][]registry.R
 		ns = "ns." + origin
 	}
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "$ORIGIN %s\n$TTL %d\n", origin, defaultTTL)
+	fmt.Fprintf(&b, "$ORIGIN %s\n$TTL %d\n", origin, seconds(p.ttl))
 	soa := &dns.SOA{
 		Hdr:     dns.RR_Header{Name: origin, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: apexTTL},
 		Ns:      ns,
@@ -278,7 +284,7 @@ func (p *Provider) render(z *zone, serial uint32, agents map[string][]registry.R
 		Refresh: 7200,
 		Retry:   3600,
 		Expire:  1209600,
-		Minttl:  defaultTTL,
+		Minttl:  negativeTTL,
 	}
 	fmt.Fprintln(&b, soa.String())
 	fmt.Fprintln(&b, (&dns.NS{Hdr: dns.RR_Header{Name: origin, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: apexTTL}, Ns: ns}).String())
@@ -327,7 +333,7 @@ func (p *Provider) load(name string) (*zone, error) {
 // is refused before it reaches the file. A TXT value is split into
 // character-strings of at most 255 bytes.
 func toRR(r registry.Record) (dns.RR, error) {
-	ttl := cmp.Or(seconds(r.TTL), defaultTTL)
+	ttl := seconds(r.TTL)
 	hdr := dns.RR_Header{Name: dns.Fqdn(r.Name), Class: dns.ClassINET, Ttl: ttl}
 	if r.Type == "TXT" {
 		hdr.Rrtype = dns.TypeTXT

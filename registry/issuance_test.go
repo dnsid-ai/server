@@ -97,7 +97,7 @@ func TestCreatePreparesIssuance(t *testing.T) {
 	clock := t0
 	store := memoryStore(t)
 	r := newRegistry(t, store, registry.Options{Entity: "example.test", ExternalURL: issuanceURL,
-		DNSProvider: dnsmemory.New("agents.example.test"), TransparencyLog: openLog(t), Now: func() time.Time { return clock }})
+		DNSProvider: dnsmemory.New(0, "agents.example.test"), TransparencyLog: openLog(t), Now: func() time.Time { return clock }})
 	key, _ := publicJWK(t)
 	agent, err := r.Create(ctx, registry.CreateRequest{FQDN: recordFQDN, OperationalKey: key})
 	require.NoError(t, err)

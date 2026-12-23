@@ -70,7 +70,7 @@ Every record's `lr` names this server's transparency log by its scope and its UR
 
 An agent's records are published into its zone through the DNS provider after its ISSUANCE entry is in the pending-entry journal, and withdrawn after it is retired or revoked. Registration writes nothing to DNS. The resume pending process writes what the stored state calls for, the records or none, after the store moves and before the log walk. It repeats the write on every run until the provider takes it, and no store transaction calls the provider. A provider failure is logged on the entry's warning line and never fails a submit, a revoke or a retire. The status route's `dns` reports where the records stand: `none` before anything is written, `pending` until the resume pending process has finished the agent's entries and its DNS write, then `published` or `withdrawn`.
 
-Two records go under the name: the signed `_dnsid` TXT record at `_dnsid.<fqdn>`, and the address record at `<fqdn>` itself, an `A` or `AAAA` when the external URL's host is an IP literal and a `CNAME` when it is a name, both with a TTL of five minutes. The address record is what makes a name under a zone the registry has just started holding resolve to the front end that serves the agent's documents, with nothing added by hand. Its target is the host of `external_url`: the one front end that reaches the API is where the agents' names go too, since the server serves each agent's operational key document on the agent's own name. An operator who needs an `A` record rather than a `CNAME`, as a name at a zone apex does, gives `external_url` an IP literal, `https://192.0.2.10`, which dnsid-go accepts in `su`. For an agent at a zone apex the `A` or `AAAA` sits beside the zone's SOA and NS, where a `CNAME` cannot, so an external URL whose host is a name refuses the apex (see [Managed zones](#managed-zones)).
+Two records go under the name: the signed `_dnsid` TXT record at `_dnsid.<fqdn>`, and the address record at `<fqdn>` itself, an `A` or `AAAA` when the external URL's host is an IP literal and a `CNAME` when it is a name, both with the `dns` block's TTL, five minutes unless the block sets `ttl`. The address record is what makes a name under a zone the registry has just started holding resolve to the front end that serves the agent's documents, with nothing added by hand. Its target is the host of `external_url`: the one front end that reaches the API is where the agents' names go too, since the server serves each agent's operational key document on the agent's own name. An operator who needs an `A` record rather than a `CNAME`, as a name at a zone apex does, gives `external_url` an IP literal, `https://192.0.2.10`, which dnsid-go accepts in `su`. For an agent at a zone apex the `A` or `AAAA` sits beside the zone's SOA and NS, where a `CNAME` cannot, so an external URL whose host is a name refuses the apex (see [Managed zones](#managed-zones)).
 
 ## Certificates for agent hosts
 
@@ -240,10 +240,17 @@ The no-file profile instead generates a key at start and keeps it in the process
 
 ### The `dns` block
 
-| Plugin | `config` keys | Default |
+Every plugin takes two keys besides its own:
+
+| Key | Default | Meaning |
 |---|---|---|
-| `memory` | `zones`: the zones the provider holds besides `zone` | no extra zones |
-| `zonefile` | `dir`: the directory of the zone files; `zones`: the zones created at start besides `zone`; `nameserver`: the name in each zone's SOA and NS | `zones` under `data`; no extra zones; `ns.<zone>` |
+| `zones` | no extra zones | The zones the provider holds besides `zone`. |
+| `ttl` | `5m` | The TTL of every record the provider publishes, as a duration such as `10m`. A provider may refuse one below its service's minimum. A changed TTL reaches each agent's records when they are next written. |
+
+| Plugin | Its own `config` keys | Default |
+|---|---|---|
+| `memory` | none | |
+| `zonefile` | `dir`: the directory of the zone files; `nameserver`: the name in each zone's SOA and NS | `zones` under `data`; `ns.<zone>` |
 
 The DNS provider says which zones exist and publishes each agent's records into its zone. The server never answers a DNS query itself: a nameserver the operator runs serves what the provider wrote. A file with no `dns` block, and the no-file profile, run the `memory` plugin holding `zone` alone.
 

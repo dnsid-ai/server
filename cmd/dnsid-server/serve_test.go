@@ -761,7 +761,8 @@ func postAPI(t *testing.T, addr, domain string) (int, generated.ErrorResponse) {
 
 // TestServeWithZonefile: a file selecting the zonefile plugin writes a
 // zone file for the configured zone and each listed one under the data
-// directory, and an agent registers under the second zone.
+// directory, with the block's TTL, and an agent registers under the
+// second zone.
 func TestServeWithZonefile(t *testing.T) {
 	addr := freeAddr(t)
 	data := t.TempDir()
@@ -775,6 +776,7 @@ dns:
   name: zonefile
   config:
     zones: [other.example.test]
+    ttl: 10m
 `)
 	var (
 		createStatus int
@@ -792,6 +794,7 @@ dns:
 		body, err := os.ReadFile(filepath.Join(data, zonesDir, "db."+zone))
 		if assert.NoError(t, err) {
 			assert.Contains(t, string(body), "$ORIGIN "+zone+".")
+			assert.Contains(t, string(body), "$TTL 600\n", "the block's TTL")
 			assert.Contains(t, string(body), "IN\tSOA\tns."+zone+".")
 		}
 	}
@@ -941,7 +944,7 @@ func TestProvideMetricsRefused(t *testing.T) {
 	for _, name := range []string{"go_goroutines", "http_requests_total"} {
 		t.Run(name, func(t *testing.T) {
 			dnsProviders["duplicate"] = func(_ config.Plugin, zone, _ string) (registry.DNSProvider, error) {
-				return duplicateMetrics{dnsmemory.New(zone), name}, nil
+				return duplicateMetrics{dnsmemory.New(0, zone), name}, nil
 			}
 			t.Cleanup(func() { delete(dnsProviders, "duplicate") })
 			captureLog(t)
@@ -1211,7 +1214,7 @@ func TestShutdownWaitsForBackgroundAppend(t *testing.T) {
 	require.NoError(t, err)
 	l := &blockedLog{started: make(chan struct{}, 1)}
 	reg, err := registry.New(st, registry.Options{Zone: "agents.example.test", Entity: "example.test", ExternalURL: "https://registry.example.test",
-		Signer: signer, DNSProvider: dnsmemory.New("agents.example.test"), TransparencyLog: l})
+		Signer: signer, DNSProvider: dnsmemory.New(0, "agents.example.test"), TransparencyLog: l})
 	require.NoError(t, err)
 	key, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-a"))
 	require.NoError(t, err)

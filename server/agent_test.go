@@ -55,7 +55,7 @@ func newWithDefaults(t *testing.T, store registry.Store, opts registry.Options) 
 		opts.Signer = s
 	}
 	if opts.DNSProvider == nil {
-		opts.DNSProvider = dnsmemory.New(opts.Zone)
+		opts.DNSProvider = dnsmemory.New(0, opts.Zone)
 	}
 	if opts.TransparencyLog == nil {
 		opts.TransparencyLog = openTLog(t)

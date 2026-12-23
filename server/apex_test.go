@@ -42,7 +42,7 @@ func apexRegistry(t *testing.T, externalURL string) *registry.Registry {
 		Zone:        "agents.example.test",
 		Entity:      "example.test",
 		ExternalURL: externalURL,
-		DNSProvider: dnsmemory.New("agents.example.test", "other.example.test", "example.test", "registry.example.test"),
+		DNSProvider: dnsmemory.New(0, "agents.example.test", "other.example.test", "example.test", "registry.example.test"),
 		Now:         func() time.Time { return t0 },
 	})
 	require.NoError(t, err)

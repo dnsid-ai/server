@@ -22,11 +22,6 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 )
 
-// RecordTTL is the TTL, in seconds, of the _dnsid TXT record this
-// registry publishes: five minutes, which bounds how long a resolver
-// serves a record the registry has since changed or withdrawn.
-const RecordTTL = 300
-
 // RecordName is the owner name of an agent's _dnsid record, absolute:
 // "_dnsid.<fqdn>.".
 func RecordName(fqdn string) string {
