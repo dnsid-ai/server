@@ -245,7 +245,7 @@ Every plugin takes two keys besides its own:
 | Key | Default | Meaning |
 |---|---|---|
 | `zones` | no extra zones | The zones the provider holds besides `zone`. |
-| `ttl` | `5m` | The TTL of every record the provider publishes, as a duration such as `10m`. A provider may refuse one below its service's minimum. A changed TTL reaches each agent's records when they are next written. |
+| `ttl` | `5m` | The TTL of every record the provider publishes, as a duration such as `10m`. A provider can refuse a TTL under its service's minimum. A changed TTL reaches each agent's records when they are next written. |
 
 | Plugin | Its own `config` keys | Default |
 |---|---|---|
@@ -267,7 +267,7 @@ dns:
     nameserver: ns1.example.test
 ```
 
-The `namecom` plugin publishes into a domain registered or hosted at Name.com, over its CORE v1 API, with HTTP basic authentication. Name.com keeps records per domain, and a name under it is only a host inside that domain, so `domain` names the Name.com domain and `zone` and each of `zones` must be it or a name under it. A held zone such as `agents.example.com` under the domain `example.com` keeps the agents apart from the domain's other records. At start the server asks Name.com for the domain once: a wrong token or a domain the account does not have fails the start. The plugin writes only an agent's `_dnsid` TXT record and its address record, and leaves every other record at those names, such as an MX at the domain's apex, as it found it. A publish lists the domain's records and then sends only what differs. Name.com refuses a TTL under five minutes, so does the plugin at start. For Name.com's sandbox, set `url` to `https://api.dev.name.com` and use the sandbox's username and token.
+The `namecom` plugin publishes into a domain registered or hosted at Name.com, over its CORE v1 API, with HTTP basic authentication. Name.com keeps records per domain, and a name under the domain is a host inside it. So `domain` names the Name.com domain, and `zone` and each entry of `zones` must be that domain or a name under it. A held zone such as `agents.example.com` under the domain `example.com` keeps the agents apart from the domain's other records. At start the server asks Name.com for the domain once: a wrong token or a domain the account does not have fails the start. The plugin writes only an agent's `_dnsid` TXT record and its address record. Every other record at those names, such as an MX at the domain's apex, stays as it was. A publish lists the domain's records and then sends only what differs. Name.com refuses a TTL under five minutes, and so the plugin refuses one at start. For Name.com's sandbox, set `url` to `https://api.dev.name.com` and use the sandbox's username and token.
 
 ```yaml
 dns:

@@ -207,7 +207,8 @@ func (p *Provider) Remove(ctx context.Context, zone, fqdn string) error {
 }
 
 // Lookup returns every record in the domain at the owner name except an
-// NS or SOA at a held zone's apex, so a test can see what was published.
+// NS or SOA at the domain's or a held zone's apex, so a test can see what
+// was published.
 func (p *Provider) Lookup(ctx context.Context, name string) ([]registry.Record, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

@@ -60,10 +60,11 @@ var ExampleZones = Zones{Held: "agents.example.test", Other: "other.example.test
 // ttl is the TTL a provider with the default settings gives every record.
 const ttl = dns.DefaultTTL
 
-// Run runs the suite against the providers newProvider returns, passing it
-// the zones to hold; each provider has the default TTL. Each case names its agents afresh and removes what it
-// published when it ends, so a run against a real account leaves the zones
-// as it found them, and newProvider may return the same provider each time.
+// Run runs the suite against the providers newProvider returns, each with
+// the default TTL, passing it the zones to hold. Each case names its agents
+// afresh and removes what it published when it ends, so a run against a
+// real account leaves the zones as it found them, and newProvider may
+// return the same provider each time.
 func Run(t *testing.T, zones Zones, newProvider func(t *testing.T, zones ...string) Provider) {
 	t.Helper()
 	require.NotEmpty(t, zones.Held, "dnsprovidertest: Zones.Held is required")
