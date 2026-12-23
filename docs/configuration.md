@@ -72,6 +72,10 @@ An agent's records are published into its zone through the DNS provider after it
 
 Two records go under the name: the signed `_dnsid` TXT record at `_dnsid.<fqdn>`, and the address record at `<fqdn>` itself, an `A` or `AAAA` when the external URL's host is an IP literal and a `CNAME` when it is a name, both with a TTL of five minutes. The address record is what makes a name under a zone the registry has just started holding resolve to the front end that serves the agent's documents, with nothing added by hand. Its target is the host of `external_url`: the one front end that reaches the API is where the agents' names go too, since the server serves each agent's operational key document on the agent's own name. An operator who needs an `A` record rather than a `CNAME`, as a name at a zone apex does, gives `external_url` an IP literal, `https://192.0.2.10`, which dnsid-go accepts in `su`. For an agent at a zone apex the `A` or `AAAA` sits beside the zone's SOA and NS, where a `CNAME` cannot, so an external URL whose host is a name refuses the apex (see [Managed zones](#managed-zones)).
 
+## Certificates for agent hosts
+
+The container does not terminate TLS. The proxy in front of it, and how it gets a certificate for each agent's name, are described in [`deploy/caddy/README.md`](../deploy/caddy/README.md).
+
 ## Request size
 
 The server reads no more than `max_request_bytes` of any request body, with Go's `http.MaxBytesHandler`. An authenticated `/v2` request whose body is larger is answered 413 `request_too_large`, with or without a `Content-Length`; a request that fails authentication is answered 401 before its body is read. The API document does not declare 413, so a client generated from it sees it as an undeclared status.
@@ -92,7 +96,7 @@ Every failure the server meets after it starts writes one line, with its cause, 
 | A run of the resume pending process is due while the previous one is still going | WARN `the resume pending process is still running` | `running_for` | One line per `resume_interval` while that run lasts. `running_for` is the time since it started, in nanoseconds in JSON and as a duration such as `5m0s` in text. A storage write or a DNS provider call that never returns; see [The `tlog` block](#the-tlog-block). |
 | An entry is still in the journal after a run of the resume pending process | WARN `pending log entry` | `fqdn`, `seq`, `type`, `age`, `attempts`, `last_error` | One line per entry per run, also for an entry no attempt touched in that run, such as one another call held. `age` is the time since the entry was journaled, in nanoseconds in JSON and as a duration such as `1h0m0s` in text. See [The `tlog` block](#the-tlog-block). |
 | The start failed | ERROR `dnsid-server failed`, then exit status 1 | `error` | The `error` names the field, plugin or file. A failure before the file's `log_format` is read is written in JSON. |
-| Closing the log, the journal or the store at shutdown failed | ERROR `closing the log`, `closing the journal` or `closing the store` | `error` | The data volume. |
+| Closing the log, the journal or the store at shutdown failed | ERROR `closing the log`, `closing the journal` or `closing the store` | `error` | The data volume, or the `postgres` store's database. |
 
 A JSON line looks like this:
 
@@ -175,7 +179,7 @@ store:
     path: /data/registry.db
 ```
 
-- The `name` field selects the plugin. An unknown name fails the start and lists the names this binary knows: `unknown store.name "postgres" (known: sqlite)`. A block without a `name` selects the part's default plugin, where the part has one; the `auth` part has none.
+- The `name` field selects the plugin. An unknown name fails the start and lists the names this binary knows: `unknown store.name "mysql" (known: postgres, sqlite)`. A block without a `name` selects the part's default plugin, where the part has one; the `auth` part has none.
 - The `config` field is a map that the loader hands to the plugin without reading it. A key the plugin does not declare fails the start with the key named. A block can leave `config` out when the plugin's defaults are what the operator wants.
 
 ### The `store` block
@@ -183,8 +187,27 @@ store:
 | Plugin | `config` keys | Default |
 |---|---|---|
 | `sqlite` | `path`: the database file, or `:memory:` | `registry.db` under `data` |
+| `postgres` | `connection`, a [secret](#secrets): the database, as a libpq connection string or URL | none: `connection` is required |
 
 A file with no `store` block runs sqlite on `registry.db` under `data`. This differs from the no-file profile on purpose: a file means a deployment, and a deployment keeps its store.
+
+The `postgres` plugin keeps the agents in a Postgres database, so you can replicate and back them up apart from the server's volume. The journal, the keys and the log stay under `data`. At its first start on an empty database it creates its tables, `agents` and `metastate`, and refuses a database whose schema is at another version. Run only one server against a database; the store does not enforce this (#276). The connection string follows libpq's: a value it leaves out, the password included, comes from the `PG*` environment variables or `~/.pgpass`. `connection` is a [secret](#secrets), so a string that carries the password, such as a platform's `DATABASE_URL`, can come from a variable or a mounted file instead:
+
+```yaml
+store:
+  name: postgres
+  config:
+    connection: postgres://dnsid@db.example.test:5432/dnsid?sslmode=verify-full   # PGPASSWORD holds the password
+```
+
+```yaml
+store:
+  name: postgres
+  config:
+    connection: { env: DATABASE_URL }
+```
+
+An error that names the database, such as a failed connection, gives its user and database, never the password.
 
 A store written before #194 is not supported. Its chain heads lack `entry_hash` and `ts`, so the status route answers an empty `entry_hash` for them; nothing refuses the store at start.
 
@@ -306,7 +329,7 @@ events:
 
 ### Serve the zones locally
 
-`compose.yaml` at the repository root runs the server beside CoreDNS, for a developer's machine and the conformance workflow. The server runs [`dev/config.yaml`](../dev/config.yaml): the zone `test` with `https://127.0.0.1:8080` as the external URL, so each agent's name gets an `A` record for this machine, and the `zonefile` plugin writing under the `/data` volume. CoreDNS mounts the same volume read-only and runs [`dev/Corefile`](../dev/Corefile), which loads every `db.*` file under `/data/zones` and picks up a new or changed one within two seconds. It forwards every other name, so one resolver serves the whole machine. `make up` builds the image and starts both; `make down` stops them and keeps the volume, and `docker compose down -v` starts over. A server started on a volume that an earlier build wrote, when the store still had migration steps, fails with the store's schema error; to clear the volume, run `docker compose down -v`. `make up CONFORMANCE=1` also runs the conformance suite against the stack, with the apex scenario on the second zone the profile holds, `apex.example.test`, and `TUI=1` beside it steps through the run.
+`compose.yaml` at the repository root runs the server beside CoreDNS and Caddy, for a developer's machine and the conformance workflow. The server runs [`dev/config.yaml`](../dev/config.yaml): the zone `test` with `https://127.0.0.1` as the external URL, so each agent's name gets an `A` record for this machine, and the `zonefile` plugin writing under the `/data` volume. CoreDNS mounts the same volume read-only and runs [`dev/Corefile`](../dev/Corefile), which loads every `db.*` file under `/data/zones` and picks up a new or changed one within two seconds. It answers the entity, `registry.test`, with this machine and forwards every other name, so one resolver serves the whole machine. Caddy runs the reference Caddyfile (see [`deploy/caddy/README.md`](../deploy/caddy/README.md)) with `local_certs` and `default_sni 127.0.0.1`, on `127.0.0.1:443`, so every URL in an agent's record is served over HTTPS with a certificate from Caddy's own CA; its root is `/data/caddy/pki/authorities/local/root.crt` in the `caddy` container. `make up` builds the image and starts all three; `make down` stops them and keeps the volumes, and `docker compose down -v` starts over. A server started on a volume that an earlier build wrote, when the store still had migration steps, fails with the store's schema error; to clear the volume, run `docker compose down -v`. `make up CONFORMANCE=1` also runs the conformance suite against the stack over HTTPS, trusting Caddy's root, with the apex scenario on the second zone the profile holds, `apex.example.test`, and `TUI=1` beside it steps through the run.
 
 ```sh
 make up
@@ -314,10 +337,11 @@ dig @127.0.0.1 -p 15353 test SOA                   # the zone the server created
 dig @127.0.0.1 -p 15353 _dnsid.agent.test TXT      # an agent's record, once one is registered
 dig @127.0.0.1 -p 15353 agent.test A               # its address record, the external URL's host
 docker compose logs coredns                       # every query CoreDNS answered
-go run ./cmd/dnsid-conformance --base-url http://127.0.0.1:8080 --resolver 127.0.0.1:15353   # every suite, the spec suite through CoreDNS
+docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt
+SSL_CERT_FILE=bin/caddy-root.crt go run ./cmd/dnsid-conformance --base-url https://127.0.0.1 --resolver 127.0.0.1:15353   # every suite, the spec suite through CoreDNS
 ```
 
-The API is on `127.0.0.1:8080` and the resolver on `127.0.0.1:15353`, not 5353, which a machine's multicast DNS responder usually holds; `DNSID_PORT` and `DNSID_DNS_PORT` move them. The developer environment of step 12.1 adds a private CA and TLS in front of this stack.
+The API is also on `127.0.0.1:8080` over plain HTTP, and the resolver on `127.0.0.1:15353`, not 5353, which a machine's multicast DNS responder usually holds; `DNSID_PORT` and `DNSID_DNS_PORT` move them. Caddy needs `127.0.0.1:443` free, since the agents' URLs name no port, so only one stack runs on a machine at a time.
 
 ### Test with a separate tlog
 
@@ -328,13 +352,23 @@ make up-remote CONFORMANCE=1
 make down-remote
 ```
 
-Set `DNSID_TLOG_SOURCE` for another checkout. Initialization creates keys and configuration in ignored `dev/remote-tlog/state/` and refuses to overwrite them. Set `DNSID_PORT` before initialization; `DNSID_DNS_PORT` and `DNSID_TLOG_PORT` move the resolver and direct tlog ports.
+Set `DNSID_TLOG_SOURCE` for another checkout. Initialization creates keys and configuration in ignored `dev/remote-tlog/state/` and refuses to overwrite them. `DNSID_TLOG_PORT` moves the direct tlog port.
 
-The `dnsid-remote` project uses separate volumes but the default stack's host ports, so stop that stack first. This development profile uses HTTP and root containers to read host-owned keys; it is not a production deployment. Keep the generated keys with its volumes, and never delete witness state while retaining logs it witnessed. On repeated conformance runs, exclude the already registered apex with `--tags '~@apex'`.
+The `dnsid-remote` project uses separate volumes but the default stack's host ports, so stop that stack first. Caddy serves HTTPS. The development stack uses HTTP internally and runs the server and tlog as root to read host-owned keys; it is not a production deployment. Keep the generated keys with its volumes, and never delete witness state while retaining logs it witnessed. On repeated conformance runs, exclude the already registered apex with `--tags '~@apex'`.
 
 ## Secrets
 
-The loader reads the file as written: nothing in it is expanded from the environment, and the file carries no secret. A client library with its own credential chain, such as the AWS SDK, is given nothing in the file and finds its credentials the way it always does. A plugin that needs a credential of its own reads it from a path its block names.
+Each plugin table marks a setting that may hold a secret, such as the `postgres` store's `connection`. A secret setting takes one of three forms:
+
+| Form | Value | Use for |
+|---|---|---|
+| `{ file: /run/secrets/pg }` | The file's contents, less one trailing newline or CRLF | A Docker or Kubernetes secret mount |
+| `{ env: DATABASE_URL }` | The environment variable's value; set but empty is an empty value | A local run, or a platform that sets the variable |
+| A plain value | The value as written | A value with no secret in it |
+
+The server resolves each secret setting when it starts. A missing file or an unset variable fails the start, and the error names the file or the variable. The server never prints a secret's value in its log or its errors. Keep anything secret out of the file itself: use `file` or `env`.
+
+The loader expands nothing else from the environment: `${NAME}` in the file is text. A client library with its own credential chain, such as the AWS SDK, is given nothing in the file and finds its credentials the way it always does; the `postgres` store's driver reads `PGPASSWORD` or `~/.pgpass` this way.
 
 ## Run the container with a file
 

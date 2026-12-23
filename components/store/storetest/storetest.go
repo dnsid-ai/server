@@ -40,8 +40,9 @@ var (
 )
 
 // Run runs the suite against the stores newStore returns. Each case gets a
-// fresh, empty store, so newStore must return one every time.
-func Run(t *testing.T, newStore func() registry.Store) {
+// fresh, empty store, so newStore must return a new one on every call and
+// close it when the t it is given ends.
+func Run(t *testing.T, newStore func(t *testing.T) registry.Store) {
 	t.Helper()
 	cases := []struct {
 		name string
@@ -76,15 +77,18 @@ func Run(t *testing.T, newStore func() registry.Store) {
 		{"agent keeps its stream", testAgentStream},
 		{"agent keeps its chain head", testAgentHead},
 		{"transactions on one agent are serialised", testTransactionsSerialised},
+		{"a transaction waiting on a deleted agent reads what remains", testWaiterAfterDelete},
 		{"a name registers again once its agent ended", testNameReused},
 		{"a name registered again in the same second", testNameReusedSameTime},
+		{"a name registered again at an earlier time", testNameReusedEarlier},
+		{"a live agent stored before an ended one", testLiveBeforeEnded},
 		{"a live agent holds its name", testLiveHoldsName},
 		{"update of an ended agent leaves the current one", testUpdateEnded},
 		{"a rolled-back reuse leaves both agents", testReuseRollsBack},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.run(t, newStore())
+			tc.run(t, newStore(t))
 		})
 	}
 }
@@ -639,13 +643,13 @@ func testAgentFields(t *testing.T, s registry.Store) {
 	got := mustGet(t, s, want.FQDN)
 	wantEqual(t, got, want)
 	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), got.OperationalKey.KID(), "the key comes back with its kid")
-	assert.Equal(t, want.OperationalKey.Public(), got.OperationalKey.Public())
 
-	// Update replaces every field, the key with a rotated one.
+	// Update replaces every field, the key with a rotated one of another
+	// algorithm.
 	changed := mustGet(t, s, want.FQDN)
 	changed.DisplayName = "renamed"
 	changed.CapabilitiesURL = ""
-	changed.OperationalKey = operationalKey(t, "ed25519-b")
+	changed.OperationalKey = operationalKey(t, "p256-a")
 	require.False(t, changed.OperationalKey.Equal(want.OperationalKey), "the rotated key differs")
 	require.NoError(t, s.UpdateAgent(context.Background(), changed))
 	wantEqual(t, mustGet(t, s, want.FQDN), changed)
@@ -673,12 +677,12 @@ func testAgentFields(t *testing.T, s registry.Store) {
 }
 
 // testAgentCreatedAt checks that the creation time is its own column: it
-// round-trips to the nanosecond apart from the transition time, since the
-// ISSUANCE entry is rebuilt from it, and survives an update that moves
-// the agent on.
+// round-trips to the microsecond, the finest a Postgres timestamp keeps,
+// apart from the transition time, since the ISSUANCE entry is rebuilt from
+// it, and survives an update that moves the agent on.
 func testAgentCreatedAt(t *testing.T, s registry.Store) {
 	want := agent("a.example.test")
-	want.CreatedAt = t0.Add(-time.Hour - time.Second/2 - time.Nanosecond)
+	want.CreatedAt = t0.Add(-time.Hour - time.Second/2 - time.Microsecond)
 	require.NoError(t, s.CreateAgent(context.Background(), want))
 	wantEqual(t, mustGet(t, s, want.FQDN), want)
 
@@ -724,42 +728,60 @@ func testAgentZone(t *testing.T, s registry.Store) {
 	assert.Empty(t, all[1].Zone, "an agent stored without a zone has none")
 }
 
-// testTransactionsSerialised is the guarantee the registry's activation
-// path rests on (slice 5's ISSUANCE entry): many transactions that each
-// read one agent, check it is PROVISIONING and move it to ACTIVE run one
-// after another, so exactly one finds it PROVISIONING and the agent
-// transitions once.
+// serialisedWindow is how long the first transaction waits for the second
+// to read before it writes. On a store without serialisation the second
+// transaction read within 112 ms (cold Postgres pool, -race, CPU
+// oversubscribed), so 1 s leaves room for a slower runner (#307).
+const serialisedWindow = time.Second
+
+// testTransactionsSerialised checks that of two transactions that read and
+// write one agent, the second reads only after the first commits, so
+// exactly one finds it PROVISIONING and the agent transitions once.
 func testTransactionsSerialised(t *testing.T, s registry.Store) {
+	ctx := context.Background()
 	a := agent("a.example.test")
 	require.NoError(t, a.Transition(dnsidlog.AgentStateProvisioning, t0))
-	require.NoError(t, s.CreateAgent(context.Background(), a))
+	require.NoError(t, s.CreateAgent(ctx, a))
 
 	errNotProvisioning := errors.New("not provisioning")
-	const callers = 16
-	results := make(chan error, callers)
-	start := make(chan struct{})
-	for range callers {
+	activate := func(tx registry.Store, got *registry.Agent) error {
+		if got.State != dnsidlog.AgentStateProvisioning {
+			return errNotProvisioning
+		}
+		if err := got.Transition(dnsidlog.AgentStateActive, t1); err != nil {
+			return err
+		}
+		return tx.UpdateAgent(ctx, got)
+	}
+	secondRead := make(chan struct{})
+	secondDone := make(chan error, 1)
+	secondStarted := false
+	errFirst := s.InTransaction(ctx, func(firstTx registry.Store) error {
+		firstGot, err := firstTx.GetAgent(ctx, a.FQDN)
+		if err != nil {
+			return err
+		}
+		secondStarted = true
 		go func() {
-			<-start // every caller is ready before any begins
-			results <- s.InTransaction(context.Background(), func(tx registry.Store) error {
-				got, err := tx.GetAgent(context.Background(), a.FQDN)
+			secondDone <- s.InTransaction(ctx, func(secondTx registry.Store) error {
+				secondGot, err := secondTx.GetAgent(ctx, a.FQDN)
+				close(secondRead)
 				if err != nil {
 					return err
 				}
-				if got.State != dnsidlog.AgentStateProvisioning {
-					return errNotProvisioning
-				}
-				if err := got.Transition(dnsidlog.AgentStateActive, t1); err != nil {
-					return err
-				}
-				return tx.UpdateAgent(context.Background(), got)
+				return activate(secondTx, secondGot)
 			})
 		}()
-	}
-	close(start)
+		select {
+		case <-secondRead:
+		case <-time.After(serialisedWindow):
+		}
+		return activate(firstTx, firstGot)
+	})
+	require.Truef(t, secondStarted, "first transaction ended before it read the agent: %v", errFirst)
+	errSecond := <-secondDone
 	won := 0
-	for range callers {
-		err := <-results
+	for _, err := range []error{errFirst, errSecond} {
 		if err == nil {
 			won++
 			continue
@@ -769,6 +791,40 @@ func testTransactionsSerialised(t *testing.T, s registry.Store) {
 	assert.Equal(t, 1, won, "transactions that found the agent PROVISIONING")
 	got := mustGet(t, s, a.FQDN)
 	assert.Equal(t, dnsidlog.AgentStateActive, got.State)
+}
+
+// testWaiterAfterDelete checks that a transaction reading a name while
+// another deletes its live agent reads after the delete commits, and so
+// finds the ended agent left at the name.
+func testWaiterAfterDelete(t *testing.T, s registry.Store) {
+	ctx := context.Background()
+	old := ended(t, s, registration(t, "a.example.test", "old", t0))
+	live := registration(t, "a.example.test", "live", t1)
+	require.NoError(t, s.CreateAgent(ctx, live))
+
+	secondRead := make(chan struct{})
+	secondDone := make(chan error, 1)
+	var secondGot *registry.Agent
+	require.NoError(t, s.InTransaction(ctx, func(firstTx registry.Store) error {
+		if _, err := firstTx.GetAgent(ctx, live.FQDN); err != nil {
+			return err
+		}
+		go func() {
+			secondDone <- s.InTransaction(ctx, func(secondTx registry.Store) error {
+				var err error
+				secondGot, err = secondTx.GetAgent(ctx, live.FQDN)
+				close(secondRead)
+				return err
+			})
+		}()
+		select {
+		case <-secondRead:
+		case <-time.After(serialisedWindow):
+		}
+		return firstTx.DeleteAgent(ctx, live.FQDN, live.StreamID)
+	}))
+	require.NoError(t, <-secondDone, "GetAgent in the waiting transaction")
+	wantEqual(t, secondGot, old)
 }
 
 // testAgentHead checks that the agent's chain head round-trips as a
@@ -830,11 +886,10 @@ func ended(t *testing.T, s registry.Store, a *registry.Agent) *registry.Agent {
 }
 
 // testNameReusedSameTime checks that of two agents at a name with the
-// same creation time, the one created last is current, since the registry
-// records times to the second.
+// same creation time, the one stored last is current.
 func testNameReusedSameTime(t *testing.T, s registry.Store) {
 	// Each name's streams sort one way and the other, so neither order
-	// of stream IDs can stand in for the order of creation.
+	// of stream IDs can stand in for the order of storing.
 	for name, streams := range map[string][2]string{"a.example.test": {"aaa", "zzz"}, "b.example.test": {"zzz", "aaa"}} {
 		ended(t, s, registration(t, name, streams[0], t0))
 		next := registration(t, name, streams[1], t0)
@@ -847,6 +902,31 @@ func testNameReusedSameTime(t *testing.T, s registry.Store) {
 	live, err := s.ListAgents(context.Background(), registry.ListQuery{States: []dnsidlog.AgentState{dnsidlog.AgentStateProvisioning}})
 	require.NoError(t, err)
 	assert.Len(t, live, 2, "one live registration per name")
+}
+
+// testNameReusedEarlier checks that the agent stored last at a name is
+// current even when its creation time is earlier, as after a clock step.
+func testNameReusedEarlier(t *testing.T, s registry.Store) {
+	ended(t, s, registration(t, "a.example.test", "old", t1))
+	next := registration(t, "a.example.test", "new", t0)
+	require.NoError(t, s.CreateAgent(context.Background(), next))
+	wantEqual(t, mustGet(t, s, "a.example.test"), next)
+
+	// Once it ends too, the one stored last is still current.
+	require.NoError(t, next.Revoke("cessationOfOperation", t0))
+	require.NoError(t, s.UpdateAgent(context.Background(), next))
+	wantEqual(t, mustGet(t, s, "a.example.test"), next)
+}
+
+// testLiveBeforeEnded checks that a live agent stays current when an ended
+// one at its name was stored after it, as a table copied out of order leaves.
+func testLiveBeforeEnded(t *testing.T, s registry.Store) {
+	live := registration(t, "a.example.test", "live", t0)
+	require.NoError(t, s.CreateAgent(context.Background(), live))
+	revoked := registration(t, "a.example.test", "revoked", t1)
+	require.NoError(t, revoked.Revoke("cessationOfOperation", t1))
+	require.NoError(t, s.CreateAgent(context.Background(), revoked))
+	wantEqual(t, mustGet(t, s, "a.example.test"), live)
 }
 
 // testNameReused checks that a name whose agent is REVOKED or RETIRED
@@ -867,7 +947,7 @@ func testNameReused(t *testing.T, s registry.Store) {
 	require.Len(t, live, 2, "the live list shows a name once")
 	wantEqual(t, live[0], next)
 
-	// Once the new agent ends too, the name answers with the one created
+	// Once the new agent ends too, the name answers with the one stored
 	// last, and frees again.
 	require.NoError(t, next.Transition(dnsidlog.AgentStateActive, t1))
 	require.NoError(t, next.Transition(dnsidlog.AgentStateRetired, t1))

@@ -16,7 +16,6 @@ package registry_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -64,7 +63,7 @@ func TestRetire(t *testing.T) {
 	assert.Equal(t, s.r.EntityKey().KID(), event.InitialEntityKid)
 	sig, err := base64.RawURLEncoding.DecodeString(event.InitialEntitySignature)
 	require.NoError(t, err)
-	assert.True(t, ed25519.Verify(s.r.EntityKey().Public(), found[0].SignedBytes(), sig), "signed by the entity key")
+	assert.NoError(t, s.r.EntityKey().Verify(found[0].SignedBytes(), sig), "signed by the entity key")
 	var chain struct {
 		Seq  uint64 `json:"seq"`
 		Prev string `json:"prev_event_id"`
@@ -161,13 +160,13 @@ func TestRetireRefuses(t *testing.T) {
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRetirement}, queueTypes(t, j), "the row stays")
 		assertLogSize(t, l, 2)
 		assert.Equal(t, uint64(1), s.agent(t).Head.Sequence, "the RETIREMENT is in the log")
-		assert.Len(t, s.provider.Lookup("_dnsid."+recordFQDN), 1, "the records are still published")
+		assert.Len(t, lookup(t, s.provider, "_dnsid."+recordFQDN), 1, "the records are still published")
 
 		s.provider.refuse = nil
 		left, err := s.r.ResumePending(ctx)
 		require.NoError(t, err)
 		assert.Empty(t, left, "the pass withdraws and completes the row")
-		assert.Empty(t, s.provider.Lookup("_dnsid."+recordFQDN))
+		assert.Empty(t, lookup(t, s.provider, "_dnsid."+recordFQDN))
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRetirement), 1)
 	})
 	t.Run("waits for the ISSUANCE append", func(t *testing.T) {

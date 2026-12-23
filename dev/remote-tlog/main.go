@@ -45,7 +45,7 @@ func main() {
 }
 
 func setup() error {
-	prefix := "https://127.0.0.1:8080/tlog"
+	prefix := "https://127.0.0.1/tlog"
 	if len(os.Args) == 2 {
 		prefix = os.Args[1]
 	} else if len(os.Args) != 1 {

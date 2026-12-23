@@ -19,11 +19,11 @@
 #
 # Reads DIR/conformance-report-PROFILE.md for each profile, the
 # dnsid-markdown report scripts/conformance-image.sh writes, and prints
-# one folded section per profile: its summary is the profile's outcome,
-# read from the report's tally, and its body the report. A section is
-# open only when the profile did not pass. MARKER, SHA and RUN_URL from
-# the environment head the comment; the workflow finds its earlier
-# comment by MARKER.
+# one folded section per profile, its summary the profile's outcome and
+# its body the report, open only when the profile did not pass: when the
+# tally has a failure or a "- FAIL: " line follows it. MARKER, SHA and
+# RUN_URL from the environment head the comment; the workflow finds its
+# earlier comment by MARKER.
 
 set -euo pipefail
 
@@ -44,6 +44,8 @@ for profile in "$@"; do
   tally="$(grep -m1 -E '^[0-9]+ scenarios: ' "$report" || true)"
   if [ -z "$tally" ]; then
     outcome="FAIL, the report has no tally"
+  elif grep -q '^- FAIL: ' "$report"; then
+    outcome="FAIL, $tally, and a check outside the suites failed"
   elif [[ "$tally" == *" 0 failed, "* && "$tally" != *"not run"* ]]; then
     outcome="PASS, $tally"
   else

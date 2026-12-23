@@ -78,7 +78,7 @@ func IssuanceHead(fqdn string, l LoggedEntry) (*ChainHead, error) {
 	if err != nil {
 		return nil, fmt.Errorf("registry: the operational key of the ISSUANCE of %s: %w", fqdn, err)
 	}
-	return &ChainHead{Type: dnsidlog.LogEventIssuance, Sequence: 0, EventID: id, EntryHash: dnsidcrypto.EntryHash(l.Entry), StateHash: dnsidcrypto.StateHash(fqdn, string(dnsidlog.AgentStateActive), ek.thumbprint(), ku.thumbprint()), Index: l.Index}, nil
+	return &ChainHead{Type: dnsidlog.LogEventIssuance, Sequence: 0, EventID: id, EntryHash: dnsidcrypto.EntryHash(l.Entry), StateHash: dnsidcrypto.StateHash(fqdn, string(dnsidlog.AgentStateActive), ek.Thumbprint(), ku.Thumbprint()), Index: l.Index}, nil
 }
 
 // PrepareIssuance builds and entity-signs the agent's ISSUANCE timestamped

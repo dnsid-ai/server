@@ -24,13 +24,13 @@ No configuration file is needed. The server runs a disposable local profile: zon
 make up
 ```
 
-This runs the server beside CoreDNS, both on `127.0.0.1`, so the records the server publishes resolve:
+This runs the server with two others: CoreDNS, a DNS server that answers with the records the server publishes, and Caddy, a web server that gets a TLS certificate for each agent's name and serves the agent's URLs over HTTPS:
 
 ```bash
 dig @127.0.0.1 -p 15353 test SOA
 ```
 
-State lives in a Docker volume: `make down` stops the stack and keeps it, and `docker compose down -v` starts over. Set `DNSID_PORT` or `DNSID_DNS_PORT` to move the ports.
+State lives in a Docker volume: `make down` stops the stack and keeps it, and `docker compose down -v` starts over. Everything listens on `127.0.0.1`. Set `DNSID_PORT` or `DNSID_DNS_PORT` to move the API and DNS ports; Caddy's `443` cannot move, since agents' URLs name no port, so one stack runs on a machine at a time. [Serve the zones locally](docs/configuration.md#serve-the-zones-locally) describes the stack.
 
 Either way, check that it's running:
 
@@ -69,7 +69,7 @@ The server implements the DNSid protocol:
 - **DNS publication**: records are published once the issuance entry is in the pending-entry journal, before it is appended to the log, and withdrawn after revocation or retirement; the `zonefile` plugin writes RFC 1035 master files for BIND, NSD, Knot or CoreDNS. The server does not run a resolver.
 - **Transparency log**: a C2SP tiled log (local Tessera or a separate HTTP service) of issuance, key rotation, revocation and retirement, fed by a pending-entry journal that is retried in the background. Back up the key material and `journal.db` together with the store.
 - **Configuration**: one YAML file, strict: an unknown field, plugin or setting fails startup. See [Configuration](docs/configuration.md).
-- **Plugins**: store (`sqlite`), authentication (`anonymous`, `token`), entity signer (`file`), DNS (`memory`, `zonefile`), log (`tessera`, `remote`) and events (`log`, `none`), each replaceable. See [Add a plugin](docs/plugins.md).
+- **Plugins**: store (`sqlite`, `postgres`), authentication (`anonymous`, `token`), entity signer (`file`), DNS (`memory`, `zonefile`), log (`tessera`, `remote`) and events (`log`, `none`), each replaceable. See [Add a plugin](docs/plugins.md).
 - **Security**: with no authenticator configured, `/v2` refuses every request; `anonymous` grants full access and is for local development; `token` uses separate admin and API tokens.
 - **Observability**: JSON or text logs, Prometheus metrics at `/metrics`, `/health` for liveness once the start checks pass, a version endpoint, and one event per lifecycle transition.
 
@@ -116,7 +116,7 @@ registry.RevokeAgent(ctx, fqdn, &dnsid.RevokeAgentRequest{AgentID: created.ID, R
 _, err := verifier.RefreshDomain(ctx, fqdn, dnsid.VerifyDomainOpts{})
 ```
 
-Verification follows the HTTPS URLs in the agent's `_dnsid` record, and the container does not terminate TLS, so the example runs the server behind Caddy. Stop the Quick start's server first (`make down`, or Ctrl-C for `serve`): the example's stack needs ports 8080 and 15353. `cd examples/sdk-lifecycle && ./run.sh` starts that stack, runs the Go program and removes the stack (`./run.sh py` or `./run.sh ts` for the others); [its README](examples/sdk-lifecycle/README.md) explains the setup.
+Verification follows the HTTPS URLs in the agent's `_dnsid` record, and the container does not terminate TLS, so the example runs the server behind Caddy. Stop the Quick start's server first (`make down`, or Ctrl-C for `serve`): the example's stack needs ports 8080, 15353 and 443. `cd examples/sdk-lifecycle && ./run.sh` starts that stack, runs the Go program and removes the stack (`./run.sh py` or `./run.sh ts` for the others); [its README](examples/sdk-lifecycle/README.md) explains the setup.
 
 ## Develop
 

@@ -22,6 +22,7 @@ import (
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
+	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -282,6 +283,57 @@ func TestKeyRotationWithSDK(t *testing.T) {
 	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), accepted.KeyID, "the new key's kid")
 	require.NotNil(t, accepted.Index)
 	assert.Equal(t, agentStatus(t, h).ChainHead.Index, *accepted.Index)
+}
+
+// TestES256WithSDK registers an agent with an ES256 key through dnsid-go
+// and has its countersigned ISSUANCE accepted, then rotates the
+// Ed25519 agent to an ES256 key and back, each rotation signed with both
+// keys whatever their algorithms.
+func TestES256WithSDK(t *testing.T) {
+	t.Run("register", func(t *testing.T) {
+		h, _, _ := issuanceServer(t, openTLog(t))
+		client, transport := sdkClient(t, h)
+		const fqdn = "cdcdcdcdcdcdcdcd.agents.example.test"
+		_, err := client.CreateAgent(t.Context(), &dnsid.CreateAgentRequest{Domain: fqdn, PublicKey: testkeys.JWK(t, "p256-a")})
+		require.NoError(t, err)
+		prepared, err := client.PrepareIssuance(t.Context(), fqdn, "")
+		require.NoError(t, err)
+		lr, err := c2sptlog.New(entryLR(t, prepared.EntryBytes))
+		require.NoError(t, err)
+		event, err := lr.ParsePreparedEvent(prepared.EntryBytes)
+		require.NoError(t, err)
+		event, err = lr.SignPreparedEvent(t.Context(), event, c2sptlog.SignerOperationalCountersignature, fixtureProvider(t, "p256-a-private"))
+		require.NoError(t, err)
+		entry, err := lr.PreparedEntryBytes(t.Context(), event)
+		require.NoError(t, err)
+		queued, err := client.SubmitPreparedEvent(t.Context(), fqdn, entry, "", nil)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusAccepted, transport.last(), "the ES256 countersignature verifies")
+		assert.Equal(t, dnsid.SubmissionStateSubmitting, queued.State)
+	})
+
+	t.Run("rotate", func(t *testing.T) {
+		h, r, _ := issuanceServer(t, openTLog(t))
+		activateAgent(t, h, r)
+		client, _ := sdkClient(t, h)
+		for seq, keys := range [][2]string{{"ed25519-a", "p256-a"}, {"p256-a", "ed25519-c"}} {
+			previous, next := keys[0], keys[1]
+			prepared, err := client.PrepareKeyRotation(t.Context(), issuanceFQDN, &dnsid.KeyRotationPreparationRequest{
+				PreviousKeyID: testkeys.Thumbprint(t, previous), PublicKey: testkeys.JWK(t, next),
+			}, "")
+			require.NoError(t, err, next)
+			entry := signRotation(t, prepared.EntryBytes, previous+"-private", next+"-private", nil)
+			_, err = client.SubmitPreparedEvent(t.Context(), issuanceFQDN, entry, "", nil)
+			require.NoError(t, err, next)
+			require.Eventually(t, func() bool {
+				head := agentStatus(t, h).ChainHead
+				return head != nil && head.Seq == uint64(seq+1)
+			}, 5*time.Second, 10*time.Millisecond, next)
+			accepted, err := client.SubmitPreparedEvent(t.Context(), issuanceFQDN, entry, "", nil)
+			require.NoError(t, err, next)
+			assert.Equal(t, testkeys.Thumbprint(t, next), accepted.KeyID, "the new key's kid")
+		}
+	})
 }
 
 // TestLifecycleWithSDK revokes, retires and cancels through dnsid-go,

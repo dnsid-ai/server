@@ -67,16 +67,16 @@ func (r *Registry) PrepareKeyRotation(ctx context.Context, fqdn, previousKeyID s
 		return nil, &TransitionError{From: state, To: dnsidlog.AgentStateActive}
 	}
 	current := agent.OperationalKey
-	if previousKeyID != current.thumbprint() && previousKeyID != current.KID() {
+	if previousKeyID != current.Thumbprint() && previousKeyID != current.KID() {
 		return nil, fmt.Errorf("%w; that is the key the ku document serves, or the new key of a rotation still pending", ErrStaleKey)
 	}
-	switch key.thumbprint() {
-	case current.thumbprint():
+	switch key.Thumbprint() {
+	case current.Thumbprint():
 		return nil, fmt.Errorf("%w: the new key is the current operational key of %s", ErrInvalidOperationalKey, name)
-	case r.signer.PublicJWK().thumbprint():
+	case r.signer.PublicJWK().Thumbprint():
 		return nil, fmt.Errorf("%w: the new key is the entity key", ErrInvalidOperationalKey)
 	}
-	newKey, err := jwk.ParseKey(key.raw)
+	newKey, err := key.parsed()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidOperationalKey, err)
 	}
@@ -88,8 +88,8 @@ func (r *Registry) PrepareKeyRotation(ctx context.Context, fqdn, previousKeyID s
 		Type:                          dnsidlog.LogEventKeyRotation,
 		Domain:                        agent.FQDN,
 		Timestamp:                     r.stamp(),
-		PreviousOperationalThumbprint: current.thumbprint(),
-		NewOperationalThumbprint:      key.thumbprint(),
+		PreviousOperationalThumbprint: current.Thumbprint(),
+		NewOperationalThumbprint:      key.Thumbprint(),
 		NewOperationalPublicKey:       newKey,
 	})
 	if errors.Is(err, errUnprepared) {
@@ -255,19 +255,19 @@ func (r *Registry) validateRotation(agent *Agent, state dnsidlog.AgentState, tai
 	if err != nil {
 		return fmt.Errorf("%w: new_ku: %w", ErrInvalidEntry, err)
 	}
-	if key.thumbprint() != event.NewOperationalThumbprint {
+	if key.Thumbprint() != event.NewOperationalThumbprint {
 		return fmt.Errorf("%w: new_thumb is not the thumbprint of new_ku", ErrInvalidEntry)
 	}
-	switch key.thumbprint() {
-	case agent.OperationalKey.thumbprint():
+	switch key.Thumbprint() {
+	case agent.OperationalKey.Thumbprint():
 		return fmt.Errorf("%w: the new key is the current operational key of %s", ErrInvalidEntry, agent.FQDN)
-	case r.signer.PublicJWK().thumbprint():
+	case r.signer.PublicJWK().Thumbprint():
 		return fmt.Errorf("%w: the new key is the entity key", ErrInvalidEntry)
 	}
-	if event.PreviousOperationalThumbprint != agent.OperationalKey.thumbprint() {
+	if event.PreviousOperationalThumbprint != agent.OperationalKey.Thumbprint() {
 		return fmt.Errorf("%w; prepare the rotation again from the current key", ErrStaleKey)
 	}
-	previous, err := jwk.ParseKey(agent.OperationalKey.raw)
+	previous, err := agent.OperationalKey.parsed()
 	if err != nil {
 		return fmt.Errorf("registry: operational key of %s: %w", agent.FQDN, err)
 	}
@@ -309,7 +309,7 @@ func rotateKey(a *Agent, entry []byte) error {
 	if err != nil {
 		return err
 	}
-	if a.OperationalKey.thumbprint() != event.PreviousOperationalThumbprint {
+	if a.OperationalKey.Thumbprint() != event.PreviousOperationalThumbprint {
 		return fmt.Errorf("registry: the key of %s is not the one its KEY_ROTATION replaces", a.FQDN)
 	}
 	key, err := eventKey(event)

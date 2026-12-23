@@ -29,7 +29,7 @@ services:
     stop_grace_period: 30s
 
   witness:
-    build: ${DNSID_TLOG_SOURCE:-../tlog}/witness
+    build: ${DNSID_TLOG_SOURCE:-../tlog}/deploy/litewitness
     environment:
       WITNESS_NAME: witness.registry.test
     volumes:

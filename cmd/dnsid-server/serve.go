@@ -213,7 +213,7 @@ func serve(ctx context.Context, file *config.File, local bool) (err error) {
 	file.TLog.Name = cmp.Or(file.TLog.Name, defaultLog)
 	file.Events.Name = cmp.Or(file.Events.Name, defaultEvents)
 	file.ResumeInterval = cmp.Or(file.ResumeInterval, config.DefaultResumeInterval)
-	st, err := openStore(file.Store, file.DataDir)
+	st, err := openStore(ctx, file.Store, file.DataDir)
 	if err != nil {
 		return err
 	}

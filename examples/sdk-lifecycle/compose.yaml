@@ -24,12 +24,18 @@ services:
       - data:/data:ro
       - ./Corefile:/etc/coredns/Corefile:ro
 
+  # The reference Caddyfile with Caddy's own CA: each agent's certificate
+  # is issued on its first handshake, once the ask route says it is ACTIVE.
   caddy:
-    image: caddy:2
+    image: caddy:2.11.4@sha256:0c994536bddb66445885237f1a5dcc1916bccea922661c76b4e9fc24061f9b52
+    environment:
+      DNSID_HOSTS: registry.test
+      DNSID_ACME_EMAIL: dev@example.test
+      DNSID_CADDY_OPTIONS: local_certs
     ports:
       - "127.0.0.1:443:443"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../../deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
 
 volumes:
   data:

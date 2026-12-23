@@ -31,6 +31,7 @@ import (
 	dnsmemory "github.com/dnsid-ai/server/components/dns/memory"
 	"github.com/dnsid-ai/server/components/dns/zonefile"
 	signerfile "github.com/dnsid-ai/server/components/signer/file"
+	"github.com/dnsid-ai/server/components/store/postgres"
 	"github.com/dnsid-ai/server/components/store/sqlite"
 	"github.com/dnsid-ai/server/components/tlog/remote"
 	"github.com/dnsid-ai/server/components/tlog/tessera"
@@ -56,9 +57,10 @@ type store interface {
 	io.Closer
 }
 
-// storeConstructor opens the store a plugin block selects. dataDir is
-// the data directory, for a plugin whose default location is under it.
-type storeConstructor func(plugin config.Plugin, dataDir string) (store, error)
+// storeConstructor opens the store a plugin block selects. ctx bounds the
+// opening, such as a connection to a database; dataDir is the data
+// directory, for a plugin whose default location is under it.
+type storeConstructor func(ctx context.Context, plugin config.Plugin, dataDir string) (store, error)
 
 // defaultStore is selected when a file has no store block.
 const defaultStore = "sqlite"
@@ -68,10 +70,19 @@ const defaultStore = "sqlite"
 const sqliteFile = "registry.db"
 
 var stores = map[string]storeConstructor{
-	"sqlite": openSQLite,
+	"postgres": openPostgres,
+	"sqlite":   openSQLite,
 }
 
-func openSQLite(plugin config.Plugin, dataDir string) (store, error) {
+func openPostgres(ctx context.Context, plugin config.Plugin, _ string) (store, error) {
+	var c postgres.Config
+	if err := plugin.Decode(&c); err != nil {
+		return nil, err
+	}
+	return postgres.Open(ctx, c.Connection.Reveal())
+}
+
+func openSQLite(_ context.Context, plugin config.Plugin, dataDir string) (store, error) {
 	var c sqlite.Config
 	if err := plugin.Decode(&c); err != nil {
 		return nil, err
@@ -81,12 +92,12 @@ func openSQLite(plugin config.Plugin, dataDir string) (store, error) {
 
 // openStore opens the store the block selects; serve has filled in the
 // default name.
-func openStore(plugin config.Plugin, dataDir string) (store, error) {
+func openStore(ctx context.Context, plugin config.Plugin, dataDir string) (store, error) {
 	open, err := pick("store", plugin.Name, stores)
 	if err != nil {
 		return nil, err
 	}
-	s, err := open(plugin, dataDir)
+	s, err := open(ctx, plugin, dataDir)
 	if err != nil {
 		return nil, fmt.Errorf("store: %w", err)
 	}

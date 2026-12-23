@@ -15,21 +15,18 @@
 package crypto
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
-	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 )
 
 // Copied from dnsid-go v0.40.0 log/c2sptlog (verifyPresentSignatures,
 // verifyEventSignature, parseSig), which checks a KEY_ROTATION only against
-// the stream's history; Ed25519 alone is kept, the one operational key
-// this server takes.
+// the stream's history; the signature itself is checked by Verify.
 
 // VerifySignatures checks each signature the entry's type requires against
 // the key keys holds for its role. Unlike dnsid-go's copy, a missing
@@ -91,21 +88,7 @@ func verifyEventSignature(key jwk.Key, payload []byte, sigValue string) error {
 	if err != nil {
 		return fmt.Errorf("dnsid: invalid c2sp-tlog signature encoding: %w", err)
 	}
-	okp, ok := key.(jwk.OKPPublicKey)
-	if !ok || key.KeyType() != jwa.OKP() {
-		return errors.New("dnsid: unsupported c2sp-tlog signature key type")
-	}
-	if crv, ok := okp.Crv(); !ok || crv != jwa.Ed25519() {
-		return errors.New("dnsid: unsupported OKP c2sp-tlog signature key")
-	}
-	var pub ed25519.PublicKey
-	if err := jwk.Export(key, &pub); err != nil {
-		return fmt.Errorf("dnsid: exporting Ed25519 key: %w", err)
-	}
-	if !ed25519.Verify(pub, payload, sig) {
-		return errors.New("dnsid: invalid Ed25519 c2sp-tlog signature")
-	}
-	return nil
+	return Verify(key, payload, sig)
 }
 
 type signatureValue struct {

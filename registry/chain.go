@@ -101,11 +101,11 @@ func (r *Registry) headAfter(agent *Agent, e *PendingEntry) (head ChainHead, pre
 	if err != nil {
 		return ChainHead{}, "", err
 	}
-	key := agent.OperationalKey.thumbprint()
+	key := agent.OperationalKey.Thumbprint()
 	if e.Type == dnsidlog.LogEventKeyRotation {
 		key = event.NewOperationalThumbprint
 	}
-	hash := dnsidcrypto.StateHash(agent.FQDN, string(state), r.signer.PublicJWK().thumbprint(), key)
+	hash := dnsidcrypto.StateHash(agent.FQDN, string(state), r.signer.PublicJWK().Thumbprint(), key)
 	return ChainHead{Type: e.Type, Sequence: seq, EventID: id, EntryHash: dnsidcrypto.EntryHash(e.Entry), StateHash: hash, Timestamp: event.Timestamp.UTC()}, prev, nil
 }
 

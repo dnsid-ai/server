@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -66,6 +68,29 @@ type Target struct {
 	// before the run, which the spec suite's Background picks up; see
 	// ResolveRecord. Nil means no agent was named.
 	Record *AgentRecord
+	// direct is set on the copy a spec scenario runs with, so that with a
+	// Resolver its published URLs are fetched where they point even when
+	// BaseURL is set.
+	direct bool
+}
+
+// forSuite is the Target a scenario of the suite at path runs with: a
+// copy that fetches published URLs directly for the spec suite, t itself
+// for every other suite.
+func (t *Target) forSuite(path string) *Target {
+	if !strings.HasPrefix(path, SuiteSpec.Path()+"/") {
+		return t
+	}
+	c := *t
+	c.direct = true
+	return &c
+}
+
+// fetchesDirect reports whether a published URL is fetched where it
+// points, its host resolved through Resolver, rather than through BaseURL
+// with the URL's host in the Host header.
+func (t *Target) fetchesDirect() bool {
+	return t.Resolver != "" && (t.BaseURL == "" || t.direct)
 }
 
 // targetKey is the context key the Target travels under.
@@ -97,13 +122,16 @@ func (t *Target) client() *http.Client {
 	return &http.Client{Timeout: defaultTimeout, Transport: t.Transport()}
 }
 
-// transports keeps one transport per resolver address, so that the
-// connections it pools outlive a Target the way http.DefaultTransport's
-// do.
+// transports keeps one transport per resolver address and roots file, so
+// that the connections it pools outlive a Target the way
+// http.DefaultTransport's do.
 var transports = struct {
 	sync.Mutex
-	byResolver map[string]*http.Transport
-}{byResolver: map[string]*http.Transport{}}
+	byKey map[transportKey]http.RoundTripper
+}{byKey: map[transportKey]http.RoundTripper{}}
+
+// transportKey names a transport by what it differs in.
+type transportKey struct{ resolver, rootsFile string }
 
 // Transport is what the default client sends through: http.DefaultTransport,
 // or with a Resolver a transport that resolves every host through it, as
@@ -120,26 +148,64 @@ func (t *Target) Transport() http.RoundTripper {
 	return &bearer{scheme: base.Scheme, host: base.Host, token: t.Token, next: next}
 }
 
-// dialTransport is Transport without the token.
+// dialTransport is Transport without the token. It trusts the system's
+// roots and those in the file SSL_CERT_FILE names, which Go itself reads
+// only on Linux and the BSDs, so a local CA's root works on macOS too.
 func (t *Target) dialTransport() http.RoundTripper {
-	if t.Resolver == "" {
+	file := os.Getenv("SSL_CERT_FILE")
+	if t.Resolver == "" && file == "" {
 		return http.DefaultTransport
 	}
 	transports.Lock()
 	defer transports.Unlock()
-	if tr, ok := transports.byResolver[t.Resolver]; ok {
+	key := transportKey{resolver: t.Resolver, rootsFile: file}
+	if tr, ok := transports.byKey[key]; ok {
 		return tr
 	}
-	dialer := &net.Dialer{Timeout: 30 * time.Second, Resolver: t.NetResolver()}
-	tr := &http.Transport{
-		DialContext:         dialer.DialContext,
-		ForceAttemptHTTP2:   true,
-		TLSHandshakeTimeout: 10 * time.Second,
-		IdleConnTimeout:     90 * time.Second,
+	roots, err := rootsWith(file)
+	if err != nil {
+		return failingTransport{err}
 	}
-	transports.byResolver[t.Resolver] = tr
+	tr := &http.Transport{}
+	if def, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr = def.Clone()
+	}
+	tr.TLSClientConfig = &tls.Config{RootCAs: roots}
+	if t.Resolver != "" {
+		// 30 s is the dial timeout of http.DefaultTransport, which this replaces.
+		dialer := &net.Dialer{Timeout: 30 * time.Second, Resolver: t.NetResolver()}
+		tr.DialContext = dialer.DialContext
+		tr.Proxy = nil // a proxy would resolve the host itself, not through the resolver
+	}
+	transports.byKey[key] = tr
 	return tr
 }
+
+// rootsWith is the system's roots plus the certificates in file, or nil,
+// the system's roots alone, when file is empty.
+func rootsWith(file string) (*x509.CertPool, error) {
+	if file == "" {
+		return nil, nil
+	}
+	pem, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("SSL_CERT_FILE: %w", err)
+	}
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		roots = x509.NewCertPool()
+	}
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("SSL_CERT_FILE: %s holds no PEM certificate", file)
+	}
+	return roots, nil
+}
+
+// failingTransport answers every request with err, so a bad SSL_CERT_FILE
+// fails each fetch naming the file rather than being ignored.
+type failingTransport struct{ err error }
+
+func (f failingTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, f.err }
 
 // authorizationKey is the context key of a request's Authorization
 // header in place of Token; see withAuthorization.
@@ -286,14 +352,11 @@ func (t *Target) Get(ctx context.Context, path string) (int, http.Header, []byte
 	return t.request(ctx, http.MethodGet, "", path, nil)
 }
 
-// Fetch gets a document by the URL the registry published it at, such as
-// an agent's operational key URL, and returns the status, the response
-// headers and the whole body. With a Resolver and no BaseURL the URL is
-// fetched as it is, its host resolved through the resolver, which is how
-// a relying party reaches a deployment with TLS at its ingress. With a
-// BaseURL the request goes there with the URL's host in the Host header,
-// which is what a laptop and CI do until a TLS terminator sits in front
-// of the server; this is the one place that workaround lives.
+// Fetch gets a document by the URL the registry published it at and
+// returns the status, the response headers and the whole body. With a
+// Resolver and no BaseURL, or in a spec scenario, it dials the URL's host
+// as the resolver answers it, and otherwise it sends the request to
+// BaseURL with that host in the Host header.
 func (t *Target) Fetch(ctx context.Context, rawURL string) (int, http.Header, []byte, error) {
 	return t.sendTo(ctx, http.MethodGet, rawURL)
 }
@@ -304,7 +367,7 @@ func (t *Target) sendTo(ctx context.Context, method, rawURL string) (int, http.H
 	if err != nil || u.Host == "" {
 		return 0, nil, nil, fmt.Errorf("%q is not a URL the runner can fetch", rawURL)
 	}
-	if t.BaseURL == "" && t.Resolver != "" {
+	if t.fetchesDirect() {
 		return t.send(ctx, method, u.String(), "", nil)
 	}
 	return t.request(ctx, method, u.Host, u.RequestURI(), nil)
@@ -436,8 +499,8 @@ func isUnreachable(err error) bool {
 }
 
 // RoundTripper is the transport for a client that fetches published URLs
-// itself, such as dnsid-go's log reader, and does what Fetch does: with
-// a Resolver and no BaseURL it is Transport, so the URL's host is resolved
+// itself, such as dnsid-go's log reader, and does what Fetch does: when
+// Fetch fetches directly it is Transport, so the URL's host is resolved
 // through the resolver and dialled; otherwise every request goes to
 // BaseURL with the URL's host in the Host header. It sends through
 // HTTPClient's transport when one is set, so a recorder on the client
@@ -447,7 +510,7 @@ func (t *Target) RoundTripper() http.RoundTripper {
 	if t.HTTPClient != nil && t.HTTPClient.Transport != nil {
 		next = t.HTTPClient.Transport
 	}
-	if t.BaseURL == "" && t.Resolver != "" {
+	if t.fetchesDirect() {
 		return next
 	}
 	return &viaBaseURL{base: t.BaseURL, next: next}

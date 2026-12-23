@@ -41,12 +41,10 @@ image-prebuilt:
 	cp LICENSE.txt NOTICE THIRD_PARTY_NOTICES bin/image/
 	docker build --target prebuilt -t dnsid-server:dev -f Dockerfile bin/image
 
-# The server beside CoreDNS from compose.yaml: the API on 127.0.0.1:8080
-# and a resolver on 127.0.0.1:15353 serving the zones the server writes.
-# down keeps the volume; docker compose down -v starts over.
-# CONFORMANCE=1 then runs the conformance suites against the stack, the
-# spec suite through CoreDNS and the apex scenario on the second zone the
-# compose profile holds, and TUI=1 steps through it.
+# The server beside CoreDNS and Caddy from compose.yaml, on the ports
+# docs/configuration.md lists. CONFORMANCE=1 then runs every suite against
+# it over HTTPS, waiting for Caddy's root as long as for health, and TUI=1
+# steps through the run.
 DNSID_PORT ?= 8080
 DNSID_DNS_PORT ?= 15353
 export DNSID_PORT DNSID_DNS_PORT
@@ -55,8 +53,11 @@ COMPOSE ?= docker compose
 up:
 	$(COMPOSE) up -d --build
 ifdef CONFORMANCE
+	$(MAKE) build
 	@for _ in $$(seq 1 40); do curl -fsS -o /dev/null "http://localhost:$(DNSID_PORT)/health" && break; sleep 0.5; done
-	go run ./cmd/dnsid-conformance --base-url "http://localhost:$(DNSID_PORT)" --resolver "127.0.0.1:$(DNSID_DNS_PORT)" --apex-zone apex.example.test $(if $(TUI),--tui)
+	@for _ in $$(seq 1 40); do $(COMPOSE) cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt >/dev/null 2>&1 && exit 0; sleep 0.5; done; \
+	  echo "Caddy's root never appeared; see docker compose logs caddy" >&2; exit 1
+	SSL_CERT_FILE=bin/caddy-root.crt bin/dnsid-conformance --base-url https://127.0.0.1 --resolver "127.0.0.1:$(DNSID_DNS_PORT)" --apex-zone apex.example.test $(if $(TUI),--tui)
 endif
 
 down:
@@ -65,7 +66,7 @@ down:
 # Separate volumes prevent switching a registry between unrelated logs.
 REMOTE_COMPOSE = docker compose -p dnsid-remote -f compose.yaml -f compose.remote-tlog.yaml
 remote-tlog-init:
-	go run ./dev/remote-tlog "https://127.0.0.1:$(DNSID_PORT)/tlog"
+	go run ./dev/remote-tlog
 
 up-remote:
 	@test -f dev/remote-tlog/state/server.yaml || $(MAKE) remote-tlog-init

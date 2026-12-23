@@ -78,7 +78,7 @@ Feature: tlog-key-rotation-prepare
     Examples:
       | key          |
       | x25519.json  |
-      | p256.json    |
+      | p384.json    |
 
   @rotation-prepare-refused
   Scenario: a body with a member the contract does not define is refused

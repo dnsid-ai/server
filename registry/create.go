@@ -137,7 +137,7 @@ func (r *Registry) newAgent(ctx context.Context, req CreateRequest) (*Agent, err
 	if req.OperationalKey.IsZero() {
 		return nil, fmt.Errorf("%w: no key", ErrInvalidOperationalKey)
 	}
-	if req.OperationalKey.Public().Equal(r.signer.PublicJWK().Public()) {
+	if req.OperationalKey.Thumbprint() == r.signer.PublicJWK().Thumbprint() {
 		return nil, fmt.Errorf("%w: the key is this registry's entity key", ErrInvalidOperationalKey)
 	}
 

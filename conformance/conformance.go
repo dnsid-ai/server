@@ -85,6 +85,9 @@ func (s Suite) Path() string {
 // there with WithTarget as godog's DefaultContext.
 func Steps(sc *godog.ScenarioContext) {
 	w := &world{}
+	sc.Before(func(ctx context.Context, s *godog.Scenario) (context.Context, error) {
+		return WithTarget(ctx, TargetFrom(ctx).forSuite(s.Uri)), nil
+	})
 	sc.After(w.releaseApex)
 
 	sc.Given(`^the runner has a DNS resolver$`, w.hasResolver)
@@ -103,6 +106,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Given(`^it has cancelled that agent$`, w.hasCancelled)
 	sc.Given(`^it has retired that agent$`, w.hasRetired)
 	sc.Given(`^the runner holds a second fresh operational key as the new key$`, w.holdNewKey)
+	sc.Given(`^the runner holds a fresh (ES256|EdDSA) operational key$`, w.freshKeyOf)
 	sc.Given(`^it has prepared a rotation to the new key$`, w.hasPreparedRotation)
 	sc.Given(`^it has prepared a second rotation to a third key$`, w.hasPreparedSecondRotation)
 
@@ -166,6 +170,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.When(`^it signs the second prepared rotation with both keys and submits it$`, w.signSecondRotationAndSubmit)
 	sc.When(`^it rotates the agent's key with dnsid-go$`, w.rotateWithSDK)
 	sc.When(`^it resumes the rotation with dnsid-go$`, w.resumeWithSDK)
+	sc.When(`^it rotates the agent's key to a fresh (ES256|EdDSA) key through the events route$`, w.rotateThroughEvents)
 
 	sc.Then(`^the registry answers (\d+)$`, w.answers)
 	sc.Then(`^the registry answers (\d+) with:$`, w.answersWith)
@@ -212,6 +217,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^dnsid-go holds the rotation as submitting, with the key it held still active$`, w.holdsRotationSubmitting)
 	sc.Then(`^dnsid-go holds the rotation as accepted at the chain head, naming the new key, with the new key active$`, w.holdsRotationAccepted)
 	sc.Then(`^a payload the agent signs with its active key verifies against that key$`, w.signedPayloadVerifies)
+	sc.Then(`^dnsid-go verifies the agent with the (ES256|EdDSA) key it holds$`, w.sdkVerifiesHeldKey)
 	sc.Then(`^dnsid-go verifies the agent's history as its ISSUANCE, then a KEY_ROTATION to the key the operational key document serves$`, w.historyEndsInRotation)
 }
 

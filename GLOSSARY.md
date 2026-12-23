@@ -22,9 +22,17 @@ The HTTP API this server defines beyond the spec surface, such as agent registra
 
 An interface the server consumes with a working default, so the server runs with nothing configured: `Store`, `DNSProvider`, `Authenticator`, the signer, the log storage, the event sink. Defined in the package that consumes it. Each is one block in the configuration file. _Avoid_: seam, extension point.
 
+## Ask route
+
+`GET /tls-ask?domain=<name>`, which the certificate manager in front of the server, Caddy in the reference setup, calls before it requests or renews a certificate for a name: yes for an ACTIVE agent's name and for the fixed hosts, the entity and the host of `external_url`, and no for anything else. _Avoid_: TLS hook, permission endpoint, TLS proxy for its caller.
+
 ## Plugin
 
 One implementation of a replaceable part, selected by `name` in that part's block of the configuration file and configured by the block's `config` map, which only the plugin reads. A plugin is a package implementing the interface, an exported `Config` struct with YAML tags, and one entry in the table for that part in `main`.
+
+## Secret
+
+A plugin setting that may hold a secret, typed `config.Secret`: given in the configuration file as a plain value, a file or an environment variable, resolved at start, and never printed. _Avoid_: credential field, sensitive value.
 
 ## Token
 
@@ -44,7 +52,7 @@ The `sqlite` store opened at `:memory:`: the local profile's store, the same cod
 
 ## Pending-entry journal
 
-Where the registry keeps each log entry it has taken and not finished: an ordered queue per agent, each entry chained to the one before it or to the agent's chain head, with its exact bytes, its sequence, its type and the log position its lookup starts from. Once the journal holds an entry it counts as submitted, and the server alone finishes it (ADR 0008): the resume pending process makes the store move the entry implies, writes the agent's records to DNS as the store says, then looks for the bytes in the log and finishes, or appends them when they are absent. An entry is removed only when the store holds both its move and its head and DNS matches the store. The file `journal.db` beside the store, or memory in the no-file profile; it is not a replaceable part, and the `Store` knows nothing of it. _Avoid_: outbox.
+Where the registry keeps each log entry it has taken and not finished: an ordered queue per agent, each entry chained to the one before it or to the agent's chain head, with its exact bytes, its sequence, its type and the log position its lookup starts from. Once the journal holds an entry it counts as submitted, and the server alone finishes it (ADR 0008): the resume pending process makes the store move the entry implies, writes the agent's records to DNS as the store says, then looks for the bytes in the log and finishes, or appends them when they are absent. An entry is removed only when the store holds both its move and its head and DNS matches the store. The file `journal.db` under the data directory, or memory in the no-file profile; it is not a replaceable part, and the `Store` knows nothing of it. _Avoid_: outbox.
 
 ## Resume pending process
 

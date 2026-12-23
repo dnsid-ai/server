@@ -41,7 +41,7 @@ import (
 // refusedKeys holds the keys a scenario sends as a new key the registry
 // must refuse, mirrored from testkeys.
 //
-//go:embed testdata/keys/x25519.json testdata/keys/p256.json
+//go:embed testdata/keys/x25519.json testdata/keys/p384.json
 var refusedKeys embed.FS
 
 func keyRotationPreparePath(fqdn string) string {

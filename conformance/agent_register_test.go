@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -38,12 +37,12 @@ import (
 	dnsid "github.com/dnsid-ai/dnsid-go"
 	dnsidlog "github.com/dnsid-ai/dnsid-go/log"
 	"github.com/dnsid-ai/dnsid-go/log/c2sptlog"
-	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dnsid-ai/server/conformance"
+	"github.com/dnsid-ai/server/conformance/conformancetest"
 	dnsidcrypto "github.com/dnsid-ai/server/crypto"
 )
 
@@ -101,18 +100,19 @@ const (
 // is named a1b2-n, so the list has distinct agents to page.
 type stubRegistrar struct {
 	create          answer
-	distinctNames   bool     // name the n-th registration a1b2-n rather than all of them stubFQDN
-	registered      []string // every name a registration answered with, in order
-	list            answer   // every page of the list that passes the query checks, when set
-	lists           []string // the request URI of every list request
-	refuse          answer   // every refused registration, when set
-	lenient         bool     // accept every registration
-	apexZone        string   // --apex-zone for the run; the stub registers it like any name
-	status          answer   // the registered agent's status
-	unknown         answer   // any other agent's status
-	anyHost         bool     // serve the documents on every host, as a registry that ignores Host would
-	exactHost       bool     // serve them on the name as registered only, sending every other spelling to the API
-	jwks            answer   // the operational key document, built from the registered key when zero
+	distinctNames   bool                   // name the n-th registration a1b2-n rather than all of them stubFQDN
+	registered      []string               // every name a registration answered with, in order
+	list            answer                 // every page of the list that passes the query checks, when set
+	lists           []string               // the request URI of every list request
+	refuse          answer                 // every refused registration, when set
+	lenient         bool                   // accept every registration
+	apexZone        string                 // --apex-zone for the run; the stub registers it like any name
+	status          answer                 // the registered agent's status
+	unknown         answer                 // any other agent's status
+	anyHost         bool                   // serve the documents on every host, as a registry that ignores Host would
+	exactHost       bool                   // serve them on the name as registered only, sending every other spelling to the API
+	front           *conformancetest.Front // the TLS front specTarget puts before the stub
+	jwks            answer                 // the operational key document, built from the registered key when zero
 	jwksEdit        func(key map[string]any)
 	jwksContentType string
 	entityJWKS      answer        // the entity key document, the ed25519-a fixture when zero
@@ -174,27 +174,44 @@ func registrationStatus(raw []byte) int {
 	if err != nil {
 		return http.StatusBadRequest
 	}
-	if _, private := key.(jwk.OKPPrivateKey); private {
-		return http.StatusBadRequest
-	}
-	okp, ok := key.(jwk.OKPPublicKey)
-	if !ok {
-		return http.StatusBadRequest
-	}
-	if crv, ok := okp.Crv(); !ok || crv != jwa.Ed25519() {
-		return http.StatusBadRequest
-	}
 	if use, ok := key.KeyUsage(); ok && use != string(jwk.ForSignature) {
 		return http.StatusBadRequest
 	}
-	var pub ed25519.PublicKey
-	if err := jwk.Export(key, &pub); err != nil {
-		return http.StatusBadRequest
-	}
-	if dnsidcrypto.CheckEd25519Point(pub) != nil {
+	if _, err := dnsidcrypto.KeyAlgorithm(key); err != nil {
 		return http.StatusBadRequest
 	}
 	return 0
+}
+
+// completeJWK returns members, a public JWK's, with its RFC 7638
+// thumbprint as kid and its algorithm as alg when it carries none, as the
+// registry completes a key.
+func completeJWK(members map[string]any) (map[string]any, error) {
+	raw, err := json.Marshal(members)
+	if err != nil {
+		return nil, err
+	}
+	key, err := jwk.ParseKey(raw)
+	if err != nil {
+		return nil, err
+	}
+	alg, err := dnsidcrypto.KeyAlgorithm(key)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]any, len(members)+2)
+	for k, v := range members {
+		out[k] = v
+	}
+	if kid, _ := out["kid"].(string); kid == "" {
+		if out["kid"], err = dnsidcrypto.Thumbprint(key); err != nil {
+			return nil, err
+		}
+	}
+	if _, ok := out["alg"]; !ok {
+		out["alg"] = alg.String()
+	}
+	return out, nil
 }
 
 // agentHost returns host as a registry looks it up: in lower case
@@ -207,20 +224,18 @@ func agentHost(host string) string {
 }
 
 // servedJWKS is the operational key document the stub serves for the
-// registered key: the JWK as sent, with its RFC 7638 thumbprint as kid
-// and EdDSA as alg when it carried none, as the registry completes it.
+// registered key: the JWK as sent, completed as completeJWK does.
 func (s *stubRegistrar) servedJWKS() (string, error) {
 	key := make(map[string]any, len(s.got.PublicKey)+2)
 	for k, v := range s.got.PublicKey {
 		key[k] = v
 	}
-	if kid, _ := key["kid"].(string); kid == "" {
-		x, _ := key["x"].(string)
-		pub, _ := base64.RawURLEncoding.DecodeString(x)
-		key["kid"] = dnsidcrypto.Thumbprint(pub)
+	completed, err := completeJWK(s.got.PublicKey)
+	if err != nil {
+		return "", err
 	}
-	if _, ok := key["alg"]; !ok {
-		key["alg"] = "EdDSA"
+	for k, v := range completed {
+		key[k] = v
 	}
 	if s.jwksEdit != nil {
 		s.jwksEdit(key)

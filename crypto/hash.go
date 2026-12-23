@@ -16,20 +16,11 @@ package crypto
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 )
-
-// Thumbprint is the RFC 7638 SHA-256 thumbprint of an Ed25519 public key,
-// base64url without padding: the hash of its required members, crv, kty
-// and x, in that order (RFC 8037 appendix A.3).
-func Thumbprint(pub ed25519.PublicKey) string {
-	sum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + base64.RawURLEncoding.EncodeToString(pub) + `"}`))
-	return base64.RawURLEncoding.EncodeToString(sum[:])
-}
 
 // StateHash is the c2sp-tlog log method's hash of a lifecycle state:
 // base64url-no-pad(SHA-256("dnsid-c2sp-state-v1" || JCS(state))), the

@@ -16,7 +16,6 @@ package registry_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -39,9 +38,9 @@ import (
 
 // rawJWK is the operational key fixture as dnsid-go sends it, and the
 // public key it holds.
-func rawJWK(t *testing.T) (json.RawMessage, ed25519.PublicKey) {
+func rawJWK(t *testing.T) (json.RawMessage, string) {
 	t.Helper()
-	return testkeys.JWK(t, "ed25519-a"), testkeys.Public(t, "ed25519-a")
+	return testkeys.JWK(t, "ed25519-a"), testkeys.Thumbprint(t, "ed25519-a")
 }
 
 // namedKey is the testkeys key name parsed, as a CreateRequest carries it.
@@ -53,12 +52,12 @@ func namedKey(t *testing.T, name string) registry.OperationalKey {
 }
 
 // publicJWK is rawJWK parsed, as a CreateRequest carries it.
-func publicJWK(t *testing.T) (registry.OperationalKey, ed25519.PublicKey) {
+func publicJWK(t *testing.T) (registry.OperationalKey, string) {
 	t.Helper()
-	raw, pub := rawJWK(t)
+	raw, thumb := rawJWK(t)
 	key, err := registry.ParseOperationalKey(raw)
 	require.NoError(t, err)
-	return key, pub
+	return key, thumb
 }
 
 func memoryStore(t *testing.T) *sqlite.Store {
@@ -137,7 +136,7 @@ func TestNew(t *testing.T) {
 func TestCreate(t *testing.T) {
 	store := memoryStore(t)
 	r := newRegistry(t, store, registry.Options{})
-	key, pub := publicJWK(t)
+	key, thumb := publicJWK(t)
 
 	agent, err := r.Create(context.Background(), registry.CreateRequest{
 		FQDN:            recordFQDN,
@@ -151,7 +150,7 @@ func TestCreate(t *testing.T) {
 	assert.WithinDuration(t, t0, agent.LastTransitionAt, 0)
 	assert.Equal(t, "Alice's agent", agent.DisplayName)
 	assert.Equal(t, "https://alice.example.test/capabilities", agent.CapabilitiesURL)
-	assert.Equal(t, pub, agent.OperationalKey.Public(), "the stored key is the one sent")
+	assert.Equal(t, thumb, agent.OperationalKey.Thumbprint(), "the stored key is the one sent")
 
 	stored, err := store.GetAgent(context.Background(), agent.FQDN)
 	require.NoError(t, err)
@@ -223,8 +222,6 @@ func TestCreateSetsZone(t *testing.T) {
 func TestCreateRefusesBadKeys(t *testing.T) {
 	store := memoryStore(t)
 	r := newRegistry(t, store, registry.Options{})
-	es256, err := json.Marshal(dnsid.GenerateES256KeyProvider().JWK())
-	require.NoError(t, err)
 	okp, _ := rawJWK(t)
 	wrongAlg := strings.Replace(string(okp), `"alg":"EdDSA"`, `"alg":"ES256"`, 1)
 	require.NotEqual(t, string(okp), wrongAlg, "the fixture carries alg")
@@ -235,8 +232,11 @@ func TestCreateRefusesBadKeys(t *testing.T) {
 		"not json":       json.RawMessage(`nope`),
 		"not a jwk":      json.RawMessage(`{"hello":"world"}`),
 		"private key":    testkeys.JWK(t, "ed25519-a-private"),
-		"ES256":          es256,
 		"wrong alg":      json.RawMessage(wrongAlg),
+		"EC wrong alg":   testkeys.Set(t, testkeys.JWK(t, "p256-a"), "alg", "EdDSA"),
+		"P-384":          testkeys.JWK(t, "p384"),
+		"off the curve":  testkeys.JWK(t, "p256-offcurve"),
+		"private ES256":  testkeys.JWK(t, "p256-a-private"),
 		"wrong curve":    testkeys.JWK(t, "x25519"),
 		"symmetric":      json.RawMessage(`{"kty":"oct","k":"AAAA"}`),
 		"short x":        json.RawMessage(`{"kty":"OKP","crv":"Ed25519","x":"AAAA"}`),
@@ -259,7 +259,7 @@ func TestCreateRefusesBadKeys(t *testing.T) {
 		})
 	}
 	// The zero value, which is all a refused key leaves, is no key.
-	_, err = r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN})
+	_, err := r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN})
 	assert.ErrorIs(t, err, registry.ErrInvalidOperationalKey)
 	all, err := store.ListAgents(context.Background(), registry.ListQuery{})
 	require.NoError(t, err)
@@ -330,7 +330,7 @@ func withMember(key json.RawMessage, member string) string {
 // TestParseOperationalKeyUsage: use and key_ops can be absent, and when
 // present must name signature verification.
 func TestParseOperationalKeyUsage(t *testing.T) {
-	okp, pub := rawJWK(t)
+	okp, thumb := rawJWK(t)
 	for name, member := range map[string]string{
 		"use sig":             `"use":"sig"`,
 		"key_ops verify":      `"key_ops":["verify"]`,
@@ -341,7 +341,7 @@ func TestParseOperationalKeyUsage(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			key, err := registry.ParseOperationalKey(json.RawMessage(withMember(okp, member)))
 			require.NoError(t, err)
-			assert.Equal(t, pub, key.Public())
+			assert.Equal(t, thumb, key.Thumbprint())
 		})
 	}
 }
@@ -353,11 +353,11 @@ func TestCreateAcceptsMinimalKey(t *testing.T) {
 	r := newRegistry(t, memoryStore(t), registry.Options{})
 	minimal, err := registry.ParseOperationalKey(testkeys.JWK(t, "ed25519-bare"))
 	require.NoError(t, err)
-	pub := testkeys.Public(t, "ed25519-bare")
+	thumb := testkeys.Thumbprint(t, "ed25519-bare")
 	assert.NotEmpty(t, minimal.KID(), "a key sent without a kid is given one")
 	agent, err := r.Create(context.Background(), registry.CreateRequest{FQDN: recordFQDN, OperationalKey: minimal})
 	require.NoError(t, err)
-	assert.Equal(t, pub, agent.OperationalKey.Public())
+	assert.Equal(t, thumb, agent.OperationalKey.Thumbprint())
 	assert.Equal(t, minimal.KID(), agent.OperationalKey.KID())
 }
 
@@ -623,7 +623,7 @@ func TestCreateReusesEndedName(t *testing.T) {
 			_, err = activate(ctx, s.r, recordFQDN, entry)
 			require.NoError(t, err)
 			assert.Equal(t, dnsidlog.AgentStateActive, s.agent(t).State)
-			assert.NotEmpty(t, s.provider.Lookup("_dnsid."+recordFQDN), "the new agent's records are published")
+			assert.NotEmpty(t, lookup(t, s.provider, "_dnsid."+recordFQDN), "the new agent's records are published")
 
 			// The ended agent's row is still there to update, apart from the new one.
 			require.NoError(t, s.store.UpdateAgent(ctx, old))
@@ -799,7 +799,7 @@ func TestCreateReplay(t *testing.T) {
 		s := newRevoking(t, openLog(t), nil)
 		otherKID, err := registry.ParseOperationalKey(json.RawMessage(strings.Replace(string(testkeys.JWK(t, "ed25519-a")), `"kid":"NIV8`, `"kid":"XIV8`, 1)))
 		require.NoError(t, err)
-		require.Equal(t, key.Public(), otherKID.Public(), "the same point")
+		require.Equal(t, key.Thumbprint(), otherKID.Thumbprint(), "the same point")
 		for name, req := range map[string]registry.CreateRequest{
 			"display name":     {FQDN: recordFQDN, OperationalKey: key, DisplayName: "other"},
 			"capabilities URL": {FQDN: recordFQDN, OperationalKey: key, CapabilitiesURL: "https://alice.example.test/caps"},

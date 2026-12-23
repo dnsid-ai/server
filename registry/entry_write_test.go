@@ -380,8 +380,8 @@ func TestActivateRecovers(t *testing.T) {
 		r, provider, store, entry := recovering(t, l, nil)
 		_, err := activate(ctx, r, recordFQDN, entry)
 		require.ErrorIs(t, err, errStillPending, "the append fails")
-		assert.Len(t, provider.Lookup("_dnsid."+recordFQDN), 1, "published once journaled")
-		assert.Len(t, provider.Lookup(recordFQDN), 1)
+		assert.Len(t, lookup(t, provider, "_dnsid."+recordFQDN), 1, "published once journaled")
+		assert.Len(t, lookup(t, provider, recordFQDN), 1)
 		state, _ := agentState(t, store)
 		assert.Equal(t, dnsidlog.AgentStateProvisioning, state)
 		assertLogSize(t, l, 0)
@@ -398,14 +398,14 @@ func TestActivateRecovers(t *testing.T) {
 		assert.True(t, issued)
 		assertLogSize(t, l, 1)
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance}, queueTypes(t, j), "the row stays")
-		assert.Empty(t, provider.Lookup("_dnsid."+recordFQDN))
+		assert.Empty(t, lookup(t, provider, "_dnsid."+recordFQDN))
 
 		provider.refuse = nil
 		left, err := r.ResumePending(ctx)
 		require.NoError(t, err)
 		assert.Empty(t, left, "the pass publishes and completes the row")
 		assert.Equal(t, 1, provider.publishes)
-		assert.Len(t, provider.Lookup("_dnsid."+recordFQDN), 1)
+		assert.Len(t, lookup(t, provider, "_dnsid."+recordFQDN), 1)
 		assertLogSize(t, l, 1)
 	})
 	t.Run("a crash between the publish and the complete", func(t *testing.T) {
@@ -420,7 +420,7 @@ func TestActivateRecovers(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, left)
 		assert.Equal(t, 2, provider.publishes, "the next run publishes once more")
-		assert.Len(t, provider.Lookup("_dnsid."+recordFQDN), 1)
+		assert.Len(t, lookup(t, provider, "_dnsid."+recordFQDN), 1)
 	})
 	t.Run("append lands and reports an error", func(t *testing.T) {
 		l := &faultyLog{Log: openLog(t), afterErr: assert.AnError}
@@ -1106,7 +1106,7 @@ func TestRevokeRecovers(t *testing.T) {
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j), "the row stays")
 		assertLogSize(t, l, 2)
 		assert.Equal(t, uint64(1), s.agent(t).Head.Sequence, "the log leads the store")
-		assert.Len(t, s.provider.Lookup("_dnsid."+recordFQDN), 1, "DNS follows the store, which is ACTIVE")
+		assert.Len(t, lookup(t, s.provider, "_dnsid."+recordFQDN), 1, "DNS follows the store, which is ACTIVE")
 		assert.Equal(t, 0, s.provider.removes)
 		return store, s, l, j
 	}
@@ -1119,7 +1119,7 @@ func TestRevokeRecovers(t *testing.T) {
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
 		assert.Equal(t, "keyCompromise", agent.RevocationReason, "the entry's reason")
 		assert.Equal(t, 1, s.provider.removes, "the records were withdrawn")
-		assert.Empty(t, s.provider.Lookup("_dnsid."+recordFQDN))
+		assert.Empty(t, lookup(t, s.provider, "_dnsid."+recordFQDN))
 		found := entriesOf(t, l, dnsidlog.LogEventRevocation)
 		require.Len(t, found, 1)
 		event, err := found[0].Event()
@@ -1152,7 +1152,7 @@ func TestRevokeRecovers(t *testing.T) {
 		}
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRevocation}, queueTypes(t, j), "the row stays")
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1, "the log walk went on")
-		assert.Len(t, s.provider.Lookup("_dnsid."+recordFQDN), 1, "the records are still published")
+		assert.Len(t, lookup(t, s.provider, "_dnsid."+recordFQDN), 1, "the records are still published")
 		assert.Contains(t, queueOf(t, j)[0].LastError, "provider down", "the failure is on the row")
 
 		s.provider.refuse = nil
@@ -1160,7 +1160,7 @@ func TestRevokeRecovers(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, left)
 		assert.Equal(t, 1, s.provider.removes)
-		assert.Empty(t, s.provider.Lookup("_dnsid."+recordFQDN))
+		assert.Empty(t, lookup(t, s.provider, "_dnsid."+recordFQDN))
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRevocation), 1, "not appended again")
 	})
 	t.Run("the move takes and the finish fails", func(t *testing.T) {
@@ -1511,14 +1511,14 @@ func TestRetireRecovers(t *testing.T) {
 			assert.Equal(t, dnsidlog.AgentStateRetired, agent.State)
 		}
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventRetirement}, queueTypes(t, j), "the row stays")
-		assert.Len(t, s.provider.Lookup("_dnsid."+recordFQDN), 1, "the records are still published")
+		assert.Len(t, lookup(t, s.provider, "_dnsid."+recordFQDN), 1, "the records are still published")
 
 		s.provider.refuse = nil
 		left, err := s.r.ResumePending(ctx)
 		require.NoError(t, err)
 		assert.Empty(t, left)
 		assert.Equal(t, 1, s.provider.removes)
-		assert.Empty(t, s.provider.Lookup("_dnsid."+recordFQDN))
+		assert.Empty(t, lookup(t, s.provider, "_dnsid."+recordFQDN))
 		assert.Len(t, entriesOf(t, l, dnsidlog.LogEventRetirement), 1, "appended once")
 	})
 	t.Run("the move fails", func(t *testing.T) {
@@ -1681,7 +1681,7 @@ func TestRotationRecovers(t *testing.T) {
 	assertRotated := func(t *testing.T, s *revoking) {
 		t.Helper()
 		agent := s.agent(t)
-		assert.Equal(t, testkeys.Public(t, "ed25519-c"), agent.OperationalKey.Public())
+		assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), agent.OperationalKey.Thumbprint())
 		require.NotNil(t, agent.Head)
 		assert.Equal(t, dnsidlog.LogEventKeyRotation, agent.Head.Type)
 		assert.Equal(t, uint64(1), agent.Head.Sequence)
@@ -1698,7 +1698,7 @@ func TestRotationRecovers(t *testing.T) {
 		assert.Len(t, left, 1)
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventKeyRotation}, queueTypes(t, j), "the row stays")
 		agent := s.agent(t)
-		assert.Equal(t, testkeys.Public(t, "ed25519-a"), agent.OperationalKey.Public(), "the old key")
+		assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), agent.OperationalKey.Thumbprint(), "the old key")
 		assert.Equal(t, dnsidlog.LogEventIssuance, agent.Head.Type)
 
 		left, err = s.r.ResumePending(ctx)
@@ -1744,7 +1744,7 @@ func TestRotationRecovers(t *testing.T) {
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventKeyRotation, dnsidlog.LogEventRevocation}, queueTypes(t, j))
 		agent := s.agent(t)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
-		assert.Equal(t, testkeys.Public(t, "ed25519-a"), agent.OperationalKey.Public(), "the old key until the rotation is in the log")
+		assert.Equal(t, testkeys.Thumbprint(t, "ed25519-a"), agent.OperationalKey.Thumbprint(), "the old key until the rotation is in the log")
 
 		l.broken = nil
 		left, err := s.r.ResumePending(ctx)
@@ -1753,12 +1753,12 @@ func TestRotationRecovers(t *testing.T) {
 		assert.Empty(t, queueOf(t, j))
 		agent = s.agent(t)
 		assert.Equal(t, dnsidlog.AgentStateRevoked, agent.State)
-		assert.Equal(t, testkeys.Public(t, "ed25519-c"), agent.OperationalKey.Public())
+		assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), agent.OperationalKey.Thumbprint())
 		require.NotNil(t, agent.Head)
 		assert.Equal(t, dnsidlog.LogEventRevocation, agent.Head.Type)
 		assert.Equal(t, uint64(2), agent.Head.Sequence)
 		assert.Equal(t, uint64(2), agent.Head.Index)
-		entity := dnsidcrypto.Thumbprint(s.r.EntityKey().Public())
+		entity := s.r.EntityKey().Thumbprint()
 		assert.Equal(t, dnsidcrypto.StateHash(recordFQDN, string(dnsidlog.AgentStateRevoked), entity, testkeys.Thumbprint(t, "ed25519-c")), agent.Head.StateHash, "REVOKED over the new key")
 		assert.Equal(t, []dnsidlog.LogEventType{dnsidlog.LogEventIssuance, dnsidlog.LogEventKeyRotation, dnsidlog.LogEventRevocation}, loggedTypes(t, l))
 
@@ -1828,7 +1828,7 @@ func TestResumeKeyRotationOnStart(t *testing.T) {
 	require.NotNil(t, agent.Head)
 	assert.Equal(t, dnsidlog.LogEventKeyRotation, agent.Head.Type)
 	assert.Equal(t, uint64(1), agent.Head.Index)
-	assert.Equal(t, testkeys.Public(t, "ed25519-c"), agent.OperationalKey.Public())
+	assert.Equal(t, testkeys.Thumbprint(t, "ed25519-c"), agent.OperationalKey.Thumbprint())
 }
 
 // hangingJournal is a journal whose first List signals started and waits
