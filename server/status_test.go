@@ -68,7 +68,7 @@ func TestStatusService(t *testing.T) {
 	} {
 		t.Run("PROVISIONING "+name, func(t *testing.T) {
 			resp, doc, members := fetchStatus(t, h, host, fqdn)
-			assert.Equal(t, statusMovingCacheControl, resp.Header.Get("Cache-Control"))
+			assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
 			assert.Equal(t, dnsid.AgentStateProvisioning, doc.State)
 			assert.True(t, doc.LastTransitionAt.Equal(t0), "lastTransitionAt is the transition into PROVISIONING")
 			assert.Equal(t, t0.Format(time.RFC3339), members["lastTransitionAt"], "RFC 3339")
@@ -100,6 +100,18 @@ func TestStatusService(t *testing.T) {
 		assert.True(t, doc.LastTransitionAt.Equal(t1), "lastTransitionAt moves with the transition")
 		assert.NotContains(t, members, "revocationReason")
 	})
+
+	retired := *agent
+	require.NoError(t, retired.Transition(dnsidlog.AgentStateRetired, t1))
+	require.NoError(t, store.UpdateAgent(t.Context(), &retired))
+
+	t.Run("RETIRED", func(t *testing.T) {
+		resp, doc, members := fetchStatus(t, h, "registry.example.com", fqdn)
+		assert.Equal(t, "public, max-age=300", resp.Header.Get("Cache-Control"))
+		assert.Equal(t, dnsid.AgentStateRetired, doc.State)
+		assert.NotContains(t, members, "revocationReason")
+	})
+	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 
 	t2 := t1.Add(time.Hour)
 	require.NoError(t, agent.Revoke("keyCompromise", t2))

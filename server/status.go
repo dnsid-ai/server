@@ -27,6 +27,8 @@ import (
 // The Cache-Control of an agent's status and operational key documents:
 // none while it is in motion, revalidated on every use while ACTIVE so a
 // revoke is seen at once, and five minutes once its state is terminal.
+// The five minutes is this server's choice: a terminal state never
+// changes, so the value bounds nothing a relying party relies on.
 const (
 	statusMovingCacheControl   = "no-store"
 	statusActiveCacheControl   = "no-cache"

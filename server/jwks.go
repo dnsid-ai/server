@@ -22,8 +22,9 @@ import (
 	"github.com/dnsid-ai/server/registry"
 )
 
-// entityKeyCacheControl lets a relying party cache the entity key
-// document for five minutes; an agent's key document follows its state.
+// entityKeyCacheControl lets a cache keep the entity key document for
+// five minutes, this server's own bound on how long a replaced entity key
+// is still seen. An agent's key document follows its state instead.
 const entityKeyCacheControl = "public, max-age=300"
 
 // jwks is a JWK Set document as the draft and RFC 7517 shape it: the
@@ -51,12 +52,13 @@ func (s *server) operationalKeyDocument(w http.ResponseWriter, r *http.Request) 
 		s.noDocument(w, r)
 		return
 	}
+	cacheControl := statusCacheControl(agent.State)
 	if agent.State == dnsidlog.AgentStateRevoked && r.Method == http.MethodGet {
-		w.Header().Set("Cache-Control", statusCacheControl(agent.State))
+		w.Header().Set("Cache-Control", cacheControl)
 		writeJSON(w, http.StatusGone, tombstone{Status: "revoked", Reason: agent.RevocationReason})
 		return
 	}
-	s.keyDocument(w, r, "operational", statusCacheControl(agent.State), agent.OperationalKey.PublicJWK)
+	s.keyDocument(w, r, "operational", cacheControl, agent.OperationalKey.PublicJWK)
 }
 
 // entityKeyDocument answers GET /.well-known/dnsid/entity.jwks with the
