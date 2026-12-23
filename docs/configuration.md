@@ -245,7 +245,7 @@ Every plugin takes two keys besides its own:
 | Key | Default | Meaning |
 |---|---|---|
 | `zones` | no extra zones | The zones the provider holds besides `zone`. |
-| `ttl` | `5m` | The TTL of every record the provider publishes, as a duration such as `10m`. A provider may refuse one below its service's minimum. A changed TTL reaches each agent's records when they are next written. |
+| `ttl` | `5m` | The TTL of every record the provider publishes, as a duration such as `10m`. A provider can refuse a TTL under its service's minimum. A changed TTL reaches each agent's records when they are next written. |
 
 | Plugin | Its own `config` keys | Default |
 |---|---|---|
