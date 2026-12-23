@@ -295,6 +295,9 @@ func (f *fake) refuse(domain string, in fakeRecord) string {
 	if !slices.Contains([]string{"A", "AAAA", "ANAME", "CNAME", "MX", "NS", "SRV", "TXT"}, in.Type) {
 		return "unknown type " + in.Type
 	}
+	if in.Type == "CNAME" && strings.HasSuffix(strings.TrimSuffix(in.Answer, "."), ".test") {
+		return "Answer must be a valid hostname for CNAME records."
+	}
 	for _, r := range f.domains[domain] {
 		if r.ID != in.ID && strings.EqualFold(r.Host, in.Host) && (r.Type == "CNAME" || in.Type == "CNAME") {
 			return "a CNAME cannot share a host with another record"

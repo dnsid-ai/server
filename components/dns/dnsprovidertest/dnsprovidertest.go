@@ -57,6 +57,10 @@ type Zones struct {
 // the zones it is given, such as memory and zonefile.
 var ExampleZones = Zones{Held: "agents.example.test", Other: "other.example.test"}
 
+// ingress is the CNAME target the cases publish, under a reserved domain
+// with a real top-level domain, since a hosted provider can refuse .test.
+const ingress = "ingress.example.com."
+
 // ttl is the TTL a provider with the default settings gives every record.
 const ttl = dns.DefaultTTL
 
@@ -314,7 +318,7 @@ func testPublish(t *testing.T, s *suite) {
 	s.publish(s.zone, s.alice, records)
 	s.holds(records)
 
-	cname := []registry.Record{txt("_dnsid."+s.carol, "v=1"), record(s.carol, "CNAME", "ingress.example.test.")}
+	cname := []registry.Record{txt("_dnsid."+s.carol, "v=1"), record(s.carol, "CNAME", ingress)}
 	s.publish(s.carolZone, s.carol, cname)
 	s.holds(cname)
 }
@@ -346,7 +350,7 @@ func testPublishFewer(t *testing.T, s *suite) {
 
 func testPublishChangesType(t *testing.T, s *suite) {
 	s.publish(s.zone, s.alice, agentRecords(s.alice, "1"))
-	changed := []registry.Record{txt("_dnsid."+s.alice, "v=2"), record(s.alice, "CNAME", "ingress.example.test.")}
+	changed := []registry.Record{txt("_dnsid."+s.alice, "v=2"), record(s.alice, "CNAME", ingress)}
 	s.publish(s.zone, s.alice, changed)
 	s.holds(changed)
 }
