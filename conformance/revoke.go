@@ -23,6 +23,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	dnsid "github.com/dnsid-ai/dnsid-go"
@@ -198,18 +199,24 @@ func (w *world) answersRevokedStatusDocument(want int, reason string) error {
 	return nil
 }
 
+// cacheDirectives is the last answer's Cache-Control as RFC 9111 reads
+// it: every field line, each directive trimmed and in lower case.
+func (w *world) cacheDirectives() (directives []string, got string) {
+	lines := w.header.Values("Cache-Control")
+	for _, line := range lines {
+		for _, d := range strings.Split(line, ",") {
+			directives = append(directives, strings.ToLower(strings.TrimSpace(d)))
+		}
+	}
+	return directives, strings.Join(lines, ", ")
+}
+
 // cacheableFor checks that the last answer lets a shared cache keep it
 // for the given number of seconds.
 func (w *world) cacheableFor(seconds int) error {
-	got := w.header.Get("Cache-Control")
-	directives := strings.Split(strings.ReplaceAll(got, " ", ""), ",")
+	directives, got := w.cacheDirectives()
 	want := fmt.Sprintf("max-age=%d", seconds)
-	var public, age bool
-	for _, d := range directives {
-		public = public || d == "public"
-		age = age || d == want
-	}
-	if !public || !age {
+	if !slices.Contains(directives, "public") || !slices.Contains(directives, want) {
 		return fmt.Errorf("%s returned Cache-Control %q, want public and %s", w.what, got, want)
 	}
 	return nil
@@ -218,13 +225,11 @@ func (w *world) cacheableFor(seconds int) error {
 // revalidatedOnUse checks that the last answer carries no-cache or
 // no-store, so no cache answers with it without asking the registry.
 func (w *world) revalidatedOnUse() error {
-	got := w.header.Get("Cache-Control")
-	for _, d := range strings.Split(strings.ReplaceAll(got, " ", ""), ",") {
-		if d == "no-cache" || d == "no-store" {
-			return nil
-		}
+	directives, got := w.cacheDirectives()
+	if !slices.Contains(directives, "no-cache") && !slices.Contains(directives, "no-store") {
+		return fmt.Errorf("%s returned Cache-Control %q, want no-cache or no-store", w.what, got)
 	}
-	return fmt.Errorf("%s returned Cache-Control %q, want no-cache or no-store", w.what, got)
+	return nil
 }
 
 // readStream verifies the agent's history in the stream its status names
