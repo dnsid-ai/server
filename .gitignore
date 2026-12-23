@@ -16,4 +16,7 @@ coverage.out
 go.work
 go.work.sum
 
+# Generated development tlog keys and configuration
+/dev/remote-tlog/state/
+
 .claude/

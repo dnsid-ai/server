@@ -1,6 +1,6 @@
 # Package map
 
-Three binaries, one direction of imports. Everything points at `registry`, and `registry` points at nothing of ours but `crypto`. The conformance runner, the generated `server/generated` package, `config` and `crypto` stand apart: nothing of ours points at the runner, the runner points at nothing of ours but `crypto`, and `server/generated`, `config` and `crypto` point at nothing of ours.
+Everything points at `registry`, and `registry` points at nothing of ours but `crypto`. The conformance runner, the generated `server/generated` package, `config` and `crypto` stand apart: nothing of ours points at the runner, the runner points at nothing of ours but `crypto`, and `server/generated`, `config` and `crypto` point at nothing of ours.
 
 ```
 server/

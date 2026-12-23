@@ -91,6 +91,8 @@ docker run --rm -p 127.0.0.1:8080:8080 \
 
 From source, pass `--config FILE` or set `DNSID_CONFIG`.
 
+For a separate HTTP tlog and witness from a sibling `../tlog` checkout, run `make up-remote CONFORMANCE=1`; see [the Compose instructions](docs/configuration.md#test-with-a-separate-tlog).
+
 ## Example
 
 The DNSid SDKs work with this server through their `/v2` registry clients. [`examples/sdk-lifecycle`](examples/sdk-lifecycle) takes an agent through its lifecycle with [dnsid-go](https://github.com/dnsid-ai/dnsid-go), [dnsid-py](https://github.com/dnsid-ai/dnsid-py) and [dnsid-ts](https://github.com/dnsid-ai/dnsid-ts): create its identity, verify it, revoke it, and see verification fail. The Go version's core, with error handling left out:
