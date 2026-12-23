@@ -21,7 +21,7 @@ go test ./components/dns/namecom -run TestLive -v
 | `DNSID_TEST_NAMECOM_TOKEN` | yes | The API token. Without it the test is skipped. |
 | `DNSID_TEST_NAMECOM_USERNAME` | yes | The account's username. |
 | `DNSID_TEST_NAMECOM_ZONE` | yes | The zone the contract publishes into. |
-| `DNSID_TEST_NAMECOM_DOMAIN` | no | The Name.com domain; defaults to the zone. |
+| `DNSID_TEST_NAMECOM_DOMAIN` | when the zone is under the domain | The Name.com domain; defaults to the zone. |
 | `DNSID_TEST_NAMECOM_OTHER_ZONE` | no | A second zone under the same domain, for the cases that use two. |
 | `DNSID_TEST_NAMECOM_URL` | no | The API's address; defaults to `https://api.name.com`. |
 

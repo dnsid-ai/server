@@ -245,6 +245,17 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
+// TestDomainAboveZone checks that a zone under a Name.com domain, with no
+// domain set, fails HasZone naming the domain rather than writing there.
+func TestDomainAboveZone(t *testing.T) {
+	f := newFake(t, "example.test")
+	p := open(t, f, "", zone)
+	_, err := p.HasZone(context.Background(), zone)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "example.test")
+	assert.NotContains(t, err.Error(), token)
+}
+
 // TestLive runs the contract against a real Name.com account, outside CI.
 // It is skipped unless DNSID_TEST_NAMECOM_TOKEN is set; see README.md.
 func TestLive(t *testing.T) {

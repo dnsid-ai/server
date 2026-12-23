@@ -117,7 +117,8 @@ func New(url, username, token, domain string, zones []string, ttl time.Duration)
 
 // HasZone implements registry.DNSProvider. A zone the provider was not
 // given is not held, and asks nothing; for one it was, Name.com is asked
-// whether the account has the domain.
+// whether the account has the domain, and a domain it holds only as a host
+// in another is an error.
 func (p *Provider) HasZone(ctx context.Context, zone string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -125,12 +126,21 @@ func (p *Provider) HasZone(ctx context.Context, zone string) (bool, error) {
 	if !p.zones[dns.Normalize(zone)] {
 		return false, nil
 	}
-	err := p.do(ctx, http.MethodGet, p.domainPath(), nil, nil)
+	var out struct {
+		DomainName string `json:"domainName"`
+	}
+	err := p.do(ctx, http.MethodGet, p.domainPath(), nil, &out)
 	var api *apiError
 	if errors.As(err, &api) && api.status == http.StatusNotFound {
 		return false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return false, err
+	}
+	if got := dns.Normalize(out.DomainName); got != p.domain {
+		return false, fmt.Errorf("namecom: %s is a host in the Name.com domain %s; set domain to %s", p.domain, got, got)
+	}
+	return true, nil
 }
 
 // Publish implements registry.DNSProvider. It changes only the records

@@ -167,6 +167,17 @@ func answer(w http.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
+// resolve is the domain held at or above name, as Name.com answers a
+// path naming a host in a domain for the domain itself.
+func (f *fake) resolve(name string) string {
+	for d := range f.domains {
+		if name == d || strings.HasSuffix(name, "."+d) {
+			return d
+		}
+	}
+	return name
+}
+
 func notFound(w http.ResponseWriter) {
 	answer(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
 }
@@ -174,7 +185,7 @@ func notFound(w http.ResponseWriter) {
 func (f *fake) getDomain(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	domain := r.PathValue("domain")
+	domain := f.resolve(r.PathValue("domain"))
 	if _, ok := f.domains[domain]; !ok {
 		notFound(w)
 		return
@@ -185,7 +196,7 @@ func (f *fake) getDomain(w http.ResponseWriter, r *http.Request) {
 func (f *fake) listRecords(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	records, ok := f.domains[r.PathValue("domain")]
+	records, ok := f.domains[f.resolve(r.PathValue("domain"))]
 	if !ok {
 		notFound(w)
 		return
@@ -206,7 +217,7 @@ func (f *fake) listRecords(w http.ResponseWriter, r *http.Request) {
 func (f *fake) createRecord(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	domain := r.PathValue("domain")
+	domain := f.resolve(r.PathValue("domain"))
 	if _, ok := f.domains[domain]; !ok {
 		notFound(w)
 		return
@@ -231,7 +242,7 @@ func (f *fake) createRecord(w http.ResponseWriter, r *http.Request) {
 func (f *fake) updateRecord(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	domain := r.PathValue("domain")
+	domain := f.resolve(r.PathValue("domain"))
 	i := f.find(domain, r.PathValue("id"))
 	if i < 0 {
 		notFound(w)
@@ -255,7 +266,7 @@ func (f *fake) updateRecord(w http.ResponseWriter, r *http.Request) {
 func (f *fake) deleteRecord(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	domain := r.PathValue("domain")
+	domain := f.resolve(r.PathValue("domain"))
 	i := f.find(domain, r.PathValue("id"))
 	if i < 0 {
 		notFound(w)
