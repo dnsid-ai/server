@@ -904,6 +904,24 @@ func TestServeRejectsUnknownDNSField(t *testing.T) {
 	assert.Contains(t, err.Error(), "field zoens not found")
 }
 
+// TestServeRejectsNegativeDNSTTL: a negative ttl in either local plugin's
+// block fails the start, naming the TTL.
+func TestServeRejectsNegativeDNSTTL(t *testing.T) {
+	for _, name := range []string{"memory", "zonefile"} {
+		file := localProfile()
+		file.DNS = config.Plugin{Name: name, Config: map[string]any{"ttl": "-1m", "dir": t.TempDir()}}
+		if name == "memory" {
+			delete(file.DNS.Config, "dir")
+		}
+		// An ended context stops a start the check misses, rather than serving.
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := serve(ctx, file, true)
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "-1m0s is negative", name)
+	}
+}
+
 // emptyProvider holds no zone at all.
 type emptyProvider struct{ registry.DNSProvider }
 
