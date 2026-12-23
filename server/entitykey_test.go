@@ -109,7 +109,7 @@ func TestEntityKeyDocument(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			resp, key := fetchEntityJWKS(t, h, host)
 			assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
-			assert.Equal(t, keyDocumentCacheControl, resp.Header.Get("Cache-Control"))
+			assert.Equal(t, "public, max-age=300", resp.Header.Get("Cache-Control"))
 			assert.Equal(t, thumbprint, key.Kid())
 			assert.Equal(t, dnsid.JoseAlgEdDSA, key.Alg())
 			assert.Equal(t, testkeys.Public(t, "ed25519-a"), testPublicOf(t, key))

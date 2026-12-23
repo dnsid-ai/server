@@ -54,7 +54,8 @@ func fetchStatus(t *testing.T, h http.Handler, host, fqdn string) (*http.Respons
 // TestStatusService is the done-when check of step 4.5 on the server
 // side: the document at the status document path names the agent's spec
 // state and its last transition, carries the reason only once the agent
-// is REVOKED, and is cacheable once the agent is settled.
+// is REVOKED, is revalidated on every use while ACTIVE and is cacheable
+// once the agent is RETIRED or REVOKED.
 func TestStatusService(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
@@ -94,7 +95,7 @@ func TestStatusService(t *testing.T) {
 
 	t.Run("ACTIVE", func(t *testing.T) {
 		resp, doc, members := fetchStatus(t, h, "registry.example.com", fqdn)
-		assert.Equal(t, statusSettledCacheControl, resp.Header.Get("Cache-Control"))
+		assert.Equal(t, "no-cache", resp.Header.Get("Cache-Control"), "a revoke is seen at once")
 		assert.Equal(t, dnsid.AgentStateActive, doc.State)
 		assert.True(t, doc.LastTransitionAt.Equal(t1), "lastTransitionAt moves with the transition")
 		assert.NotContains(t, members, "revocationReason")
@@ -106,7 +107,7 @@ func TestStatusService(t *testing.T) {
 
 	t.Run("REVOKED", func(t *testing.T) {
 		resp, doc, members := fetchStatus(t, h, "registry.example.com", fqdn)
-		assert.Equal(t, statusSettledCacheControl, resp.Header.Get("Cache-Control"))
+		assert.Equal(t, "public, max-age=300", resp.Header.Get("Cache-Control"))
 		assert.Equal(t, dnsid.AgentStateRevoked, doc.State)
 		assert.True(t, doc.LastTransitionAt.Equal(t2))
 		assert.Equal(t, "keyCompromise", doc.RevocationReason, "the reason is the stored one")
@@ -124,15 +125,15 @@ func TestStatusService(t *testing.T) {
 }
 
 // TestStatusServiceCacheControl pins the rule by state: no-store while
-// the agent is in motion, five minutes once it is settled.
+// the agent is in motion, no-cache while ACTIVE, five minutes once terminal.
 func TestStatusServiceCacheControl(t *testing.T) {
 	for state, want := range map[dnsidlog.AgentState]string{
-		dnsidlog.AgentStatePending:      statusMovingCacheControl,
-		dnsidlog.AgentStateProvisioning: statusMovingCacheControl,
-		dnsidlog.AgentStateVerifying:    statusMovingCacheControl,
-		dnsidlog.AgentStateActive:       statusSettledCacheControl,
-		dnsidlog.AgentStateRetired:      statusSettledCacheControl,
-		dnsidlog.AgentStateRevoked:      statusSettledCacheControl,
+		dnsidlog.AgentStatePending:      "no-store",
+		dnsidlog.AgentStateProvisioning: "no-store",
+		dnsidlog.AgentStateVerifying:    "no-store",
+		dnsidlog.AgentStateActive:       "no-cache",
+		dnsidlog.AgentStateRetired:      "public, max-age=300",
+		dnsidlog.AgentStateRevoked:      "public, max-age=300",
 	} {
 		assert.Equal(t, want, statusCacheControl(state), string(state))
 	}

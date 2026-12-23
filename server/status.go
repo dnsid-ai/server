@@ -24,11 +24,13 @@ import (
 	"github.com/dnsid-ai/server/registry"
 )
 
-// The Cache-Control a relying party gets with the status document: none
-// while the agent is in motion, five minutes once it is settled.
+// The Cache-Control of an agent's status and operational key documents:
+// none while it is in motion, revalidated on every use while ACTIVE so a
+// revoke is seen at once, and five minutes once its state is terminal.
 const (
-	statusMovingCacheControl  = "no-store"
-	statusSettledCacheControl = "public, max-age=300"
+	statusMovingCacheControl   = "no-store"
+	statusActiveCacheControl   = "no-cache"
+	statusTerminalCacheControl = "public, max-age=300"
 )
 
 // statusDocument is the su document as dnsid-go's AgentStatus reads it:
@@ -75,12 +77,14 @@ func (s *server) statusService(w http.ResponseWriter, r *http.Request) {
 }
 
 // statusCacheControl is the Cache-Control for an agent in state: no-store
-// while a transition is expected (PENDING, PROVISIONING, VERIFYING) and
-// cacheable for five minutes once it is settled (ACTIVE, RETIRED, REVOKED).
+// while a transition is expected (PENDING, PROVISIONING, VERIFYING),
+// no-cache while ACTIVE and five minutes once RETIRED or REVOKED.
 func statusCacheControl(state dnsidlog.AgentState) string {
 	switch state {
-	case dnsidlog.AgentStateActive, dnsidlog.AgentStateRetired, dnsidlog.AgentStateRevoked:
-		return statusSettledCacheControl
+	case dnsidlog.AgentStateActive:
+		return statusActiveCacheControl
+	case dnsidlog.AgentStateRetired, dnsidlog.AgentStateRevoked:
+		return statusTerminalCacheControl
 	default:
 		return statusMovingCacheControl
 	}

@@ -89,7 +89,7 @@ func TestOperationalKeyDocument(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			resp, key, members := fetchJWKS(t, h, host)
 			assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
-			assert.Equal(t, keyDocumentCacheControl, resp.Header.Get("Cache-Control"))
+			assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"), "PROVISIONING")
 			assert.Equal(t, sentMembers["kid"], members["kid"], "a kid the agent sent is kept")
 			assert.Equal(t, sentMembers["kid"], key.Kid())
 			assert.Equal(t, "EdDSA", members["alg"])
@@ -144,9 +144,9 @@ func TestOperationalKeyDocumentCompletesKey(t *testing.T) {
 }
 
 // TestOperationalKeyDocumentByState checks the key is served in
-// PROVISIONING, ACTIVE and RETIRED, and that a REVOKED agent's document
-// is a 410 tombstone in JSON naming the specification's reason,
-// cacheable for five minutes as the key was.
+// PROVISIONING, ACTIVE and RETIRED with the status document's
+// Cache-Control, and that a REVOKED agent's document is a 410 tombstone
+// in JSON naming the specification's reason, cacheable for five minutes.
 func TestOperationalKeyDocumentByState(t *testing.T) {
 	r, store := newRegistry(t, "agents.example.test", "")
 	h := New(Deps{Authenticator: anonymous, Registry: r})
@@ -155,18 +155,21 @@ func TestOperationalKeyDocumentByState(t *testing.T) {
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	const fqdn = "alice.agents.example.test"
 
-	fetchJWKS(t, h, fqdn) // PROVISIONING
+	resp, _, _ = fetchJWKS(t, h, fqdn)
+	assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"), "PROVISIONING")
 
 	agent, err := store.GetAgent(t.Context(), fqdn)
 	require.NoError(t, err)
 	require.NoError(t, agent.Transition(dnsidlog.AgentStateActive, t0))
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
-	fetchJWKS(t, h, fqdn) // ACTIVE
+	resp, _, _ = fetchJWKS(t, h, fqdn)
+	assert.Equal(t, "no-cache", resp.Header.Get("Cache-Control"), "ACTIVE: a revoke is seen at once")
 
 	retired := *agent
 	require.NoError(t, retired.Transition(dnsidlog.AgentStateRetired, t0))
 	require.NoError(t, store.UpdateAgent(t.Context(), &retired))
-	fetchJWKS(t, h, fqdn) // RETIRED: the key stays for historical verification
+	resp, _, _ = fetchJWKS(t, h, fqdn) // RETIRED: the key stays for historical verification
+	assert.Equal(t, "public, max-age=300", resp.Header.Get("Cache-Control"), "RETIRED")
 	require.NoError(t, store.UpdateAgent(t.Context(), agent))
 
 	require.NoError(t, agent.Revoke("keyCompromise", t0))
