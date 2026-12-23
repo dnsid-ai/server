@@ -81,7 +81,7 @@ func newWithDefaults(t *testing.T, store registry.Store, opts registry.Options) 
 		opts.Signer = s
 	}
 	if opts.DNSProvider == nil {
-		opts.DNSProvider = dnsmemory.New(opts.Zone)
+		opts.DNSProvider = dnsmemory.New(0, opts.Zone)
 	}
 	if opts.TransparencyLog == nil {
 		opts.TransparencyLog = openLog(t)
@@ -121,13 +121,13 @@ func TestNew(t *testing.T) {
 	assert.ErrorContains(t, err, "entity")
 	_, err = newWithDefaults(t, nil, registry.Options{Zone: "agents.example.test"})
 	assert.ErrorContains(t, err, "store is required")
-	_, err = registry.New(store, registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New("agents.example.test")})
+	_, err = registry.New(store, registry.Options{Zone: "agents.example.test", DNSProvider: dnsmemory.New(0, "agents.example.test")})
 	assert.ErrorContains(t, err, "signer is required")
 	signer, err := signermemory.New()
 	require.NoError(t, err)
 	_, err = registry.New(store, registry.Options{Zone: "agents.example.test", Signer: signer})
 	assert.ErrorContains(t, err, "DNS provider is required")
-	_, err = registry.New(store, registry.Options{Zone: "agents.example.test", Signer: signer, DNSProvider: dnsmemory.New("agents.example.test")})
+	_, err = registry.New(store, registry.Options{Zone: "agents.example.test", Signer: signer, DNSProvider: dnsmemory.New(0, "agents.example.test")})
 	assert.ErrorContains(t, err, "transparency log is required")
 }
 
@@ -416,7 +416,7 @@ func (p *countingProvider) calls() []string {
 // own apex.
 func TestCreateZoneWalk(t *testing.T) {
 	store := memoryStore(t)
-	provider := &countingProvider{Provider: dnsmemory.New("agents.example.test", "er.agents.example.test", "other.example.test")}
+	provider := &countingProvider{Provider: dnsmemory.New(0, "agents.example.test", "er.agents.example.test", "other.example.test")}
 	// An IP literal as the external URL's host, so an apex gets an A record.
 	r := newRegistry(t, store, registry.Options{ExternalURL: "https://192.0.2.1", DNSProvider: provider})
 	key, _ := publicJWK(t)
@@ -457,7 +457,7 @@ func TestCreateZoneWalk(t *testing.T) {
 // under either is an ordinary agent.
 func TestCreateRefusesReservedNames(t *testing.T) {
 	store := memoryStore(t)
-	provider := dnsmemory.New("agents.example.test", "example.test", "registry.example.test")
+	provider := dnsmemory.New(0, "agents.example.test", "example.test", "registry.example.test")
 	r := newRegistry(t, store, registry.Options{Entity: "Example.Test.", ExternalURL: "https://Registry.Example.Test:8443/", DNSProvider: provider})
 	key, _ := publicJWK(t)
 
@@ -487,7 +487,7 @@ func TestCreateRefusesReservedNames(t *testing.T) {
 // test makes agent.example.test a name and one holding nothing above
 // example.co.uk is asked about co.uk and uk before the name is refused.
 func TestCreateZoneWalkReachesTheTopLevel(t *testing.T) {
-	provider := &countingProvider{Provider: dnsmemory.New("test")}
+	provider := &countingProvider{Provider: dnsmemory.New(0, "test")}
 	r := newRegistry(t, memoryStore(t), registry.Options{Zone: "test", DNSProvider: provider})
 	key, _ := publicJWK(t)
 
@@ -504,7 +504,7 @@ func TestCreateZoneWalkReachesTheTopLevel(t *testing.T) {
 // short time, positive and negative, so a second create under the same
 // zone asks nothing until the entry expires.
 func TestCreateCachesZoneAnswers(t *testing.T) {
-	provider := &countingProvider{Provider: dnsmemory.New("agents.example.test", "other.example.test")}
+	provider := &countingProvider{Provider: dnsmemory.New(0, "agents.example.test", "other.example.test")}
 	r := newRegistry(t, memoryStore(t), registry.Options{DNSProvider: provider})
 	key, _ := publicJWK(t)
 
@@ -524,7 +524,7 @@ func TestCreateCachesZoneAnswers(t *testing.T) {
 	t.Run("the TTL is a setting", func(t *testing.T) {
 		// Under a millisecond an entry is gone by the next lookup, so the
 		// same refusal twice walks the provider twice.
-		provider := &countingProvider{Provider: dnsmemory.New("agents.example.test")}
+		provider := &countingProvider{Provider: dnsmemory.New(0, "agents.example.test")}
 		r := newRegistry(t, memoryStore(t), registry.Options{DNSProvider: provider, ZoneCacheTTL: time.Nanosecond})
 		for range 2 {
 			_, err := r.Create(context.Background(), registry.CreateRequest{FQDN: "agent.other.example.test", OperationalKey: key})

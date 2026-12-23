@@ -12,18 +12,36 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package dns holds what every DNS provider plugin shares: the name
-// normalisation and the check of an agent's record set. Each plugin is a
-// package below it, as memory and zonefile are.
+// Package dns holds what every DNS provider plugin shares: the settings
+// every dns block takes, the name normalisation and the check of an
+// agent's record set. Each plugin is a package below it, as memory and
+// zonefile are.
 package dns
 
 import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/dnsid-ai/server/registry"
 )
+
+// Config is the part of a dns block every plugin takes. A plugin's own
+// Config embeds it with the yaml tag ",inline".
+type Config struct {
+	// Zones are the zones the provider holds besides the configured zone,
+	// which is always held.
+	Zones []string `yaml:"zones"`
+	// TTL is the TTL of every record the provider publishes. Zero means
+	// DefaultTTL.
+	TTL time.Duration `yaml:"ttl"`
+}
+
+// DefaultTTL is the TTL of a published record when the dns block names
+// none: five minutes, which bounds how long a resolver serves a record the
+// registry has since changed or withdrawn.
+const DefaultTTL = 5 * time.Minute
 
 // Normalize lower-cases a DNS name and drops its trailing dot. It checks
 // nothing: a record's owner can carry a label, such as _dnsid, that a

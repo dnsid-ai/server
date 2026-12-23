@@ -18,12 +18,14 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/dnsid-ai/server/components/dns"
 	"github.com/dnsid-ai/server/registry"
@@ -32,9 +34,7 @@ import (
 // Config is the memory plugin's dns block of the configuration file
 // (ADR 0003). The composition root decodes the block into it.
 type Config struct {
-	// Zones are the zones the provider holds besides the configured zone,
-	// which is always held.
-	Zones []string `yaml:"zones"`
+	dns.Config `yaml:",inline"`
 }
 
 // Provider is the registry.DNSProvider of the local profile and of
@@ -42,6 +42,8 @@ type Config struct {
 // into them, kept in memory where nothing resolves them. It is safe for
 // concurrent use.
 type Provider struct {
+	ttl time.Duration
+
 	mu    sync.RWMutex
 	zones map[string]struct{}
 	// agents holds each agent's records by zone, then by agent name.
@@ -50,9 +52,11 @@ type Provider struct {
 	names map[string][]registry.Record
 }
 
-// New returns a provider holding the given zones and no records.
-func New(zones ...string) *Provider {
+// New returns a provider holding the given zones and no records, which
+// publishes every record with ttl; zero means dns.DefaultTTL.
+func New(ttl time.Duration, zones ...string) *Provider {
 	p := &Provider{
+		ttl:    cmp.Or(ttl, dns.DefaultTTL),
 		zones:  make(map[string]struct{}, len(zones)),
 		agents: make(map[string]map[string][]registry.Record),
 		names:  make(map[string][]registry.Record),
@@ -97,6 +101,9 @@ func (p *Provider) Publish(ctx context.Context, zone, fqdn string, records []reg
 	defer p.mu.Unlock()
 	if _, ok := p.zones[zone]; !ok {
 		return fmt.Errorf("%w: %s", registry.ErrZoneNotHeld, zone)
+	}
+	for i := range records {
+		records[i].TTL = p.ttl
 	}
 	p.unset(zone, fqdn)
 	p.set(zone, fqdn, records)

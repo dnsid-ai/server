@@ -40,7 +40,7 @@ func txt(name, value string) registry.Record {
 
 func open(t *testing.T, dir string, zones ...string) *zonefile.Provider {
 	t.Helper()
-	p, err := zonefile.Open(dir, zones, "")
+	p, err := zonefile.Open(dir, zones, "", 0)
 	require.NoError(t, err)
 	return p
 }
@@ -107,17 +107,19 @@ func TestOpenCreatesTheZones(t *testing.T) {
 	})
 
 	t.Run("the nameserver can be named", func(t *testing.T) {
-		q, err := zonefile.Open(t.TempDir(), []string{zone}, "ns1.example.test")
+		q, err := zonefile.Open(t.TempDir(), []string{zone}, "ns1.example.test", 0)
 		require.NoError(t, err)
 		rrs := parse(t, q, zone)
 		assert.Equal(t, "ns1.example.test.", ofType(rrs, zone, dns.TypeSOA)[0].(*dns.SOA).Ns)
 		assert.Equal(t, "ns1.example.test.", ofType(rrs, zone, dns.TypeNS)[0].(*dns.NS).Ns)
 	})
 
-	_, err := zonefile.Open("", []string{zone}, "")
+	_, err := zonefile.Open("", []string{zone}, "", 0)
 	assert.Error(t, err, "a directory is required")
-	_, err = zonefile.Open(t.TempDir(), []string{""}, "")
+	_, err = zonefile.Open(t.TempDir(), []string{""}, "", 0)
 	assert.Error(t, err, "an empty zone is refused")
+	_, err = zonefile.Open(t.TempDir(), []string{zone}, "", -time.Second)
+	assert.Error(t, err, "a negative TTL is refused")
 }
 
 func TestContract(t *testing.T) {
@@ -126,8 +128,9 @@ func TestContract(t *testing.T) {
 	})
 }
 
-// TestFileFormat: the records as a nameserver parses them, and the serial
-// advancing on every write but a remove of nothing.
+// TestFileFormat: the records as a nameserver parses them, each with the
+// provider's TTL, and the serial advancing on every write but a remove of
+// nothing.
 func TestFileFormat(t *testing.T) {
 	ctx := context.Background()
 	p := open(t, t.TempDir(), zone)
@@ -147,13 +150,13 @@ func TestFileFormat(t *testing.T) {
 	txts := ofType(rrs, "_dnsid."+fqdn, dns.TypeTXT)
 	require.Len(t, txts, 1)
 	assert.Equal(t, []string{long[:255], long[255:]}, txts[0].(*dns.TXT).Txt, "a long value is split into character-strings")
-	assert.Equal(t, uint32(60), txts[0].Header().Ttl)
+	assert.Equal(t, uint32(300), txts[0].Header().Ttl, "the provider's TTL replaces the record's")
 	as := ofType(rrs, fqdn, dns.TypeA)
 	require.Len(t, as, 1)
-	assert.Equal(t, uint32(2), as[0].Header().Ttl, "a TTL is rounded up to whole seconds")
+	assert.Equal(t, uint32(300), as[0].Header().Ttl)
 	cnames := ofType(rrs, "www."+fqdn, dns.TypeCNAME)
 	require.Len(t, cnames, 1)
-	assert.Equal(t, uint32(zonefile.DefaultTTL/time.Second), cnames[0].Header().Ttl, "a record with no TTL gets the default")
+	assert.Equal(t, uint32(300), cnames[0].Header().Ttl, "a record with no TTL gets the provider's")
 
 	require.NoError(t, p.Publish(ctx, zone, fqdn, first))
 	assert.Equal(t, uint32(3), serial(t, parse(t, p, zone)), "every publish writes, unchanged records included")
@@ -164,6 +167,18 @@ func TestFileFormat(t *testing.T) {
 	assert.Len(t, rrs, 2, "only the SOA and NS remain")
 	require.NoError(t, p.Remove(ctx, zone, fqdn))
 	assert.Equal(t, uint32(4), serial(t, parse(t, p, zone)), "a second remove writes nothing")
+
+	t.Run("a TTL is rounded up to whole seconds", func(t *testing.T) {
+		q, err := zonefile.Open(t.TempDir(), []string{zone}, "", 1500*time.Millisecond)
+		require.NoError(t, err)
+		require.NoError(t, q.Publish(ctx, zone, fqdn, first))
+		as := ofType(parse(t, q, zone), fqdn, dns.TypeA)
+		require.Len(t, as, 1)
+		assert.Equal(t, uint32(2), as[0].Header().Ttl)
+		body, err := os.ReadFile(q.Path(zone))
+		require.NoError(t, err)
+		assert.Contains(t, string(body), "$TTL 2\n")
+	})
 }
 
 // TestApexRecords: an agent with the zone's own name has its records

@@ -78,8 +78,9 @@ server/
 │   │   └── memory/          registry.EntitySigner over a key generated at
 │   │                        start, for the local profile alone; in no
 │   │                        table, so no file selects it
-│   ├── dns/                 what every DNS provider plugin shares: name
-│   │   │                    normalisation and the record-set check
+│   ├── dns/                 what every DNS provider plugin shares: the
+│   │   │                    zones and TTL settings, name normalisation
+│   │   │                    and the record-set check
 │   │   ├── dnsprovidertest/ the DNSProvider contract: Run drives any
 │   │   │                    provider and reads its records back
 │   │   ├── memory/          registry.DNSProvider holding zones and records

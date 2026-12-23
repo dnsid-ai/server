@@ -26,8 +26,8 @@ var ErrZoneNotHeld = errors.New("registry: zone not held by the DNS provider")
 
 // Record is one resource record the registry publishes for an agent: the
 // owner name, the type as DNS spells it (TXT, A, CNAME), the TTL and the
-// value in presentation form. A zero TTL leaves the choice to whatever
-// serves the record.
+// value in presentation form. A zero TTL leaves the choice to the
+// provider, which may also replace a TTL it is given.
 type Record struct {
 	Name  string
 	Type  string

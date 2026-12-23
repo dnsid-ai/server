@@ -25,7 +25,6 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -58,13 +57,18 @@ type Zones struct {
 // the zones it is given, such as memory and zonefile.
 var ExampleZones = Zones{Held: "agents.example.test", Other: "other.example.test"}
 
-// ttl is the TTL the registry gives every record it publishes.
-const ttl = registry.RecordTTL * time.Second
+// ingress is the CNAME target the cases publish, under a reserved domain
+// with a real top-level domain, since a hosted provider can refuse .test.
+const ingress = "ingress.example.com."
 
-// Run runs the suite against the providers newProvider returns, passing it
-// the zones to hold. Each case names its agents afresh and removes what it
-// published when it ends, so a run against a real account leaves the zones
-// as it found them, and newProvider may return the same provider each time.
+// ttl is the TTL a provider with the default settings gives every record.
+const ttl = dns.DefaultTTL
+
+// Run runs the suite against the providers newProvider returns, each with
+// the default TTL, passing it the zones to hold. Each case names its agents
+// afresh and removes what it published when it ends, so a run against a
+// real account leaves the zones as it found them, and newProvider may
+// return the same provider each time.
 func Run(t *testing.T, zones Zones, newProvider func(t *testing.T, zones ...string) Provider) {
 	t.Helper()
 	require.NotEmpty(t, zones.Held, "dnsprovidertest: Zones.Held is required")
@@ -150,8 +154,9 @@ func respell(name string) string {
 	return strings.ToUpper(name) + "."
 }
 
+// record has no TTL, as the registry publishes it; the provider sets one.
 func record(name, rrtype, value string) registry.Record {
-	return registry.Record{Name: name, Type: rrtype, TTL: ttl, Value: value}
+	return registry.Record{Name: name, Type: rrtype, Value: value}
 }
 
 func txt(name, value string) registry.Record {
@@ -184,12 +189,17 @@ func normalised(records []registry.Record) []registry.Record {
 	return out
 }
 
-// recordsAt asserts that the records at name are exactly want, in any order.
+// recordsAt asserts that the records at name are exactly want, in any
+// order, each with the default TTL.
 func (s *suite) recordsAt(name string, want ...registry.Record) {
 	s.t.Helper()
 	got, err := s.p.Lookup(context.Background(), name)
 	require.NoErrorf(s.t, err, "Lookup(%s)", name)
-	assert.ElementsMatchf(s.t, normalised(want), normalised(got), "the records at %s", name)
+	want = normalised(want)
+	for i := range want {
+		want[i].TTL = ttl
+	}
+	assert.ElementsMatchf(s.t, want, normalised(got), "the records at %s", name)
 }
 
 // holds asserts that the agent's record set is exactly records, each read
@@ -308,7 +318,7 @@ func testPublish(t *testing.T, s *suite) {
 	s.publish(s.zone, s.alice, records)
 	s.holds(records)
 
-	cname := []registry.Record{txt("_dnsid."+s.carol, "v=1"), record(s.carol, "CNAME", "ingress.example.test.")}
+	cname := []registry.Record{txt("_dnsid."+s.carol, "v=1"), record(s.carol, "CNAME", ingress)}
 	s.publish(s.carolZone, s.carol, cname)
 	s.holds(cname)
 }
@@ -340,7 +350,7 @@ func testPublishFewer(t *testing.T, s *suite) {
 
 func testPublishChangesType(t *testing.T, s *suite) {
 	s.publish(s.zone, s.alice, agentRecords(s.alice, "1"))
-	changed := []registry.Record{txt("_dnsid."+s.alice, "v=2"), record(s.alice, "CNAME", "ingress.example.test.")}
+	changed := []registry.Record{txt("_dnsid."+s.alice, "v=2"), record(s.alice, "CNAME", ingress)}
 	s.publish(s.zone, s.alice, changed)
 	s.holds(changed)
 }

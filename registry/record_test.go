@@ -218,7 +218,6 @@ func TestNewRequiresKey(t *testing.T) {
 	_, err := newWithDefaults(t, memoryStore(t), registry.Options{Zone: "agents.example.test", Signer: noKeySigner{}})
 	assert.ErrorContains(t, err, "serves no key")
 	assert.Equal(t, "_dnsid.alice.agents.example.test.", registry.RecordName("alice.agents.example.test"))
-	assert.Equal(t, 300, registry.RecordTTL)
 }
 
 // TestNewRequiresEd25519 checks that New refuses a signer serving an ES256
