@@ -57,7 +57,8 @@ type Config struct {
 }
 
 // negativeTTL is the SOA's minimum, how long a resolver may cache that a
-// name has no records.
+// name has no records: a minute, so a name looked up before its agent is
+// published resolves within a minute of the publish.
 const negativeTTL = 60
 
 // apexTTL is the TTL of the SOA and NS records the provider writes.

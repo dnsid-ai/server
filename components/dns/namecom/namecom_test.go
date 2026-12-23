@@ -280,9 +280,9 @@ func TestLive(t *testing.T) {
 func TestCNAMETarget(t *testing.T) {
 	ctx := context.Background()
 	f := newFake(t, zone)
-	f.add(zone, "alice", "CNAME", "ingress.example.test")
+	f.add(zone, "alice", "CNAME", "ingress.example.com")
 	p := open(t, f, "", zone)
 	f.reset()
-	require.NoError(t, p.Publish(ctx, zone, fqdn, []registry.Record{{Name: fqdn, Type: "CNAME", Value: "ingress.example.test."}}))
+	require.NoError(t, p.Publish(ctx, zone, fqdn, []registry.Record{{Name: fqdn, Type: "CNAME", Value: "ingress.example.com."}}))
 	assert.Equal(t, map[string]int{"GET records": 1}, f.counts())
 }

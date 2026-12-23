@@ -286,14 +286,17 @@ func (f *fake) find(domain, id string) int {
 }
 
 // refuse is Name.com's reason to refuse the record in the domain, or
-// empty: a TTL under 300, an unknown type, or a CNAME beside another
-// record at the same host. A record with an ID replaces that record.
+// empty: a TTL under 300, an unknown type, a TXT over 512 bytes, a CNAME
+// target under .test, or a CNAME beside another record at the same host. A record with an ID replaces that record.
 func (f *fake) refuse(domain string, in fakeRecord) string {
 	if in.TTL < 300 {
 		return fmt.Sprintf("ttl %d is below the minimum of 300", in.TTL)
 	}
 	if !slices.Contains([]string{"A", "AAAA", "ANAME", "CNAME", "MX", "NS", "SRV", "TXT"}, in.Type) {
 		return "unknown type " + in.Type
+	}
+	if in.Type == "TXT" && len(in.Answer) > 512 {
+		return "Parameter Value Error - Txt Record Too Large"
 	}
 	if in.Type == "CNAME" && strings.HasSuffix(strings.TrimSuffix(in.Answer, "."), ".test") {
 		return "Answer must be a valid hostname for CNAME records."
