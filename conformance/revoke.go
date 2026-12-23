@@ -215,6 +215,18 @@ func (w *world) cacheableFor(seconds int) error {
 	return nil
 }
 
+// revalidatedOnUse checks that the last answer carries no-cache or
+// no-store, so no cache answers with it without asking the registry.
+func (w *world) revalidatedOnUse() error {
+	got := w.header.Get("Cache-Control")
+	for _, d := range strings.Split(strings.ReplaceAll(got, " ", ""), ",") {
+		if d == "no-cache" || d == "no-store" {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s returned Cache-Control %q, want no-cache or no-store", w.what, got)
+}
+
 // readStream verifies the agent's history in the stream its status names
 // through dnsid-go's client, which checks each entry's inclusion proof,
 // signatures and chain. A tile that cannot be fetched ends the step; a

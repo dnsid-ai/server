@@ -4,7 +4,8 @@ Feature: agent-jwks
   _dnsid record names, and the agent's operator hosts nothing. The
   agent's status reports the operational key URL. The document there is
   a JWKS with exactly one current key, carrying kid and alg as the draft
-  requires.
+  requires. No cache may reuse an ACTIVE agent's document without asking
+  the registry, so a revoke is seen at once.
 
   A DNS name is the same in any case and with or without its trailing
   dot, and a Host header can carry a port, so the document is served
@@ -44,3 +45,11 @@ Feature: agent-jwks
       | with a trailing dot | {name}.    | 200    |
       | an IP literal       | 127.0.0.1  | 404    |
       | the zone apex       | {zone}     | 404    |
+
+  @jwks-active
+  Scenario: an active agent's key document is fetched fresh, so a revoke is seen at once
+    Given it has registered a managed agent with that key
+    And it has activated that agent through its ISSUANCE entry
+    When it fetches the operational key document its status names
+    Then the registry answers 200 with a JWKS holding exactly the key it registered
+    And no cache may reuse the answer without asking the registry

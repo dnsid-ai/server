@@ -205,6 +205,7 @@ func Steps(sc *godog.ScenarioContext) {
 	sc.Then(`^the registry answers (\d+) with a tombstone naming the reason (\S+)$`, w.answersTombstone)
 	sc.Then(`^the registry answers (\d+) with a status document in state REVOKED for the reason (\S+)$`, w.answersRevokedStatusDocument)
 	sc.Then(`^the answer may be cached for (\d+) seconds$`, w.cacheableFor)
+	sc.Then(`^no cache may reuse the answer without asking the registry$`, w.revalidatedOnUse)
 	sc.Then(`^it holds a REVOCATION entry for the agent after its ISSUANCE, with an inclusion proof the policy accepts and the reason (\S+)$`, w.holdsRevocationEntry)
 	sc.Then(`^the stream its status names holds no entry for that agent$`, w.streamHoldsNoEntry)
 	sc.Then(`^the stream its status names holds exactly one REVOCATION entry for that agent$`, w.streamHoldsOneRevocation)

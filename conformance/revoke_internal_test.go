@@ -86,6 +86,22 @@ func TestCacheableFor(t *testing.T) {
 	}
 }
 
+// TestRevalidatedOnUse checks the cache rule an ACTIVE agent's su and
+// ku documents carry.
+func TestRevalidatedOnUse(t *testing.T) {
+	for value, ok := range map[string]bool{
+		"no-cache":            true,
+		"private,no-cache":    true,
+		"no-store":            true,
+		"public, max-age=300": false,
+		"max-age=0":           false,
+		"":                    false,
+	} {
+		err := answered(t, http.StatusOK, http.Header{"Cache-Control": {value}}, `{}`).revalidatedOnUse()
+		assert.Equalf(t, ok, err == nil, "Cache-Control %q: %v", value, err)
+	}
+}
+
 // TestAbsentMarker checks the <absent> marker of an answer's table.
 func TestAbsentMarker(t *testing.T) {
 	w := answered(t, http.StatusOK, nil, `{"fqdn":"a","status_url":"u"}`)

@@ -472,6 +472,7 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 		}
 		w.Header().Set("Content-Type", s.documentType)
 		if s.activated {
+			w.Header().Set("Cache-Control", "no-cache")
 			write(w, s.activeDocument)
 			return
 		}
@@ -479,6 +480,7 @@ func (s *stubRegistrar) target(t *testing.T) conformance.Target {
 	})
 	docs.HandleFunc("GET "+jwksPath, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", s.jwksContentType)
+		w.Header().Set("Cache-Control", "no-cache")
 		if s.jwks.status != 0 {
 			write(w, s.jwks)
 			return
