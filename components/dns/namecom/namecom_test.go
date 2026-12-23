@@ -1,0 +1,277 @@
+// Copyright 2026 Known Systems AI, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package namecom_test
+
+import (
+	"cmp"
+	"context"
+	"net/http"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dnsid-ai/server/components/dns/dnsprovidertest"
+	"github.com/dnsid-ai/server/components/dns/namecom"
+	"github.com/dnsid-ai/server/registry"
+)
+
+const zone, fqdn = "agents.example.test", "alice.agents.example.test"
+
+// open is a provider over the fake's domain, empty meaning the first zone,
+// as the plugin's default is the configured zone.
+func open(t *testing.T, f *fake, domain string, zones ...string) *namecom.Provider {
+	t.Helper()
+	p, err := namecom.New(f.URL, username, token, cmp.Or(domain, zones[0]), zones, 0)
+	require.NoError(t, err)
+	return p
+}
+
+func agentRecords(fqdn, version string) []registry.Record {
+	return []registry.Record{
+		{Name: "_dnsid." + fqdn + ".", Type: "TXT", Value: "v=" + version},
+		{Name: fqdn + ".", Type: "A", Value: "192.0.2.1"},
+	}
+}
+
+// TestContract runs the contract with the domain as the zone itself, with
+// two zones under a parent domain, and with one fake for every case.
+func TestContract(t *testing.T) {
+	t.Run("the domain is the zone", func(t *testing.T) {
+		dnsprovidertest.Run(t, dnsprovidertest.Zones{Held: zone}, func(t *testing.T, zones ...string) dnsprovidertest.Provider {
+			return open(t, newFake(t, zone), "", zones...)
+		})
+	})
+	t.Run("zones under a parent domain", func(t *testing.T) {
+		dnsprovidertest.Run(t, dnsprovidertest.ExampleZones, func(t *testing.T, zones ...string) dnsprovidertest.Provider {
+			return open(t, newFake(t, "example.test"), "example.test", zones...)
+		})
+	})
+	t.Run("one fake for every case", func(t *testing.T) {
+		f := newFake(t, "example.test")
+		p := open(t, f, "example.test", zone)
+		t.Run("contract", func(t *testing.T) {
+			dnsprovidertest.Run(t, dnsprovidertest.Zones{Held: zone}, func(t *testing.T, zones ...string) dnsprovidertest.Provider {
+				return p
+			})
+		})
+		assert.Empty(t, f.records("example.test"), "the run left records")
+	})
+}
+
+// TestOperatorRecordsSurvive: records the operator wrote at an agent's
+// names, and at the zone's apex, outlive the agent's publishes and its
+// remove.
+func TestOperatorRecordsSurvive(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(t, zone)
+	f.add(zone, "", "MX", "mail.example.test")
+	f.add(zone, "", "TXT", "v=spf1 -all")
+	f.add(zone, "alice", "MX", "mail.example.test")
+	f.add(zone, "_dnsid.alice", "NS", "ns.example.test")
+	operator := f.records(zone)
+	p := open(t, f, "", zone)
+
+	require.NoError(t, p.Publish(ctx, zone, zone, agentRecords(zone, "1")))
+	require.NoError(t, p.Publish(ctx, zone, fqdn, agentRecords(fqdn, "1")))
+	require.NoError(t, p.Publish(ctx, zone, fqdn, []registry.Record{{Name: "_dnsid." + fqdn, Type: "TXT", Value: "v=2"}}))
+	apex, err := p.Lookup(ctx, zone)
+	require.NoError(t, err)
+	assert.Len(t, apex, 3, "Lookup returns the operator's records too")
+
+	require.NoError(t, p.Remove(ctx, zone, fqdn))
+	require.NoError(t, p.Remove(ctx, zone, zone))
+	assert.ElementsMatch(t, operator, f.records(zone))
+}
+
+// TestPublishSendsOnlyChanges: an unchanged publish only lists, a changed
+// TXT is one update, and a remove is one delete per record.
+func TestPublishSendsOnlyChanges(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(t, zone)
+	p := open(t, f, "", zone)
+	require.NoError(t, p.Publish(ctx, zone, fqdn, agentRecords(fqdn, "1")))
+	assert.Equal(t, 2, f.count("POST records"))
+
+	f.reset()
+	require.NoError(t, p.Publish(ctx, zone, fqdn, agentRecords(fqdn, "1")))
+	assert.Equal(t, map[string]int{"GET records": 1}, f.counts(), "an unchanged publish only lists")
+
+	f.reset()
+	require.NoError(t, p.Publish(ctx, zone, fqdn, agentRecords(fqdn, "2")))
+	assert.Equal(t, map[string]int{"GET records": 1, "PUT records": 1}, f.counts(), "a changed TXT is updated in place")
+
+	f.reset()
+	require.NoError(t, p.Remove(ctx, zone, fqdn))
+	assert.Equal(t, map[string]int{"GET records": 1, "DELETE records": 2}, f.counts())
+}
+
+// TestPaging: a domain with more records than one page lists every page,
+// so the agent's records are found on the last.
+func TestPaging(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(t, zone)
+	for _, host := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		f.add(zone, host, "A", "192.0.2.9")
+	}
+	p := open(t, f, "", zone)
+	require.NoError(t, p.Publish(ctx, zone, fqdn, agentRecords(fqdn, "1")))
+	f.reset()
+	got, err := p.Lookup(ctx, "_dnsid."+fqdn)
+	require.NoError(t, err)
+	assert.Len(t, got, 1)
+	assert.Equal(t, 3, f.count("GET records"), "nine records are three pages of three")
+}
+
+// TestTTL: the provider publishes every record with its TTL and refuses
+// one below Name.com's minimum.
+func TestTTL(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(t, zone)
+	p, err := namecom.New(f.URL, username, token, zone, []string{zone}, time.Hour)
+	require.NoError(t, err)
+	require.NoError(t, p.Publish(ctx, zone, fqdn, agentRecords(fqdn, "1")))
+	for _, r := range f.records(zone) {
+		assert.Equal(t, 3600, r.TTL)
+	}
+	records, err := p.Lookup(ctx, fqdn)
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	assert.Equal(t, time.Hour, records[0].TTL)
+
+	_, err = namecom.New(f.URL, username, token, zone, []string{zone}, time.Minute)
+	assert.ErrorContains(t, err, "minimum")
+}
+
+// TestFailureMidPublish: a publish that fails partway returns the error,
+// and the next publish converges on the records asked for.
+func TestFailureMidPublish(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(t, zone)
+	p := open(t, f, "", zone)
+	creates := 0
+	f.fail = func(r *http.Request) int {
+		if r.Method == http.MethodPost {
+			if creates++; creates == 2 {
+				return http.StatusInternalServerError
+			}
+		}
+		return 0
+	}
+	err := p.Publish(ctx, zone, fqdn, agentRecords(fqdn, "1"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "500")
+	assert.Len(t, f.records(zone), 1, "the first record was written")
+
+	f.fail = nil
+	require.NoError(t, p.Publish(ctx, zone, fqdn, agentRecords(fqdn, "1")))
+	assert.Len(t, f.records(zone), 2, "the second publish writes only what is missing")
+}
+
+// TestErrors: a wrong token and a missing domain are errors that name the
+// status and never the token; HasZone of a missing domain is false.
+func TestErrors(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(t, zone)
+	wrong, err := namecom.New(f.URL, username, "wrong-token", zone, []string{zone}, 0)
+	require.NoError(t, err)
+	_, err = wrong.HasZone(ctx, zone)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "401")
+	assert.Contains(t, err.Error(), "Unauthorized")
+
+	missing := open(t, f, "other.example.test", "other.example.test")
+	held, err := missing.HasZone(ctx, "other.example.test")
+	require.NoError(t, err)
+	assert.False(t, held, "a domain not in the account is not held")
+	err = missing.Publish(ctx, "other.example.test", "bob.other.example.test", agentRecords("bob.other.example.test", "1"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "404")
+
+	f.fail = func(*http.Request) int { return http.StatusInternalServerError }
+	p := open(t, f, "", zone)
+	for _, err := range []error{
+		p.Publish(ctx, zone, fqdn, agentRecords(fqdn, "1")),
+		p.Remove(ctx, zone, fqdn),
+		func() error { _, err := p.Lookup(ctx, fqdn); return err }(),
+	} {
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), token)
+	}
+}
+
+// TestRefusals: the provider publishes only an agent's _dnsid TXT and its
+// address record, and is built only over zones at or under its domain.
+func TestRefusals(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(t, zone)
+	p := open(t, f, "", zone)
+	for _, r := range []registry.Record{
+		{Name: fqdn, Type: "TXT", Value: "v=1"},
+		{Name: fqdn, Type: "MX", Value: "mail.example.test"},
+		{Name: "_dnsid." + fqdn, Type: "A", Value: "192.0.2.1"},
+		{Name: "www." + fqdn, Type: "A", Value: "192.0.2.1"},
+	} {
+		err := p.Publish(ctx, zone, fqdn, []registry.Record{r})
+		assert.Errorf(t, err, "%s %s", r.Name, r.Type)
+		assert.NotErrorIs(t, err, registry.ErrZoneNotHeld)
+	}
+	assert.Empty(t, f.records(zone))
+
+	for name, build := range map[string]func() error{
+		"a zone outside the domain": func() error {
+			_, err := namecom.New(f.URL, username, token, zone, []string{zone, "other.example.test"}, 0)
+			return err
+		},
+		"no domain":   func() error { _, err := namecom.New(f.URL, username, token, "", []string{zone}, 0); return err },
+		"no username": func() error { _, err := namecom.New(f.URL, "", token, zone, []string{zone}, 0); return err },
+		"no token":    func() error { _, err := namecom.New(f.URL, username, "", zone, []string{zone}, 0); return err },
+	} {
+		assert.Error(t, build(), name)
+	}
+}
+
+// TestLive runs the contract against a real Name.com account, outside CI.
+// It is skipped unless DNSID_TEST_NAMECOM_TOKEN is set; see README.md.
+func TestLive(t *testing.T) {
+	tok := os.Getenv("DNSID_TEST_NAMECOM_TOKEN")
+	if tok == "" {
+		t.Skip("DNSID_TEST_NAMECOM_TOKEN is not set")
+	}
+	zones := dnsprovidertest.Zones{Held: os.Getenv("DNSID_TEST_NAMECOM_ZONE"), Other: os.Getenv("DNSID_TEST_NAMECOM_OTHER_ZONE")}
+	require.NotEmpty(t, zones.Held, "DNSID_TEST_NAMECOM_ZONE is required")
+	held := []string{zones.Held}
+	if zones.Other != "" {
+		held = append(held, zones.Other)
+	}
+	p, err := namecom.New(os.Getenv("DNSID_TEST_NAMECOM_URL"), os.Getenv("DNSID_TEST_NAMECOM_USERNAME"), tok,
+		cmp.Or(os.Getenv("DNSID_TEST_NAMECOM_DOMAIN"), zones.Held), held, 0)
+	require.NoError(t, err)
+	dnsprovidertest.Run(t, zones, func(*testing.T, ...string) dnsprovidertest.Provider { return p })
+}
+
+// TestCNAMETarget: a CNAME whose target Name.com stores without the
+// trailing dot is unchanged when it is published again with one.
+func TestCNAMETarget(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(t, zone)
+	f.add(zone, "alice", "CNAME", "ingress.example.test")
+	p := open(t, f, "", zone)
+	f.reset()
+	require.NoError(t, p.Publish(ctx, zone, fqdn, []registry.Record{{Name: fqdn, Type: "CNAME", Value: "ingress.example.test."}}))
+	assert.Equal(t, map[string]int{"GET records": 1}, f.counts())
+}

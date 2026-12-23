@@ -251,6 +251,7 @@ Every plugin takes two keys besides its own:
 |---|---|---|
 | `memory` | none | |
 | `zonefile` | `dir`: the directory of the zone files; `nameserver`: the name in each zone's SOA and NS | `zones` under `data`; `ns.<zone>` |
+| `namecom` | `username`: the Name.com account's username; `token` (secret): its API token; `domain`: the Name.com domain every zone is at or under; `url`: the API's address | `username` and `token` required; `zone`; `https://api.name.com` |
 
 The DNS provider says which zones exist and publishes each agent's records into its zone. The server never answers a DNS query itself: a nameserver the operator runs serves what the provider wrote. A file with no `dns` block, and the no-file profile, run the `memory` plugin holding `zone` alone.
 
@@ -266,7 +267,18 @@ dns:
     nameserver: ns1.example.test
 ```
 
-The providers that publish into hosted DNS land with slice 11 of the implementation plan.
+The `namecom` plugin publishes into a domain registered or hosted at Name.com, over its CORE v1 API, with HTTP basic authentication. Name.com keeps records per domain, and a name under it is only a host inside that domain, so `domain` names the Name.com domain and `zone` and each of `zones` must be it or a name under it. A held zone such as `agents.example.com` under the domain `example.com` keeps the agents apart from the domain's other records. At start the server asks Name.com for the domain once: a wrong token or a domain the account does not have fails the start. The plugin writes only an agent's `_dnsid` TXT record and its address record, and leaves every other record at those names, such as an MX at the domain's apex, as it found it. A publish lists the domain's records and then sends only what differs. Name.com refuses a TTL under five minutes, so does the plugin at start. For Name.com's sandbox, set `url` to `https://api.dev.name.com` and use the sandbox's username and token.
+
+```yaml
+dns:
+  name: namecom
+  config:
+    domain: example.com
+    username: operator
+    token: { file: /run/secrets/namecom-token }
+```
+
+Route 53 is the other hosted provider planned.
 
 ### The `tlog` block
 

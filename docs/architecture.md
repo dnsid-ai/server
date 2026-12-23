@@ -144,6 +144,7 @@ components/signer ──► registry
 components/signer/* ──► components/signer       (implement registry.EntitySigner)
 components/dns ──► registry
 components/dns/* ──► components/dns, registry  (implement registry.DNSProvider)
+components/dns/namecom ──► components/dns, config, registry  (net/http only; config for Secret)
 
 cmd/dnsid-conformance ──► conformance, conformance/tui, godog, buildinfo
 conformance ──► crypto, godog, dnsid-go, transparency-dev/formats, x/mod/sumdb/note  (never server or registry)
