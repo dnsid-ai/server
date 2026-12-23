@@ -343,19 +343,6 @@ SSL_CERT_FILE=bin/caddy-root.crt go run ./cmd/dnsid-conformance --base-url https
 
 The API is also on `127.0.0.1:8080` over plain HTTP, and the resolver on `127.0.0.1:15353`, not 5353, which a machine's multicast DNS responder usually holds; `DNSID_PORT` and `DNSID_DNS_PORT` move them. Caddy needs `127.0.0.1:443` free, since the agents' URLs name no port, so only one stack runs on a machine at a time.
 
-### Test with a separate tlog
-
-With a sibling `../tlog` checkout, run:
-
-```sh
-make up-remote CONFORMANCE=1
-make down-remote
-```
-
-Set `DNSID_TLOG_SOURCE` for another checkout. Initialization creates keys and configuration in ignored `dev/remote-tlog/state/` and refuses to overwrite them. `DNSID_TLOG_PORT` moves the direct tlog port.
-
-The `dnsid-remote` project uses separate volumes but the default stack's host ports, so stop that stack first. Caddy serves HTTPS. The development stack uses HTTP internally and runs the server and tlog as root to read host-owned keys; it is not a production deployment. Keep the generated keys with its volumes, and never delete witness state while retaining logs it witnessed. On repeated conformance runs, exclude the already registered apex with `--tags '~@apex'`.
-
 ## Secrets
 
 Each plugin table marks a setting that may hold a secret, such as the `postgres` store's `connection`. A secret setting takes one of three forms:

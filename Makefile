@@ -48,32 +48,18 @@ image-prebuilt:
 DNSID_PORT ?= 8080
 DNSID_DNS_PORT ?= 15353
 export DNSID_PORT DNSID_DNS_PORT
-COMPOSE ?= docker compose
-
 up:
-	$(COMPOSE) up -d --build
+	docker compose up -d --build
 ifdef CONFORMANCE
 	$(MAKE) build
 	@for _ in $$(seq 1 40); do curl -fsS -o /dev/null "http://localhost:$(DNSID_PORT)/health" && break; sleep 0.5; done
-	@for _ in $$(seq 1 40); do $(COMPOSE) cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt >/dev/null 2>&1 && exit 0; sleep 0.5; done; \
+	@for _ in $$(seq 1 40); do docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt >/dev/null 2>&1 && exit 0; sleep 0.5; done; \
 	  echo "Caddy's root never appeared; see docker compose logs caddy" >&2; exit 1
 	SSL_CERT_FILE=bin/caddy-root.crt bin/dnsid-conformance --base-url https://127.0.0.1 --resolver "127.0.0.1:$(DNSID_DNS_PORT)" --apex-zone apex.example.test $(if $(TUI),--tui)
 endif
 
 down:
-	$(COMPOSE) down
-
-# Separate volumes prevent switching a registry between unrelated logs.
-REMOTE_COMPOSE = docker compose -p dnsid-remote -f compose.yaml -f compose.remote-tlog.yaml
-remote-tlog-init:
-	go run ./dev/remote-tlog
-
-up-remote:
-	@test -f dev/remote-tlog/state/server.yaml || $(MAKE) remote-tlog-init
-	$(MAKE) up COMPOSE='$(REMOTE_COMPOSE)'
-
-down-remote:
-	$(REMOTE_COMPOSE) down
+	docker compose down
 
 notices:
 	./scripts/generate-third-party-notices.sh
@@ -83,4 +69,4 @@ notices:
 headers:
 	./scripts/update-license-headers.sh
 
-.PHONY: all build install test lint vuln fmt tidy generate image image-prebuilt up down remote-tlog-init up-remote down-remote notices headers
+.PHONY: all build install test lint vuln fmt tidy generate image image-prebuilt up down notices headers

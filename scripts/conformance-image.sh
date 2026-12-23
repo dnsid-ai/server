@@ -17,18 +17,22 @@
 #
 # Usage: scripts/conformance-image.sh IMAGE [REPORT.md]
 #
-# Waits for health, runs the suites, writes a Markdown report and exits
-# with the runner's code. Containers and volumes are removed on exit.
+# Starts the image, waits for it to answer health, runs every suite,
+# prints the dnsid-pretty report, writes the dnsid-markdown one to the
+# report path and exits with the runner's code. CI calls this instead of
+# a curl smoke test and posts the Markdown report on the pull request.
 #
-# DNSID_CONFORMANCE_CONFIG mounts a server config; token auth is detected.
-# DNSID_CONFORMANCE_ZONE must match the server's registration zone.
-# DNSID_CONFORMANCE_COMPOSE selects compose.yaml with CoreDNS and Caddy.
-# DNSID_CONFORMANCE_REMOTE_TLOG adds the remote tlog and witness overlay,
-# generating fresh keys and refusing existing dev/remote-tlog/state/.
-# DNSID_TLOG_SOURCE selects the tlog checkout (default ../tlog).
+# With DNSID_CONFORMANCE_CONFIG naming a configuration file, the file is
+# mounted into the container and the server runs with it, and when the
+# file selects the token authenticator the runner gets the tokens the
+# server wrote under /data; otherwise the server runs the local profile.
+# With DNSID_CONFORMANCE_COMPOSE set, the image runs under compose.yaml
+# instead, behind Caddy and beside CoreDNS, so every suite runs over HTTPS,
+# and the checks docs/conformance.md lists for that profile follow.
 # DNSID_CONFORMANCE_DOCKER_ARGS adds docker run arguments, split on spaces,
 # such as a host the container must reach.
 # DNSID_CONFORMANCE_ABOUT, when set, goes under the report's heading.
+# CI runs each way, so every profile is exercised.
 
 set -euo pipefail
 
@@ -42,24 +46,12 @@ cd "$REPO_ROOT"
 
 go build -o bin/dnsid-conformance ./cmd/dnsid-conformance
 
-cleanup() {
-  local rc=$?
-  if [ "$rc" -ne 0 ]; then
-    echo "--- server logs ---" >&2
-    logs >&2 || true
-  fi
-  "${stop[@]}" >/dev/null 2>&1 || true
-}
-
 base_url="http://localhost:$PORT"
 runner_args=(--no-colors --format "dnsid-pretty,dnsid-markdown:$REPORT")
 # DNSID_CONFORMANCE_ZONE is the zone the runner registers under, the
 # runner's default when unset; it must match the server's zone.
 if [ -n "${DNSID_CONFORMANCE_ZONE:-}" ]; then
   runner_args+=(--zone "$DNSID_CONFORMANCE_ZONE")
-fi
-if [ -n "${DNSID_CONFORMANCE_REMOTE_TLOG:-}" ]; then
-  DNSID_CONFORMANCE_COMPOSE=1
 fi
 if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
   export DNSID_SERVER_IMAGE="$IMAGE" DNSID_PORT="$PORT" DNSID_DNS_PORT="${DNSID_CONFORMANCE_DNS_PORT:-15353}"
@@ -68,22 +60,13 @@ if [ -n "${DNSID_CONFORMANCE_COMPOSE:-}" ]; then
   runner_args+=(--resolver "127.0.0.1:$DNSID_DNS_PORT" --apex-zone apex.example.test)
   # Caddy serves the external URL, https://127.0.0.1 in dev/config.yaml.
   base_url="https://127.0.0.1"
-  compose=(docker compose -p "$NAME" -f compose.yaml)
-  if [ -n "${DNSID_CONFORMANCE_REMOTE_TLOG:-}" ]; then
-    compose+=(-f compose.remote-tlog.yaml)
-  fi
-  logs() { "${compose[@]}" logs --no-color; }
-  stop=("${compose[@]}" down -v)
-  trap 'cleanup' EXIT
-  if [ -n "${DNSID_CONFORMANCE_REMOTE_TLOG:-}" ]; then
-    go run ./dev/remote-tlog "$base_url/tlog"
-    "${compose[@]}" build tlog witness
-  fi
-  "${compose[@]}" up -d --no-build >/dev/null
+  docker compose up -d --no-build >/dev/null
+  trap 'docker compose down -v >/dev/null 2>&1 || true' EXIT
+  logs() { docker compose logs --no-color; }
   # Caddy writes its CA's root when it starts; the wait is the health one's.
   copied=""
   for _ in $(seq 1 40); do
-    if "${compose[@]}" cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt >/dev/null 2>&1; then
+    if docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt bin/caddy-root.crt >/dev/null 2>&1; then
       copied=1
       break
     fi
@@ -103,28 +86,21 @@ else
     config="$(cd "$(dirname "$DNSID_CONFORMANCE_CONFIG")" && pwd)/$(basename "$DNSID_CONFORMANCE_CONFIG")"
     run_args+=(-v "$config:/etc/dnsid/config.yaml:ro" -e DNSID_CONFIG=/etc/dnsid/config.yaml)
   fi
-  logs() { docker logs "$NAME"; }
-  stop=(docker stop "$NAME")
-  trap 'cleanup' EXIT
   docker run "${run_args[@]}" "$IMAGE" >/dev/null
+  trap 'docker stop "$NAME" >/dev/null 2>&1 || true' EXIT
+  logs() { docker logs "$NAME"; }
 fi
 
 # Wait for the server to answer health, the earliest answer it gives.
 # Waiting for the port is not enough: Docker's proxy accepts a connection
 # before the container listens and then resets it, and the runner reports
 # a reset as the target's behaviour.
-healthy=
 for _ in $(seq 1 40); do
-  if curl --connect-timeout 1 --max-time 2 -fsS -o /dev/null "http://localhost:$PORT/health"; then
-    healthy=1
+  if curl -fsS -o /dev/null "http://localhost:$PORT/health"; then
     break
   fi
   sleep 0.5
 done
-if [ -z "$healthy" ]; then
-  echo "Server did not become healthy; conformance suites were not run." >&2
-  exit 1
-fi
 
 # A server running the token authenticator has written both tokens by
 # the time it answers health.
@@ -180,5 +156,9 @@ if [ -n "${DNSID_CONFORMANCE_ABOUT:-}" ] && [ -f "$REPORT" ]; then
 fi
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   cat "$REPORT" >>"$GITHUB_STEP_SUMMARY"
+fi
+if [ "$rc" -ne 0 ]; then
+  echo "--- server logs ---" >&2
+  logs >&2 || true
 fi
 exit "$rc"
