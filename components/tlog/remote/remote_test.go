@@ -158,6 +158,7 @@ func TestAppendRetriesOriginalBytes(t *testing.T) {
 						}
 					} else {
 						cancel()
+						<-r.Context().Done()
 					}
 					return
 				}
