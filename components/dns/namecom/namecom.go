@@ -27,6 +27,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -144,8 +145,8 @@ func (p *Provider) HasZone(ctx context.Context, zone string) (bool, error) {
 }
 
 // Publish implements registry.DNSProvider. It changes only the records
-// that differ: an update in place where the name and type are unchanged,
-// and every delete before any create, so a CNAME never meets an A.
+// that differ, deleting before it creates so a CNAME never meets an A, and
+// refuses an address record at fqdn with no _dnsid TXT, as the operator's.
 func (p *Provider) Publish(ctx context.Context, zone, fqdn string, records []registry.Record) error {
 	zone, fqdn, records, err := dns.Check(ctx, zone, fqdn, records)
 	if err != nil {
@@ -154,11 +155,16 @@ func (p *Provider) Publish(ctx context.Context, zone, fqdn string, records []reg
 	if !p.zones[zone] {
 		return fmt.Errorf("%w: %s", registry.ErrZoneNotHeld, zone)
 	}
+	hasTXT := false
 	for i, r := range records {
 		if !owned(fqdn, r.Name, r.Type) {
 			return fmt.Errorf("namecom: %s %s is not one of the agent's records", r.Name, r.Type)
 		}
+		hasTXT = hasTXT || r.Type == "TXT"
 		records[i].TTL = p.ttl
+	}
+	if !hasTXT && slices.ContainsFunc(records, func(r registry.Record) bool { return r.Type != "TXT" }) {
+		return fmt.Errorf("namecom: an address record for %s needs the agent's _dnsid TXT beside it", fqdn)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -166,13 +172,17 @@ func (p *Provider) Publish(ctx context.Context, zone, fqdn string, records []reg
 	if err != nil {
 		return err
 	}
-	var old []record
-	for _, r := range all {
-		if owned(fqdn, r.name(), r.Type) {
-			old = append(old, r)
+	old, foreign := agentRecords(fqdn, all)
+	if len(foreign) > 0 {
+		held := make([]string, len(foreign))
+		for i, r := range foreign {
+			held[i] = r.Type + " " + r.Answer
 		}
+		return fmt.Errorf("namecom: %s holds %s, which this server did not write; delete it by hand to publish an agent there", fqdn, strings.Join(held, " and "))
 	}
 	updates, deletes, creates := diff(old, records)
+	slices.SortStableFunc(deletes, func(a, b record) int { return txtLast(a.Type, b.Type) })
+	slices.SortStableFunc(creates, func(a, b registry.Record) int { return -txtLast(a.Type, b.Type) })
 	for _, r := range deletes {
 		if err := p.delete(ctx, r); err != nil {
 			return err
@@ -191,7 +201,8 @@ func (p *Provider) Publish(ctx context.Context, zone, fqdn string, records []reg
 	return nil
 }
 
-// Remove implements registry.DNSProvider.
+// Remove implements registry.DNSProvider. It deletes the _dnsid TXT last,
+// and leaves an address record that has no TXT beside it.
 func (p *Provider) Remove(ctx context.Context, zone, fqdn string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -206,14 +217,42 @@ func (p *Provider) Remove(ctx context.Context, zone, fqdn string) error {
 	if err != nil {
 		return err
 	}
-	for _, r := range all {
-		if owned(fqdn, r.name(), r.Type) {
-			if err := p.delete(ctx, r); err != nil {
-				return err
-			}
+	old, _ := agentRecords(fqdn, all)
+	slices.SortStableFunc(old, func(a, b record) int { return txtLast(a.Type, b.Type) })
+	for _, r := range old {
+		if err := p.delete(ctx, r); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// agentRecords splits the records at the agent's names into the agent's
+// and foreign: an address record with no _dnsid TXT beside it is foreign.
+func agentRecords(fqdn string, all []record) (mine, foreign []record) {
+	hasTXT := false
+	for _, r := range all {
+		if owned(fqdn, r.name(), r.Type) {
+			mine = append(mine, r)
+			hasTXT = hasTXT || r.Type == "TXT"
+		}
+	}
+	if !hasTXT {
+		return nil, mine
+	}
+	return mine, nil
+}
+
+// txtLast orders a TXT after any other type, so the agent's _dnsid TXT is
+// created first and deleted last.
+func txtLast(a, b string) int {
+	rank := func(t string) int {
+		if t == "TXT" {
+			return 1
+		}
+		return 0
+	}
+	return rank(a) - rank(b)
 }
 
 // Lookup returns every record in the domain at the owner name except an

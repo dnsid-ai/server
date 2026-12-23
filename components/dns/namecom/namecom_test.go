@@ -159,6 +159,78 @@ func TestTTL(t *testing.T) {
 
 // TestFailureMidPublish: a publish that fails partway returns the error,
 // and the next publish converges on the records asked for.
+// TestForeignAddressRecords checks that an A or CNAME at the agent's name
+// with no _dnsid TXT beside it is the operator's: Publish refuses it and
+// Remove leaves it.
+func TestForeignAddressRecords(t *testing.T) {
+	ctx := context.Background()
+	for _, rr := range []struct{ typ, answer string }{{"A", "192.0.2.9"}, {"CNAME", "web.example.com"}} {
+		f := newFake(t, zone)
+		f.add(zone, "alice", rr.typ, rr.answer)
+		operator := f.records(zone)
+		p := open(t, f, "", zone)
+		f.reset()
+
+		err := p.Publish(ctx, zone, fqdn, agentRecords(fqdn, "1"))
+		require.Error(t, err, rr.typ)
+		assert.Contains(t, err.Error(), fqdn)
+		assert.Contains(t, err.Error(), rr.typ+" "+rr.answer)
+		assert.Contains(t, err.Error(), "delete")
+		assert.NotContains(t, err.Error(), token)
+		require.NoError(t, p.Remove(ctx, zone, fqdn), rr.typ)
+		assert.Equal(t, operator, f.records(zone), rr.typ)
+		assert.Equal(t, map[string]int{"GET records": 2}, f.counts(), "%s: nothing is written", rr.typ)
+	}
+}
+
+// TestAddressNeedsTXT checks that a record set with an address record and
+// no _dnsid TXT is refused, since it would leave a record that looks the
+// operator's.
+func TestAddressNeedsTXT(t *testing.T) {
+	f := newFake(t, zone)
+	p := open(t, f, "", zone)
+	err := p.Publish(context.Background(), zone, fqdn, []registry.Record{{Name: fqdn, Type: "A", Value: "192.0.2.1"}})
+	require.Error(t, err)
+	assert.Empty(t, f.records(zone))
+}
+
+// TestWriteOrder checks that a write cut short never leaves an address
+// record without its TXT: Publish creates the TXT first and Remove deletes
+// it last, so the retry finds the records its own.
+func TestWriteOrder(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(t, zone)
+	p := open(t, f, "", zone)
+	addressFirst := []registry.Record{{Name: fqdn, Type: "A", Value: "192.0.2.1"}, {Name: "_dnsid." + fqdn, Type: "TXT", Value: "v=1"}}
+	failSecond := func(method string) {
+		n := 0
+		f.fail = func(r *http.Request) int {
+			if r.Method == method {
+				if n++; n == 2 {
+					return http.StatusInternalServerError
+				}
+			}
+			return 0
+		}
+	}
+
+	failSecond(http.MethodPost)
+	require.Error(t, p.Publish(ctx, zone, fqdn, addressFirst))
+	require.Len(t, f.records(zone), 1)
+	assert.Equal(t, "TXT", f.records(zone)[0].Type, "the TXT is created first")
+	f.fail = nil
+	require.NoError(t, p.Publish(ctx, zone, fqdn, addressFirst))
+	require.Len(t, f.records(zone), 2)
+
+	failSecond(http.MethodDelete)
+	require.Error(t, p.Remove(ctx, zone, fqdn))
+	require.Len(t, f.records(zone), 1)
+	assert.Equal(t, "TXT", f.records(zone)[0].Type, "the TXT is deleted last")
+	f.fail = nil
+	require.NoError(t, p.Remove(ctx, zone, fqdn))
+	assert.Empty(t, f.records(zone))
+}
+
 func TestFailureMidPublish(t *testing.T) {
 	ctx := context.Background()
 	f := newFake(t, zone)
@@ -280,9 +352,10 @@ func TestLive(t *testing.T) {
 func TestCNAMETarget(t *testing.T) {
 	ctx := context.Background()
 	f := newFake(t, zone)
+	f.add(zone, "_dnsid.alice", "TXT", "v=1")
 	f.add(zone, "alice", "CNAME", "ingress.example.com")
 	p := open(t, f, "", zone)
 	f.reset()
-	require.NoError(t, p.Publish(ctx, zone, fqdn, []registry.Record{{Name: fqdn, Type: "CNAME", Value: "ingress.example.com."}}))
+	require.NoError(t, p.Publish(ctx, zone, fqdn, []registry.Record{{Name: "_dnsid." + fqdn, Type: "TXT", Value: "v=1"}, {Name: fqdn, Type: "CNAME", Value: "ingress.example.com."}}))
 	assert.Equal(t, map[string]int{"GET records": 1}, f.counts())
 }
