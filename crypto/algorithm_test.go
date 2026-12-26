@@ -20,9 +20,11 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"math/big"
 	"testing"
 
+	"filippo.io/edwards25519"
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/stretchr/testify/assert"
@@ -139,4 +141,43 @@ func TestThumbprintEC(t *testing.T) {
 	private, err := crypto.Thumbprint(key)
 	require.NoError(t, err)
 	assert.Equal(t, public, private)
+}
+
+// TestVerifyEd25519Points: Verify refuses the identity-point forgery and
+// a small-order R under a real key, both of which ed25519.Verify accepts.
+func TestVerifyEd25519Points(t *testing.T) {
+	payload := []byte("any message at all")
+
+	forged := make([]byte, ed25519.SignatureSize)
+	forged[0] = 0x01 // R is the identity, S is zero
+	require.True(t, ed25519.Verify(testkeys.Public(t, "ed25519-identity"), payload, forged))
+	err := crypto.Verify(testkeys.Key(t, "ed25519-identity"), payload, forged)
+	assert.ErrorIs(t, err, crypto.ErrInvalidSignature, "a small-order key")
+	assert.ErrorIs(t, err, crypto.ErrInvalidPoint, "a small-order key")
+
+	// With R the identity, S = k·a satisfies [S]B = R + [k]A for the real
+	// key A = [a]B, where k = H(R || A || M).
+	priv := testkeys.Private(t, "ed25519-a-private")
+	pub := priv.Public().(ed25519.PublicKey)
+	h := sha512.Sum512(priv.Seed())
+	a, err := edwards25519.NewScalar().SetBytesWithClamping(h[:32])
+	require.NoError(t, err)
+	identity := edwards25519.NewIdentityPoint().Bytes()
+	k, err := edwards25519.NewScalar().SetUniformBytes(sha512Of(identity, pub, payload))
+	require.NoError(t, err)
+	smallR := append(identity, edwards25519.NewScalar().Multiply(k, a).Bytes()...)
+	require.True(t, ed25519.Verify(pub, payload, smallR))
+	err = crypto.Verify(testkeys.Key(t, "ed25519-a"), payload, smallR)
+	assert.ErrorIs(t, err, crypto.ErrInvalidSignature, "a small-order R")
+	assert.ErrorIs(t, err, crypto.ErrInvalidPoint, "a small-order R")
+
+	assert.ErrorIs(t, crypto.Verify(testkeys.Key(t, "ed25519-a"), payload, smallR[:31]), crypto.ErrInvalidSignature, "short")
+}
+
+func sha512Of(parts ...[]byte) []byte {
+	h := sha512.New()
+	for _, p := range parts {
+		h.Write(p)
+	}
+	return h.Sum(nil)
 }
