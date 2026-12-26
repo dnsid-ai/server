@@ -96,8 +96,9 @@ func KeyAlgorithm(key jwk.Key) (jwa.SignatureAlgorithm, error) {
 
 // Verify checks sig, in the JOSE encoding of key's algorithm, over payload
 // against key. It returns ErrUnsupportedKey as KeyAlgorithm does and
-// ErrInvalidSignature for a signature that does not verify, which also
-// wraps ErrInvalidPoint when CheckEd25519Point refuses an Ed25519 key or R.
+// ErrInvalidSignature for a signature that does not verify. When
+// CheckEd25519Point refuses an Ed25519 key or R, the error also wraps
+// ErrInvalidPoint.
 func Verify(key jwk.Key, payload, sig []byte) error {
 	a, err := lookup(key)
 	if err != nil {
